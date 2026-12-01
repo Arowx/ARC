@@ -301,6 +301,10 @@ Python 3.14+ or the `zstandard` module is installed (`pip install zstandard`), a
 about a quarter) at a small loss of detail. The texture loads the same way. `--rdo 0.5` is gentler, `--rdo 2` stronger;
 check the result with a `shot` when detail matters.
 
+0.10.22, phones: add `--astc` too (`arc_import.py --compress --astc`). It writes `x.astc.arct` / `x.astc.arcm` beside each
+file, which ARC loads instead where the GPU takes ASTC and not BC, with no code change. Put those textures in a
+`WEB_PACKS` folder so each browser downloads only its own copies. Test the phone path with `--prefer-astc`.
+
 ## Releasing: `tools/arc_release.py` (0.9.0)
 
 `python3 <ARC>/tools/arc_release.py --dry-run` first: it runs the doctor and lists what would be built, signed and pushed.

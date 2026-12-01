@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.21"
-#define ARC_VERSION_NUM 1021  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.22"
+#define ARC_VERSION_NUM 1022  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -116,6 +116,7 @@ extern "C" {
 #define ARC_HAS_JUICE          1014  /* arc_play_var, arc_popup_text / _2d, arc_yaw_to */
 #define ARC_HAS_EMISSIVE_MASK  1015  /* arc_mesh_style.emissive_mask, glow_rgb, glow; arc_mesh_set_glow_mask */
 #define ARC_HAS_UI_SCROLL      1017  /* arc_ui_begin_scroll / arc_ui_content_height: panels with a height limit, scrolled by drag and wheel */
+#define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_ZSTD           1020  /* Zstd-compressed .arct (version 2) textures and pack entries (method 2, pack version 2) load */
 
 /* ======================================================================== */
@@ -773,7 +774,8 @@ ARC_API void arc_image_char(uint8_t *rgba, int w, int h, float amount, uint32_t 
    load. Where the GPU cannot take a format (and always in the software renderer, or with --no-compressed-textures)
    ARC decodes them to RGBA8 at load instead, so they draw the same everywhere. A texture's mip levels are used only
    with ARC_TEX_MIPMAPS (mesh textures have it). arc_texture_update on a compressed texture turns it into RGBA8. */
-enum { ARC_TEXFMT_RGBA8 = 0, ARC_TEXFMT_BC1 = 1, ARC_TEXFMT_BC3 = 3, ARC_TEXFMT_BC4 = 4, ARC_TEXFMT_BC5 = 5, ARC_TEXFMT_BC7 = 7 };
+enum { ARC_TEXFMT_RGBA8 = 0, ARC_TEXFMT_BC1 = 1, ARC_TEXFMT_BC3 = 3, ARC_TEXFMT_BC4 = 4, ARC_TEXFMT_BC5 = 5, ARC_TEXFMT_BC7 = 7,
+       ARC_TEXFMT_ASTC4 = 8 };   /* 0.10.22: ASTC 4x4 (phones; .arct version 3, written by texcompress.py --astc) */
 ARC_API arc_texture arc_texture_from_memory(const uint8_t *data, size_t size, int flags);   /* PNG, QOI, JPEG or .arct bytes */
 ARC_API int         arc_texture_format(arc_texture t);         /* as stored on the GPU: ARC_TEXFMT_BC* if uploaded compressed */
 ARC_API bool        arc_texture_format_supported(int fmt);     /* this GPU takes fmt as it is (never in the software renderer) */

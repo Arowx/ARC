@@ -128,7 +128,16 @@ for tests, on the web too: `?--no-compressed-textures`).
 Recommendation: for a game played on desktop browsers, `mesh2arcm.py --compress` is the best loading choice. The cost
 is on phones: the files are larger than JPEG (BC1 is 4 bits a texel, zlib-compressed in packs; JPEG is often 1 bit a
 texel or less), so phones download more and then spend CPU decoding blocks. For a game meant for phones too, keep JPEG
-and turn on `browser_decode`.
+and turn on `browser_decode`, or give the textures phone copies (below).
+
+**Phone copies (0.10.22).** `texcompress.py --astc` (or `arc_import.py --compress --astc`, `texcompress.py --arcm ...
+--astc`) writes `x.astc.arct` / `x.astc.arcm` next to each `x.arct` / `x.arcm`: ASTC 4x4, the format of nearly every
+phone GPU (`WEBGL_compressed_texture_astc`: ~99.8% of Android and ~99.9% of iOS reports on web3dsurvey). Where the GPU
+takes ASTC but not BC, a load of `x.arct` reads `x.astc.arct` instead; the game's code doesn't change. Put the folder in
+`WEB_PACKS`: `web_packs.py` then makes `<folder>.arcpak` (shared files), `<folder>.bc.arcpak` and
+`<folder>.astc.arcpak`, and each browser fetches only the copies it uses. A phone then keeps the texture compressed on
+the GPU (8 bits a texel instead of 32). Files outside the packs ship both copies in the first package. Test the choice on
+any machine with `?--prefer-astc` (`tests/web_astc_test.py` does, in headless Chromium).
 
 ## 4. The page and the server
 

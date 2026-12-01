@@ -97,7 +97,7 @@ Compressed textures (0.7.1). .arct files made by tools/texcompress.py (and the t
    with ARC_TEX_MIPMAPS (mesh textures have it). arc_texture_update on a compressed texture turns it into RGBA8.
 
 ```c
-enum { ARC_TEXFMT_RGBA8 = 0, ARC_TEXFMT_BC1 = 1, ARC_TEXFMT_BC3 = 3, ARC_TEXFMT_BC4 = 4, ARC_TEXFMT_BC5 = 5, ARC_TEXFMT_BC7 = 7 };
+enum { ARC_TEXFMT_RGBA8 = 0, ARC_TEXFMT_BC1 = 1, ARC_TEXFMT_BC3 = 3, ARC_TEXFMT_BC4 = 4, ARC_TEXFMT_BC5 = 5, ARC_TEXFMT_BC7 = 7, ARC_TEXFMT_ASTC4 = 8 };
 ARC_API arc_texture arc_texture_from_memory(const uint8_t *data, size_t size, int flags);    // PNG, QOI, JPEG or .arct bytes
 ARC_API int arc_texture_format(arc_texture t);    // as stored on the GPU: ARC_TEXFMT_BC* if uploaded compressed
 ARC_API bool arc_texture_format_supported(int fmt);    // this GPU takes fmt as it is (never in the software renderer)

@@ -15,6 +15,10 @@ Each folder of assets/ named in --packs becomes OUT/<folder>.arcpak (next to ind
 A queued load (arc_load_begin) of a file in a pack that is not here yet fetches the pack first; arc_pack_fetch starts one
 early. Packs come from the browser's cache on later visits until their content changes. "*" packs every folder except
 "first" (keep the title screen's files there). Files at the top of assets/ always go in the first package.
+0.10.22: a folder holding phone copies (x.astc.arct / x.astc.arcm, texcompress.py --astc) makes up to three packs:
+<folder>.arcpak (shared files), <folder>.bc.arcpak (the BC files that have a phone copy) and <folder>.astc.arcpak (the
+copies). ARC asks for the copy only where the GPU takes ASTC and not BC, so each browser fetches one of the two. Files
+outside the packs go into the first package with both copies: keep textures with phone copies in a packed folder.
 No third-party modules needed (uses tools/arcpak.py).
 """
 import argparse, hashlib, os, shutil, sys
@@ -45,6 +49,7 @@ def split(assets, out_dir, stage, packs, verbose=False):
         for f in sorted(files):
             src = os.path.join(root, f); dst = os.path.join(stage, prefix, rel, f)
             os.makedirs(os.path.dirname(dst), exist_ok=True); shutil.copyfile(src, dst); first += os.path.getsize(src)
+    made = []
     for w in want:
         entries = []
         for root, dirs, files in os.walk(os.path.join(assets, w)):
@@ -52,13 +57,24 @@ def split(assets, out_dir, stage, packs, verbose=False):
             for f in sorted(files):
                 p = os.path.join(root, f)
                 entries.append((prefix + '/' + os.path.relpath(p, assets).replace(os.sep, '/'), p))
-        name = w + '.arcpak'; out = os.path.join(out_dir, name)
-        arcpak.build(out, entries, verbose=verbose)
-        h = hashlib.sha256(open(out, 'rb').read()).hexdigest()[:16]
-        lines.append('pack %s %d %s' % (name, os.path.getsize(out), h))
-        for n, p in entries: lines.append('file %s %d %s' % (name, os.path.getsize(p), n))
+        # 0.10.22: x.astc.arct / x.astc.arcm (texcompress.py --astc) go in W.astc.arcpak and the BC files they stand in
+        # for in W.bc.arcpak, so a phone downloads only the ASTC copies and a desktop only the BC ones
+        names = set(n for n, _ in entries)
+        is_astc = lambda n: '.astc.' in os.path.basename(n)
+        has_astc = lambda n: os.path.splitext(n)[0] + '.astc' + os.path.splitext(n)[1] in names
+        groups = [(w + '.arcpak', [e for e in entries if not is_astc(e[0]) and not has_astc(e[0])]),
+                  (w + '.bc.arcpak', [e for e in entries if not is_astc(e[0]) and has_astc(e[0])]),
+                  (w + '.astc.arcpak', [e for e in entries if is_astc(e[0])])]
+        for name, ents in groups:
+            if not ents and name != w + '.arcpak': continue
+            out = os.path.join(out_dir, name)
+            arcpak.build(out, ents, verbose=verbose)
+            h = hashlib.sha256(open(out, 'rb').read()).hexdigest()[:16]
+            lines.append('pack %s %d %s' % (name, os.path.getsize(out), h))
+            for n, p in ents: lines.append('file %s %d %s' % (name, os.path.getsize(p), n))
+            made.append(name)
     with open(os.path.join(stage, 'arc_packs.txt'), 'w', newline='\n') as o: o.write('\n'.join(lines) + '\n')
-    print('first package: %.2f MB in %s; packs: %s' % (first / 1e6, stage, ', '.join(w + '.arcpak' for w in want) or 'none'))
+    print('first package: %.2f MB in %s; packs: %s' % (first / 1e6, stage, ', '.join(made) or 'none'))
 
 
 def show(path):

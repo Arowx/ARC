@@ -906,6 +906,26 @@ bool arc__texture_reload(arc_texture t, const char *path) {
     return true;
 }
 /* 0.9.0 hints about loading: the same file loaded again and again, and files loaded while the game runs */
+/* 0.10.22: per-device textures. texcompress.py --astc writes x.astc.arct (and .astc.arcm) next to x.arct / x.arcm; where
+   the GPU takes ASTC but not BC (phones), loads of x.arct / x.arcm read the ASTC file instead when it is here (or, for a
+   queued load, in a pack still to come), so a web build's phone players fetch only the ASTC packs. --prefer-astc picks them everywhere
+   (tests: the software renderer decodes them on the CPU). Names stay the path asked for. */
+static int g_prefer_astc = -1;
+void arc__set_prefer_astc(int on) { g_prefer_astc = on; }   /* self-test */
+static bool astc_preferred(void) {
+    if (g_prefer_astc < 0) g_prefer_astc = arc_arg_flag("prefer-astc") ? 1 : 0;
+    if (g_prefer_astc) return true;
+    return tex_direct_ok(ARC_TEXFMT_ASTC4, 4, 4) && !tex_direct_ok(ARC_TEXFMT_BC1, 4, 4) && !tex_direct_ok(ARC_TEXFMT_BC7, 4, 4);
+}
+const char *arc__asset_variant(const char *path, char *buf, size_t cap) {
+    if (!path || !astc_preferred()) return path;
+    const char *dot = strrchr(path, '.');
+    if (!dot || (strcmp(dot, ".arct") && strcmp(dot, ".arcm"))) return path;
+    if (dot - path >= 5 && !strncmp(dot - 5, ".astc", 5)) return path;
+    snprintf(buf, cap, "%.*s.astc%s", (int)(dot - path), path, dot);
+    bool ok = arc__load_queueing() ? arc_file_listed(buf) : arc_file_exists(buf);   /* only a queued load can wait for a pack */
+    return ok ? buf : path;
+}
 static void load_hints(const char *path) {
     if (!path) return;
     static struct { uint32_t h; int n; } seen[256];
@@ -918,13 +938,14 @@ static void load_hints(const char *path) {
 }
 arc_mesh arc_mesh_load(const char *path) {
     load_hints(path);
-    if (arc__load_queueing()) { arc_mesh q = { arc__load_queue(ARC__LOAD_MESH, path, 0) }; mesh_name_set(q.id, path); return q; }
+    char vb[512]; const char *rp = arc__asset_variant(path, vb, sizeof vb);   /* 0.10.22 */
+    if (arc__load_queueing()) { arc_mesh q = { arc__load_queue(ARC__LOAD_MESH, rp, 0) }; mesh_name_set(q.id, path); return q; }
     size_t mark = arc_arena_mark(arc_frame()), n = 0;
-    uint8_t *d = arc_file_read(path, arc_frame(), &n);
+    uint8_t *d = arc_file_read(rp, arc_frame(), &n);
     arc_mesh m = { 0 };
     if (d) m = mesh_from_memory(d, n, path); else arc_log("cannot load mesh %s", path);
     arc_arena_pop(arc_frame(), mark);
-    if (m.id) arc__hot_watch(ARC__HOT_MESH, m.id, path);
+    if (m.id) arc__hot_watch(ARC__HOT_MESH, m.id, rp);
     return m;
 }
 
@@ -1071,12 +1092,13 @@ static arc_texture tex_from_memory(const uint8_t *d, size_t n, int flags, const 
 arc_texture arc_texture_from_memory(const uint8_t *data, size_t size, int flags) { return tex_from_memory(data, size, flags, "(memory)"); }
 arc_texture arc_texture_load_ex(const char *path, int flags) {
     load_hints(path);
-    if (arc__load_queueing()) { arc_texture q = { arc__load_queue(ARC__LOAD_TEXTURE, path, flags) }; tex_name_set(q.id, path); return q; }
+    char vb[512]; const char *rp = arc__asset_variant(path, vb, sizeof vb);   /* 0.10.22 */
+    if (arc__load_queueing()) { arc_texture q = { arc__load_queue(ARC__LOAD_TEXTURE, rp, flags) }; tex_name_set(q.id, path); return q; }
     arc_texture t = { 0 }; size_t mark = arc_arena_mark(arc_frame()), n = 0;
-    uint8_t *d = arc_file_read(path, arc_frame(), &n);
+    uint8_t *d = arc_file_read(rp, arc_frame(), &n);
     if (d) t = tex_from_memory(d, n, flags, path); else arc_log("cannot load texture %s", path);
     arc_arena_pop(arc_frame(), mark);
-    if (t.id) arc__hot_watch(ARC__HOT_TEXTURE, t.id, path);
+    if (t.id) arc__hot_watch(ARC__HOT_TEXTURE, t.id, rp);
     return t;
 }
 int  arc_texture_format(arc_texture t) { return tex_ok(t) ? arc__textures[t.id].fmt : ARC_TEXFMT_RGBA8; }
