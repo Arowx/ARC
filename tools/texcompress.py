@@ -20,6 +20,9 @@ Options:
   --zlib            zlib only, .arct version 1 (0.10.20: the default is Zstd, version 2, when Python 3.14+ or the
                     zstandard module is installed: smaller, about twice as fast to unpack; ARC before 0.10.20 reads
                     only version 1). Without a Zstd module zlib is written anyway.
+  --rdo [L]         0.10.21: rate-distortion optimisation (tools/texrdo.py): blocks give up a little accuracy to
+                    repeat recent bytes, so the file compresses far better. L 0.5 gentle, 1 (the default) about 39%
+                    smaller after Zstd for a small loss, 2-4 stronger. The GPU format is unchanged. Slower to encode.
   --naive           the simplest encoder (bounding-box endpoints, no refinement): only for comparison
   --color-format F  --arcm: the colour texture's format (auto | bc1 | bc3 | bc7)     default auto
   --normal-format F --arcm: the normal map's format (bc5 | bc3 | bc1 | keep)         default bc5
@@ -377,14 +380,20 @@ def encode_bc7(blocks, naive=False):
     c0, c1 = np.where(sw[:, None], c1, c0), np.where(sw[:, None], c0, c1)
     p0, p1 = np.where(sw, p1, p0), np.where(sw, p0, p1)
     idx = np.where(sw[:, None], 15 - idx, idx)
+    return pack_bc7(c0, c1, p0, p1, idx)
+
+
+def pack_bc7(c0, c1, p0, p1, idx):
+    """mode 6 fields -> (N,16) bytes: endpoints c0, c1 (N,4) 7-bit, p-bits (N,), indices (N,16) with idx[:, 0] < 8"""
+    N = len(idx)
     # pack: mode 6 (bit 6), R0 R1 G0 G1 B0 B1 A0 A1 (7 bits), P0 P1, indices (texel 0: 3 bits, others 4)
-    out = np.zeros((len(X), 16), np.uint8)
+    out = np.zeros((N, 16), np.uint8)
     fields = []
     for ch in range(4): fields += [(c0[:, ch], 7), (c1[:, ch], 7)]
     fields += [(p0, 1), (p1, 1)]
     fields += [(idx[:, 0], 3)] + [(idx[:, i], 4) for i in range(1, 16)]
-    lo = np.zeros(len(X), np.uint64); hi = np.zeros(len(X), np.uint64); pos = 0
-    for val, nb in [(np.full(len(X), 1 << 6), 7)] + fields:
+    lo = np.zeros(N, np.uint64); hi = np.zeros(N, np.uint64); pos = 0
+    for val, nb in [(np.full(N, 1 << 6), 7)] + fields:
         val = np.asarray(val).astype(np.uint64)
         for b in range(nb):
             bit = (val >> np.uint64(b)) & np.uint64(1)
@@ -485,7 +494,7 @@ def rgba_array(im):
     return np.asarray(im.convert('RGBA')).copy()
 
 
-def compress(img, fmt='auto', normal=False, mips=True, use_zlib=True, naive=False, zstd=True):
+def compress(img, fmt='auto', normal=False, mips=True, use_zlib=True, naive=False, zstd=True, rdo=0.0):
     """img: PIL image or HxWx4 uint8 -> (.arct bytes, format number)"""
     img = rgba_array(img)
     h, w = img.shape[:2]
@@ -494,7 +503,11 @@ def compress(img, fmt='auto', normal=False, mips=True, use_zlib=True, naive=Fals
     if normal and f in (1, 3, 7):   # normals stored as colour: keep them unit length after quantising? (Z kept as is)
         pass
     levels = mip_chain(img, normal, mips)
-    payload = b''.join(encode_level(l, f, naive) for l in levels)
+    enc = [encode_level(l, f, naive) for l in levels]
+    if rdo > 0:   # 0.10.21: blocks trade a little accuracy for repeats the compressor finds (tools/texrdo.py)
+        import texrdo
+        enc = [texrdo.rdo_level(l, f, e, rdo) for l, e in zip(levels, enc)]
+    payload = b''.join(enc)
     flags, ver = (1 if normal else 0), 1
     if use_zlib:   # 0.10.20: Zstd (version 2) when a module is installed and asked for, else zlib (version 1)
         z = arczstd.compress(payload, 19) if zstd else None
@@ -574,7 +587,7 @@ def recompress_arcm(src, dst, a, log=print):
         h, w = img.shape[:2]
         fmtname = {'color': a.color_format, 'normal': a.normal_format, 'map': a.map_format}[kind]
         if fmtname == 'keep' or w % 4 or h % 4 or w < 4 or h < 4: return b
-        out, f = compress(img, fmtname, normal=(kind == 'normal' and fmtname == 'bc5'), mips=not a.no_mips, use_zlib=not a.no_zlib, naive=a.naive, zstd=not getattr(a, 'zlib', False))
+        out, f = compress(img, fmtname, normal=(kind == 'normal' and fmtname == 'bc5'), mips=not a.no_mips, use_zlib=not a.no_zlib, naive=a.naive, zstd=not getattr(a, 'zlib', False), rdo=getattr(a, 'rdo', 0.0))
         lv = read_arct(out)['levels'][0]
         q = normal_error_deg(img, lv) if kind == 'normal' and f == 5 else psnr(img, lv, 4 if f in (3, 7) else 3)
         nl = struct.unpack('<I', out[20:24])[0]
@@ -608,6 +621,7 @@ def main():
     ap.add_argument('--normal', action='store_true'); ap.add_argument('--no-mips', action='store_true')
     ap.add_argument('--no-zlib', action='store_true'); ap.add_argument('--naive', action='store_true')
     ap.add_argument('--zlib', action='store_true')
+    ap.add_argument('--rdo', type=float, nargs='?', const=1.0, default=0.0)
     ap.add_argument('--arcm', nargs=2, metavar=('IN', 'OUT')); ap.add_argument('--arcm-batch', nargs=2, metavar=('SRC_DIR', 'DST_DIR'))
     ap.add_argument('--color-format', default='auto', choices=['auto', 'bc1', 'bc3', 'bc7', 'keep'])
     ap.add_argument('--normal-format', default='bc5', choices=['bc5', 'bc3', 'bc1', 'bc7', 'keep'])
@@ -640,7 +654,7 @@ def main():
         return
     if not a.src or not a.dst: ap.error('give IN and OUT (or --arcm / --arcm-batch / --report)')
     from PIL import Image
-    out, f = compress(Image.open(a.src), a.format, a.normal, not a.no_mips, not a.no_zlib, a.naive, zstd=not a.zlib)
+    out, f = compress(Image.open(a.src), a.format, a.normal, not a.no_mips, not a.no_zlib, a.naive, zstd=not a.zlib, rdo=a.rdo)
     open(a.dst, 'wb').write(out)
     print('%s: %s, %d bytes' % (a.dst, FMT_NAME[f], len(out)))
 

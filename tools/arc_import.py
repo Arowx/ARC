@@ -16,7 +16,8 @@ What each kind of file becomes (the folder is under DIR/assets, DIR = --game, de
                                             0.10.15 --glow-mask IMG: lamps switched per draw (arc_mesh_style.glow)
   .png .jpg .jpeg .qoi .tga .bmp .webp      textures/NAME.png (or .jpg kept as is); larger than --max-size are
                                             shrunk; --compress: textures/NAME.arct (BC1/BC3, mipmapped);
-                                            --normal: a normal map (BC5 when compressed)
+                                            --normal: a normal map (BC5 when compressed); --rdo [L]: smaller
+                                            compressed files for a little accuracy (0.10.21)
   .wav .mp3 .qoa                            sfx/NAME.ext copied as is (ARC loads them); --music puts them in music/
   .ogg .flac .m4a .aac .opus                converted with audio_convert.py (QOA, or WAV if QOA would hiss);
                                             longer than 20 s -> music/, else sfx/
@@ -141,6 +142,7 @@ def import_options(a):
     for flag, v in (('--flat', a.flat), ('--compress', a.compress), ('--normal', a.normal), ('--music', a.music)):
         if v: o.append(flag)
     if a.max_size != 2048: o += ['--max-size', str(a.max_size)]
+    if a.rdo: o += ['--rdo', '%g' % a.rdo]
     if a.sizes != '16,32': o += ['--sizes', a.sizes]
     return o
 
@@ -204,6 +206,7 @@ def main():
     ap.add_argument('--origin', choices=['bottom', 'centre', 'center', 'back'])
     ap.add_argument('--anim', nargs='+', metavar='CLIP')
     ap.add_argument('--compress', action='store_true'); ap.add_argument('--normal', action='store_true')
+    ap.add_argument('--rdo', type=float, nargs='?', const=1.0, default=0.0, help='0.10.21: with --compress, smaller files for a little accuracy (texcompress.py --rdo; 1 = about 39%% smaller)')
     ap.add_argument('--max-size', type=int, default=2048)
     ap.add_argument('--glow-mask', default=None, help='models: an image whose red, green and blue mark glowing parts (lamps switched per draw with arc_mesh_style.glow); stored in the .arcm')
     ap.add_argument('--texture-size', type=int, default=0, help='models: shrink their textures to at most this many pixels a side (512 suits small props)')
@@ -260,7 +263,7 @@ def main():
             if bm:
                 v = [round(float(x), 6) for x in bm.groups()]
                 r['bounds'] = {'min': v[0:3], 'max': v[3:6], 'size': v[6:9]}
-            if ok and a.compress: ok, out = run([PY, os.path.join(TOOLS, 'texcompress.py'), '--arcm', dst, dst], a.dry_run)
+            if ok and a.compress: ok, out = run([PY, os.path.join(TOOLS, 'texcompress.py'), '--arcm', dst, dst] + (['--rdo', '%g' % a.rdo] if a.rdo else []), a.dry_run)
             r['outputs'].insert(0, dst)
             r['load'] = 'arc_mesh m = arc_mesh_load("%s");' % os.path.relpath(dst, game).replace(os.sep, '/')
             if a.anim: r['load'] += '  arc_anim an = arc_anim_load("%s");' % os.path.relpath(r['outputs'][1], game).replace(os.sep, '/')
@@ -269,7 +272,7 @@ def main():
             if a.compress:
                 dst = dest('textures', name + '.arct')
                 tmp = None
-                cmd = [PY, os.path.join(TOOLS, 'texcompress.py'), src, dst] + (['--normal'] if a.normal else [])
+                cmd = [PY, os.path.join(TOOLS, 'texcompress.py'), src, dst] + (['--normal'] if a.normal else []) + (['--rdo', '%g' % a.rdo] if a.rdo else [])
                 ok, out = run(cmd, a.dry_run)
             else:
                 keep_jpg = ext in ('.jpg', '.jpeg')
