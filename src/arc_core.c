@@ -286,9 +286,10 @@ static int hot_check(bool force) {
     return n;
 }
 
-/* ---- asset packs (.arcpak): many files in one, zlib-compressed where it helps; file loads look in them first ----
-   "ARCP" u32 version(1) u32 count u32 dir_bytes, then per file { u32 offset, u32 stored, u32 size, u8 method
-   (0 stored, 1 zlib), u8 name_len, name }, then the data. Made by tools/arcpak.py. */
+/* ---- asset packs (.arcpak): many files in one, compressed where it helps; file loads look in them first ----
+   "ARCP" u32 version (1; 2 from 0.10.20 when any file uses Zstd) u32 count u32 dir_bytes, then per file { u32 offset,
+   u32 stored, u32 size, u8 method (0 stored, 1 zlib, 2 Zstd: version 2 only), u8 name_len, name }, then the data.
+   Made by tools/arcpak.py. */
 #define ARC__MAX_PACKS 32                  /* 0.8.6: 8 -> 32 (a web build may fetch a pack per folder) */
 typedef struct { uint8_t *data; size_t size; uint32_t count; const uint8_t *dir; char name[256]; } pack_rec;
 static pack_rec g_packs[ARC__MAX_PACKS]; static int g_pack_count;
@@ -308,13 +309,13 @@ static const char *pack_norm(const char *path, char *buf, size_t cap) {
 static bool pack_parse(pack_rec *p) {
     if (p->size < 16 || memcmp(p->data, "ARCP", 4)) return false;
     uint32_t ver, count, dirb; memcpy(&ver, p->data + 4, 4); memcpy(&count, p->data + 8, 4); memcpy(&dirb, p->data + 12, 4);
-    if (ver != 1 || (size_t)dirb > p->size - 16 || count > dirb / 14) return false;
+    if ((ver != 1 && ver != 2) || (size_t)dirb > p->size - 16 || count > dirb / 14) return false;
     const uint8_t *e = p->data + 16, *end = e + dirb;
     for (uint32_t i = 0; i < count; i++) {                         /* validate the directory once */
         if ((size_t)(end - e) < 14 || (size_t)(end - e) < 14u + e[13]) return false;
         uint32_t off, st, sz; memcpy(&off, e, 4); memcpy(&st, e + 4, 4); memcpy(&sz, e + 8, 4);
         if ((size_t)off > p->size || (size_t)st > p->size - off) return false;
-        if (e[12] > 1 || (e[12] == 0 && sz != st) || sz > (1u << 30)) return false;
+        if (e[12] > (ver >= 2 ? 2 : 1) || (e[12] == 0 && sz != st) || sz > (1u << 30)) return false;
         e += 14 + e[13];
     }
     p->count = count; p->dir = p->data + 16; return true;
@@ -363,7 +364,7 @@ static uint8_t *pack_read(const char *path, arc_arena *a, size_t *size_out, bool
             if (!buf) return NULL;
             if (e[12] == 0) memcpy(buf, p->data + off, sz);
             else {
-                size_t got = 0; uint8_t *raw = arc__inflate(p->data + off, st, sz, &got);
+                size_t got = 0; uint8_t *raw = e[12] == 2 ? arc__unzstd(p->data + off, st, sz, &got) : arc__inflate(p->data + off, st, sz, &got);
                 if (!raw || got != sz) { free(raw); if (!a) free(buf); else arc_log("pack %s: %s is damaged", p->name, nb); return NULL; }
                 memcpy(buf, raw, sz); free(raw);
             }

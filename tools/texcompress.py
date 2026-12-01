@@ -16,7 +16,10 @@ Formats (GPU block compression; ARC uploads them as they are, or decodes them on
 Options:
   --normal          the image is a tangent-space normal map (mips are renormalised; auto picks bc5)
   --no-mips         only the full-size level (default: the whole chain down to 1x1, box-filtered before compressing)
-  --no-zlib         store the blocks raw (default: zlib-compressed when that saves 5% or more; ARC inflates at load)
+  --no-zlib         store the blocks raw (default: compressed when that saves 5% or more; ARC unpacks at load)
+  --zlib            zlib only, .arct version 1 (0.10.20: the default is Zstd, version 2, when Python 3.14+ or the
+                    zstandard module is installed: smaller, about twice as fast to unpack; ARC before 0.10.20 reads
+                    only version 1). Without a Zstd module zlib is written anyway.
   --naive           the simplest encoder (bounding-box endpoints, no refinement): only for comparison
   --color-format F  --arcm: the colour texture's format (auto | bc1 | bc3 | bc7)     default auto
   --normal-format F --arcm: the normal map's format (bc5 | bc3 | bc1 | keep)         default bc5
@@ -30,10 +33,12 @@ Encoder: per 4x4 block, the principal axis of the colours (PCA) gives the first 
 least-squares endpoint fitting for the chosen indices and a +-1 search on the quantised endpoints, keeping the best
 (cluster-fit quality at range-fit cost, vectorised over all blocks). Alpha / BC4 blocks try both of BC4's modes.
 
-.arct layout: see src/arc_texc.c ("ARCT", version 1, format, width, height, levels, flags, payload bytes, payload).
+.arct layout: see src/arc_texc.c ("ARCT", version 1 or 2, format, width, height, levels, flags, payload bytes, payload).
 Decoding (also below, to measure quality) follows src/arc_texc.c exactly.
 """
 import argparse, io, os, struct, sys, zlib
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import arczstd  # noqa: E402
 
 FMT = {'bc1': 1, 'bc3': 3, 'bc4': 4, 'bc5': 5, 'bc7': 7}
 FMT_NAME = {v: k for k, v in FMT.items()}
@@ -480,7 +485,7 @@ def rgba_array(im):
     return np.asarray(im.convert('RGBA')).copy()
 
 
-def compress(img, fmt='auto', normal=False, mips=True, use_zlib=True, naive=False):
+def compress(img, fmt='auto', normal=False, mips=True, use_zlib=True, naive=False, zstd=True):
     """img: PIL image or HxWx4 uint8 -> (.arct bytes, format number)"""
     img = rgba_array(img)
     h, w = img.shape[:2]
@@ -490,11 +495,14 @@ def compress(img, fmt='auto', normal=False, mips=True, use_zlib=True, naive=Fals
         pass
     levels = mip_chain(img, normal, mips)
     payload = b''.join(encode_level(l, f, naive) for l in levels)
-    flags = 1 if normal else 0
-    if use_zlib:
-        z = zlib.compress(payload, 9)
-        if len(z) <= len(payload) * 0.95: payload, flags = z, flags | 2
-    return b'ARCT' + struct.pack('<7I', 1, f, w, h, len(levels), flags, len(payload)) + payload, f
+    flags, ver = (1 if normal else 0), 1
+    if use_zlib:   # 0.10.20: Zstd (version 2) when a module is installed and asked for, else zlib (version 1)
+        z = arczstd.compress(payload, 19) if zstd else None
+        if z is not None and len(z) <= len(payload) * 0.95: payload, flags, ver = z, flags | 4, 2
+        else:
+            z = zlib.compress(payload, 9)
+            if len(z) <= len(payload) * 0.95: payload, flags = z, flags | 2
+    return b'ARCT' + struct.pack('<7I', ver, f, w, h, len(levels), flags, len(payload)) + payload, f
 
 
 def read_arct(data):
@@ -503,6 +511,7 @@ def read_arct(data):
     ver, fmt, w, h, nl, flags, stored = struct.unpack('<7I', data[4:32])
     payload = data[32:32 + stored]
     if flags & 2: payload = zlib.decompress(payload)
+    elif flags & 4: payload = arczstd.decompress(payload)
     out, at, lw, lh = [], 0, w, h
     for _ in range(nl):
         n = ((lw + 3) // 4) * ((lh + 3) // 4) * BLOCK_BYTES[fmt]
@@ -565,7 +574,7 @@ def recompress_arcm(src, dst, a, log=print):
         h, w = img.shape[:2]
         fmtname = {'color': a.color_format, 'normal': a.normal_format, 'map': a.map_format}[kind]
         if fmtname == 'keep' or w % 4 or h % 4 or w < 4 or h < 4: return b
-        out, f = compress(img, fmtname, normal=(kind == 'normal' and fmtname == 'bc5'), mips=not a.no_mips, use_zlib=not a.no_zlib, naive=a.naive)
+        out, f = compress(img, fmtname, normal=(kind == 'normal' and fmtname == 'bc5'), mips=not a.no_mips, use_zlib=not a.no_zlib, naive=a.naive, zstd=not getattr(a, 'zlib', False))
         lv = read_arct(out)['levels'][0]
         q = normal_error_deg(img, lv) if kind == 'normal' and f == 5 else psnr(img, lv, 4 if f in (3, 7) else 3)
         nl = struct.unpack('<I', out[20:24])[0]
@@ -598,6 +607,7 @@ def main():
     ap.add_argument('--format', default='auto', choices=['auto', 'bc1', 'bc3', 'bc5', 'bc7'])
     ap.add_argument('--normal', action='store_true'); ap.add_argument('--no-mips', action='store_true')
     ap.add_argument('--no-zlib', action='store_true'); ap.add_argument('--naive', action='store_true')
+    ap.add_argument('--zlib', action='store_true')
     ap.add_argument('--arcm', nargs=2, metavar=('IN', 'OUT')); ap.add_argument('--arcm-batch', nargs=2, metavar=('SRC_DIR', 'DST_DIR'))
     ap.add_argument('--color-format', default='auto', choices=['auto', 'bc1', 'bc3', 'bc7', 'keep'])
     ap.add_argument('--normal-format', default='bc5', choices=['bc5', 'bc3', 'bc1', 'bc7', 'keep'])
@@ -630,7 +640,7 @@ def main():
         return
     if not a.src or not a.dst: ap.error('give IN and OUT (or --arcm / --arcm-batch / --report)')
     from PIL import Image
-    out, f = compress(Image.open(a.src), a.format, a.normal, not a.no_mips, not a.no_zlib, a.naive)
+    out, f = compress(Image.open(a.src), a.format, a.normal, not a.no_mips, not a.no_zlib, a.naive, zstd=not a.zlib)
     open(a.dst, 'wb').write(out)
     print('%s: %s, %d bytes' % (a.dst, FMT_NAME[f], len(out)))
 

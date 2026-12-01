@@ -1,8 +1,9 @@
 /* ARC block-compressed textures (0.7.1): BC1, BC3, BC4, BC5 and BC7 block decoders (the CPU fallback when a GPU
  * cannot take a format, and the software renderer) and the .arct container that tools/texcompress.py writes.
  *
- * .arct (little endian): "ARCT" u32 version (1), u32 format (ARC_TEXFMT_*), u32 width, u32 height, u32 levels,
- *   u32 flags (1 = a normal map: BC5 holds X, Y and Z is rebuilt; 2 = the payload is a zlib stream), u32 payload bytes,
+ * .arct (little endian): "ARCT" u32 version (1, or 2 from 0.10.20), u32 format (ARC_TEXFMT_*), u32 width, u32 height,
+ *   u32 levels, u32 flags (1 = a normal map: BC5 holds X, Y and Z is rebuilt; 2 = the payload is a zlib stream;
+ *   4 = the payload is a Zstd frame, version 2 only), u32 payload bytes,
  *   then the payload: every mip level's blocks, level 0 first, each level ((w + 3) / 4) * ((h + 3) / 4) blocks of
  *   8 (BC1, BC4) or 16 bytes (BC3, BC5, BC7), rows of blocks top to bottom (the first texel row is the top).
  *
@@ -170,15 +171,15 @@ bool arc__ctex_open(const uint8_t *d, size_t n, arc__ctex *t) {
     if (!d || n < 32 || memcmp(d, "ARCT", 4)) return false;
     uint32_t h[7]; memcpy(h, d + 4, sizeof h);
     uint32_t ver = h[0], fmt = h[1], w = h[2], hh = h[3], levels = h[4], flags = h[5], stored = h[6];
-    if (ver != 1 || (fmt != ARC_TEXFMT_BC1 && fmt != ARC_TEXFMT_BC3 && fmt != ARC_TEXFMT_BC4 && fmt != ARC_TEXFMT_BC5 && fmt != ARC_TEXFMT_BC7)) return false;
+    if ((ver != 1 && ver != 2) || (flags & 6) == 6 || ((flags & 4) && ver < 2) || (fmt != ARC_TEXFMT_BC1 && fmt != ARC_TEXFMT_BC3 && fmt != ARC_TEXFMT_BC4 && fmt != ARC_TEXFMT_BC5 && fmt != ARC_TEXFMT_BC7)) return false;
     if (!w || !hh || w > 16384 || hh > 16384 || !levels || levels > ARC__MAX_MIPS || stored > n - 32) return false;
     size_t total = 0; int lw = (int)w, lh = (int)hh;
     for (uint32_t i = 0; i < levels; i++) {
         t->off[i] = total; t->lw[i] = lw; t->lh[i] = lh; total += arc__bc_level_bytes((int)fmt, lw, lh);
         lw = lw > 1 ? lw / 2 : 1; lh = lh > 1 ? lh / 2 : 1;
     }
-    if (flags & 2) {
-        size_t got = 0; t->owned = arc__inflate(d + 32, stored, total, &got);
+    if (flags & 6) {
+        size_t got = 0; t->owned = (flags & 4) ? arc__unzstd(d + 32, stored, total, &got) : arc__inflate(d + 32, stored, total, &got);
         if (!t->owned || got < total) { free(t->owned); t->owned = NULL; return false; }
         t->data = t->owned;
     } else {
