@@ -2,6 +2,40 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.22 — 1 Dec 2026: phone copies of textures (ASTC 4x4)
+
+Step 3 of the compression plan, as Allan chose: per-device files rather than a Basis/KTX2 transcoder. Phones stop
+decoding BC textures to RGBA8 (4-8x the GPU memory) and download only their own format.
+
+- **Tools write ASTC 4x4:**
+  - `texcompress.py --astc` writes `x.astc.arct` next to `x.arct` (`--format astc` writes it alone).
+  - `--arcm IN OUT --astc` does the same for a mesh's textures (`x.astc.arcm`); so do `arc_import.py --compress --astc`
+    and `--arcm-batch`.
+  - The encoder is the new `tools/texastc.py`: one partition, 4x4 weights and 192-level endpoints. Opaque blocks use
+    colour mode 8 with 16-level weights; blocks with alpha use mode 12 with 8-level weights.
+  - Quality is about BC7 mode 6's: on the deck wall 45.9 dB against BC7's 45.5 and BC1's 38.1.
+  - Normal maps keep X, Y and Z.
+- **Format:** `.arct` version 3 may hold format 8, `ARC_TEXFMT_ASTC4`. `ARC_HAS_ASTC` 1022.
+- **Engine:**
+  - WebGL uploads ASTC blocks when `WEBGL_compressed_texture_astc` is there, and desktop GL with
+    `GL_KHR_texture_compression_astc_ldr`.
+  - Elsewhere `src/arc_texc.c` decodes ARC's own ASTC blocks on the CPU. Other encoders' ASTC is refused, not misread.
+  - Where the GPU takes ASTC and not BC, `arc_texture_load` / `arc_mesh_load` of `x.arct` / `x.arcm` read the phone
+    copy when it is here, or (queued loads only) in a pack still to come. Names stay as asked.
+  - `--prefer-astc` makes that choice anywhere, for tests.
+- **Web packs:** `web_packs.py` puts a folder's phone copies in `<folder>.astc.arcpak` and the BC files they stand for
+  in `<folder>.bc.arcpak`, next to `<folder>.arcpak`. Each browser fetches one of the two.
+- **Checked against independent decoders:**
+  - The encoder's blocks decode bit-exactly the same in texture2ddecoder (a port of ARM's decoder) as in ARC's own
+    decoder. The 192-level endpoint table was measured with it.
+  - In headless Chromium (SwiftShader), the GPU's own ASTC decode is within 1 level of ARC's.
+- **Tests:**
+  - Self-test `tests/test_v1022.c`: oracle-checked blocks, version rules, variant choice. `test_v071_load` now uses
+    version 4 as its "unknown version".
+  - `tests/web_astc_test.py`: a desktop browser and a phone choice, which pack each fetches, GPU against CPU decode.
+  - `tests/astc_test.py`: the encoder against texture2ddecoder.
+  - The last two need emsdk/Playwright and texture2ddecoder respectively, so they aren't in `build.sh test`.
+
 ## 0.10.21 — 1 Dec 2026: smaller compressed textures (RDO)
 
 Step 2 of the compression plan. It is a tools-only change: the `.arct` format, the engine and the GPU data are

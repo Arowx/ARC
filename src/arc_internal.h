@@ -336,6 +336,8 @@ size_t   arc__ctex_level_bytes(const arc__ctex *t, int level);
 uint8_t *arc__ctex_decode(const arc__ctex *t, int level);           /* malloc'd RGBA of one level */
 int      arc__bc_block_bytes(int fmt);
 size_t   arc__bc_level_bytes(int fmt, int w, int h);
+void arc__set_prefer_astc(int on);
+const char *arc__asset_variant(const char *path, char *buf, size_t cap);   /* 0.10.22: x.astc.arct / .arcm where ASTC is the GPU's format */
 bool     arc__bc_decode(int fmt, const uint8_t *data, size_t size, int w, int h, uint8_t *rgba);
 void     arc__bc1_block(const uint8_t *b, uint8_t *out, bool four);
 void     arc__bc4_block(const uint8_t *b, uint8_t *out, int stride);

@@ -731,11 +731,13 @@ static void gl_detect_ctex(void) {
     if (gl_has_ext("WEBGL_compressed_texture_s3tc")) GL.ctex |= (1 << ARC_TEXFMT_BC1) | (1 << ARC_TEXFMT_BC3);
     if (gl_has_ext("EXT_texture_compression_rgtc")) GL.ctex |= (1 << ARC_TEXFMT_BC4) | (1 << ARC_TEXFMT_BC5);
     if (gl_has_ext("EXT_texture_compression_bptc")) GL.ctex |= 1 << ARC_TEXFMT_BC7;
+    if (gl_has_ext("WEBGL_compressed_texture_astc")) GL.ctex |= 1 << ARC_TEXFMT_ASTC4;   /* 0.10.22: phones */
 #else
     if (gl_has_ext("GL_EXT_texture_compression_s3tc")) GL.ctex |= (1 << ARC_TEXFMT_BC1) | (1 << ARC_TEXFMT_BC3);
     GL.ctex |= (1 << ARC_TEXFMT_BC4) | (1 << ARC_TEXFMT_BC5);
     if (gl_has_ext("GL_ARB_texture_compression_bptc")) GL.ctex |= 1 << ARC_TEXFMT_BC7;
     else { GLint major = 0, minor = 0; glGetIntegerv(GL_MAJOR_VERSION, &major); glGetIntegerv(GL_MINOR_VERSION, &minor); if (major > 4 || (major == 4 && minor >= 2)) GL.ctex |= 1 << ARC_TEXFMT_BC7; }
+    if (gl_has_ext("GL_KHR_texture_compression_astc_ldr")) GL.ctex |= 1 << ARC_TEXFMT_ASTC4;
 #endif
 }
 static int gl_compressed_formats(void) { return GL.ctex; }
@@ -956,8 +958,8 @@ static bool gl_target_create(uint32_t id, int w, int h, bool smooth) {
 }
 /* 0.7.1: blocks uploaded as they are, with their own mip levels */
 static bool gl_tex_create_compressed(uint32_t id, int fmt, int w, int h, int levels, const uint8_t *const *data, const size_t *bytes, int flags) {
-    GLenum e = fmt == ARC_TEXFMT_BC1 ? 0x83F1 : fmt == ARC_TEXFMT_BC3 ? 0x83F3 : fmt == ARC_TEXFMT_BC4 ? 0x8DBB : fmt == ARC_TEXFMT_BC5 ? 0x8DBD : fmt == ARC_TEXFMT_BC7 ? 0x8E8C : 0;
-    if (!e || !((GL.ctex >> fmt) & 1)) return false;   /* (DXT1 RGBA, DXT5, RGTC1, RGTC2, BPTC unorm) */
+    GLenum e = fmt == ARC_TEXFMT_BC1 ? 0x83F1 : fmt == ARC_TEXFMT_BC3 ? 0x83F3 : fmt == ARC_TEXFMT_BC4 ? 0x8DBB : fmt == ARC_TEXFMT_BC5 ? 0x8DBD : fmt == ARC_TEXFMT_BC7 ? 0x8E8C : fmt == ARC_TEXFMT_ASTC4 ? 0x93B0 : 0;
+    if (!e || !((GL.ctex >> fmt) & 1)) return false;   /* (DXT1 RGBA, DXT5, RGTC1, RGTC2, BPTC unorm, ASTC 4x4 RGBA) */
     while (glGetError() != GL_NO_ERROR) {}
     glGenTextures(1, &GL.tex[id]); gl_tex_filter(GL.tex[id], flags);
     GLint wrap = (flags & ARC_TEX_REPEAT) ? GL_REPEAT : GL_CLAMP_TO_EDGE;

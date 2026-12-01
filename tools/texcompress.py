@@ -11,6 +11,7 @@ Formats (GPU block compression; ARC uploads them as they are, or decodes them on
   bc3   RGBA, 8 bits a texel: BC1 colour + a separate 8-level alpha block
   bc5   two channels (X, Y of a normal map; ARC rebuilds Z), 8 bits a texel
   bc7   RGBA, 8 bits a texel, best quality (this encoder uses mode 6: one RGBA line per block, 16 levels)
+  astc  ASTC 4x4 (0.10.22): phones' format, 8 bits a texel, about BC7's quality (tools/texastc.py)
   auto  colour: bc1 when alpha is all opaque or all 0/255 cut-outs, else bc3; --normal: bc5
 
 Options:
@@ -20,6 +21,9 @@ Options:
   --zlib            zlib only, .arct version 1 (0.10.20: the default is Zstd, version 2, when Python 3.14+ or the
                     zstandard module is installed: smaller, about twice as fast to unpack; ARC before 0.10.20 reads
                     only version 1). Without a Zstd module zlib is written anyway.
+  --astc            0.10.22: also write OUT's phone copy, x.astc.arct (with --arcm: x.astc.arcm), ASTC 4x4. ARC
+                    loads it instead of x.arct where the GPU takes ASTC but not BC (phones); a web build puts it in
+                    its own pack, so phones download only that. (--format astc writes ASTC alone.)
   --rdo [L]         0.10.21: rate-distortion optimisation (tools/texrdo.py): blocks give up a little accuracy to
                     repeat recent bytes, so the file compresses far better. L 0.5 gentle, 1 (the default) about 39%
                     smaller after Zstd for a small loss, 2-4 stronger. The GPU format is unchanged. Slower to encode.
@@ -43,9 +47,9 @@ import argparse, io, os, struct, sys, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arczstd  # noqa: E402
 
-FMT = {'bc1': 1, 'bc3': 3, 'bc4': 4, 'bc5': 5, 'bc7': 7}
+FMT = {'bc1': 1, 'bc3': 3, 'bc4': 4, 'bc5': 5, 'bc7': 7, 'astc': 8}   # 8: ASTC 4x4 (0.10.22, tools/texastc.py)
 FMT_NAME = {v: k for k, v in FMT.items()}
-BLOCK_BYTES = {1: 8, 3: 16, 4: 8, 5: 16, 7: 16}
+BLOCK_BYTES = {1: 8, 3: 16, 4: 8, 5: 16, 7: 16, 8: 16}
 
 
 def need_np():
@@ -464,6 +468,9 @@ def decode_blocks(fmt, data, w, h):
     elif fmt == 5:
         x, y = decode_bc4_blocks(b[:, :8]), decode_bc4_blocks(b[:, 8:])
         px = np.stack([x, y, normal_z(x, y), np.full(x.shape, 255)], -1)
+    elif fmt == 8:
+        import texastc
+        px = texastc.decode_blocks_astc(b.tobytes())
     else: px = decode_bc7_mode6(b)
     return from_blocks(px.astype(np.uint8), w, h)
 
@@ -478,6 +485,9 @@ def encode_level(img, fmt, naive=False):
     if fmt == 4: return encode_bc4(blocks[..., 0], naive).tobytes()
     if fmt == 5: return np.concatenate([encode_bc4(blocks[..., 0], naive), encode_bc4(blocks[..., 1], naive)], 1).tobytes()
     if fmt == 7: return encode_bc7(blocks, naive).tobytes()
+    if fmt == 8:
+        import texastc
+        return texastc.encode_level(img)
     raise ValueError(fmt)
 
 
@@ -504,18 +514,26 @@ def compress(img, fmt='auto', normal=False, mips=True, use_zlib=True, naive=Fals
         pass
     levels = mip_chain(img, normal, mips)
     enc = [encode_level(l, f, naive) for l in levels]
+    if rdo > 0 and f == 8: rdo = 0.0   # (RDO is for BC; ASTC files are written plain)
     if rdo > 0:   # 0.10.21: blocks trade a little accuracy for repeats the compressor finds (tools/texrdo.py)
         import texrdo
         enc = [texrdo.rdo_level(l, f, e, rdo) for l, e in zip(levels, enc)]
     payload = b''.join(enc)
-    flags, ver = (1 if normal else 0), 1
+    flags, ver = (1 if normal and f != 8 else 0), 1   # an ASTC normal map keeps X, Y and Z (no rebuild)
     if use_zlib:   # 0.10.20: Zstd (version 2) when a module is installed and asked for, else zlib (version 1)
         z = arczstd.compress(payload, 19) if zstd else None
         if z is not None and len(z) <= len(payload) * 0.95: payload, flags, ver = z, flags | 4, 2
         else:
             z = zlib.compress(payload, 9)
             if len(z) <= len(payload) * 0.95: payload, flags = z, flags | 2
+    if f == 8: ver = 3                   # 0.10.22: ASTC needs .arct version 3
     return b'ARCT' + struct.pack('<7I', ver, f, w, h, len(levels), flags, len(payload)) + payload, f
+
+
+def astc_path(p):
+    """x.arct -> x.astc.arct (x.arcm -> x.astc.arcm): the phone copy ARC loads instead where the GPU takes ASTC, not BC"""
+    stem, ext = os.path.splitext(p)
+    return stem + '.astc' + ext
 
 
 def read_arct(data):
@@ -566,7 +584,7 @@ def shrink(img, n):
     return np.asarray(im.resize((max(4, round(img.shape[1] * k) // 4 * 4), max(4, round(img.shape[0] * k) // 4 * 4)), Image.LANCZOS)).copy()
 
 
-def recompress_arcm(src, dst, a, log=print):
+def recompress_arcm(src, dst, a, log=print, astc=False):
     d = open(src, 'rb').read()
     if d[:4] != b'ARCM': raise ValueError('%s is not an .arcm' % src)
     ver, vc, ic, flags, tex_bytes, mat_bytes = struct.unpack('<6I', d[4:28])
@@ -587,9 +605,10 @@ def recompress_arcm(src, dst, a, log=print):
         h, w = img.shape[:2]
         fmtname = {'color': a.color_format, 'normal': a.normal_format, 'map': a.map_format}[kind]
         if fmtname == 'keep' or w % 4 or h % 4 or w < 4 or h < 4: return b
+        if astc: fmtname = 'astc'
         out, f = compress(img, fmtname, normal=(kind == 'normal' and fmtname == 'bc5'), mips=not a.no_mips, use_zlib=not a.no_zlib, naive=a.naive, zstd=not getattr(a, 'zlib', False), rdo=getattr(a, 'rdo', 0.0))
         lv = read_arct(out)['levels'][0]
-        q = normal_error_deg(img, lv) if kind == 'normal' and f == 5 else psnr(img, lv, 4 if f in (3, 7) else 3)
+        q = normal_error_deg(img, lv) if kind == 'normal' and f in (5, 8) else psnr(img, lv, 4 if f in (3, 7, 8) else 3)
         nl = struct.unpack('<I', out[20:24])[0]
         gpu_after = sum(((max(w >> i, 1) + 3) // 4) * ((max(h >> i, 1) + 3) // 4) * BLOCK_BYTES[f] for i in range(nl))
         stats['images'].append(dict(kind=kind, fmt=FMT_NAME[f], w=w, h=h, before=len(b), after=len(out), quality=q,
@@ -617,7 +636,8 @@ def recompress_arcm(src, dst, a, log=print):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('src', nargs='?'); ap.add_argument('dst', nargs='?')
-    ap.add_argument('--format', default='auto', choices=['auto', 'bc1', 'bc3', 'bc5', 'bc7'])
+    ap.add_argument('--format', default='auto', choices=['auto', 'bc1', 'bc3', 'bc5', 'bc7', 'astc'])
+    ap.add_argument('--astc', action='store_true')
     ap.add_argument('--normal', action='store_true'); ap.add_argument('--no-mips', action='store_true')
     ap.add_argument('--no-zlib', action='store_true'); ap.add_argument('--naive', action='store_true')
     ap.add_argument('--zlib', action='store_true')
@@ -639,6 +659,9 @@ def main():
             print('%-6s %-4s %dx%d  %s' % ('naive' if naive else 'arc', FMT_NAME[f], w, h, q))
         return
     if a.arcm:
+        if a.astc:   # the phone copy first, from the same source (IN may be OUT)
+            sa = recompress_arcm(a.arcm[0], astc_path(a.arcm[1]), a, astc=True)
+            print('%s: %d -> %d bytes (ASTC)' % (astc_path(a.arcm[1]), sa.get('before', 0), sa.get('after', 0)))
         st = recompress_arcm(a.arcm[0], a.arcm[1], a)
         for im in st.get('images', []): print('  %-6s %s %dx%d  %d -> %d bytes  quality %.2f' % (im['kind'], im['fmt'], im['w'], im['h'], im['before'], im['after'], im['quality']))
         print('%s: %d -> %d bytes' % (a.arcm[1], st.get('before', 0), st.get('after', 0)))
@@ -648,15 +671,21 @@ def main():
         for f in sorted(os.listdir(sd)):
             s, t = os.path.join(sd, f), os.path.join(dd, f)
             if os.path.isdir(s): continue
-            if f.lower().endswith('.arcm'):
+            if f.lower().endswith('.arcm') and not f.lower().endswith('.astc.arcm'):
+                if a.astc: recompress_arcm(s, astc_path(t), a, astc=True)
                 st = recompress_arcm(s, t, a); print('%s: %d -> %d bytes' % (f, st.get('before', 0), st.get('after', 0)))
             else: open(t, 'wb').write(open(s, 'rb').read())
         return
     if not a.src or not a.dst: ap.error('give IN and OUT (or --arcm / --arcm-batch / --report)')
     from PIL import Image
-    out, f = compress(Image.open(a.src), a.format, a.normal, not a.no_mips, not a.no_zlib, a.naive, zstd=not a.zlib, rdo=a.rdo)
+    img = Image.open(a.src)
+    out, f = compress(img, a.format, a.normal, not a.no_mips, not a.no_zlib, a.naive, zstd=not a.zlib, rdo=a.rdo)
     open(a.dst, 'wb').write(out)
     print('%s: %s, %d bytes' % (a.dst, FMT_NAME[f], len(out)))
+    if a.astc and f != 8:
+        out, f = compress(img, 'astc', a.normal, not a.no_mips, not a.no_zlib, a.naive, zstd=not a.zlib)
+        open(astc_path(a.dst), 'wb').write(out)
+        print('%s: astc, %d bytes' % (astc_path(a.dst), len(out)))
 
 
 if __name__ == '__main__':
