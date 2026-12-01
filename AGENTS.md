@@ -297,6 +297,10 @@ Python 3.14+ or the `zstandard` module is installed (`pip install zstandard`), a
 `--zlib` to `texcompress.py` or `arcpak.py` only for a game still on an ARC before 0.10.20. After changing
 `src/arc_zstd.c`, run `python3 tests/zstd_roundtrip.py --fuzz 300`.
 
+0.10.21: add `--rdo` to `texcompress.py` or to `arc_import.py --compress` for files about a third smaller (BC1; BC7
+about a quarter) at a small loss of detail. The texture loads the same way. `--rdo 0.5` is gentler, `--rdo 2` stronger;
+check the result with a `shot` when detail matters.
+
 ## Releasing: `tools/arc_release.py` (0.9.0)
 
 `python3 <ARC>/tools/arc_release.py --dry-run` first: it runs the doctor and lists what would be built, signed and pushed.

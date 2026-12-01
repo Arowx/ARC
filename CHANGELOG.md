@@ -2,6 +2,33 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.21 — 1 Dec 2026: smaller compressed textures (RDO)
+
+Step 2 of the compression plan. It is a tools-only change: the `.arct` format, the engine and the GPU data are
+unchanged, so there is no new format version.
+
+- **`texcompress.py --rdo [L]`** (and `arc_import.py --compress --rdo [L]`, `texcompress.py --arcm ... --rdo`) runs
+  rate-distortion optimisation after encoding. It's in the new `tools/texrdo.py`.
+  - Each block may give up a little accuracy to repeat recent bytes: a whole earlier block, or an earlier block's
+    index bits with endpoints refitted. Zstd or zlib then finds long matches.
+  - The choice is costed as error + lambda x bits. Flat blocks count their error 4x, because banding shows there first.
+  - A block that already repeats earlier bytes is left alone.
+  - Cut-out transparency is kept exactly.
+  - Works for BC1, BC3, BC4, BC5 and BC7.
+- **What it gives:** on five 512x512 template textures, size after Zstd 19:
+
+  | Format | L 0.5 | L 1 (default) | L 2 | L 4 |
+  | --- | --- | --- | --- | --- |
+  | BC1 (43.0 dB) | 22% smaller, 42.4 dB | 34%, 41.6 dB | 46%, 40.5 dB | 56%, 39.2 dB |
+  | BC7 (51.0 dB) | 12% smaller, 49.2 dB | 23%, 47.6 dB | 34%, 45.7 dB | 45%, 43.5 dB |
+
+  - A racer mesh's textures (`texcompress.py --arcm --rdo`) came out 24% smaller.
+  - Encoding takes about 3 s per 512x512 level.
+  - It is opt-in, so nobody's textures change look unless they ask.
+- **Test:** `tests/texrdo_test.py` (needs numpy, Pillow and a C compiler; not in `build.sh test`). It checks every
+  format for at least 15% savings, a loss of at most 4 dB, exact cut-outs, and that ARC's own C decoder gives the
+  same pixels.
+
 ## 0.10.20 — 1 Dec 2026: Zstd for textures and packs
 
 Step 1 of the compression plan in the research doc "Game asset compression for web and PC". Allan's decision: each
