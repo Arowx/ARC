@@ -611,6 +611,8 @@ bool  arc__image_write(const char *path, const uint8_t *rgba, int w, int h);   /
 uint8_t *arc__png_read(const uint8_t *data, size_t size, int *w, int *h, arc_arena *a);
 uint8_t *arc__qoi_read(const uint8_t *data, size_t size, int *w, int *h, arc_arena *a);
 uint8_t *arc__inflate(const uint8_t *src, size_t n, size_t expect, size_t *out_n);   /* zlib stream -> malloc'd bytes */
+bool arc__mo_vertices(uint8_t *dst, size_t count, size_t stride, const uint8_t *src, size_t n);   /* 0.10.23: meshopt vertex codec v0/v1 */
+bool arc__mo_indices(uint32_t *dst, size_t count, const uint8_t *src, size_t n);                   /* 0.10.23: meshopt triangle codec */
 uint8_t *arc__unzstd(const uint8_t *src, size_t n, size_t expect, size_t *out_n);    /* 0.10.20: Zstd frames -> malloc'd bytes (expect > 0: the most it may make) */
 uint8_t *arc__jpeg_read(const uint8_t *data, size_t size, int *w, int *h);   /* malloc'd RGBA, NULL if not a baseline JPEG */
 uint8_t *arc__jpeg_read_max(const uint8_t *data, size_t size, int *w, int *h, int max_side);   /* 0.8.3: reduced while still >= max_side */
