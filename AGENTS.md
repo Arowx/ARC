@@ -305,6 +305,9 @@ check the result with a `shot` when detail matters.
 file, which ARC loads instead where the GPU takes ASTC and not BC, with no code change. Put those textures in a
 `WEB_PACKS` folder so each browser downloads only its own copies. Test the phone path with `--prefer-astc`.
 
+0.10.23: models imported with `--meshopt` are `.arcm` version 5, about a quarter smaller geometry after compression. It
+needs `pip install meshoptimizer` to write; ARC reads it itself. They load and draw the same.
+
 ## Releasing: `tools/arc_release.py` (0.9.0)
 
 `python3 <ARC>/tools/arc_release.py --dry-run` first: it runs the doctor and lists what would be built, signed and pushed.

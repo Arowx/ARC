@@ -2,6 +2,43 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.23 — 1 Dec 2026: meshopt-compressed meshes (.arcm version 5)
+
+Step 4 of the compression plan. It's opt-in, and the gain is modest, because ARC's vertices were already quantised to
+16 bytes.
+
+- **`mesh2arcm.py --meshopt`**, `arc_import.py --meshopt` and `tools/arcmopt.py IN OUT` write `.arcm` version 5.
+  `arcmopt.py --decode` and `--batch DIR` are there too.
+  - The triangles are reordered for the vertex cache and the vertices for fetch order, with unused ones dropped.
+  - Then come meshoptimizer's codecs: vertex codec version 1 for the 16-byte vertices and 8-byte skin weights, and the
+    triangle codec for the indices.
+  - Textures and everything else stay as in version 4. `texcompress.py --arcm` works on version 5 files and keeps them
+    version 5. With `--compress --astc` the phone copy is encoded too.
+  - Encoding needs `pip install meshoptimizer`. Version 2 files (the float layout of OBJ imports) are left as they are.
+- **What it gives**, on the 28 template meshes' geometry after Zstd 19 (the pack format):
+
+  | Layout | Size |
+  | --- | --- |
+  | Raw (today) | 1148 KB |
+  | Reordered only | 1012 KB (12% smaller) |
+  | meshopt | 861 KB (25% smaller) |
+
+  - The textures are most of a mesh file, so whole files shrink only 2-3%.
+  - The reordering also helps the GPU's vertex cache.
+- **Engine:**
+  - `src/arc_meshopt.c` is a plain-C port of meshoptimizer's scalar decoders (MIT, credited in the file): the vertex
+    codec versions 0 and 1 and the triangle codec.
+  - The loader reads version 5 and checks every decoded index against the vertex count. `ARC_HAS_MESHOPT` 1023.
+- **Checked against meshoptimizer itself:**
+  - 505 vertex and triangle streams decode exactly as meshoptimizer decodes them.
+  - Every template mesh loads as the same triangles as version 5, and after decoding back to version 4: positions,
+    normals, colours, UVs, skin weights, textures and materials.
+  - 300 damaged streams under AddressSanitizer and UBSan were all refused or survived.
+- **Tests:**
+  - Self-test `tests/test_v1023.c`: a skinned grid as version 3 and as version 5 loads the same, and damaged files are
+    refused.
+  - `tests/meshopt_test.py [--fuzz N]`. It needs the meshoptimizer module, so it isn't in `build.sh test`.
+
 ## 0.10.22 — 1 Dec 2026: phone copies of textures (ASTC 4x4)
 
 Step 3 of the compression plan, as Allan chose: per-device files rather than a Basis/KTX2 transcoder. Phones stop

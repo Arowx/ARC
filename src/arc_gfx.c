@@ -712,6 +712,9 @@ void arc_mesh_bounds(arc_mesh m, arc_v3 *lo, arc_v3 *hi) {
    .arcm v3: v2 with a 56-byte header (+ f32 lo[3], hi[3]) and 16-byte vertices (see verts_from16).
    .arcm v4 (0.7.1): v3 whose texture and material maps may also be .arct block-compressed images (src/arc_texc.c);
              older ARC refuses it (unknown version) rather than losing its textures.
+   .arcm v5 (0.10.23): v4 whose vertices, skin weights and indices are meshopt-encoded (src/arc_meshopt.c): after the
+             56-byte header, u32 vertex_bytes, skin_bytes, index_bytes, then those three streams (the vertex codec at
+             16 and 8 bytes a vertex, the triangle codec; each padded to 4 bytes), then the texture and the rest as v4.
    .arcm v1: "ARCM" u32 1 u32 vcount u32 icount, vcount x 28-byte vertices (no u, v), u32[icount]
    .axm (AXE): "AXM2" u32 tris, f32 bmin[3], f32 bmax[3], then tris*3 28-byte vertices */
 static arc_vertex *verts_from28(const uint8_t *d, int n) {
@@ -742,6 +745,34 @@ static arc_vertex *verts_from16(const uint8_t *d, int n, const float lo[3], cons
     }
     return v;
 }
+static bool mesh_parse_rest(const uint8_t *d, size_t n, arc__mesh_data *o, bool defer, size_t at, uint32_t tex_bytes, uint32_t mat_bytes);
+/* 0.10.23 version 5: the geometry meshopt-encoded */
+static bool mesh_parse_v5(const uint8_t *d, size_t n, const char *name, arc__mesh_data *o, bool defer, uint32_t vc, uint32_t ic, uint32_t flags, uint32_t tex_bytes, uint32_t mat_bytes) {
+    uint32_t vb, sb, ib;
+    if (n < 68) { snprintf(o->err, sizeof o->err, "truncated mesh %s", name); return false; }
+    memcpy(&vb, d + 56, 4); memcpy(&sb, d + 60, 4); memcpy(&ib, d + 64, 4);
+    size_t at = 68, pv = ((size_t)vb + 3) & ~(size_t)3, ps = ((size_t)sb + 3) & ~(size_t)3, pi = ((size_t)ib + 3) & ~(size_t)3;
+    if (at + pv + ps + pi + tex_bytes > n || ic % 3 || (!(flags & 1) && sb)) { snprintf(o->err, sizeof o->err, "truncated mesh %s", name); return false; }
+    uint8_t *raw = (uint8_t *)malloc((size_t)vc * 16);
+    if (!raw || !arc__mo_vertices(raw, vc, 16, d + at, vb)) { free(raw); snprintf(o->err, sizeof o->err, "damaged mesh %s (vertices)", name); return false; }
+    o->flags = flags; o->vc = (int)vc; o->ic = (int)ic;
+    float lo[3], hi[3]; memcpy(lo, d + 32, 12); memcpy(hi, d + 44, 12);
+    o->v = verts_from16(raw, (int)vc, lo, hi); free(raw);
+    at += pv;
+    if (flags & 1) {
+        o->skin = (uint8_t *)arc__xalloc((size_t)vc * 8);
+        if (!arc__mo_vertices(o->skin, vc, 8, d + at, sb)) { snprintf(o->err, sizeof o->err, "damaged mesh %s (skin)", name); arc__mesh_data_free(o); return false; }
+    }
+    at += ps;
+    if (ic) {
+        o->idx = (uint32_t *)arc__xalloc((size_t)ic * 4);
+        bool ok = arc__mo_indices(o->idx, ic, d + at, ib);
+        for (uint32_t i = 0; ok && i < ic; i++) ok = o->idx[i] < vc;   /* damaged streams can point past the vertices */
+        if (!ok) { snprintf(o->err, sizeof o->err, "damaged mesh %s (indices)", name); arc__mesh_data_free(o); return false; }
+    }
+    at += pi;
+    return mesh_parse_rest(d, n, o, defer, at, tex_bytes, mat_bytes);
+}
 /* parse an .arcm / .axm into plain data (any thread: no handles, no logging; o->err says what was wrong) */
 bool arc__mesh_parse(const uint8_t *d, size_t n, const char *name, arc__mesh_data *o) { return arc__mesh_parse_ex(d, n, name, o, false); }
 bool arc__mesh_parse_ex(const uint8_t *d, size_t n, const char *name, arc__mesh_data *o, bool defer) {
@@ -762,8 +793,9 @@ bool arc__mesh_parse_ex(const uint8_t *d, size_t n, const char *name, arc__mesh_
         return true;
     }
     /* version 4 (0.7.1) is version 3 whose texture and material maps may be .arct (block-compressed) images */
-    if ((ver != 2 && ver != 3 && ver != 4) || n < 32) { snprintf(o->err, sizeof o->err, "mesh %s has an unknown version %u (this ARC reads 1 to 4)", name, ver); return false; }
+    if (ver < 2 || ver > 5 || n < 32) { snprintf(o->err, sizeof o->err, "mesh %s has an unknown version %u (this ARC reads 1 to 5)", name, ver); return false; }
     uint32_t flags, tex_bytes, mat_bytes; memcpy(&flags, d + 16, 4); memcpy(&tex_bytes, d + 20, 4); memcpy(&mat_bytes, d + 24, 4);
+    if (ver == 5) return mesh_parse_v5(d, n, name, o, defer, vc, ic, flags, tex_bytes, mat_bytes);
     size_t at = ver >= 3 ? 56 : 32, vbytes = (size_t)vc * (ver >= 3 ? 16 : 36), sbytes = (flags & 1) ? (size_t)vc * 8 : 0, ibytes = (size_t)ic * ((flags & 4) ? 2 : 4);
     size_t need = at + vbytes + sbytes + ((ibytes + 3) & ~(size_t)3) + tex_bytes;
     if (need > n) { snprintf(o->err, sizeof o->err, "truncated mesh %s", name); return false; }
@@ -778,6 +810,10 @@ bool arc__mesh_parse_ex(const uint8_t *d, size_t n, const char *name, arc__mesh_
         else memcpy(o->idx, d + at, ibytes);
     }
     at += (ibytes + 3) & ~(size_t)3;
+    return mesh_parse_rest(d, n, o, defer, at, tex_bytes, mat_bytes);
+}
+/* texture, material, glow mask: the same after the geometry in every version from 2 */
+static bool mesh_parse_rest(const uint8_t *d, size_t n, arc__mesh_data *o, bool defer, size_t at, uint32_t tex_bytes, uint32_t mat_bytes) {
     if (tex_bytes) { o->has_tex = true; o->tex_bad = !arc__img_decode_or_defer(d + at, tex_bytes, ARC_TEX_MESH, &o->tex, defer); }
     at += tex_bytes;
     if (mat_bytes >= 52 && at + mat_bytes <= n && !memcmp(d + at, "MATL", 4)) {   /* material: factors and maps */

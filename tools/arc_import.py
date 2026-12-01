@@ -18,6 +18,7 @@ What each kind of file becomes (the folder is under DIR/assets, DIR = --game, de
                                             shrunk; --compress: textures/NAME.arct (BC1/BC3, mipmapped);
                                             --normal: a normal map (BC5 when compressed); --rdo [L]: smaller
                                             compressed files for a little accuracy (0.10.21); --astc: a phone copy too (0.10.22)
+  models: --meshopt                         meshopt-compressed geometry (.arcm version 5, 0.10.23)
   .wav .mp3 .qoa                            sfx/NAME.ext copied as is (ARC loads them); --music puts them in music/
   .ogg .flac .m4a .aac .opus                converted with audio_convert.py (QOA, or WAV if QOA would hiss);
                                             longer than 20 s -> music/, else sfx/
@@ -139,7 +140,7 @@ def import_options(a):
         if v is not None: o += [flag, ('%g' % v) if isinstance(v, float) else str(v)]
     for flag, v in (('--fit', a.fit), ('--fit-uniform', a.fit_uniform)):
         if v: o += [flag] + ['%g' % x for x in v]
-    for flag, v in (('--flat', a.flat), ('--compress', a.compress), ('--astc', a.astc), ('--normal', a.normal), ('--music', a.music)):
+    for flag, v in (('--flat', a.flat), ('--compress', a.compress), ('--astc', a.astc), ('--meshopt', a.meshopt), ('--normal', a.normal), ('--music', a.music)):
         if v: o.append(flag)
     if a.max_size != 2048: o += ['--max-size', str(a.max_size)]
     if a.rdo: o += ['--rdo', '%g' % a.rdo]
@@ -206,6 +207,7 @@ def main():
     ap.add_argument('--origin', choices=['bottom', 'centre', 'center', 'back'])
     ap.add_argument('--anim', nargs='+', metavar='CLIP')
     ap.add_argument('--compress', action='store_true'); ap.add_argument('--normal', action='store_true')
+    ap.add_argument('--meshopt', action='store_true', help='0.10.23: models: meshopt-compressed geometry (.arcm version 5; pip install meshoptimizer)')
     ap.add_argument('--astc', action='store_true', help='0.10.22: with --compress, also write the phone copy (x.astc.arct / x.astc.arcm, ASTC 4x4) that ARC loads where the GPU takes ASTC but not BC')
     ap.add_argument('--rdo', type=float, nargs='?', const=1.0, default=0.0, help='0.10.21: with --compress, smaller files for a little accuracy (texcompress.py --rdo; 1 = about 39%% smaller)')
     ap.add_argument('--max-size', type=int, default=2048)
@@ -265,6 +267,10 @@ def main():
                 v = [round(float(x), 6) for x in bm.groups()]
                 r['bounds'] = {'min': v[0:3], 'max': v[3:6], 'size': v[6:9]}
             if ok and a.compress: ok, out = run([PY, os.path.join(TOOLS, 'texcompress.py'), '--arcm', dst, dst] + (['--rdo', '%g' % a.rdo] if a.rdo else []) + (['--astc'] if a.astc else []), a.dry_run)
+            if ok and a.meshopt:   # 0.10.23: last, so the textures are already in their final form
+                for f in [dst] + ([os.path.splitext(dst)[0] + '.astc.arcm'] if a.compress and a.astc else []):
+                    ok, _ = run([PY, os.path.join(TOOLS, 'arcmopt.py'), f, f], a.dry_run)
+                    if not ok: break
             r['outputs'].insert(0, dst)
             r['load'] = 'arc_mesh m = arc_mesh_load("%s");' % os.path.relpath(dst, game).replace(os.sep, '/')
             if a.anim: r['load'] += '  arc_anim an = arc_anim_load("%s");' % os.path.relpath(r['outputs'][1], game).replace(os.sep, '/')

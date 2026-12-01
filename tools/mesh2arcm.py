@@ -68,7 +68,8 @@ Other:
 skinned: vcount x {u8 joints[4], u8 weights[4] (sum 255)}; indices (padded to 4 bytes); then the texture file
 (PNG, QOI or baseline JPEG); then the material block (see src/arc_gfx.c). Version 3: 16-byte vertices (see
 src/arc_gfx.c); version 4 (ARC 0.7.1, --compress): version 3 whose texture and maps may be .arct block-compressed
-images (see src/arc_texc.c); older ARC refuses version 4 files.
+images (see src/arc_texc.c); older ARC refuses version 4 files. Version 5 (ARC 0.10.23, --meshopt): version 4 with the
+geometry meshopt-compressed (tools/arcmopt.py).
 .arca layout: see src/arc_anim.c.
 """
 import argparse, io, json, math, os, struct, sys
@@ -876,6 +877,16 @@ def convert(src, dst, a):
     convert_simple(src, dst, a); return None
 
 
+def meshopt_file(path, a):
+    """--meshopt: the .arcm written as version 5 (geometry through meshoptimizer's codecs, tools/arcmopt.py)"""
+    if not getattr(a, 'meshopt', False) or not path.lower().endswith('.arcm'): return
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import arcmopt
+    d = open(path, 'rb').read(); out = arcmopt.encode(d)
+    open(path, 'wb').write(out)
+    print('meshopt %s: %d -> %d bytes (.arcm version 5)' % (path, len(d), len(out)))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('src', nargs='?'); ap.add_argument('dst', nargs='?')
@@ -909,6 +920,7 @@ def main():
     ap.add_argument('--color-format', default='auto', choices=['auto', 'bc1', 'bc3', 'bc7'])
     ap.add_argument('--normal-format', default='bc5', choices=['bc5', 'bc3', 'bc1'])
     ap.add_argument('--map-format', default='bc1', choices=['bc1', 'bc7'])
+    ap.add_argument('--meshopt', action='store_true', help='0.10.23: meshopt-compressed geometry (.arcm version 5; tools/arcmopt.py, pip install meshoptimizer)')
     a = ap.parse_args()
     if a.origin == 'center': a.origin = 'centre'
     global COMPACT
@@ -916,10 +928,13 @@ def main():
     if a.batch:
         sd, dd = a.batch; os.makedirs(dd, exist_ok=True)
         for f in sorted(os.listdir(sd)):
-            if f.lower().endswith(('.glb', '.gltf', '.obj')): convert(os.path.join(sd, f), os.path.join(dd, os.path.splitext(f)[0] + ('.axm' if a.axm else '.arcm')), a)
+            if f.lower().endswith(('.glb', '.gltf', '.obj')):
+                out = os.path.join(dd, os.path.splitext(f)[0] + ('.axm' if a.axm else '.arcm'))
+                convert(os.path.join(sd, f), out, a); meshopt_file(out, a)
         return
     if not a.src or not a.dst: ap.error('give SRC and DST (or --batch SRC_DIR DST_DIR)')
     rig = convert(a.src, a.dst, a)
+    meshopt_file(a.dst, a)
     if a.anim:
         if rig is None: sys.exit('--anim needs a skinned glTF model')
         out, files = a.anim[0], a.anim[1:] or [a.src]
