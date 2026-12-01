@@ -273,10 +273,12 @@ inverse bind matrix and rest transform, then per clip a name, rate, frame count 
 and scale per frame. `mesh2arcm.py rig.glb out.arcm --anim out.arca clip1.glb clip2.glb ...` writes one from a rigged
 GLB and its animation files (clips matched to the rig by joint name; Ludo's rig + animation presets work as is).
 
-**`.arcpak` asset pack**: `"ARCP"`, `u32` version = 1, `u32` file count, `u32` directory bytes; per file `u32` offset,
-`u32` stored size, `u32` size, `u8` method (0 stored, 1 zlib), `u8` name length, the name; then the data. Every loader
+**`.arcpak` asset pack**: `"ARCP"`, `u32` version (1, or 2 when any file uses Zstd: 0.10.20), `u32` file count, `u32`
+directory bytes; per file `u32` offset, `u32` stored size, `u32` size, `u8` method (0 stored, 1 zlib, 2 Zstd), `u8` name
+length, the name; then the data. Every loader
 looks in mounted packs before the disk, by relative path; `assets.arcpak` beside the program mounts itself.
-`tools/arcpak.py assets.arcpak assets` makes one (zlib where it saves at least 3%). Evolution's web assets go from
+`tools/arcpak.py assets.arcpak assets` makes one (Zstd with Python 3.14+ or `pip install zstandard`, else zlib, where it
+saves at least 3%; `--zlib` for ARC before 0.10.20). Evolution's web assets go from
 8.0 MB (.arcm v2, loose files) to 6.5 MB (v3) to 4.2 MB (v3 in a pack).
 
 **Game state snapshots** (`state_save FILE`): `"ARCS"`, `u32` version, `u64` tick, the `arc_rand` state, the input

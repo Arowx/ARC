@@ -20,6 +20,7 @@
 #include "arc_internal.h"
 #include "arc_core.c"
 #include "arc_texc.c"
+#include "arc_zstd.c"     /* 0.10.20 */
 #include "arc_gfx.c"
 #include "arc_marker.c"
 #include "arc_scene.c"

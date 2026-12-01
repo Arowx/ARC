@@ -96,7 +96,7 @@ static void v071l_container(void) {
     CHECK(t0.id && arc__textures[t0.id].levels == 1 && !memcmp(arc__textures[t0.id].rgba, r->rgba, 8 * 4 * 4));
     int tw, th; arc_texture_size(t0, &tw, &th); CHECK(tw == 8 && th == 4);
     uint8_t bad[sizeof v071l_file_b]; memcpy(bad, v071l_file_b, v071l_nb);
-    bad[4] = 2; CHECK(!arc_texture_from_memory(bad, v071l_nb, 0).id);                     /* unknown version */
+    bad[4] = 3; CHECK(!arc_texture_from_memory(bad, v071l_nb, 0).id);                     /* unknown version (2 = Zstd, 0.10.20) */
     bad[4] = 1; bad[8] = 6; CHECK(!arc_texture_from_memory(bad, v071l_nb, 0).id);          /* unknown format */
     bad[8] = 1; CHECK(!arc_texture_from_memory(bad, v071l_nb - 1, 0).id);                  /* truncated */
     bad[16] = 0; bad[17] = 1; CHECK(!arc_texture_from_memory(bad, v071l_nb, 0).id);       /* 256 high: too little data */

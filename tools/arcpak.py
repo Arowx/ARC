@@ -5,14 +5,18 @@
     python3 tools/arcpak.py out.arcpak assets music --exclude "*.psd" --list
     python3 tools/arcpak.py --info assets.arcpak
 
-Files are zlib-compressed when that saves at least 3% (meshes, fonts, WAV and raw data shrink; JPEG, PNG, MP3 and
-QOA are stored as they are). Names are the paths as given, with forward slashes: load them in the game by the same
+Files are compressed when that saves at least 3% (meshes, fonts, WAV and raw data shrink; JPEG, PNG, MP3 and
+QOA are stored as they are). 0.10.20: with Python 3.14+ or the zstandard module installed they are Zstd-compressed
+(method 2, pack version 2: smaller and about twice as fast to unpack; ARC before 0.10.20 can't read it); --zlib, or
+no Zstd module, writes zlib and pack version 1 as before. Names are the paths as given, with forward slashes: load them in the game by the same
 relative path (arc_mesh_load("assets/fauna/thorn1.arcm")). No third-party modules needed.
 
 Format (little endian): "ARCP" u32 1, u32 count, u32 dir_bytes; per file u32 offset, u32 stored_size, u32 size,
-u8 method (0 stored, 1 zlib), u8 name_len, name; then the data.
+u8 method (0 stored, 1 zlib, 2 Zstd), u8 name_len, name; then the data. Version 2 only when a file uses Zstd.
 """
 import argparse, fnmatch, os, struct, sys, zlib
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import arczstd  # noqa: E402
 
 
 def gather(paths, excludes):
@@ -41,19 +45,25 @@ def gather(paths, excludes):
     return names
 
 
-def build(out_path, files, level=9, verbose=False):
+METHOD = {0: 'stored', 1: 'zlib', 2: 'zstd'}
+
+
+def build(out_path, files, level=9, verbose=False, zstd=True):
     entries, blobs = [], []
     for name, path in files:
         raw = open(path, 'rb').read()
-        z = zlib.compress(raw, level)
-        if len(z) < len(raw) * 0.97: data, method = z, 1
+        z = arczstd.compress(raw, 19) if zstd and raw else None
+        if z is not None: m = 2
+        else: z, m = zlib.compress(raw, level), 1
+        if len(z) < len(raw) * 0.97: data, method = z, m
         else: data, method = raw, 0
         entries.append((name, len(data), len(raw), method)); blobs.append(data)
-        if verbose: print('%-48s %9d -> %9d %s' % (name, len(raw), len(data), 'zlib' if method else 'stored'))
+        if verbose: print('%-48s %9d -> %9d %s' % (name, len(raw), len(data), METHOD[method]))
     dir_bytes = sum(14 + len(n.encode()) for n, _, _, _ in entries)
     off = 16 + dir_bytes
     with open(out_path, 'wb') as o:
-        o.write(b'ARCP' + struct.pack('<3I', 1, len(entries), dir_bytes))
+        ver = 2 if any(e[3] == 2 for e in entries) else 1
+        o.write(b'ARCP' + struct.pack('<3I', ver, len(entries), dir_bytes))
         for (name, st, sz, m), d in zip(entries, blobs):
             nb = name.encode()
             o.write(struct.pack('<3IBB', off, st, sz, m, len(nb)) + nb)
@@ -71,7 +81,7 @@ def info(path):
     for _ in range(count):
         off, st, sz, m, nl = struct.unpack_from('<3IBB', d, at)
         name = d[at + 14:at + 14 + nl].decode()
-        print('%-48s %9d %9d %s' % (name, sz, st, 'zlib' if m else 'stored'))
+        print('%-48s %9d %9d %s' % (name, sz, st, METHOD.get(m, '?')))
         at += 14 + nl
     print('%d files, version %d' % (count, ver))
 
@@ -82,10 +92,11 @@ def main():
     ap.add_argument('--exclude', action='append', default=[], help='glob of files to leave out (repeatable)')
     ap.add_argument('--list', action='store_true', help='print every file')
     ap.add_argument('--info', metavar='PACK', help='list the contents of a pack')
+    ap.add_argument('--zlib', action='store_true', help='zlib only, pack version 1 (for ARC before 0.10.20)')
     a = ap.parse_args()
     if a.info: info(a.info); return
     if not a.out or not a.inputs: ap.error('give OUT.arcpak and files or folders')
-    build(a.out, gather(a.inputs, a.exclude), verbose=a.list)
+    build(a.out, gather(a.inputs, a.exclude), verbose=a.list, zstd=not a.zlib)
 
 
 if __name__ == '__main__':

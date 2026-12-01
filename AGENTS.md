@@ -290,6 +290,13 @@ the line of C that loads each file. `--dry-run` and `--json` for planning.
 smallest of the other scales), `--fit-uniform X Y Z` fits inside a box, `--origin bottom|centre|back` places (0, 0, 0).
 The final bounds are printed and in `--json` (`"bounds": {"min", "max", "size"}`): read them instead of measuring by hand.
 
+## Compression: Zstd (0.10.20)
+
+ARC reads Zstd-compressed `.arct` textures (version 2) and pack files (method 2) itself. The tools write Zstd when
+Python 3.14+ or the `zstandard` module is installed (`pip install zstandard`), and zlib otherwise; both load. Pass
+`--zlib` to `texcompress.py` or `arcpak.py` only for a game still on an ARC before 0.10.20. After changing
+`src/arc_zstd.c`, run `python3 tests/zstd_roundtrip.py --fuzz 300`.
+
 ## Releasing: `tools/arc_release.py` (0.9.0)
 
 `python3 <ARC>/tools/arc_release.py --dry-run` first: it runs the doctor and lists what would be built, signed and pushed.

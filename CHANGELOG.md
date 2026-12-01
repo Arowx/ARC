@@ -2,6 +2,34 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.20 — 1 Dec 2026: Zstd for textures and packs
+
+Step 1 of the compression plan in the research doc "Game asset compression for web and PC". Allan's decision: each
+step that changes `.arct` gets its own format version.
+
+- **ARC reads Zstandard:**
+  - `src/arc_zstd.c` is a decoder for RFC 8878 frames, about 400 lines with no library.
+  - It handles raw, RLE and compressed blocks; Huffman literals (1 or 4 streams); FSE, RLE, predefined and repeated
+    sequence tables; several frames; skippable frames. Dictionaries aren't supported, and the checksum is skipped.
+  - It was checked against the reference zstd library on 625 inputs at levels -5 to 22, all exact, and on 1,800
+    damaged frames under AddressSanitizer and UBSan: each was refused or survived, with no bad reads.
+- **`.arct` version 2:** flag 4 means the payload is a Zstd frame. Version 1 files (zlib or raw) load as before. Flag 4
+  in a version 1 file, or flags 2 and 4 together, is refused.
+- **Packs:** method 2 = Zstd, and a pack that uses it is version 2. A pack with no Zstd files stays version 1.
+- **Tools write Zstd when they can:** `texcompress.py` (and so `arc_import.py --compress` and `mesh2arcm.py
+  --compress`) and `arcpak.py` / `web_packs.py` use Zstd level 19 when Python 3.14+ or the `zstandard` module is
+  installed (`pip install zstandard`). Otherwise they write zlib as before and print one note.
+  - `--zlib` on either tool writes the old formats, for games still on ARC before 0.10.20.
+  - New helper module: `tools/arczstd.py`.
+- **Why:** on BC1 and BC7 data from the samples, Zstd 19 came to 45% of raw against zlib 9's 49%, and unpacked about
+  twice as fast.
+- **Tests:**
+  - Self-test `tests/test_v1020.c`: frames from the reference library, limits and damage, a version 2 `.arct`, and a
+    Zstd pack.
+  - `build.sh test`'s pack is Zstd wherever a Zstd module is installed.
+  - `tests/zstd_roundtrip.py [--fuzz N]` checks the decoder against the library. It needs the module and isn't part
+    of `build.sh test`.
+
 ## 0.10.19 — 25 Nov 2026: bugs path round the cover (navmesh fix)
 
 Allan saw TOY BOX BLITZ's bugs get stuck behind cover.
