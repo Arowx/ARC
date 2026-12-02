@@ -88,9 +88,13 @@
    ],
    "prompt": "wind-up tin toy robot, red and cream, brass key (rigged mixamo; animate3DModelPreset idle/jog/hit/death clips) (Ludo create3DModelImage + create3DModel)"
   },
-  "music/toybox.mp3": {
-   "made": "Ludo createMusic (60 s, loop), then ffmpeg to MP3 (stereo, 96 kbit/s); played with arc_music_set_loop_fade",
-   "prompt": "upbeat playful toy-box action music: toy piano, glockenspiel, ukulele, kazoo melody, bouncy bass and snappy drums"
+  "music/toybox.opus": {
+   "made": "Ludo createMusic (60 s, loop), then ffmpeg to MP3 (stereo, 96 kbit/s); played with arc_music_set_loop_fade; 0.10.24: that MP3 to Opus with tools/audio_convert.py --opus 64",
+   "prompt": "upbeat playful toy-box action music: toy piano, glockenspiel, ukulele, kazoo melody, bouncy bass and snappy drums",
+   "options": [
+    "--opus",
+    "64"
+   ]
   },
   "sfx/hit.mp3": {
    "made": "Ludo createSoundEffect, then ffmpeg: silence trimmed, loudnorm -16 LUFS, MP3 (mono, 96 kbit/s)",

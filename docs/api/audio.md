@@ -10,7 +10,7 @@ typedef struct { arc_wave wave; float freq, freq_end; float attack, sustain, dec
 typedef struct { uint32_t id; } arc_sound;
 ARC_API arc_sound arc_sound_make(const arc_sfx *s);    // render a synth effect into a sample
 ARC_API arc_sound arc_sound_from_pcm(const int16_t *mono, int frames, int rate);
-ARC_API arc_sound arc_sound_load(const char *path);    // .mp3, .qoa or 16-bit .wav, mono or stereo, any rate
+ARC_API arc_sound arc_sound_load(const char *path);    // .mp3, .opus (0.10.24), .qoa or 16-bit .wav, mono or stereo, any rate
 ARC_API arc_sound arc_sound_from_memory(const uint8_t *data, size_t size);
 ARC_API float arc_sound_length(arc_sound s);    // seconds
 ```
@@ -96,8 +96,10 @@ ARC_API bool arc_audio_save_settings(void);
 ARC_API bool arc_audio_load_settings(void);    // false if nothing was saved
 ```
 
-Music: an .mp3 or .qoa file kept compressed in memory and decoded while it plays. MP3 loops gaplessly when
-   the file has a LAME/Info tag (LAME and FFmpeg write one).
+Music: an .mp3, .opus or .qoa file kept compressed in memory and decoded while it plays. MP3 loops gaplessly when
+   the file has a LAME/Info tag (LAME and FFmpeg write one); Opus (0.10.24) always does. ARC plays Opus's music mode
+   (CELT) at 48 kHz, mono or stereo: make files with tools/audio_convert.py --opus (64 kbit/s: about 40% smaller than
+   a 112 kbit/s MP3, and quicker to decode). Opus files in the speech modes (SILK) are refused with a message.
 
 ```c
 typedef struct { uint32_t id; } arc_music;

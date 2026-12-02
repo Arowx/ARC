@@ -18,7 +18,7 @@ import argparse, json, os, re, struct, sys
 
 ARC_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 ASSET_EXT = ('.png', '.jpg', '.jpeg', '.arcm', '.axm', '.arca', '.arct', '.arcf', '.arcpak', '.glb', '.gltf', '.obj',
-             '.wav', '.ogg', '.qoa', '.mp3', '.txt', '.json', '.lvl')
+             '.wav', '.ogg', '.qoa', '.mp3', '.opus', '.txt', '.json', '.lvl')
 SRC_EXT = ('.c', '.cpp', '.cc', '.h', '.hpp')
 
 findings = []
@@ -165,9 +165,14 @@ def main():
                     add('WARN', rel, 'texture %dx%d: slow to load and %d MB of GPU memory' % (wh[0], wh[1], wh[0] * wh[1] * 4 * 4 // 3 // 1048576),
                         'resize to 2048 or less, or let the game cap it with arc_set_texture_max_size(1024); tools/texcompress.py makes BC/.arct files 4-8x smaller on the GPU')
             if low.endswith('.wav') and size > 2 * 1048576: wav_big.append((rel, size))
+            if low.endswith('.opus'):   # 0.10.24: ARC plays Opus's music mode (CELT) only
+                sys.path.insert(0, os.path.join(ARC_ROOT, 'tools'))
+                import audio_convert
+                why = audio_convert.opus_check(p)
+                if why: add('ERROR', rel, 'ARC cannot play this Opus file: ' + why, 'tools/audio_convert.py %s --out %s --opus re-encodes it in the mode ARC decodes (CELT)' % (rel, os.path.dirname(rel) or '.'))
             if size > 32 * 1048576: add('WARN', rel, 'file of %d MB' % (size // 1048576), 'web players download it before playing: put it in a web pack (docs/WEB.md) or shrink it')
     for rel, size in wav_big:
-        add('WARN', rel, 'WAV of %.1f MB' % (size / 1048576), 'tools/audio_convert.py makes .qoa (about 5x smaller, ARC decodes it) or use .mp3 for music')
+        add('WARN', rel, 'WAV of %.1f MB' % (size / 1048576), 'tools/audio_convert.py makes .qoa (about 5x smaller, ARC decodes it); for music use --opus (about 20x smaller)')
     if total > 64 * 1048576:
         add('INFO', 'assets/', 'assets total %d MB' % (total // 1048576), 'for web builds list big folders in WEB_PACKS (build.bat) so the first download stays small')
 

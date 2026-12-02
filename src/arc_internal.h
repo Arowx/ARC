@@ -626,6 +626,15 @@ void  arc__audio_tick(void);
 extern bool arc__audio_silent;                         /* re-simulating after a seek: no new sounds */                            /* after every tick: positional voices follow the listener */
 
 /* backends */
+/* Opus decoder (arc_opus.c, 0.10.24): Ogg Opus with CELT packets (the music mode), mono or stereo, 48 kHz */
+typedef struct arc__opus arc__opus;
+size_t  arc__opus_state_size(void);
+bool    arc__opus_open(arc__opus *o, const uint8_t *data, size_t size);   /* data must outlive the decoder */
+void    arc__opus_rewind(arc__opus *o);
+int     arc__opus_read(arc__opus *o, float *pcm, int frames);           /* interleaved; 0 at the end, -1 damaged */
+int     arc__opus_read_s16(arc__opus *o, int16_t *pcm, int frames);
+int     arc__opus_channels(const arc__opus *o);
+int64_t arc__opus_length(const arc__opus *o);                           /* frames after the pre-skip */
 /* MP3 decoder (arc_mp3.c) */
 typedef struct arc__mp3 arc__mp3;
 size_t  arc__mp3_state_size(void);

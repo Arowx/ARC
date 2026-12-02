@@ -2,6 +2,53 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.24 — 2 Dec 2026: Opus music (.opus)
+
+Step 6 of the compression plan, as Allan chose: ARC's own decoder for Opus's music mode (CELT), checked against libopus.
+
+- **`.opus` loads like `.mp3`** in `arc_music_load` / `arc_music_from_memory` (kept compressed, decoded while it plays,
+  loop sections and loop crossfades included) and in `arc_sound_load` (decoded whole). Ogg Opus, mono or stereo,
+  48 kHz. Opus is always gapless.
+- **Making files:** `tools/audio_convert.py IN --out DIR --opus [KBPS]` and `arc_import.py --opus [KBPS]` (recorded in
+  the manifest).
+  - They use ffmpeg's libopus in "restricted low delay" mode, so every packet is CELT, with 20 ms frames and VBR at
+    64 kbit/s (40 for mono) unless told otherwise. Then they check the result.
+  - An `.opus` that ARC already plays is copied as it is. One from elsewhere in the speech modes (SILK, hybrid) is
+    re-encoded by the tools. Loading such a file gives a clear message.
+- **ARC's own music is now Opus:** the demo's and the six templates' tracks, at 64 kbit/s.
+
+  | Format | Size of the 7 tracks |
+  | --- | --- |
+  | MP3 (96-112 kbit/s, before) | 5.77 MB |
+  | Opus (64 kbit/s) | 3.54 MB (39% smaller) |
+
+  - These were made from the MP3s, so they are compressed twice. Games made with Ludo can convert the generator's
+    original instead.
+  - Decoding is cheaper too: the demo's 59 s track decodes in 0.16 s, against 0.32 s for the MP3.
+- **Engine:**
+  - `src/arc_opus.c` (with `src/arc_opus_tables.h`) is a plain-C port of libopus's float CELT decoder (BSD, credited in
+    the file). It covers the range decoder, energy, bit allocation, PVQ bands with folding and anti-collapse, the
+    inverse MDCT (kiss FFT), the post-filter and de-emphasis.
+  - It also has an Ogg page walker that reads packets in place, joining packets continued across pages.
+  - The decoder is one block of plain state, so the music player copies it for loop jumps as it does the MP3 decoder's.
+    Its scratch buffers live in that state rather than on the stack, which stays small for the web build.
+  - Output is clamped to [-1, 1], so a damaged file can't blast the mixer. `ARC_HAS_OPUS` 1024.
+- **Checked against libopus** (ffmpeg's decode, 16-bit):
+  - 19 files: stereo and mono; 6 to 510 kbit/s; frames of 2.5, 5, 10 and 20 ms; 40 and 60 ms packets; CBR and VBR;
+    a band limit; noise, a tone, clicks and silence. Each is also re-paged so every segment is its own Ogg page.
+  - Every sample is within 1 of libopus's, and about 99.98% are equal. The odd sample differs because float sums run
+    in another order.
+  - Speech-mode files are refused when opened.
+  - 300 damaged files under AddressSanitizer and UBSan were refused, decoded, or stopped part way. None crashed.
+- **Tests:**
+  - Self-test `tests/test_v1024.c` checks:
+    - three small files against libopus's samples (stereo 20 ms, mono 60 ms packets, SILK refused);
+    - the re-paged file;
+    - a copied state going on from the same point;
+    - damage;
+    - loading as a sound and as music with a loop section.
+  - `tests/opus_test.py [--fuzz N]`. It needs ffmpeg with libopus, so it isn't in `build.sh test`.
+
 ## 0.10.23 — 1 Dec 2026: meshopt-compressed meshes (.arcm version 5)
 
 Step 4 of the compression plan. It's opt-in, and the gain is modest, because ARC's vertices were already quantised to
