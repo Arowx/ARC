@@ -22,6 +22,8 @@ What each kind of file becomes (the folder is under DIR/assets, DIR = --game, de
   .wav .mp3 .qoa                            sfx/NAME.ext copied as is (ARC loads them); --music puts them in music/
   .ogg .flac .m4a .aac .opus                converted with audio_convert.py (QOA, or WAV if QOA would hiss);
                                             longer than 20 s -> music/, else sfx/
+  sounds: --opus [KBPS]                     0.10.24: any sound to .opus (CELT, default 64 kbit/s; a tenth of QOA,
+                                            two thirds of a 96k MP3); an .opus ARC already plays is copied as is
   .ttf .otf                                 fonts/NAME_SIZE.arcf for each of --sizes (default 16,32) via font_bake.py
 
 0.10.14: every import is recorded in DIR/assets/manifest.json (the source file name, the options, the clips and any
@@ -44,6 +46,13 @@ import argparse, json, os, re, shutil, struct, subprocess, sys, wave
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ARC = os.path.dirname(TOOLS)
 PY = sys.executable or 'python3'
+
+def audio_opus_check(path):
+    """None when ARC plays this .opus as it is (audio_convert.opus_check)."""
+    sys.path.insert(0, TOOLS)
+    import audio_convert
+    return audio_convert.opus_check(path)
+
 
 MESH = {'.glb', '.gltf', '.obj', '.fbx', '.dae', '.ply', '.stl', '.3ds'}
 IMG = {'.png', '.jpg', '.jpeg', '.qoi', '.tga', '.bmp', '.webp', '.gif'}
@@ -144,6 +153,7 @@ def import_options(a):
         if v: o.append(flag)
     if a.max_size != 2048: o += ['--max-size', str(a.max_size)]
     if a.rdo: o += ['--rdo', '%g' % a.rdo]
+    if a.opus: o += ['--opus'] + (['%g' % a.opus] if a.opus > 0 else [])
     if a.sizes != '16,32': o += ['--sizes', a.sizes]
     return o
 
@@ -214,6 +224,7 @@ def main():
     ap.add_argument('--glow-mask', default=None, help='models: an image whose red, green and blue mark glowing parts (lamps switched per draw with arc_mesh_style.glow); stored in the .arcm')
     ap.add_argument('--texture-size', type=int, default=0, help='models: shrink their textures to at most this many pixels a side (512 suits small props)')
     ap.add_argument('--music', action='store_true')
+    ap.add_argument('--opus', type=float, nargs='?', const=-1, default=0, metavar='KBPS', help='0.10.24: sounds to .opus (CELT) at KBPS kbit/s (default 64; audio_convert.py --opus)')
     ap.add_argument('--sizes', default='16,32')
     ap.add_argument('--no-preview', action='store_true'); ap.add_argument('--force', action='store_true')
     ap.add_argument('--dry-run', action='store_true'); ap.add_argument('--json', action='store_true')
@@ -310,7 +321,19 @@ def main():
             secs = wav_seconds(src) if ext == '.wav' else probe_seconds(src)
             music = a.music or (secs is not None and secs > 20)
             sub = 'music' if music else 'sfx'
-            if ext in SND_NATIVE:
+            opus_ok = ext == '.opus' and not a.dry_run and audio_opus_check(src) is None
+            if a.opus or ext == '.opus':
+                folder = os.path.join(assets, a.into or sub)
+                dst = os.path.join(folder, name + '.opus')
+                if not a.dry_run: os.makedirs(folder, exist_ok=True)
+                if opus_ok: shutil.copyfile(src, dst) if os.path.abspath(src) != os.path.abspath(dst) else None
+                else:
+                    cmd = [PY, os.path.join(TOOLS, 'audio_convert.py'), src, '--out', folder, '--opus'] + (['%g' % a.opus] if a.opus > 0 else [])
+                    if a.force: cmd.append('--force')
+                    ok, out = run(cmd, a.dry_run)
+                    made = os.path.join(folder, os.path.splitext(os.path.basename(src))[0] + '.opus')
+                    if ok and not a.dry_run and os.path.abspath(made) != os.path.abspath(dst) and os.path.exists(made): shutil.move(made, dst)
+            elif ext in SND_NATIVE:
                 dst = dest(sub, name + ext)
                 if not a.dry_run: shutil.copyfile(src, dst)
                 if ext == '.wav':

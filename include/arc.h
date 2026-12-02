@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.23"
-#define ARC_VERSION_NUM 1023  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.24"
+#define ARC_VERSION_NUM 1024  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -118,6 +118,7 @@ extern "C" {
 #define ARC_HAS_UI_SCROLL      1017  /* arc_ui_begin_scroll / arc_ui_content_height: panels with a height limit, scrolled by drag and wheel */
 #define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_MESHOPT        1023  /* .arcm version 5: geometry through meshoptimizer's codecs (mesh2arcm.py / arc_import.py --meshopt) */
+#define ARC_HAS_OPUS           1024  /* .opus sounds and music (Ogg Opus, CELT: tools/audio_convert.py --opus, arc_import.py --opus) */
 #define ARC_HAS_ZSTD           1020  /* Zstd-compressed .arct (version 2) textures and pack entries (method 2, pack version 2) load */
 
 /* ======================================================================== */
@@ -1649,7 +1650,7 @@ typedef struct {
 typedef struct { uint32_t id; } arc_sound;
 ARC_API arc_sound arc_sound_make(const arc_sfx *s);                     /* render a synth effect into a sample */
 ARC_API arc_sound arc_sound_from_pcm(const int16_t *mono, int frames, int rate);
-ARC_API arc_sound arc_sound_load(const char *path);                     /* .mp3, .qoa or 16-bit .wav, mono or stereo, any rate */
+ARC_API arc_sound arc_sound_load(const char *path);                     /* .mp3, .opus (0.10.24), .qoa or 16-bit .wav, mono or stereo, any rate */
 ARC_API arc_sound arc_sound_from_memory(const uint8_t *data, size_t size);
 ARC_API float     arc_sound_length(arc_sound s);                        /* seconds */
 /* Playing a sound returns a voice: change or stop it while it plays. A voice handle goes stale (and the
@@ -1705,8 +1706,10 @@ ARC_API arc_voice arc_play_bus(arc_sound s, arc_bus bus, float volume, float pan
 ARC_API void      arc_stream_set_bus(arc_stream s, arc_bus bus);
 ARC_API bool      arc_audio_save_settings(void);
 ARC_API bool      arc_audio_load_settings(void);   /* false if nothing was saved */
-/* Music: an .mp3 or .qoa file kept compressed in memory and decoded while it plays. MP3 loops gaplessly when
-   the file has a LAME/Info tag (LAME and FFmpeg write one). */
+/* Music: an .mp3, .opus or .qoa file kept compressed in memory and decoded while it plays. MP3 loops gaplessly when
+   the file has a LAME/Info tag (LAME and FFmpeg write one); Opus (0.10.24) always does. ARC plays Opus's music mode
+   (CELT) at 48 kHz, mono or stereo: make files with tools/audio_convert.py --opus (64 kbit/s: about 40% smaller than
+   a 112 kbit/s MP3, and quicker to decode). Opus files in the speech modes (SILK) are refused with a message. */
 typedef struct { uint32_t id; } arc_music;
 ARC_API arc_music arc_music_load(const char *path);
 ARC_API arc_music arc_music_from_memory(const uint8_t *data, size_t size);

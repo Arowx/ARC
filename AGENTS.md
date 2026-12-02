@@ -308,6 +308,13 @@ file, which ARC loads instead where the GPU takes ASTC and not BC, with no code 
 0.10.23: models imported with `--meshopt` are `.arcm` version 5, about a quarter smaller geometry after compression. It
 needs `pip install meshoptimizer` to write; ARC reads it itself. They load and draw the same.
 
+0.10.24, music: `.opus` loads like `.mp3` (`arc_music_load`, `arc_sound_load`). Make it with `arc_import.py song.wav
+--music --opus` or `audio_convert.py --opus [KBPS]` (64 kbit/s by default; ffmpeg with libopus): about 40% smaller than
+the templates' old 112 kbit/s MP3s. ARC decodes only Opus's music mode (CELT), so convert `.opus` files from elsewhere
+with the tool rather than copying them; the speech modes (SILK) are refused. Convert from the original (WAV, or what the
+generator gave) when you can: an MP3 turned into Opus is compressed twice. After changing `src/arc_opus.c`, run
+`python3 tests/opus_test.py --fuzz 300`.
+
 ## Releasing: `tools/arc_release.py` (0.9.0)
 
 `python3 <ARC>/tools/arc_release.py --dry-run` first: it runs the doctor and lists what would be built, signed and pushed.

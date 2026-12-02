@@ -219,7 +219,7 @@ static void load_art(void) {
     s_shoot = arc_sound_load(asset("sfx/shoot.mp3")); s_hit = arc_sound_load(asset("sfx/hit.mp3"));
     s_kill = arc_sound_load(asset("sfx/kill.mp3")); s_pickup = arc_sound_load(asset("sfx/pickup.mp3"));
     s_wave = arc_sound_load(asset("sfx/wave.mp3")); s_hurt = arc_sound_load(asset("sfx/hurt.mp3"));
-    g_music = arc_music_load(asset("music/toybox.mp3"));
+    g_music = arc_music_load(asset("music/toybox.opus"));
     g_font = arc_font_load(asset("fonts/fredoka_sdf48.arcf"));
 }
 

@@ -653,7 +653,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_sound` _(type)_
 - `arc_sound_make` - render a synth effect into a sample
 - `arc_sound_from_pcm`
-- `arc_sound_load` - .mp3, .qoa or 16-bit .wav, mono or stereo, any rate
+- `arc_sound_load` - .mp3, .opus (0.10.24), .qoa or 16-bit .wav, mono or stereo, any rate
 - `arc_sound_from_memory`
 - `arc_sound_length` - seconds
 - `arc_voice` _(type)_ - Playing a sound returns a voice: change or stop it while it plays.
@@ -691,7 +691,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_stream_set_bus`
 - `arc_audio_save_settings`
 - `arc_audio_load_settings` - false if nothing was saved
-- `arc_music` _(type)_ - Music: an .mp3 or .qoa file kept compressed in memory and decoded while it plays.
+- `arc_music` _(type)_ - Music: an .mp3, .opus or .qoa file kept compressed in memory and decoded while it plays.
 - `arc_music_load`
 - `arc_music_from_memory`
 - `arc_music_play` - from the start

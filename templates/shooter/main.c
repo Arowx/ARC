@@ -220,7 +220,7 @@ static void init(void) {
     s_shot = arc_sound_load("assets/sfx/shot.mp3"); s_hit = arc_sound_load("assets/sfx/hit.mp3");
     s_boom = arc_sound_load("assets/sfx/boom.mp3"); s_hurt = arc_sound_load("assets/sfx/hurt.mp3");
     s_pickup = arc_sound_load("assets/sfx/pickup.mp3"); s_wave = arc_sound_load("assets/sfx/wave.mp3");
-    music = arc_music_load("assets/music/music.mp3"); arc_music_set_volume(music, 0.45f); arc_music_play(music, true);
+    music = arc_music_load("assets/music/music.opus"); arc_music_set_volume(music, 0.45f); arc_music_play(music, true);
     rig = (arc_cam_rig){ .kind = ARC_RIG_FIXED, .eye = { 0, 17.0f, 9.5f }, .target = { 0, 0, 1.3f }, .fov_y = 0.95f };
     arc_set_post(&(arc_post){ .bloom = 0.6f, .bloom_threshold = 1.2f, .tonemap = true, .vignette = 0.35f, .contrast = 0.1f, .fxaa = true });
     size_t n = 0; uint8_t *best = arc_load("best", arc_frame(), &n);

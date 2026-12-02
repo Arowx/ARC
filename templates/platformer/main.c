@@ -163,7 +163,7 @@ static void init(void) {
     s_jump = arc_sound_load("assets/sfx/jump.mp3"); s_coin = arc_sound_load("assets/sfx/coin.mp3");
     s_stomp = arc_sound_load("assets/sfx/stomp.mp3"); s_hurt = arc_sound_load("assets/sfx/hurt.mp3");
     s_check = arc_sound_load("assets/sfx/check.mp3"); s_win = arc_sound_load("assets/sfx/win.mp3");
-    music = arc_music_load("assets/music/music.mp3"); arc_music_set_volume(music, 0.4f); arc_music_play(music, true);
+    music = arc_music_load("assets/music/music.opus"); arc_music_set_volume(music, 0.4f); arc_music_play(music, true);
     arc_set_post(&(arc_post){ .bloom = 0.3f, .bloom_threshold = 1.5f, .tonemap = true, .vignette = 0.25f, .contrast = 0.06f, .fxaa = true });
     for (int r = 0; r < LH; r++) for (int x = 0; x < LW; x++) total_coins += LEVEL[r][x] == 'o';
     reset();

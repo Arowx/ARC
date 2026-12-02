@@ -103,9 +103,13 @@
    ],
    "prompt": "small round toy tree (Ludo create3DModelImage + create3DModel prop)"
   },
-  "music/music.mp3": {
-   "made": "Ludo createMusic, then ffmpeg to MP3 (stereo, 112 kbit/s)",
-   "prompt": "light medieval strategy loop"
+  "music/music.opus": {
+   "made": "Ludo createMusic, then ffmpeg to MP3 (stereo, 112 kbit/s); 0.10.24: that MP3 to Opus with tools/audio_convert.py --opus 64",
+   "prompt": "light medieval strategy loop",
+   "options": [
+    "--opus",
+    "64"
+   ]
   },
   "sfx/arrow.mp3": {
    "made": "Ludo createSoundEffect, then ffmpeg to MP3 (mono, 96 kbit/s)",

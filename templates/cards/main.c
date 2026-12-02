@@ -103,7 +103,7 @@ static void init(void) {
     s_card = arc_sound_load("assets/sfx/deal.mp3"); s_flip = arc_sound_load("assets/sfx/flip.mp3");
     s_chips = arc_sound_load("assets/sfx/chips.mp3"); s_win = arc_sound_load("assets/sfx/win.mp3");
     s_lose = arc_sound_load("assets/sfx/lose.mp3"); s_shuffle = arc_sound_load("assets/sfx/shuffle.mp3");
-    music = arc_music_load("assets/music/music.mp3"); arc_music_set_volume(music, 0.35f); arc_music_play(music, true);
+    music = arc_music_load("assets/music/music.opus"); arc_music_set_volume(music, 0.35f); arc_music_play(music, true);
     t_felt = arc_texture_load_ex("assets/textures/felt.jpg", ARC_TEX_SMOOTH | ARC_TEX_REPEAT);
     t_back = arc_texture_load_ex("assets/textures/card_back.png", ARC_TEX_SMOOTH | ARC_TEX_MIPMAPS);
     t_suits = arc_texture_load_ex("assets/textures/suits.png", ARC_TEX_SMOOTH | ARC_TEX_MIPMAPS);

@@ -209,7 +209,7 @@ static void init(void) {
     s_boost = arc_sound_load("assets/sfx/boost.mp3"); s_bump = arc_sound_load("assets/sfx/bump.mp3");
     s_engine = arc_sound_load("assets/sfx/engine.qoa"); s_skid = arc_sound_load("assets/sfx/skid.qoa");
     v_engine = arc_play_ex(s_engine, 0.25f, 0, 0.6f, true); v_skid = arc_play_ex(s_skid, 0, 0, 1, true);
-    music = arc_music_load("assets/music/music.mp3"); arc_music_set_volume(music, 0.35f); arc_music_play(music, true);
+    music = arc_music_load("assets/music/music.opus"); arc_music_set_volume(music, 0.35f); arc_music_play(music, true);
     arc_set_post(&(arc_post){ .bloom = 0.35f, .bloom_threshold = 1.4f, .tonemap = true, .vignette = 0.25f, .contrast = 0.08f, .fxaa = true });
     reset();
 }

@@ -1,4 +1,4 @@
-/* ARC audio: a tiny synth, sound files (.mp3 / .qoa / .wav), streamed music, and a 32-voice mixer.
+/* ARC audio: a tiny synth, sound files (.mp3 / .opus / .qoa / .wav), streamed music, and a 32-voice mixer.
  * Platforms call arc__audio_mix() from their audio callback. Game code talks to the mixer through a
  * single-producer/single-consumer command ring, so no locks are needed. Sounds keep their own sample
  * rate and channel count; the mixer resamples while it plays, so any device rate works.
@@ -105,7 +105,7 @@ typedef struct {
 typedef struct { float cur, target, step; int delay; } music_ramp;   /* a gain gliding to target, step per frame, after delay frames */
 typedef struct music_rec_s {
     bool used; const uint8_t *data; size_t size; qoa_info info;
-    arc__mp3 *mp3;                                        /* MP3 music: the decoder (else QOA) */
+    void *mp3; int opus;                                  /* MP3 or (0.10.24, opus 1) Opus music: the decoder (else QOA) */
     /* owned by the mixer thread */
     size_t at; int16_t buf[QOA_FRAME_LEN * 2]; int buf_len, buf_pos; float s0[2], s1[2]; double t; bool primed, draining;
     /* shared */
@@ -181,6 +181,16 @@ const char *arc__sound_decode(const uint8_t *d, size_t n, int16_t **pcm_out, int
         for (size_t i = 0; i < (size_t)frames * ch; i++) out[i] = (int16_t)(pcm[i * 2] | pcm[i * 2 + 1] << 8);
         *pcm_out = out; *frames_out = frames; *channels_out = ch; *rate_out = rate; return NULL;
     }
+    if (n >= 4 && !memcmp(d, "OggS", 4)) {                /* 0.10.24 Opus (CELT): decoded whole now */
+        arc__opus *op = (arc__opus *)arc__xalloc(arc__opus_state_size());
+        if (!arc__opus_open(op, d, n)) { free(op); return "Ogg data is not Opus ARC plays (CELT, mono or stereo: tools/audio_convert.py --opus)"; }
+        int nch = arc__opus_channels(op); int64_t len = arc__opus_length(op);
+        if (len <= 0 || len > (int64_t)48000 * 60 * 30) { free(op); return "Opus data has no audio or is longer than 30 minutes"; }
+        int16_t *out = (int16_t *)arc__xalloc(sizeof(int16_t) * (size_t)len * (size_t)nch);
+        int got = arc__opus_read_s16(op, out, (int)len); free(op);
+        if (got <= 0) { free(out); return "bad Opus data"; }
+        *pcm_out = out; *frames_out = got; *channels_out = nch; *rate_out = 48000; return NULL;
+    }
     arc__mp3 *mp = (arc__mp3 *)arc__xalloc(arc__mp3_state_size());
     if (arc__mp3_open(mp, d, n)) {                        /* MP3: decoded whole now */
         int nch = arc__mp3_channels(mp), cap = 1 << 16, got = 0, k;
@@ -194,7 +204,7 @@ const char *arc__sound_decode(const uint8_t *d, size_t n, int16_t **pcm_out, int
         *pcm_out = out; *frames_out = got; *channels_out = nch; *rate_out = mrate; return NULL;
     }
     free(mp);
-    return "sound data is not .mp3, .qoa or 16-bit .wav";
+    return "sound data is not .mp3, .opus, .qoa or 16-bit .wav";
 }
 static int snd_stub(int16_t **pcm, int *frames, int ch) {   /* 0.9.8 --no-assets: one silent frame; returns the real length */
     int real = *frames;
@@ -223,6 +233,15 @@ void arc__sound_finish(uint32_t id, int16_t *pcm, int frames, int channels, int 
     int real = snd_stub(&pcm, &frames, channels);
     sound_rec *s = &g_sounds[id]; s->frames = frames; s->channels = channels; s->rate = rate; s->vframes = real;
     ARC__BARRIER(); s->data = pcm;             /* the mixer only looks at sounds that have data */
+}
+/* 0.10.24 music's frame decoders: MP3 and Opus look alike to the player (plain state, copied with memcpy for loops) */
+static size_t fd_size(int opus) { return opus ? arc__opus_state_size() : arc__mp3_state_size(); }
+static bool fd_open(int opus, void *d, const uint8_t *data, size_t n) { return opus ? arc__opus_open((arc__opus *)d, data, n) : arc__mp3_open((arc__mp3 *)d, data, n); }
+static void fd_rewind(int opus, void *d) { if (opus) arc__opus_rewind((arc__opus *)d); else arc__mp3_rewind((arc__mp3 *)d); }
+static int fd_read(int opus, void *d, int16_t *out) {     /* samples per channel, -1 at the end (or damage) */
+    if (!opus) return arc__mp3_read((arc__mp3 *)d, out);
+    int k = arc__opus_read_s16((arc__opus *)d, out, QOA_FRAME_LEN);
+    return k > 0 ? k : -1;
 }
 void arc__decoders_warm(void) { jpg_idct_init(); mp3_init_tables(); qoa_tables(); }   /* lazy tables, filled once */
 bool arc_sound_ready(arc_sound s) { return s.id && (int)s.id < g_sound_count && g_sounds[s.id].data != NULL; }
@@ -550,17 +569,18 @@ bool arc_music_ready(arc_music m) { return m.id && m.id < MAX_MUSIC && g_music[m
 static arc_music music_load_at(int slot, const uint8_t *d, size_t n) {
     arc_music none = { 0 }; qoa_tables();
     uint8_t *copy = (uint8_t *)arc__xalloc(n); memcpy(copy, d, n);
-    qoa_info qi; arc__mp3 *mp = NULL;
-    if (qoa_header(copy, n, &qi)) {
+    qoa_info qi; void *mp = NULL; int opus = n >= 4 && !memcmp(copy, "OggS", 4);
+    if (!opus && qoa_header(copy, n, &qi)) {
         if (qi.channels > 2) { free(copy); arc_log("music must be mono or stereo"); return none; }
     } else {
-        mp = (arc__mp3 *)arc__xalloc(arc__mp3_state_size());
-        if (!arc__mp3_open(mp, copy, n)) { free(mp); free(copy); arc_log("music must be .mp3 or .qoa"); return none; }
-        int64_t len = arc__mp3_length(mp);
-        qi.channels = arc__mp3_channels(mp); qi.rate = arc__mp3_rate(mp); qi.frames = len > 0 && len < INT32_MAX ? (int)len : 0;
+        mp = arc__xalloc(fd_size(opus));
+        if (!fd_open(opus, mp, copy, n)) { free(mp); free(copy); arc_log(opus ? "music: Ogg data is not Opus ARC plays (CELT, mono or stereo)" : "music must be .mp3, .opus or .qoa"); return none; }
+        int64_t len = opus ? arc__opus_length((arc__opus *)mp) : arc__mp3_length((arc__mp3 *)mp);
+        qi.channels = opus ? arc__opus_channels((arc__opus *)mp) : arc__mp3_channels((arc__mp3 *)mp);
+        qi.rate = opus ? 48000 : arc__mp3_rate((arc__mp3 *)mp); qi.frames = len > 0 && len < INT32_MAX ? (int)len : 0;
     }
     music_rec *m = &g_music[slot];
-    m->mp3 = mp;
+    m->mp3 = mp; m->opus = opus;
     m->data = copy; m->size = n; m->info = qi; m->volume = 1.0f; m->playing = m->looping = m->paused = m->ended = 0; music_restart(m);
     m->bpm = 0; m->beats_per_bar = 4; m->first_beat = 0; m->lead = m->layer = m->pending = 0; m->pos = 0;
     m->fade.cur = m->fade.target = 1; m->fade.step = 0; m->fade.delay = 0; m->used = true;
@@ -626,13 +646,13 @@ void arc_music_set_loop(arc_music mu, float start_s, float end_s) {
     if (end && end <= start) { arc_log("arc_music_set_loop: end %.3f is not after start %.3f", (double)end_s, (double)start_s); return; }
     size_t at = 8; int skip = 0; void *snap = NULL;
     if (m->mp3) {
-        arc__mp3 *d = (arc__mp3 *)arc__xalloc(arc__mp3_state_size()), *before = (arc__mp3 *)arc__xalloc(arc__mp3_state_size());
-        arc__mp3_open(d, m->data, m->size);
-        static int16_t tmp[1152 * 2 * 2]; int64_t acc = 0;
+        size_t sz = fd_size(m->opus); void *d = arc__xalloc(sz), *before = arc__xalloc(sz);
+        fd_open(m->opus, d, m->data, m->size);
+        static int16_t tmp[QOA_FRAME_LEN * 2]; int64_t acc = 0;
         for (;;) {
-            memcpy(before, d, arc__mp3_state_size());
-            int k = arc__mp3_read(d, tmp);
-            if (k < 0) { memcpy(before, d, arc__mp3_state_size()); arc__mp3_rewind(before); acc = 0; start = 0; break; }
+            memcpy(before, d, sz);
+            int k = fd_read(m->opus, d, tmp);
+            if (k < 0) { memcpy(before, d, sz); fd_rewind(m->opus, before); acc = 0; start = 0; break; }
             if (acc + k > start) break;
             acc += k;
         }
@@ -659,7 +679,7 @@ void arc_music_set_loop_fade(arc_music mu, float seconds) {
     int n = (int)(arc_clampf(seconds, 0, 2) * (float)m->info.rate);
     if (n > 0 && !m->tail) {
         music_rec *t = (music_rec *)arc__xalloc(sizeof *t); memset(t, 0, sizeof *t);
-        if (m->mp3) t->mp3 = (arc__mp3 *)arc__xalloc(arc__mp3_state_size());
+        if (m->mp3) t->mp3 = arc__xalloc(fd_size(m->opus));
         m->tail = t;
     }
     m->lp_fade = n;
@@ -692,10 +712,10 @@ static bool music_pull_raw(music_rec *m, float out[2]) {      /* next source sam
     bool wrap = m->looping && !m->lp_on;                       /* (with a loop section the caller jumps) */
     if (m->mp3) {
         for (int tries = 0; m->buf_pos >= m->buf_len; tries++) {
-            int k = arc__mp3_read(m->mp3, m->buf);
+            int k = fd_read(m->opus, m->mp3, m->buf);
             if (k < 0) {
                 if (!wrap || tries > 1) return false;          /* (a file with no audio would loop forever) */
-                arc__mp3_rewind(m->mp3); continue;              /* gapless: the trimmed samples join up exactly */
+                fd_rewind(m->opus, m->mp3); continue;              /* gapless: the trimmed samples join up exactly */
             }
             m->buf_len = k; m->buf_pos = 0;
             if (m->skip_pending > 0) { int d = m->skip_pending < k ? m->skip_pending : k; m->buf_pos = d; m->skip_pending -= d; }
@@ -720,7 +740,7 @@ static bool music_pull_raw(music_rec *m, float out[2]) {      /* next source sam
 }
 static void music_jump(music_rec *m) {                         /* to the loop section's start */
     void *snap = m->lp_snap;
-    if (m->mp3) { if (snap) memcpy(m->mp3, snap, arc__mp3_state_size()); else arc__mp3_rewind(m->mp3); }
+    if (m->mp3) { if (snap) memcpy(m->mp3, snap, fd_size(m->opus)); else fd_rewind(m->opus, m->mp3); }
     else m->at = m->lp_at ? m->lp_at : 8;
     m->buf_len = m->buf_pos = 0; m->skip_pending = m->lp_skip; m->next_src = m->lp_start;
 }
@@ -729,9 +749,9 @@ static bool music_pull(music_rec *m, float out[2]) {
         int64_t end = m->lp_end > 0 ? m->lp_end : (int64_t)m->info.frames;
         if (m->looping && m->lp_fade > 0 && m->tail && !m->tail_n && end > 0 && m->next_src >= end - m->lp_fade && m->next_src < end) {
             /* the crossfade: a copy of the stream plays its last lp_fade samples while this one starts the section again */
-            music_rec *t = m->tail; arc__mp3 *keep = t->mp3;
+            music_rec *t = m->tail; void *keep = t->mp3;
             memcpy(t, m, sizeof *t); t->mp3 = keep; t->tail = NULL; t->lp_on = 0; t->looping = 0;
-            if (m->mp3 && keep) memcpy(keep, m->mp3, arc__mp3_state_size());
+            if (m->mp3 && keep) memcpy(keep, m->mp3, fd_size(m->opus));
             m->tail_n = (int)(end - m->next_src);
             music_jump(m);
         } else if (m->looping && m->lp_end > 0 && m->next_src >= m->lp_end) music_jump(m);
@@ -747,7 +767,7 @@ static bool music_pull(music_rec *m, float out[2]) {
     return ok;
 }
 static void music_restart(music_rec *m) {
-    m->at = 8; m->buf_len = m->buf_pos = 0; m->t = 0; m->primed = m->draining = false; if (m->mp3) arc__mp3_rewind(m->mp3);
+    m->at = 8; m->buf_len = m->buf_pos = 0; m->t = 0; m->primed = m->draining = false; if (m->mp3) fd_rewind(m->opus, m->mp3);
     m->played = 0; m->delay = 0; m->xf.cur = m->xf.target = 1; m->xf.step = 0; m->xf.delay = 0; m->xf_stop = false;
     m->next_src = 0; m->i0 = m->i1 = 0; m->skip_pending = 0; m->tail_n = 0;
 }

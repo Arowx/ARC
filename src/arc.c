@@ -42,6 +42,7 @@
 #include "arc_font.c"
 #include "arc_soft.c"
 #include "arc_mp3.c"
+#include "arc_opus.c"     /* 0.10.24 */
 #include "arc_audio.c"
 #include "arc_load.c"
 #include "arc_webload.c"

@@ -406,7 +406,7 @@ static void init(void) {
     s_eshot = arc_sound_load("assets/sfx/eshot.mp3"); s_boom = arc_sound_load("assets/sfx/boom.mp3");
     s_lift = arc_sound_load("assets/sfx/lift.mp3"); s_term = arc_sound_load("assets/sfx/terminal.mp3");
     s_charge = arc_sound_load("assets/sfx/charge.mp3"); s_alert = arc_sound_load("assets/sfx/alert.mp3");
-    music = arc_music_load("assets/music/music.mp3"); arc_music_set_volume(music, 0.35f); arc_music_play(music, true);
+    music = arc_music_load("assets/music/music.opus"); arc_music_set_volume(music, 0.35f); arc_music_play(music, true);
     arc_set_post(&(arc_post){ .bloom = 0.5f, .bloom_threshold = 1.2f, .tonemap = true, .vignette = 0.35f, .contrast = 0.08f, .fxaa = true });
     make_brain();
     make_level();

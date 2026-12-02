@@ -29,7 +29,7 @@ ARC is a small, fast game engine in plain C11, with no external libraries. It is
   - UI widgets listed and clicked by label.
   - Tunable variables and custom debug commands.
   - An interactive `--stdin` mode.
-- **Audio.** MP3 (its own decoder), QOA and WAV files, streamed music, synthesised effects, controllable voices (pitch, pan, loop), positional 3D sound, low-pass filters, reverb, PCM streams, volume buses (music, effects, UI, voice), a 32-voice mixer.
+- **Audio.** MP3 and Opus (its own decoders), QOA and WAV files, streamed music, synthesised effects, controllable voices (pitch, pan, loop), positional 3D sound, low-pass filters, reverb, PCM streams, volume buses (music, effects, UI, voice), a 32-voice mixer.
 - **Smaller downloads, faster iteration.** Compact `.arcm` v3 meshes, compressed `.arcpak` asset packs; assets reload when saved (`--hot`) and game code can reload while it runs (`./build.sh hot`).
 - **Profiling.** An FPS overlay with a frame-time graph (`--fps`, F3 with `--dev`, or `arc_show_fps`); profiler zones in `stats` and dumps.
 
