@@ -1,0 +1,150 @@
+{
+ "version": 1,
+ "assets": {
+  "meshes/ammo.arcm": {
+   "source": "ammo.glb",
+   "options": [
+    "--footprint",
+    "0.6",
+    "--texture-size",
+    "512"
+   ],
+   "prompt": "olive green ammo box with glowing orange energy cells (Ludo create3DModelImage + create3DModel)"
+  },
+  "meshes/barrel.arcm": {
+   "source": "barrel.glb",
+   "options": [
+    "--height",
+    "1.15",
+    "--texture-size",
+    "512"
+   ],
+   "prompt": "rusty red oil drum with a FLAMMABLE label (Ludo create3DModelImage + create3DModel)"
+  },
+  "meshes/crate.arcm": {
+   "source": "crate.glb",
+   "options": [
+    "--height",
+    "1.3",
+    "--texture-size",
+    "512"
+   ],
+   "prompt": "battered wooden and steel cargo crate with hazard stripes (Ludo create3DModelImage + create3DModel)"
+  },
+  "meshes/drone.arcm": {
+   "source": "drone.glb",
+   "options": [
+    "--height",
+    "0.7",
+    "--origin",
+    "centre",
+    "--texture-size",
+    "512"
+   ],
+   "prompt": "small hovering spherical scrap drone with a red eye and rotor fins (Ludo create3DModelImage + create3DModel)"
+  },
+  "meshes/gun.arcm": {
+   "source": "gun.glb",
+   "options": [
+    "--yaw",
+    "180",
+    "--origin",
+    "centre",
+    "--texture-size",
+    "512",
+    "--fit-uniform",
+    "0.3",
+    "0.3",
+    "0.3"
+   ],
+   "prompt": "chunky scrap sci-fi blaster pistol with an orange energy cell, held in first person (the model faced backwards) (Ludo create3DModelImage + create3DModel)"
+  },
+  "meshes/health.arcm": {
+   "source": "health.glb",
+   "options": [
+    "--footprint",
+    "0.6",
+    "--texture-size",
+    "512"
+   ],
+   "prompt": "white first aid box with a green cross (Ludo create3DModelImage + create3DModel)"
+  },
+  "meshes/walker.arcm": {
+   "source": "walker.glb",
+   "options": [
+    "--height",
+    "1.9",
+    "--texture-size",
+    "512"
+   ],
+   "anims": [
+    "idle.glb",
+    "walk.glb",
+    "shoot.glb",
+    "punch.glb",
+    "hit.glb",
+    "death.glb"
+   ],
+   "prompt": "rusty humanoid scrap robot soldier with an arm cannon, rigged mixamo; clips idle/walk/shoot/punch/hit/death from Ludo presets (Ludo create3DModelImage + create3DModel rig + animate3DModelPreset)"
+  },
+  "music/music.opus": {
+   "source": "music.mp3",
+   "options": [
+    "--music",
+    "--opus"
+   ],
+   "made": "Ludo createMusic (90 s, loop): \"driving industrial electronic action music for a first-person shooter in a junkyard\"; arc_import.py --music --opus (64 kbit/s)"
+  },
+  "sfx/boom.mp3": {
+   "source": "boom.mp3",
+   "options": [],
+   "made": "Ludo createSoundEffect: \"small robot explosion, metal debris burst\""
+  },
+  "sfx/empty.mp3": {
+   "source": "empty.mp3",
+   "options": [],
+   "made": "Ludo createSoundEffect: \"empty gun dry fire click\""
+  },
+  "sfx/hit.mp3": {
+   "source": "hit.mp3",
+   "options": [],
+   "made": "Ludo createSoundEffect: \"bullet hitting a metal robot, metallic clang\""
+  },
+  "sfx/hurt.mp3": {
+   "source": "hurt.mp3",
+   "options": [],
+   "made": "Ludo createSoundEffect: \"player taking damage, grunt with an electric buzz\""
+  },
+  "sfx/pickup.mp3": {
+   "source": "pickup.mp3",
+   "options": [],
+   "made": "Ludo createSoundEffect: \"item pickup, bright rising chime\""
+  },
+  "sfx/plasma.mp3": {
+   "source": "plasma.mp3",
+   "options": [],
+   "made": "Ludo createSoundEffect: \"robot firing a slow plasma bolt\""
+  },
+  "sfx/reload.mp3": {
+   "source": "reload.mp3",
+   "options": [],
+   "made": "Ludo createSoundEffect: \"sci-fi pistol reload, energy cell clicked in\""
+  },
+  "sfx/shot.mp3": {
+   "source": "shot.mp3",
+   "options": [],
+   "made": "Ludo createSoundEffect: \"punchy sci-fi blaster pistol shot\""
+  },
+  "sfx/wave.mp3": {
+   "source": "wave.mp3",
+   "options": [],
+   "made": "Ludo createSoundEffect: \"industrial alarm horn, two short blasts\""
+  },
+  "textures/floor.jpg": {
+   "made": "Ludo createTile (square, Hand-Painted): \"cracked dirty concrete ground with oil stains, rust patches and scattered small metal scraps, scrapyard floor\"; resized to 512 px"
+  },
+  "textures/wall.jpg": {
+   "made": "Ludo createTile (square, Hand-Painted): \"wall of stacked crushed rusty car panels and corrugated metal sheets in red, yellow and grey, horizontal layers, scrapyard\"; resized to 512 px; drawn on cubes"
+  }
+ }
+}

@@ -2,6 +2,42 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.25 — 3 Dec 2026: an FPS template (Scrap Yard)
+
+Allan asked whether there was an FPS template; there wasn't, so this adds one. No engine changes.
+
+- **`new_game.py MyGame --template fps`** makes Scrap Yard, a first-person arena shooter in a walled scrapyard.
+  - **Controls:** a click captures the mouse (ESC lets go); WASD, mouse look, left button fires, R reloads, SHIFT
+    sprints, SPACE jumps. Gamepad: sticks, RT, X, A.
+  - **The blaster:** hitscan, 12-shot magazine, auto-reload when empty. Head shots do 2.5x.
+  - **Walkers:** rigged robots with idle, walk, shoot, punch, hit and death clips. They path round the cover on a
+    navmesh, stop and wind up when they see you, then fire slow plasma you can sidestep; up close they punch.
+  - **Drones:** they hover out of reach, then dart in and zap.
+  - **Barrels:** red barrels explode, hurt everything near them and set each other off.
+  - **Pickups and waves:** health and ammo packs come back after 15 s. Waves grow by two robots each.
+  - **The level:** one `MAP` of strings is read by the navmesh, the shots' walls, collisions and drawing alike.
+  - **Built from ARC's own parts:** the first-person camera rig, `arc_shot_fire` / `arc_shot_cast` with body and
+    head targets, `arc_nav_agent`s, `arc_popup_text`, decals and particles.
+  - **Saves:** `save_state` keeps the shots in flight too, so rewind and the timeline work mid-fight.
+- **Juice:** the gun bobs, sways and kicks, and pulls back near walls so it never pokes through them. The crosshair
+  opens up as you fire and shows hit and kill ticks. A red arrow points at whoever hit you, and walkers glow while
+  aiming and char as they die.
+- **Art, all made with Ludo (about 60 credits):**
+  - seven models: the walker with its clips, a drone, the gun, a crate, a barrel, a health pack and an ammo box;
+  - two seamless tiles, for the floor and the walls;
+  - nine sound effects, and the music as Opus.
+  - Total: 3.7 MB.
+- **Tests:** six acceptance blocks with 68 checks:
+  - moving, and walls stopping you;
+  - head shots, body shots and drones;
+  - ammo and reloading;
+  - robots fighting back, death and restart;
+  - the barrel chain and pickups;
+  - waves, plus a `state_check`.
+- **Also:** `build.bat`'s template loop lists `fps`. `NOTES.md` explains the code, and `assets/manifest.json`
+  records how every file was made.
+- **Command name:** the game's own reload command is `reload_gun`, because `reload` is ARC's asset reload.
+
 ## 0.10.24 — 2 Dec 2026: Opus music (.opus)
 
 Step 6 of the compression plan, as Allan chose: ARC's own decoder for Opus's music mode (CELT), checked against libopus.

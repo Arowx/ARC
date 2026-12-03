@@ -127,7 +127,7 @@ you found replays headless. `docs/MCP.md` has the details.
 
 ## Starting a new game from a template (0.9.1)
 
-`python3 <ARC>/tools/new_game.py ../MyGame --template tactics` (or `shooter`, `platformer`, `racer`, `cards`, `deck`;
+`python3 <ARC>/tools/new_game.py ../MyGame --template tactics` (or `shooter`, `platformer`, `racer`, `cards`, `deck`, `fps`;
 `--list-templates`) makes a playable game: the rules in `tick()`, a full `dump()`, debug commands for
 agents, tunables, `save_state`/`load_state` (so rewind and the timeline work), `tests/acceptance.md` with checks of its
 rules (`python3 <ARC>/tools/arc_check.py tests/acceptance.md`, which builds the game with its own script: `game .`), a
@@ -137,6 +137,10 @@ racer, Twenty-One, the deck crawler) with models, animation, sound, music, parti
 into the game's `assets/`. `assets/manifest.json` says how each file was made and imported, and the game's `NOTES.md`
 explains the code. Swap the art by importing over a file with the same name, or grow the rules and keep the checks
 passing.
+0.10.25: `--template fps` is Scrap Yard, a first-person arena shooter: mouse look (a click captures the mouse), a
+hitscan blaster with head shots and reloading, walkers that path round cover on a navmesh and fire dodgeable plasma,
+diving drones, exploding barrels, pickups and waves. Its level is one `MAP` of strings that the navmesh, the shots'
+walls, collisions and drawing all read. Aim in scripts with `look YAW PITCH` (degrees) and `fire`.
 
 ## Seeing the screen without pictures: `frame` (0.9.0)
 
