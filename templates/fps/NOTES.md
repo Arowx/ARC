@@ -1,0 +1,57 @@
+## This game started from the fps template (Scrap Yard)
+
+- **The level:** `MAP` (20 x 20 characters, each a 2 x 2 cell) is the only description of the yard: `#` wall, `C`
+  crates (a stack of two: full cover), `B` barrel, `S` spawn pad, `P` start, `H` health, `A` ammo. The navmesh
+  (`arc_navmesh_add_grid`), the shots' walls (`blocks()` for `arc_shots_set_world`), the player's collisions
+  (`wall_at`) and the drawing all read it, so editing the strings changes everything at once. More levels: more
+  `MAP` arrays and a `level` field, rebuilding the navmesh when it changes.
+- **State:** `Game G` holds fixed pools (`MAX_ENEMIES`, `MAX_BARRELS`, `MAX_PICKUPS`), with each enemy's
+  `arc_nav_agent` inside (plain data). `save_state`/`load_state` copy `G` and then ARC's shots in flight
+  (`arc_shots_save` / `_load`), so rewind, seek and the timeline see plasma bolts mid-air. Keep `G` pointer-free.
+- **Looking and moving:** the camera is an `arc_cam_rig` of kind `ARC_RIG_FIRST` at `eye_pos()` with `G.yaw` /
+  `G.pitch`; yaw 0 looks along +z (`fwd_flat`), right is `(-cos yaw, 0, sin yaw)` (`right_of`). A click captures the
+  mouse (`arc_mouse_capture`; that click doesn't fire), ESC lets go. Walls stop the player with three probes per axis
+  (`move_axis`), so it slides along them. Gamepad: left stick, right stick, RT, X, A.
+- **Shooting:** `fire()` casts from the eye along the view (`arc_shot_cast`) to find what the crosshair is on, then
+  fires a hitscan `arc_shot_fire` from the gun's muzzle to that point (tracer, sparks, decal and flash come from the
+  shot desc). Targets are set each tick in `set_targets()`: walker bodies (capsules up to 1.43 m) and heads (a 0.22
+  sphere at 1.66 m) as ids `T_BODY + i` / `T_HEAD + i`, drones, barrels, the player. `tick_hits()` turns
+  `arc_shots_hits` into damage: blaster 20 (`damage` tunable), heads x2.5, plasma 12 to the player.
+- **Enemies** (`KINDS[]`: hit points, speed, score, radius):
+  - walkers re-path to the player every half second, stop when they see you (`los()` against the walls) between
+    3 and 16 m, wind up for 32 ticks (the arm cannon glows) and fire a slow plasma projectile (`fire_plasma`,
+    speed 11: you can sidestep it); under 1.9 m they punch (15). A head shot during the windup delays it.
+  - drones hover 3.2 m out at 1.9 m up; when their cooldown ends they dart in (faster, lower) and zap (10), then
+    back off. One shot kills one.
+  - `arc_nav_agents_separate` keeps them apart, and a final push keeps them out of the player's space.
+- **Barrels** blow up 1 tick after a hit (`light_barrel` / `explode_barrel`): damage to everything in 4.5 m with a
+  clear line (enemies 20-140, the player 5-65), and other barrels in range go off 9-12 ticks later (chains).
+- **Waves:** `start_wave(n)` queues 3 + 2n robots (24 at most), spawned one every 45 ticks at the spawn pad furthest
+  from the player (at most 10 alive). A cleared wave pays 12 reserve ammo, shows "WAVE n CLEAR" for 3 s, then the
+  next starts. Score: walker 100 x wave (+50 x wave for a head-shot kill), drone 50 x wave.
+- **Juice:** the gun is drawn in the camera's frame (`draw_gun`: bob, sway from looking, kick, a reload dip, pulled
+  back when a wall is within a metre so it never pokes through); `G.kick` lifts the view and opens the crosshair;
+  hit ticks (white) and kill ticks (red) on the crosshair; `arc_popup_text` for scores and HEADSHOT; a red arrow
+  points at whoever hit you (`G.hurt_dir`); the screen flashes red; shake through the rig; death sinks the camera.
+  Walkers flash white when hit, glow while aiming, and char as they die.
+- **Assets:** made with Ludo (ludo.ai) and imported with `tools/arc_import.py`:
+
+  | Asset | Import options |
+  |---|---|
+  | walker | `--height 1.9`, plus `--anim idle.glb walk.glb shoot.glb punch.glb hit.glb death.glb` (rigged mixamo; Ludo presets) |
+  | drone | `--height 0.7 --origin centre` |
+  | gun | `--yaw 180 --fit-uniform 0.3 0.3 0.3 --origin centre` (the model faced backwards) |
+  | crate | `--height 1.3` |
+  | barrel | `--height 1.15` |
+  | health, ammo | `--footprint 0.6` |
+
+  All use `--texture-size 512`. Walls are cubes with `textures/wall.jpg` (a seamless Ludo tile); the floor is
+  `textures/floor.jpg` repeated with `uv_scale`. The music is Opus (`arc_import.py --music --opus`).
+  `assets/manifest.json` records every file; `arc_import.py --manifest --game .` re-imports the models from `art/`.
+- **Agent commands:** `look YAW [PITCH]` (degrees), `fire`, `reload_gun` (`reload` is ARC's own asset reload), `tp X Z`, `spawn_at X Z [walker|drone]`
+  (awake at once), `barrel X Z`, `wave N`, `clear`, `health N`, `ammo MAG [RESERVE]`, `freeze` (enemies hold still),
+  `god`, `restart`. Mouse look only works while the mouse is captured, so `look` holds in scripted runs.
+- **Tunables:** `speed`, `sensitivity`, `fov` (degrees), `damage`, `fire_rate`, `enemy_speed`.
+- **High score:** kept with `arc_save("best")`.
+- **Tests:** `tests/acceptance.md` has six blocks: moving, shooting, ammo, robots fighting back and death, barrels
+  and pickups, waves and `state_check`.

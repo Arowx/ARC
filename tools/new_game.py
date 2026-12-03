@@ -9,7 +9,7 @@
     python tools/new_game.py D:/Projects/MyGame --web-packs "levels music"   # web build: a small first package, those
                                                                        # folders of assets/ fetched on demand (0.8.6)
     python tools/new_game.py D:/Projects/MyGame --template tactics     # start from a genre template (0.9.1):
-                                                                       # tactics, shooter, platformer, racer, cards, deck
+                                                                       # tactics, shooter, platformer, racer, cards, deck, fps
     python tools/new_game.py D:/Projects/MyGame --add-mcp             # write .mcp.json into an existing game (0.10.10)
     python tools/new_game.py --list-templates
 
