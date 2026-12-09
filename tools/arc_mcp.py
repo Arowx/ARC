@@ -86,9 +86,9 @@ class Game:
     def build(self, window, source=None):
         d = self.game_dir
         if source and self.is_arc_repo():
-            if os.name == 'nt': cmd = ['cmd', '/c', 'build.bat', source]
+            if os.name == 'nt': cmd = ['cmd', '/c', os.path.join(d, 'build.bat'), source]
             else: cmd = ['sh', 'build.sh', 'linux' if window else 'headless', source]
-        elif os.name == 'nt': cmd = ['cmd', '/c', 'build.bat'] + ([] if window else ['headless'])
+        elif os.name == 'nt': cmd = ['cmd', '/c', os.path.join(d, 'build.bat')] + ([] if window else ['headless'])
         else: cmd = ['sh', 'build.sh', 'linux' if window else 'headless']
         env = dict(os.environ, ARC_NO_LAUNCH='1')   # 0.10.15: a game's plain build.bat would ask to launch it
         r = subprocess.run(cmd, cwd=d, capture_output=True, text=True, errors='replace', env=env)

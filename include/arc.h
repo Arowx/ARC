@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.25"
-#define ARC_VERSION_NUM 1025  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.26"
+#define ARC_VERSION_NUM 1026  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -118,6 +118,7 @@ extern "C" {
 #define ARC_HAS_UI_SCROLL      1017  /* arc_ui_begin_scroll / arc_ui_content_height: panels with a height limit, scrolled by drag and wheel */
 #define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_MESHOPT        1023  /* .arcm version 5: geometry through meshoptimizer's codecs (mesh2arcm.py / arc_import.py --meshopt) */
+#define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
 #define ARC_HAS_OPUS           1024  /* .opus sounds and music (Ogg Opus, CELT: tools/audio_convert.py --opus, arc_import.py --opus) */
 #define ARC_HAS_ZSTD           1020  /* Zstd-compressed .arct (version 2) textures and pack entries (method 2, pack version 2) load */
 
@@ -420,6 +421,13 @@ typedef struct {
     /* 0.10.13: 2D vertices a frame (text, rects, sprites, 2D lines: 6 a quad); 0 = 1,048,576. Over it, later 2D draws
        are dropped (the HUD, drawn last, first): stats.vertices_2d says how close a frame comes. 24 bytes each. */
     int max_2d_vertices;
+    /* 0.10.26: letter, digit and punctuation keys by their place on the keyboard on Windows and Linux too, named as on
+       a US QWERTY keyboard (as the web build always does, from KeyboardEvent.code): ARC_KEY_W is the key left of E
+       whatever is printed on it, so WASD moves on AZERTY, QWERTZ and Dvorak keyboards. Typed text (arc_text_input)
+       still follows the layout; show prompts with arc_key_label (the label printed on the key there: "Z" for
+       ARC_KEY_W on AZERTY). Arrows, F-keys and the like are the same either way. Also --physical-keys, or
+       arc_input_physical_keys at run time. false = keys follow the layout on Windows and Linux, as before. */
+    bool physical_keys;
 } arc_app;
 
 ARC_GAME_API arc_app  arc_main(int argc, char **argv);   /* YOU implement this */
@@ -495,6 +503,13 @@ ARC_API bool     arc_mouse_captured(void);
 ARC_API float  arc_mouse_wheel(void);         /* wheel steps this tick */
 ARC_API arc_key     arc_key_from_name(const char *name);   /* "A", "SPACE", "LEFT", "MOUSE_LEFT", "PAD_A"... */
 ARC_API const char *arc_key_name(arc_key k);
+/* 0.10.26: what is printed on that key on this keyboard (the layout's label: "Z" for ARC_KEY_W on a French AZERTY
+   keyboard with physical keys, see arc_app.physical_keys), for prompts like "Z Q S D to move". The key's ARC name
+   (arc_key_name) where the platform can't tell: headless runs, keys that don't depend on the layout, browsers
+   without navigator.keyboard. The text stays valid until the next call. */
+ARC_API const char *arc_key_label(arc_key k);
+ARC_API void        arc_input_physical_keys(bool on);   /* 0.10.26: switch physical keys on or off (arc_app.physical_keys) */
+ARC_API bool        arc_input_physical(void);           /* 0.10.26: letter keys go by position here (always on the web) */
 ARC_API arc_key     arc_key_any_pressed(void);    /* a keyboard key that went down this tick (for rebinding), else NONE */
 /* A press and release between two ticks still counts: the key is down for one tick. */
 ARC_API const char *arc_text_input(void);         /* UTF-8 text typed this tick ("" if none); for name entry, chat */

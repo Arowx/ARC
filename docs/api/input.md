@@ -24,6 +24,17 @@ ARC_API bool arc_mouse_captured(void);
 ARC_API float arc_mouse_wheel(void);    // wheel steps this tick
 ARC_API arc_key arc_key_from_name(const char *name);    // "A", "SPACE", "LEFT", "MOUSE_LEFT", "PAD_A"...
 ARC_API const char *arc_key_name(arc_key k);
+```
+
+0.10.26: what is printed on that key on this keyboard (the layout's label: "Z" for ARC_KEY_W on a French AZERTY
+   keyboard with physical keys, see arc_app.physical_keys), for prompts like "Z Q S D to move". The key's ARC name
+   (arc_key_name) where the platform can't tell: headless runs, keys that don't depend on the layout, browsers
+   without navigator.keyboard. The text stays valid until the next call.
+
+```c
+ARC_API const char *arc_key_label(arc_key k);
+ARC_API void arc_input_physical_keys(bool on);    // 0.10.26: switch physical keys on or off (arc_app.physical_keys)
+ARC_API bool arc_input_physical(void);    // 0.10.26: letter keys go by position here (always on the web)
 ARC_API arc_key arc_key_any_pressed(void);    // a keyboard key that went down this tick (for rebinding), else NONE
 ```
 

@@ -319,6 +319,14 @@ with the tool rather than copying them; the speech modes (SILK) are refused. Con
 generator gave) when you can: an MP3 turned into Opus is compressed twice. After changing `src/arc_opus.c`, run
 `python3 tests/opus_test.py --fuzz 300`.
 
+## Keyboard layouts (0.10.26)
+
+Games moved with WASD (or any letter keys chosen for their place) should set `arc_app.physical_keys = true`:
+`ARC_KEY_W` is then the key left of E on every keyboard (US names, as the web build always does), so French AZERTY,
+German QWERTZ and Dvorak players move with the same fingers. Typed text still follows the layout. Show prompts with
+`arc_key_label(ARC_KEY_W)` ("Z" on AZERTY), not a fixed letter. Agent `press W` means that position either way, and
+`dump.input.physical_keys` says whether it is on. `--physical-keys` turns it on for a run; the fps template has it on.
+
 ## Releasing: `tools/arc_release.py` (0.9.0)
 
 `python3 <ARC>/tools/arc_release.py --dry-run` first: it runs the doctor and lists what would be built, signed and pushed.

@@ -800,5 +800,6 @@ arc_app arc_main(int argc, char **argv) {
     (void)argc; (void)argv;
     return (arc_app){ .title = "{title}", .width = 1280, .height = 720, .clear_color = 0x302820,
                       .init = init, .tick = tick, .draw = draw, .dump = dump, .command = command,
-                      .save_state = save_state, .load_state = load_state };
+                      .save_state = save_state, .load_state = load_state,
+                      .physical_keys = true };   /* WASD by position: AZERTY and QWERTZ players move with the same keys */
 }

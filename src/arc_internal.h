@@ -502,7 +502,14 @@ typedef struct {
     bool (*mouse_captured)(void);
     /* 0.7.1 threads for background loading (optional: NULL = load on the main thread, a slice each frame) */
     const struct arc__threads *threads;
+    /* 0.10.26: the label printed on a key on this keyboard layout (UTF-8, NULL = not known): arc_key_label */
+    const char *(*key_label)(arc_key k);
 } arc__platform;
+/* 0.10.26 physical keys: on Windows and Linux, letters, digits and punctuation from the key's position (a PC set-1
+   scan code, the same numbers as Linux evdev key codes for this block of the keyboard) instead of the layout */
+extern bool arc__physical_keys;
+arc_key arc__key_from_scancode(unsigned sc);   /* ARC_KEY_NONE for keys that don't depend on the layout */
+int     arc__scancode_of(arc_key k);           /* the reverse; 0 = none */
 typedef struct arc__threads {
     void *(*start)(void (*fn)(void *), void *arg);   /* NULL on failure */
     void  (*join)(void *thread);

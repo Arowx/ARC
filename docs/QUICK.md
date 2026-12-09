@@ -36,7 +36,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Random numbers (deterministic, PCG32)](api/random-numbers.md) - 13 names
 - [Memory](api/memory.md) - 28 names
 - [App, time and the main loop](api/app-time-and-the-main-loop.md) - 30 names
-- [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 31 names
+- [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 34 names
 - [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md) - 3 names
 - [JSON writer (for dump() and tools)](api/json-writer.md) - 14 names
 - [Colours, meshes and materials](api/graphics-meshes.md) - 43 names
@@ -223,6 +223,9 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_mouse_wheel` - wheel steps this tick
 - `arc_key_from_name` - "A", "SPACE", "LEFT", "MOUSE_LEFT", "PAD_A"...
 - `arc_key_name`
+- `arc_key_label` - 0.10.26: what is printed on that key on this keyboard (the layout's label: "Z" for ARC_KE…
+- `arc_input_physical_keys` - 0.10.26: switch physical keys on or off (arc_app.physical_keys)
+- `arc_input_physical` - 0.10.26: letter keys go by position here (always on the web)
 - `arc_key_any_pressed` - a keyboard key that went down this tick (for rebinding), else NONE
 - `arc_text_input` - UTF-8 text typed this tick ("" if none); for name entry, chat
 - `arc_axis` _(type)_ - Gamepad: buttons are arc_keys (ARC_PAD_*); sticks and triggers are axes.

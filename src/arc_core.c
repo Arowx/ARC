@@ -956,6 +956,41 @@ arc_key arc_key_from_name(const char *name) {
     for (int n = 0; n < ARC__COUNTOF(k_names); n++) if (!strcmp(up, k_names[n].name)) return k_names[n].key;
     return ARC_KEY_NONE;
 }
+/* 0.10.26 physical keys: set-1 scan codes (= evdev KEY_* codes) of the keys whose meaning depends on the layout */
+bool arc__physical_keys;
+static const uint8_t k_scan[] = {   /* pairs: scan code, arc_key */
+    0x02, '1', 0x03, '2', 0x04, '3', 0x05, '4', 0x06, '5', 0x07, '6', 0x08, '7', 0x09, '8', 0x0A, '9', 0x0B, '0',
+    0x0C, ARC_KEY_MINUS, 0x0D, ARC_KEY_EQUAL,
+    0x10, 'Q', 0x11, 'W', 0x12, 'E', 0x13, 'R', 0x14, 'T', 0x15, 'Y', 0x16, 'U', 0x17, 'I', 0x18, 'O', 0x19, 'P',
+    0x1A, ARC_KEY_LBRACKET, 0x1B, ARC_KEY_RBRACKET,
+    0x1E, 'A', 0x1F, 'S', 0x20, 'D', 0x21, 'F', 0x22, 'G', 0x23, 'H', 0x24, 'J', 0x25, 'K', 0x26, 'L',
+    0x27, ARC_KEY_SEMICOLON, 0x28, ARC_KEY_APOSTROPHE, 0x29, ARC_KEY_GRAVE, 0x2B, ARC_KEY_BACKSLASH,
+    0x2C, 'Z', 0x2D, 'X', 0x2E, 'C', 0x2F, 'V', 0x30, 'B', 0x31, 'N', 0x32, 'M',
+    0x33, ARC_KEY_COMMA, 0x34, ARC_KEY_PERIOD, 0x35, ARC_KEY_SLASH,
+};
+arc_key arc__key_from_scancode(unsigned sc) {
+    for (size_t i = 0; i + 1 < sizeof k_scan; i += 2) if (k_scan[i] == sc) return (arc_key)k_scan[i + 1];
+    return ARC_KEY_NONE;
+}
+int arc__scancode_of(arc_key k) {
+    for (size_t i = 0; i + 1 < sizeof k_scan; i += 2) if ((arc_key)k_scan[i + 1] == k) return k_scan[i];
+    return 0;
+}
+void arc_input_physical_keys(bool on) {
+    if (on == arc__physical_keys) return;
+    arc__physical_keys = on; arc__input_clear();   /* a key held across the switch would never see its release */
+}
+bool arc_input_physical(void) {
+#if defined(__EMSCRIPTEN__) && !defined(ARC_HEADLESS_ONLY)
+    return true;
+#else
+    return arc__physical_keys;
+#endif
+}
+const char *arc_key_label(arc_key k) {
+    const char *s = G.plat && G.plat->key_label ? G.plat->key_label(k) : NULL;
+    return s && s[0] ? s : arc_key_name(k);
+}
 const char *arc_key_name(arc_key k) {
     static char one[2];
     if ((k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9')) { one[0] = (char)k; one[1] = 0; return one; }
@@ -1437,6 +1472,7 @@ static void write_dump(arc_json *j) {
         for (int i = 0; i < n; i++) down += !arc_touch_get(i)->released;
         arc_json_obj_k(j, "input");
         arc_json_int_k(j, "touches", down); arc_json_bool_k(j, "touch_mode", arc_touch_mode());
+        arc_json_bool_k(j, "physical_keys", arc_input_physical());   /* 0.10.26 */
         arc_json_arr_k(j, "touch");
         for (int i = 0; i < n; i++) {
             const arc_touch *t = arc_touch_get(i);
@@ -2370,6 +2406,7 @@ static void usage(void) {
          "  --headless            no window; software renderer; runs as fast as possible\n"
          "  --hot                 reload textures, meshes, animations and sounds when their files change\n"
          "  --dev                 developer keys: ` inspector, F3 FPS overlay, F2 tile editor, F9 timeline\n"
+         "  --physical-keys       letter keys by position (US names) on any layout, as arc_app.physical_keys\n"
          "  --fps                 show the FPS overlay (frame rate, timings, draw calls, frame-time graph)\n"
          "  --timeline            show the replay timeline (F9 with --dev or in a replay)\n"
          "  --frames N            quit after N ticks\n"
@@ -2493,6 +2530,7 @@ int arc__startup(int argc, char **argv, const arc__platform *plat) {
     if (!G.app.perm_mb) G.app.perm_mb = 64;
     if (!G.app.frame_mb) G.app.frame_mb = 16;
     G.tick_hz = G.app.tick_hz;
+    arc__physical_keys = G.app.physical_keys || arc_arg_flag("physical-keys");   /* 0.10.26 */
     const char *v;
     if ((v = arc_arg_value("tick-hz"))) G.tick_hz = arc_clampi(atoi(v), 1, 1000);
     if (!app_owns("seed") && (v = arc_arg_value("seed"))) g_seed = strtoull(v, NULL, 10);
@@ -2853,4 +2891,4 @@ static bool hl_init(const arc_app *app, int w, int h) { (void)app; return arc__g
 static void hl_poll(void) {}
 static void hl_present(void) {}
 static void hl_shutdown(void) {}
-const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };

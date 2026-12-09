@@ -2,6 +2,32 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.26 — 9 Dec 2026: keys by position (AZERTY WASD); build.bat by full path
+
+Two requests from Echo Meridian.
+
+- **Physical keys** (`incoming/echo-meridian-letter-keys-by-physical-position-on-windows-and-linux-azerty.md`):
+  - `arc_app.physical_keys = true` (or `--physical-keys`, or `arc_input_physical_keys(bool)` at run time) makes
+    `ARC_KEY_A..Z`, `0..9` and the punctuation keys mean positions, named as on a US QWERTY keyboard. On Windows ARC
+    reads the scan code; on Linux it reads the evdev keycode. One fixed table serves both, because the two use the
+    same numbers for that part of the keyboard. So WASD moves on AZERTY, QWERTZ and Dvorak keyboards, as it already
+    did on the web.
+  - Arrows, F-keys, Enter and the rest keep their mapping. Typed text still follows the layout.
+  - Existing games behave as before: the option is off by default. The fps template turns it on.
+  - `arc_key_label(k)` gives the label printed on the key in the current layout, upper case: "Z" for `ARC_KEY_W` on
+    AZERTY. It reads `MapVirtualKey` on Windows, XKB on Linux and `navigator.keyboard.getLayoutMap()` in Chromium
+    browsers. Elsewhere, and headless, it falls back to `arc_key_name`.
+  - `arc_input_physical()` says which way keys work. `dump.input.physical_keys` shows it.
+  - `ARC_HAS_PHYSICAL_KEYS` 1026.
+  - Self-test `tests/test_v1026.c` checks the position table both ways (the AZERTY Z, Q and M places, punctuation,
+    keys left alone), the switch, and the labels.
+  - Still owed: a real check on a Windows PC switched to French (AZERTY). The key printed Z should then move forward.
+- **build.bat by full path**
+  (`incoming/echo-meridian-arc-check-game-fails-on-windows-when-the-current-folder-isn-.md`):
+  - With `NoDefaultCurrentDirectoryInExePath` set, `cmd /c build.bat` doesn't look in the current folder, so
+    `arc_check`'s `game .` stopped with "'build.bat' is not recognized".
+  - `arc_check`, `arc_report`, `arc_release` and the MCP server's builds now run `cmd /c <game>\build.bat ...`.
+
 ## 0.10.25 — 3 Dec 2026: an FPS template (Scrap Yard)
 
 Allan asked whether there was an FPS template; there wasn't, so this adds one. No engine changes.

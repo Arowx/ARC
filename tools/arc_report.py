@@ -126,7 +126,7 @@ def report(game, seeds=None, frames=600, fields=None, cmd=None, sessions=False):
     R['acceptance'] = acceptance(game)   # builds the headless exe on the way (game . lines)
     exe = arc_brief.headless_exe(game, None, None)
     if not exe and arc_brief.project_name(game):   # no check files built it: build it here
-        cmdline = ['cmd', '/c', 'build.bat', 'headless'] if os.name == 'nt' else ['sh', 'build.sh', 'headless']
+        cmdline = ['cmd', '/c', os.path.join(game, 'build.bat'), 'headless'] if os.name == 'nt' else ['sh', 'build.sh', 'headless']
         subprocess.run(cmdline, cwd=game, capture_output=True, env=dict(os.environ, ARC_NO_LAUNCH='1'))
         exe = arc_brief.headless_exe(game, None, None)
     R['exe'] = exe
