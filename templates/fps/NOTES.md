@@ -10,7 +10,10 @@
   (`arc_shots_save` / `_load`), so rewind, seek and the timeline see plasma bolts mid-air. Keep `G` pointer-free.
 - **Looking and moving:** the camera is an `arc_cam_rig` of kind `ARC_RIG_FIRST` at `eye_pos()` with `G.yaw` /
   `G.pitch`; yaw 0 looks along +z (`fwd_flat`), right is `(-cos yaw, 0, sin yaw)` (`right_of`). A click captures the
-  mouse (`arc_mouse_capture`; that click doesn't fire), ESC lets go. Walls stop the player with three probes per axis
+  mouse (`arc_mouse_capture`; that click doesn't fire), ESC lets go. `arc_app.physical_keys` (0.10.26) makes WASD
+  mean the keys' positions, so AZERTY and QWERTZ keyboards move the same way; show key prompts with `arc_key_label`.
+  0.10.27: `rig.look_pending` makes the camera (and `draw_gun`) add `arc_mouse_pending()` each frame, so the view
+  turns every frame on 120-144 Hz screens while `G.yaw` still changes only in `tick()` (shots use the tick's aim). Walls stop the player with three probes per axis
   (`move_axis`), so it slides along them. Gamepad: left stick, right stick, RT, X, A.
 - **Shooting:** `fire()` casts from the eye along the view (`arc_shot_cast`) to find what the crosshair is on, then
   fires a hitscan `arc_shot_fire` from the gun's muzzle to that point (tracer, sparks, decal and flash come from the

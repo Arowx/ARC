@@ -64,6 +64,8 @@ class Game:
 
     # ---- project ----
     def project_name(self):
+        n = arc_brief.layout(self.game_dir).get('name')   # 0.10.27: arc_game.json first
+        if isinstance(n, str) and n: return n
         for f in ('build.sh', 'build.bat'):
             p = os.path.join(self.game_dir, f)
             if os.path.exists(p):
@@ -79,16 +81,25 @@ class Game:
         if source:   # ARC's own repo: build/<name>(_headless)
             name = os.path.splitext(os.path.basename(source))[0]
             return os.path.join(self.game_dir, 'build', name + ('' if window or os.name == 'nt' else '_headless') + ext)
+        L = arc_brief.layout(self.game_dir)
+        if not window and L.get('exe_headless'): return arc_brief.layout_path(self.game_dir, L['exe_headless'])
         name = self.project_name()
         if not name: return None
         return os.path.join(self.game_dir, 'build', name + ('' if window else '_headless') + ext)
 
+    def named_exe(self, exe):
+        """0.10.27: an exe argument that names one of arc_game.json's extra_exes ("3d") -> its path; else as given."""
+        extra = arc_brief.layout(self.game_dir).get('extra_exes') or {}
+        if exe and isinstance(extra, dict) and exe in extra:
+            return arc_brief.layout_path(self.game_dir, extra[exe])
+        return exe
+
     def build(self, window, source=None):
         d = self.game_dir
         if source and self.is_arc_repo():
-            if os.name == 'nt': cmd = ['cmd', '/c', 'build.bat', source]
+            if os.name == 'nt': cmd = ['cmd', '/c', os.path.join(d, 'build.bat'), source]
             else: cmd = ['sh', 'build.sh', 'linux' if window else 'headless', source]
-        elif os.name == 'nt': cmd = ['cmd', '/c', 'build.bat'] + ([] if window else ['headless'])
+        elif os.name == 'nt': cmd = ['cmd', '/c', os.path.join(d, 'build.bat')] + ([] if window else ['headless'])
         else: cmd = ['sh', 'build.sh', 'linux' if window else 'headless']
         env = dict(os.environ, ARC_NO_LAUNCH='1')   # 0.10.15: a game's plain build.bat would ask to launch it
         r = subprocess.run(cmd, cwd=d, capture_output=True, text=True, errors='replace', env=env)
@@ -180,7 +191,7 @@ TOOLS = [
                   'person can watch (it holds still between calls; arc_step moves it on, arc_live(run=true) lets it run). '
                   'args: extra flags, e.g. "--seed 7 --size 1280x720". exe: a path instead of the project\'s build.',
      {'window': ('boolean', 'open the window (default false: headless)'), 'args': ('string', 'extra command-line flags'),
-      'exe': ('string', 'game executable (default: the project\'s build/<name>[_headless])'), 'source': ('string', 'ARC repo only: the .c file (finds its exe)')}, []),
+      'exe': ('string', 'game executable (default: the project\'s build/<name>[_headless], or arc_game.json\'s exe_headless), or a name from arc_game.json\'s extra_exes such as "3d"'), 'source': ('string', 'ARC repo only: the .c file (finds its exe)')}, []),
     ('arc_command', 'Run ARC agent commands ("step 30; press D; step 10; release D") exactly as in --cmd scripts and '
                     'return their output. Every command in <ARC>/AGENTS.md works, and the game\'s own commands.',
      {'command': ('string', 'one or more commands separated by ;'), 'timeout': ('number', 'seconds to wait (default 120)')}, ['command']),
@@ -221,7 +232,7 @@ TOOLS = [
      {'script': ('string', 'agent commands, e.g. "step 60; press D; step 10; release D"'),
       'expect': ('array', 'checks, e.g. ["tick >= 60", "game.score == 10"] (a string with one per line works too)'),
       'args': ('string', 'command-line flags for the game (a change restarts it)'), 'build': ('boolean', 'true: always build; false: never'),
-      'source': ('string', 'ARC repo only: the .c file'), 'exe': ('string', 'run this executable (never built)'),
+      'source': ('string', 'ARC repo only: the .c file'), 'exe': ('string', 'run this executable (never built), or a name from arc_game.json\'s extra_exes such as "3d"'),
       'restart': ('boolean', 'start the game afresh first (tick 0)')}, []),
     ('arc_brief', 'A short brief of the game to read first (0.10.16): ARC version it needs, where init/tick/draw/dump/command '
                   'live, the dump() fields (from a real run), debug commands, tunables, meshes, assets, features, open requests. '
@@ -250,7 +261,7 @@ class Server:
 
     def t_arc_start(self, a):
         window = bool(a.get('window'))
-        exe = a.get('exe') or self.g.default_exe(window, a.get('source'))
+        exe = self.g.named_exe(a.get('exe')) or self.g.default_exe(window, a.get('source'))
         if not exe: raise RuntimeError('no exe: give exe, or run from a game folder (with build.sh / build.bat)')
         if window and not a.get('exe') and not a.get('source') and os.name != 'nt' and not os.path.exists(exe):
             pass
@@ -407,7 +418,7 @@ class Server:
     def t_arc_run(self, a):
         g, notes, t0 = self.g, [], time.time()
         source = a.get('source')
-        exe = a.get('exe') or g.default_exe(False, source)
+        exe = g.named_exe(a.get('exe')) or g.default_exe(False, source)
         given = bool(a.get('exe'))
         if not exe and g.running() and not g.window: exe, given = g.exe, True   # keep using the game already running
         if not exe: raise RuntimeError('no exe: give exe, or run from a game folder (with build.sh / build.bat)')

@@ -5,6 +5,7 @@
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 #include <X11/Xatom.h>
+#include <X11/XKBlib.h>   /* 0.10.26 XkbKeycodeToKeysym (arc_key_label) */
 #include <sys/ioctl.h>
 #include <GL/glx.h>
 #include <dlfcn.h>
@@ -207,7 +208,12 @@ static void x_poll(void) {
                 XEvent nx; XPeekEvent(X.dpy, &nx);
                 if (nx.type == KeyPress && nx.xkey.time == e.xkey.time && nx.xkey.keycode == e.xkey.keycode) { XNextEvent(X.dpy, &nx); break; }
             }
-            arc_key k = map_key(XLookupKeysym(&e.xkey, 0)); if (k) arc__input_key(k, e.type == KeyPress);
+            arc_key k = map_key(XLookupKeysym(&e.xkey, 0));
+            if (arc__physical_keys && e.xkey.keycode >= 8) {   /* 0.10.26: letters, digits, punctuation by position (evdev code + 8) */
+                arc_key p = arc__key_from_scancode(e.xkey.keycode - 8);
+                if (p) k = p;
+            }
+            if (k) arc__input_key(k, e.type == KeyPress);
             if (e.type == KeyPress) {                   /* typed text */
                 char buf[64]; KeySym ks; int n;
                 if (X.ic) { Status st; n = Xutf8LookupString(X.ic, &e.xkey, buf, (int)sizeof buf - 1, &ks, &st); if (st != XLookupChars && st != XLookupBoth) n = 0; }
@@ -304,7 +310,25 @@ static void x_cond_destroy(void *c) { pthread_cond_destroy((pthread_cond_t *)c);
 static int x_cpus(void) { long n = sysconf(_SC_NPROCESSORS_ONLN); return n > 0 ? (int)n : 1; }
 static const arc__threads x_threads = { x_thread_start, x_thread_join, x_lock_create, x_lock, x_unlock, x_lock_destroy,
     x_cond_create, x_wait, x_wake_all, x_cond_destroy, x_cpus };
+/* 0.10.26 arc_key_label: what the layout puts on the key at that position (its unshifted keysym), upper case */
+static const char *x_key_label(arc_key k) {
+    static char out[8];
+    int sc = arc__scancode_of(k);
+    if (!sc || !X.dpy) return NULL;
+    KeySym ks = XkbKeycodeToKeysym(X.dpy, (KeyCode)(sc + 8), 0, 0);
+    unsigned long cp = ks >= 0x20 && ks <= 0xFF ? (unsigned long)ks : (ks & 0xFF000000UL) == 0x01000000UL ? (unsigned long)(ks & 0xFFFFFF) : 0;
+    if (!cp) return NULL;
+    if (cp >= 'a' && cp <= 'z') cp -= 32;
+    else if (cp >= 0xE0 && cp <= 0xFE && cp != 0xF7) cp -= 32;   /* Latin-1 lower case letters */
+    int n = 0;   /* UTF-8 */
+    if (cp < 0x80) out[n++] = (char)cp;
+    else if (cp < 0x800) { out[n++] = (char)(0xC0 | (cp >> 6)); out[n++] = (char)(0x80 | (cp & 0x3F)); }
+    else if (cp < 0x10000) { out[n++] = (char)(0xE0 | (cp >> 12)); out[n++] = (char)(0x80 | ((cp >> 6) & 0x3F)); out[n++] = (char)(0x80 | (cp & 0x3F)); }
+    else { out[n++] = (char)(0xF0 | (cp >> 18)); out[n++] = (char)(0x80 | ((cp >> 12) & 0x3F)); out[n++] = (char)(0x80 | ((cp >> 6) & 0x3F)); out[n++] = (char)(0x80 | (cp & 0x3F)); }
+    out[n] = 0;
+    return out;
+}
 static const arc__platform plat_x11 = { "x11", x_init, x_poll, x_present, x_shutdown, x_time, x_sleep,
-                                        x_set_icon, x_toggle_fullscreen, x_fullscreen, NULL, NULL, NULL, x_mouse_capture, x_mouse_captured, &x_threads };
+                                        x_set_icon, x_toggle_fullscreen, x_fullscreen, NULL, NULL, NULL, x_mouse_capture, x_mouse_captured, &x_threads, x_key_label, NULL };   /* (pointer warping: not raw) */
 
 int main(int argc, char **argv) { return arc__run(argc, argv, &plat_x11); }

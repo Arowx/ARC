@@ -109,12 +109,13 @@ def main():
             dirs[:] = []; continue
         srcs += [os.path.join(d, f) for f in files if f.endswith(SRC_EXT)]
     if not srcs: add('ERROR', root, 'no C/C++ sources found', 'put the game in src/main.c (tools/new_game.py makes a working project)')
-    app_found = dump_found = False; immediate = False
+    app_found = dump_found = False; immediate = False; var_names = set()
     named_assets = {}; written = set(); packs = web_packs(root)
     for p in srcs:
         rel = os.path.relpath(p, root)
         raw = open(p, encoding='utf-8', errors='replace').read()
         code = strip_comments(raw)
+        var_names.update(re.findall(r'\barc_var\s*\(\s*"([^"]+)"', code))
         for pat, what in ((r'(?<![\w.])rand\s*\(', 'rand()'), (r'(?<![\w.])srand\s*\(', 'srand()'), (r'(?<![\w.])time\s*\(\s*(NULL|0|nullptr)?\s*\)', 'time()'),
                           (r'(?<![\w.])clock\s*\(\s*\)', 'clock()'), (r'GetTickCount|QueryPerformanceCounter|gettimeofday|std::random_device|std::chrono', 'the system clock / std random')):
             for m in re.finditer(pat, code):
@@ -139,6 +140,9 @@ def main():
             if line - 1 < len(raw_lines) and 'doctor: not an asset' in raw_lines[line - 1]: continue
             named_assets.setdefault(m.group(1), '%s:%d' % (rel, line))
     if srcs and not app_found: add('INFO', root, 'no arc_app with .tick/.draw found (maybe built some other way)')
+    if len(var_names) > 1024:   # 0.10.27: ARC_VARS_MAX
+        add('WARN', root, '%d differently named arc_var() calls: past 1024 ARC prints "ARC warn var table full" and the rest are not registered' % len(var_names),
+            'fold related tunables into fewer vars, or ask for a larger ARC_VARS_MAX')
     if app_found and not dump_found:
         add('ERROR', root, 'the arc_app has no .dump: agents and tests can only check what the dump holds',
             'add static void dump(arc_json *j) { arc_json_num_k(j, "score", score); ... } and .dump = dump')

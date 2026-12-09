@@ -176,6 +176,8 @@ if not defined EMSDK (echo emcc not found - install emsdk in C:\emsdk, or set EM
 echo Setting up Emscripten from "%EMSDK%"
 call "%EMSDK%\emsdk_env.bat" >nul 2>nul
 where emcc >nul 2>nul
+if errorlevel 1 set "PATH=%EMSDK%\upstream\emscripten;%EMSDK%;%PATH%"
+where emcc >nul 2>nul
 if errorlevel 1 (echo emcc still not found after "%EMSDK%\emsdk_env.bat" - run "emsdk install latest" and "emsdk activate latest" there & exit /b 1)
 :have_emcc
 if exist build\web rmdir /s /q build\web

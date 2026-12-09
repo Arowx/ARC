@@ -76,6 +76,10 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CLOSE: arc__quit_requested = true; return 0;
     case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP: {
         arc_key k = map_vk(wp);
+        if (arc__physical_keys && !(lp & (1 << 24))) {     /* 0.10.26: letters, digits, punctuation by the scan code */
+            arc_key p = arc__key_from_scancode((unsigned)((lp >> 16) & 0xFF));
+            if (p) k = p;
+        }
         if (k == ARC_KEY_ENTER && (lp & (1 << 24))) k = ARC_KEY_KP_ENTER;      /* extended Enter = the keypad one */
         if (k) arc__input_key(k, msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
         if (wp == VK_F4 && (msg == WM_SYSKEYDOWN)) arc__quit_requested = true;
@@ -293,8 +297,23 @@ static void w_cond_destroy(void *c) { free(c); }
 static int w_cpus(void) { SYSTEM_INFO si; GetSystemInfo(&si); return si.dwNumberOfProcessors > 0 ? (int)si.dwNumberOfProcessors : 1; }
 static const arc__threads w_threads = { w_thread_start, w_thread_join, w_lock_create, w_lock, w_unlock, w_lock_destroy,
     w_cond_create, w_wait, w_wake_all, w_cond_destroy, w_cpus };
+/* 0.10.26 arc_key_label: the character the current layout puts on the key at that position, upper case */
+static const char *w_key_label(arc_key k) {
+    static char out[16];
+    int sc = arc__scancode_of(k);
+    if (!sc) return NULL;
+    UINT vk = MapVirtualKeyW((UINT)sc, MAPVK_VSC_TO_VK);
+    UINT ch = vk ? (MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) & 0x7FFFFFFFu) : 0;   /* (the top bit marks a dead key) */
+    if (!ch) return NULL;
+    wchar_t w[2] = { (wchar_t)(ULONG_PTR)CharUpperW((LPWSTR)(ULONG_PTR)ch), 0 };
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, 1, out, (int)sizeof out - 1, NULL, NULL);
+    if (n <= 0) return NULL;
+    out[n] = 0;
+    return out;
+}
+static bool w_mouse_raw(void) { return W.cap_on && W.raw_seen; }   /* 0.10.27 */
 static const arc__platform plat_win32 = { "win32", w_init, w_poll, w_present, w_shutdown, w_time, w_sleep,
-                                          w_set_icon, w_toggle_fullscreen, w_fullscreen, NULL, NULL, NULL, w_mouse_capture, w_mouse_captured, &w_threads };
+                                          w_set_icon, w_toggle_fullscreen, w_fullscreen, NULL, NULL, NULL, w_mouse_capture, w_mouse_captured, &w_threads, w_key_label, w_mouse_raw };
 
 int main(int argc, char **argv) {
     /* make stdout line-buffered so agents see ARC lines immediately even when piped */

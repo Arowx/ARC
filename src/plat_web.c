@@ -8,22 +8,45 @@
 static struct { EMSCRIPTEN_WEBGL_CONTEXT_HANDLE ctx; bool audio, resizable, hidpi, pads[ARC_MAX_PADS]; int min_w, min_h; long touch_id;  bool cap_want;   /* mouse look (0.6.7) */ } WB;
 static float web_dpr(void) { double r = WB.hidpi ? emscripten_get_device_pixel_ratio() : 1.0; return r >= 1.0 && r <= 4.0 ? (float)r : 1.0f; }
 
+static const struct { const char *c; arc_key k; } web_codes[] = {
+    { "Space", ARC_KEY_SPACE }, { "Escape", ARC_KEY_ESCAPE }, { "Enter", ARC_KEY_ENTER }, { "Tab", ARC_KEY_TAB }, { "Backspace", ARC_KEY_BACKSPACE },
+    { "ArrowLeft", ARC_KEY_LEFT }, { "ArrowRight", ARC_KEY_RIGHT }, { "ArrowUp", ARC_KEY_UP }, { "ArrowDown", ARC_KEY_DOWN },
+    { "ShiftLeft", ARC_KEY_SHIFT }, { "ShiftRight", ARC_KEY_SHIFT }, { "ControlLeft", ARC_KEY_CTRL }, { "ControlRight", ARC_KEY_CTRL },
+    { "AltLeft", ARC_KEY_ALT }, { "AltRight", ARC_KEY_ALT }, { "Backquote", ARC_KEY_GRAVE },
+    { "Minus", ARC_KEY_MINUS }, { "Equal", ARC_KEY_EQUAL }, { "BracketLeft", ARC_KEY_LBRACKET }, { "BracketRight", ARC_KEY_RBRACKET },
+    { "Backslash", ARC_KEY_BACKSLASH }, { "Semicolon", ARC_KEY_SEMICOLON }, { "Quote", ARC_KEY_APOSTROPHE }, { "Comma", ARC_KEY_COMMA },
+    { "Period", ARC_KEY_PERIOD }, { "Slash", ARC_KEY_SLASH }, { "Insert", ARC_KEY_INSERT }, { "Delete", ARC_KEY_DELETE },
+    { "Home", ARC_KEY_HOME }, { "End", ARC_KEY_END }, { "PageUp", ARC_KEY_PAGEUP }, { "PageDown", ARC_KEY_PAGEDOWN },
+    { "NumpadEnter", ARC_KEY_KP_ENTER } };
 static arc_key map_code(const char *code) {
     if (!strncmp(code, "Key", 3) && code[3] && !code[4]) return (arc_key)code[3];
     if (!strncmp(code, "Digit", 5) && code[5] && !code[6]) return (arc_key)code[5];
     if (code[0] == 'F' && code[1] >= '1' && code[1] <= '9') { int n = atoi(code + 1); if (n >= 1 && n <= 12) return (arc_key)(ARC_KEY_F1 + n - 1); }
-    static const struct { const char *c; arc_key k; } m[] = {
-        { "Space", ARC_KEY_SPACE }, { "Escape", ARC_KEY_ESCAPE }, { "Enter", ARC_KEY_ENTER }, { "Tab", ARC_KEY_TAB }, { "Backspace", ARC_KEY_BACKSPACE },
-        { "ArrowLeft", ARC_KEY_LEFT }, { "ArrowRight", ARC_KEY_RIGHT }, { "ArrowUp", ARC_KEY_UP }, { "ArrowDown", ARC_KEY_DOWN },
-        { "ShiftLeft", ARC_KEY_SHIFT }, { "ShiftRight", ARC_KEY_SHIFT }, { "ControlLeft", ARC_KEY_CTRL }, { "ControlRight", ARC_KEY_CTRL },
-        { "AltLeft", ARC_KEY_ALT }, { "AltRight", ARC_KEY_ALT }, { "Backquote", ARC_KEY_GRAVE },
-        { "Minus", ARC_KEY_MINUS }, { "Equal", ARC_KEY_EQUAL }, { "BracketLeft", ARC_KEY_LBRACKET }, { "BracketRight", ARC_KEY_RBRACKET },
-        { "Backslash", ARC_KEY_BACKSLASH }, { "Semicolon", ARC_KEY_SEMICOLON }, { "Quote", ARC_KEY_APOSTROPHE }, { "Comma", ARC_KEY_COMMA },
-        { "Period", ARC_KEY_PERIOD }, { "Slash", ARC_KEY_SLASH }, { "Insert", ARC_KEY_INSERT }, { "Delete", ARC_KEY_DELETE },
-        { "Home", ARC_KEY_HOME }, { "End", ARC_KEY_END }, { "PageUp", ARC_KEY_PAGEUP }, { "PageDown", ARC_KEY_PAGEDOWN },
-        { "NumpadEnter", ARC_KEY_KP_ENTER } };
-    for (int i = 0; i < ARC__COUNTOF(m); i++) if (!strcmp(code, m[i].c)) return m[i].k;
+    for (int i = 0; i < ARC__COUNTOF(web_codes); i++) if (!strcmp(code, web_codes[i].c)) return web_codes[i].k;
     return ARC_KEY_NONE;
+}
+/* 0.10.26 arc_key_label: navigator.keyboard.getLayoutMap() (Chromium browsers) gives the printed label of each
+   KeyboardEvent.code; it is asked for once at start (it answers later), elsewhere labels fall back to the key name */
+EM_JS(void, web_layout_start, (void), {
+    try { if (navigator.keyboard && navigator.keyboard.getLayoutMap)
+        navigator.keyboard.getLayoutMap().then(function (m) { Module.arcLayout = m; }).catch(function () {}); } catch (e) {}
+});
+EM_JS(int, web_layout_label, (const char *code, char *out, int cap), {
+    var m = Module.arcLayout; if (!m) return 0;
+    var s = m.get(UTF8ToString(code)); if (!s) return 0;
+    stringToUTF8(s.toUpperCase(), out, cap); return 1;
+});
+static const char *web_key_label(arc_key k) {
+    static char out[16]; char code[16];
+    if (k >= 'A' && k <= 'Z') snprintf(code, sizeof code, "Key%c", (char)k);
+    else if (k >= '0' && k <= '9') snprintf(code, sizeof code, "Digit%c", (char)k);
+    else {
+        code[0] = 0;
+        if (!arc__scancode_of(k)) return NULL;   /* only the keys that depend on the layout */
+        for (int i = 0; i < ARC__COUNTOF(web_codes); i++) if (web_codes[i].k == k) { snprintf(code, sizeof code, "%s", web_codes[i].c); break; }
+        if (!code[0]) return NULL;
+    }
+    return web_layout_label(code, out, (int)sizeof out) ? out : NULL;
 }
 
 EMSCRIPTEN_KEEPALIVE void arc_web_audio_fill(float *out, int frames) { arc__audio_mix(out, frames); }
@@ -73,13 +96,28 @@ static void css_to_px(double x, double y, float *ox, float *oy) {   /* CSS pixel
 static void pointer_at(double x, double y) { float px, py; css_to_px(x, y, &px, &py); arc__input_mouse(px, py); }
 /* mouse look: the browser's pointer lock. It needs a user gesture, so it is asked for at once (deferred to the next
    event) and again on each click while wanted; the browser lets go on Esc, and arc_mouse_captured() then says so */
+/* 0.10.27: pointer lock asking for raw movement (unadjustedMovement: Chrome, Edge), the plain request where the browser
+   refuses that; Module.arcRawMouse says whether raw took. Called from mouse handlers too, where the click counts as
+   the user's gesture the browser wants. --mouse-accel asks for the plain kind. */
+EM_JS(void, web_lock_pointer, (int raw), {
+    var c = document.querySelector('#canvas'); if (!c || !c.requestPointerLock) return;
+    var plain = function () { Module.arcRawMouse = false; try { var q = c.requestPointerLock(); if (q && q.catch) q.catch(function () {}); } catch (e) {} };
+    if (!raw) { plain(); return; }
+    try {
+        var p = c.requestPointerLock({ unadjustedMovement: true });
+        if (p && p.then) p.then(function () { Module.arcRawMouse = true; }, function (e) { if (e && e.name === 'NotSupportedError') plain(); });
+        else Module.arcRawMouse = false;   /* an older browser: no promise, the options were ignored */
+    } catch (e) { plain(); }
+});
+EM_JS(int, web_raw_flag, (void), { return Module.arcRawMouse ? 1 : 0; });
 static bool web_locked(void) { EmscriptenPointerlockChangeEvent st; return emscripten_get_pointerlock_status(&st) == EMSCRIPTEN_RESULT_SUCCESS && st.isActive; }
 static void web_mouse_capture(bool on) {
     WB.cap_want = on;
-    if (on && !web_locked()) emscripten_request_pointerlock("#canvas", 1);
+    if (on && !web_locked()) web_lock_pointer(!arc_arg_flag("mouse-accel"));
     else if (!on && web_locked()) emscripten_exit_pointerlock();
 }
 static bool web_mouse_captured(void) { return web_locked(); }
+static bool web_mouse_raw(void) { return web_locked() && web_raw_flag(); }   /* 0.10.27 */
 static bool on_mouse(int type, const EmscriptenMouseEvent *e, void *u) {
     (void)u;
     if (web_locked()) {
@@ -89,7 +127,7 @@ static bool on_mouse(int type, const EmscriptenMouseEvent *e, void *u) {
             arc__input_mouse_rel((float)e->movementX * sx, (float)e->movementY * sy);
         }
     } else { double ox = 0, oy = 0; web_canvas_origin(&ox, &oy); pointer_at((double)e->clientX - ox, (double)e->clientY - oy); }
-    if (type == EMSCRIPTEN_EVENT_MOUSEDOWN && WB.cap_want && !web_locked()) emscripten_request_pointerlock("#canvas", 0);
+    if (type == EMSCRIPTEN_EVENT_MOUSEDOWN && WB.cap_want && !web_locked()) web_lock_pointer(!arc_arg_flag("mouse-accel"));
     if (type == EMSCRIPTEN_EVENT_MOUSEMOVE && (e->movementX || e->movementY)) arc__input_touch_mode(false);   /* a real mouse again */
     if (type == EMSCRIPTEN_EVENT_MOUSEDOWN || type == EMSCRIPTEN_EVENT_MOUSEUP) {
         bool d = type == EMSCRIPTEN_EVENT_MOUSEDOWN;
@@ -156,6 +194,7 @@ static void web_fit_size(double cw, double ch, int *w, int *h) {
 }
 static bool web_init(const arc_app *app, int w, int h) {
     if (app->title && *app->title) web_set_title(app->title);   /* the tab shows the game's name */
+    web_layout_start();                                /* 0.10.26: key labels for arc_key_label */
     WB.resizable = app->resizable; WB.min_w = app->min_width; WB.min_h = app->min_height; WB.touch_id = -1; WB.hidpi = app->hidpi;
     arc__dpi = web_dpr();
     if (WB.resizable) {                                /* the canvas fills the page and the game follows its size */
@@ -275,7 +314,8 @@ static double web_time(void) { return emscripten_get_now() / 1000.0; }
 static void web_sleep(double s) { (void)s; }
 static const arc__platform plat_web = { "web", web_init, web_poll, web_present, web_shutdown, web_time, web_sleep,
                                         NULL, web_toggle_fullscreen, web_fullscreen, web_save, web_load, web_save_remove,
-                                        web_mouse_capture, web_mouse_captured, NULL };   /* no threads: the loader slices on the main thread */
+                                        web_mouse_capture, web_mouse_captured, NULL,   /* no threads: the loader slices on the main thread */
+                                        web_key_label, web_mouse_raw };
 
 static void web_frame(void) {
     if (!arc__frame()) { arc__shutdown(); emscripten_cancel_main_loop(); }

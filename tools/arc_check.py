@@ -202,7 +202,7 @@ def build_project(check_file):
             if m: name = m.group(1); break
     if not name: sys.exit('arc_check: no name= in the game\'s build.sh')
     if os.name == 'nt':
-        r = subprocess.run(['cmd', '/c', 'build.bat', 'headless'], cwd=d, capture_output=True, text=True)
+        r = subprocess.run(['cmd', '/c', os.path.join(d, 'build.bat'), 'headless'], cwd=d, capture_output=True, text=True)   # full path: 0.10.26
         exe = os.path.join(d, 'build', name + '_headless.exe')
     else:
         r = subprocess.run(['sh', 'build.sh', 'headless'], cwd=d, capture_output=True, text=True)

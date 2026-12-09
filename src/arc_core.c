@@ -886,6 +886,13 @@ void arc_mouse_capture(bool on) {
     if (G.plat && G.plat->mouse_capture) G.plat->mouse_capture(on);
 }
 bool arc_mouse_captured(void) { return g_capture && (!G.plat || !G.plat->mouse_captured || G.plat->mouse_captured()); }
+/* 0.10.27: the platform's movement since this tick's snapshot (g_cur), for draw(); nothing headless or replaying,
+   where the ticks' own recorded input is all there is */
+arc_v2 arc_mouse_pending(void) {
+    if (!g_capture || !G.plat || G.plat == &arc__platform_headless || arc__sim_replaying() || !arc_mouse_captured()) return arc_v2_make(0, 0);
+    return arc_v2_make(g_raw.mx - g_cur.mx, g_raw.my - g_cur.my);
+}
+bool arc_mouse_raw(void) { return arc_mouse_captured() && G.plat && G.plat->mouse_raw && G.plat->mouse_raw(); }
 void arc__input_wheel(float steps) { g_raw_wheel += steps; }
 void arc__input_clear(void) { memset(g_raw.keys, 0, sizeof g_raw.keys); memset(g_latch, 0, sizeof g_latch); }
 /* self-tests: make the platform's input now the current tick's (as a tick would; not recorded), so a test can drive
@@ -956,6 +963,41 @@ arc_key arc_key_from_name(const char *name) {
     for (int n = 0; n < ARC__COUNTOF(k_names); n++) if (!strcmp(up, k_names[n].name)) return k_names[n].key;
     return ARC_KEY_NONE;
 }
+/* 0.10.26 physical keys: set-1 scan codes (= evdev KEY_* codes) of the keys whose meaning depends on the layout */
+bool arc__physical_keys;
+static const uint8_t k_scan[] = {   /* pairs: scan code, arc_key */
+    0x02, '1', 0x03, '2', 0x04, '3', 0x05, '4', 0x06, '5', 0x07, '6', 0x08, '7', 0x09, '8', 0x0A, '9', 0x0B, '0',
+    0x0C, ARC_KEY_MINUS, 0x0D, ARC_KEY_EQUAL,
+    0x10, 'Q', 0x11, 'W', 0x12, 'E', 0x13, 'R', 0x14, 'T', 0x15, 'Y', 0x16, 'U', 0x17, 'I', 0x18, 'O', 0x19, 'P',
+    0x1A, ARC_KEY_LBRACKET, 0x1B, ARC_KEY_RBRACKET,
+    0x1E, 'A', 0x1F, 'S', 0x20, 'D', 0x21, 'F', 0x22, 'G', 0x23, 'H', 0x24, 'J', 0x25, 'K', 0x26, 'L',
+    0x27, ARC_KEY_SEMICOLON, 0x28, ARC_KEY_APOSTROPHE, 0x29, ARC_KEY_GRAVE, 0x2B, ARC_KEY_BACKSLASH,
+    0x2C, 'Z', 0x2D, 'X', 0x2E, 'C', 0x2F, 'V', 0x30, 'B', 0x31, 'N', 0x32, 'M',
+    0x33, ARC_KEY_COMMA, 0x34, ARC_KEY_PERIOD, 0x35, ARC_KEY_SLASH,
+};
+arc_key arc__key_from_scancode(unsigned sc) {
+    for (size_t i = 0; i + 1 < sizeof k_scan; i += 2) if (k_scan[i] == sc) return (arc_key)k_scan[i + 1];
+    return ARC_KEY_NONE;
+}
+int arc__scancode_of(arc_key k) {
+    for (size_t i = 0; i + 1 < sizeof k_scan; i += 2) if ((arc_key)k_scan[i + 1] == k) return k_scan[i];
+    return 0;
+}
+void arc_input_physical_keys(bool on) {
+    if (on == arc__physical_keys) return;
+    arc__physical_keys = on; arc__input_clear();   /* a key held across the switch would never see its release */
+}
+bool arc_input_physical(void) {
+#if defined(__EMSCRIPTEN__) && !defined(ARC_HEADLESS_ONLY)
+    return true;
+#else
+    return arc__physical_keys;
+#endif
+}
+const char *arc_key_label(arc_key k) {
+    const char *s = G.plat && G.plat->key_label ? G.plat->key_label(k) : NULL;
+    return s && s[0] ? s : arc_key_name(k);
+}
 const char *arc_key_name(arc_key k) {
     static char one[2];
     if ((k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9')) { one[0] = (char)k; one[1] = 0; return one; }
@@ -968,7 +1010,7 @@ const char *arc_key_name(arc_key k) {
 /* ======================================================================== */
 
 typedef struct { char name[48]; float *ptr; float initial; } var_rec;
-static var_rec g_vars[256]; static int g_var_count;
+static var_rec g_vars[ARC_VARS_MAX]; static int g_var_count, g_var_dropped;   /* 0.10.27: 1024 (was 256) */
 static float *g_pending_sets_ptr[256];
 static struct { char name[48]; float value; } g_presets[64]; static int g_preset_count;   /* --set name=value before init */
 
@@ -1092,6 +1134,8 @@ float *arc_var(const char *name, float *ptr, float initial) {
     if (g_var_count < ARC__COUNTOF(g_vars)) {
         var_rec *v = &g_vars[g_var_count++];
         snprintf(v->name, sizeof v->name, "%s", name); v->ptr = ptr; v->initial = initial;
+    } else {   /* 0.10.27: say so (it was silent): the var still works as a plain float, but no command, dump or preset sees it */
+        if (g_var_dropped++ < 16) { printf("ARC warn var table full (%d): %s not registered\n", ARC_VARS_MAX, name); fflush(stdout); }
     }
     (void)g_pending_sets_ptr;
     return ptr;
@@ -1437,6 +1481,12 @@ static void write_dump(arc_json *j) {
         for (int i = 0; i < n; i++) down += !arc_touch_get(i)->released;
         arc_json_obj_k(j, "input");
         arc_json_int_k(j, "touches", down); arc_json_bool_k(j, "touch_mode", arc_touch_mode());
+        arc_json_bool_k(j, "physical_keys", arc_input_physical());   /* 0.10.26 */
+        {   /* 0.10.27 */
+            arc_v2 mp = arc_mouse_pending();
+            arc_json_obj_k(j, "mouse_pending"); arc_json_num_k(j, "x", mp.x); arc_json_num_k(j, "y", mp.y); arc_json_end(j);
+            arc_json_bool_k(j, "mouse_raw", arc_mouse_raw());
+        }
         arc_json_arr_k(j, "touch");
         for (int i = 0; i < n; i++) {
             const arc_touch *t = arc_touch_get(i);
@@ -1480,6 +1530,8 @@ static void write_dump(arc_json *j) {
         for (int i = 0; i < g_prof_count; i++) arc_json_num_k(j, g_prof[i].name, g_prof[i].last * 1000.0);
         arc_json_end(j);
     }
+    arc_json_num_k(j, "vars_count", g_var_count); arc_json_num_k(j, "vars_max", ARC_VARS_MAX);   /* 0.10.27 */
+    if (g_var_dropped) arc_json_num_k(j, "vars_dropped", g_var_dropped);
     if (g_var_count) {
         arc_json_obj_k(j, "vars");
         for (int i = 0; i < g_var_count; i++) arc_json_num_k(j, g_vars[i].name, *g_vars[i].ptr);
@@ -2370,6 +2422,8 @@ static void usage(void) {
          "  --headless            no window; software renderer; runs as fast as possible\n"
          "  --hot                 reload textures, meshes, animations and sounds when their files change\n"
          "  --dev                 developer keys: ` inspector, F3 FPS overlay, F2 tile editor, F9 timeline\n"
+         "  --physical-keys       letter keys by position (US names) on any layout, as arc_app.physical_keys\n"
+         "  --mouse-accel         web: captured mouse with the system's acceleration (default: raw where the browser allows)\n"
          "  --fps                 show the FPS overlay (frame rate, timings, draw calls, frame-time graph)\n"
          "  --timeline            show the replay timeline (F9 with --dev or in a replay)\n"
          "  --frames N            quit after N ticks\n"
@@ -2493,6 +2547,7 @@ int arc__startup(int argc, char **argv, const arc__platform *plat) {
     if (!G.app.perm_mb) G.app.perm_mb = 64;
     if (!G.app.frame_mb) G.app.frame_mb = 16;
     G.tick_hz = G.app.tick_hz;
+    arc__physical_keys = G.app.physical_keys || arc_arg_flag("physical-keys");   /* 0.10.26 */
     const char *v;
     if ((v = arc_arg_value("tick-hz"))) G.tick_hz = arc_clampi(atoi(v), 1, 1000);
     if (!app_owns("seed") && (v = arc_arg_value("seed"))) g_seed = strtoull(v, NULL, 10);
@@ -2853,4 +2908,4 @@ static bool hl_init(const arc_app *app, int w, int h) { (void)app; return arc__g
 static void hl_poll(void) {}
 static void hl_present(void) {}
 static void hl_shutdown(void) {}
-const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };

@@ -276,7 +276,7 @@ ARC_API bool arc_read_pool(arc_reader *r, arc_pool *p);
 ```c
 typedef struct arc_json arc_json;
 typedef struct arc_net_ev arc_net_ev;    // 0.8 multiplayer events (see Multiplayer below)
-typedef struct { const char *title; int width, height; int tick_hz; uint32_t clear_color; size_t perm_mb, frame_mb; void (*init)(void); void (*tick)(void); void (*draw)(float alpha); void (*dump)(arc_json *j); void (*shutdown)(void); bool (*command)(const char *name, int argc, const char **argv); bool resizable; int min_width, min_height; const char *save_folder; bool immediate; const char *own_flags; int msaa; bool hidpi; bool dev_keys; size_t (*save_state)(void *buf, size_t cap); bool (*load_state)(const void *buf, size_t size); bool hot_reload; void (*reloaded)(void); bool sessions; void (*draw_loading)(float progress); int depth_mode; void (*net_event)(const arc_net_ev *ev); size_t (*net_state)(void *buf, size_t cap); size_t (*net_input)(void *buf, size_t cap); void (*draw_top)(float alpha); bool browser_decode; int max_2d_vertices; } arc_app;
+typedef struct { const char *title; int width, height; int tick_hz; uint32_t clear_color; size_t perm_mb, frame_mb; void (*init)(void); void (*tick)(void); void (*draw)(float alpha); void (*dump)(arc_json *j); void (*shutdown)(void); bool (*command)(const char *name, int argc, const char **argv); bool resizable; int min_width, min_height; const char *save_folder; bool immediate; const char *own_flags; int msaa; bool hidpi; bool dev_keys; size_t (*save_state)(void *buf, size_t cap); bool (*load_state)(const void *buf, size_t size); bool hot_reload; void (*reloaded)(void); bool sessions; void (*draw_loading)(float progress); int depth_mode; void (*net_event)(const arc_net_ev *ev); size_t (*net_state)(void *buf, size_t cap); size_t (*net_input)(void *buf, size_t cap); void (*draw_top)(float alpha); bool browser_decode; int max_2d_vertices; bool physical_keys; } arc_app;
 ARC_GAME_API arc_app arc_main(int argc, char **argv);    // YOU implement this
 ```
 
@@ -340,8 +340,37 @@ ARC_API arc_v2 arc_mouse_delta(void);    // pixels moved this tick
 ARC_API void arc_mouse_capture(bool on);
 ARC_API bool arc_mouse_captured(void);
 ARC_API float arc_mouse_wheel(void);    // wheel steps this tick
+```
+
+0.10.27 per-frame mouse look: pixels the captured mouse has moved since the current tick began, not yet seen by
+   tick(). For draw() only: add pending * sensitivity to the camera's yaw / pitch (not to game state), so a 144 Hz
+   screen turns every frame instead of every 60 Hz tick; the next tick still gets the whole movement in
+   arc_mouse_delta(), so state, replays and rewinds are unchanged. (0, 0) headless, in replays and when not captured.
+   ARC_RIG_FIRST rigs do it themselves with arc_cam_rig.look_pending.
+
+```c
+ARC_API arc_v2 arc_mouse_pending(void);
+```
+
+0.10.27: captured mouse movement arrives raw, without the system's pointer acceleration: Windows raw input, and the
+   web where the browser granted pointer lock with unadjustedMovement (Chrome, Edge; --mouse-accel asks for the
+   accelerated kind). false on Linux (pointer warping) and headless.
+
+```c
+ARC_API bool arc_mouse_raw(void);
 ARC_API arc_key arc_key_from_name(const char *name);    // "A", "SPACE", "LEFT", "MOUSE_LEFT", "PAD_A"...
 ARC_API const char *arc_key_name(arc_key k);
+```
+
+0.10.26: what is printed on that key on this keyboard (the layout's label: "Z" for ARC_KEY_W on a French AZERTY
+   keyboard with physical keys, see arc_app.physical_keys), for prompts like "Z Q S D to move". The key's ARC name
+   (arc_key_name) where the platform can't tell: headless runs, keys that don't depend on the layout, browsers
+   without navigator.keyboard. The text stays valid until the next call.
+
+```c
+ARC_API const char *arc_key_label(arc_key k);
+ARC_API void arc_input_physical_keys(bool on);    // 0.10.26: switch physical keys on or off (arc_app.physical_keys)
+ARC_API bool arc_input_physical(void);    // 0.10.26: letter keys go by position here (always on the web)
 ARC_API arc_key arc_key_any_pressed(void);    // a keyboard key that went down this tick (for rebinding), else NONE
 ```
 
@@ -407,6 +436,7 @@ Register a float the game reads every tick. Returns the pointer you pass in, so:
     static float speed; arc_var("player.speed", &speed, 6.0f);   (call in init)
 
 ```c
+#define ARC_VARS_MAX 1024    // 0.10.27 (was 256): past it arc_var prints "ARC warn var table full" and the var is not registered
 ARC_API float *arc_var(const char *name, float *ptr, float initial);
 ARC_API bool arc_var_set(const char *name, float value);
 ARC_API float arc_var_get(const char *name);
@@ -1227,6 +1257,13 @@ ARC_API void arc_set_world_mask(arc_texture mask, arc_v3 origin, float cell, uin
 enum { ARC_CUTAWAY_OFF = 0, ARC_CUTAWAY_CLIP = 1, ARC_CUTAWAY_DITHER = 2 };
 ARC_API void arc_set_cutaway(arc_v3 eye, arc_v3 focus, float radius, float keep_height, int mode);
 ARC_API void arc_mesh_set_cutaway(arc_mesh m, bool on);
+```
+
+0.10.27 the cap's colour (0xRRGGBB; 0 = the default dark grey 0x292929), on every renderer; lasts until changed.
+   The frame command shows it as frame.cutaway.cap ("#rrggbb"), with frame.cutaway.on / mode / radius.
+
+```c
+ARC_API void arc_set_cutaway_cap(uint32_t rgb);
 ```
 
 depth: DEFAULT tests and (solid meshes) writes; TEST_ONLY tests but never hides what is drawn after it (glows,
@@ -2610,7 +2647,7 @@ ARC_API bool arc_shots_load(const void *buf, int size);
 
 ```c
 typedef enum { ARC_RIG_TOPDOWN = 0, ARC_RIG_FOLLOW, ARC_RIG_ORBIT, ARC_RIG_FIRST, ARC_RIG_FIXED } arc_rig_kind;
-typedef struct arc_cam_rig { arc_rig_kind kind; arc_v3 target; float yaw, pitch; float distance, height; float look_ahead; float aim_height; float ortho_half; float bounds[4]; bool has_bounds; float fov_y; float follow_lag; float collide_radius; arc_v3 eye; float znear, zfar; float aspect; arc_v3 eye_now, target_now; float yaw_now, dist_now, shake, shake_time; bool started; float blend_left, blend_len; arc_camera blend_from; } arc_cam_rig;
+typedef struct arc_cam_rig { arc_rig_kind kind; arc_v3 target; float yaw, pitch; float distance, height; float look_ahead; float aim_height; float ortho_half; float bounds[4]; bool has_bounds; float fov_y; float follow_lag; float collide_radius; arc_v3 eye; float znear, zfar; float aspect; float look_pending; arc_v3 eye_now, target_now; float yaw_now, dist_now, shake, shake_time; bool started; float blend_left, blend_len; arc_camera blend_from; } arc_cam_rig;
 ARC_API void arc_cam_rig_set_world(arc_cworld cw, arc_physics phys, uint32_t phys_mask, bool (*grid_blocks)(int x, int z, void *user), void *user, float cell);    // for every rig
 ARC_API void arc_cam_rig_update(arc_cam_rig *r, float dt);    // lag, collision, blend and shake
 ARC_API arc_camera arc_cam_rig_camera(const arc_cam_rig *r);    // for arc_set_camera

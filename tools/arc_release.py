@@ -89,7 +89,7 @@ class Release:
     def build(self):
         if self.a.skip_build: self.step('build', 'skip', '--skip-build: using the zips already in dist/'); return
         if os.name == 'nt':
-            script = os.path.join(self.game, 'build.bat'); cmd = ['cmd', '/c', 'build.bat', 'release']
+            script = os.path.join(self.game, 'build.bat'); cmd = ['cmd', '/c', script, 'release']
         else:
             script = os.path.join(self.game, 'build.sh'); cmd = ['sh', 'build.sh', 'release']
         if not os.path.exists(script): self.step('build', 'FAIL', '%s not found (make the game with tools/new_game.py)' % os.path.basename(script)); return

@@ -158,7 +158,7 @@ typedef struct {
        segment eye -> focus (clamped 0..1), d = plan distance to that point; where d < radius and p.y > keep: mode 1
        discards; mode 2 discards where bayer4(pixel) < clamp((p.y - keep) / band, 0, 1) * clamp((radius - d) /
        (0.25 radius), 0, 1). Those meshes draw both faces; back faces are the cap: grey (unlit), then mask and fog. */
-    uint32_t wmask; float wm[8]; float cut[12];
+    uint32_t wmask; float wm[8]; float cut[16];   /* (0.10.27: cut[12..14] the cap colour) */
     /* 0.10.2 split-screen: vport = viewport index + 1 when this pass draws into a viewport's own target
        (arc_viewport_begin), else 0. Such a pass is treated exactly like a screen pass of that target's size: a pass
        that clears draws the sky (screen rules), the game's post effects run on it (the target post path), and
@@ -502,7 +502,16 @@ typedef struct {
     bool (*mouse_captured)(void);
     /* 0.7.1 threads for background loading (optional: NULL = load on the main thread, a slice each frame) */
     const struct arc__threads *threads;
+    /* 0.10.26: the label printed on a key on this keyboard layout (UTF-8, NULL = not known): arc_key_label */
+    const char *(*key_label)(arc_key k);
+    /* 0.10.27: captured mouse movement is raw (no pointer acceleration): arc_mouse_raw */
+    bool (*mouse_raw)(void);
 } arc__platform;
+/* 0.10.26 physical keys: on Windows and Linux, letters, digits and punctuation from the key's position (a PC set-1
+   scan code, the same numbers as Linux evdev key codes for this block of the keyboard) instead of the layout */
+extern bool arc__physical_keys;
+arc_key arc__key_from_scancode(unsigned sc);   /* ARC_KEY_NONE for keys that don't depend on the layout */
+int     arc__scancode_of(arc_key k);           /* the reverse; 0 = none */
 typedef struct arc__threads {
     void *(*start)(void (*fn)(void *), void *arg);   /* NULL on failure */
     void  (*join)(void *thread);
