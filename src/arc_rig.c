@@ -67,7 +67,16 @@ static arc_camera rig_base(const arc_cam_rig *r) {
         c.up = rig_fwd(r->yaw_now); break;
     case ARC_RIG_FOLLOW: { arc_v3 f = rig_fwd(r->yaw_now); c.eye = r->eye_now; c.target = arc_v3_add(rig_pivot(r), arc_v3_scale(f, r->look_ahead)); } break;
     case ARC_RIG_ORBIT: c.eye = r->eye_now; c.target = rig_pivot(r); break;
-    case ARC_RIG_FIRST: { float cp = arc_cosf(r->pitch); c.eye = r->eye_now; c.target = arc_v3_add(c.eye, arc_v3_make(arc_sinf(r->yaw_now) * cp, arc_sinf(r->pitch), arc_cosf(r->yaw_now) * cp)); } break;
+    case ARC_RIG_FIRST: {
+        float yaw = r->yaw_now, pitch = r->pitch;
+        if (r->look_pending > 0) {   /* 0.10.27: the mouse movement the next tick will see, shown now */
+            arc_v2 mp = arc_mouse_pending();
+            yaw -= mp.x * r->look_pending; pitch -= mp.y * r->look_pending;
+            pitch = pitch > 1.55f ? 1.55f : pitch < -1.55f ? -1.55f : pitch;
+        }
+        float cp = arc_cosf(pitch); c.eye = r->eye_now;
+        c.target = arc_v3_add(c.eye, arc_v3_make(arc_sinf(yaw) * cp, arc_sinf(pitch), arc_cosf(yaw) * cp));
+    } break;
     case ARC_RIG_FIXED: c.eye = r->eye_now; c.target = r->target_now; break;
     }
     if (sw_len(arc_v3_sub(c.target, c.eye)) < 1e-4f) c.target = arc_v3_add(c.eye, arc_v3_make(0, 0, 1));   /* (a FOLLOW pulled in all the way) */

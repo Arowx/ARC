@@ -67,7 +67,7 @@ static struct {
     arc_m4 vp_rev;                              /* 0.7.2: the reversed-Z view-projection (see arc__pass.zrev) */
     arc_v3 view_fwd; bool view_persp; float line_push;   /* the current camera (any pass) and arc_set_line_depth_push */
     float light_dir[4], light_col[4], ambient[4], fog_col[4], fog[4], rim[4];
-    uint32_t wmask; float wm[8], cut[12];   /* 0.9.9 world mask and cutaway (see arc__pass) */
+    uint32_t wmask; float wm[8], cut[16];   /* 0.9.9 world mask and cutaway (see arc__pass; 0.10.27 cut[12..14] cap rgb) */
     arc_v3 sh_center; float sh_radius, sh_strength; int sh_res;   /* shadows: radius 0 = off */
     int sh_casc; float sh_dist, sh_soft;                         /* cascades (1 = one box), their reach, softness */
     arc_v3 cam_fwd; float cam_tx, cam_ty; bool cam_persp;        /* the screen camera, for cascades */
@@ -1779,13 +1779,21 @@ void arc_set_world_mask(arc_texture mask, arc_v3 origin, float cell, uint32_t da
     arc__unpack_rgb(dark_rgb, R.wm + 4); R.wm[7] = R.wmask ? 1.0f : 0.0f;
     if (R.in_frame && R.pass_count) pass_copy_view(cur_pass());
 }
+static uint32_t g_cut_cap;   /* 0.10.27: 0 = the default grey */
+#define ARC__CUT_CAP_DEFAULT 0x292929u   /* (0.16 grey, as before) */
+static void cut_cap_fill(float *c) { arc__unpack_rgb(g_cut_cap ? g_cut_cap : ARC__CUT_CAP_DEFAULT, c + 12); c[10] = (c[12] + c[13] + c[14]) / 3; c[15] = 0; }
 void arc_set_cutaway(arc_v3 eye, arc_v3 focus, float radius, float keep_height, int mode) {
-    float c[12] = { eye.x, eye.y, eye.z, radius, focus.x, focus.y, focus.z, keep_height, (float)(radius > 0 ? arc_clampi(mode, 0, 2) : 0), 0.6f, 0.16f, 0 };
+    float c[16] = { eye.x, eye.y, eye.z, radius, focus.x, focus.y, focus.z, keep_height, (float)(radius > 0 ? arc_clampi(mode, 0, 2) : 0), 0.6f, 0.16f, 0 };
+    cut_cap_fill(c);
     memcpy(R.cut, c, sizeof c);
     if (R.in_frame && R.pass_count) pass_copy_view(cur_pass());
 }
+void arc_set_cutaway_cap(uint32_t rgb) {
+    g_cut_cap = rgb & 0xFFFFFFu; cut_cap_fill(R.cut);
+    if (R.in_frame && R.pass_count) pass_copy_view(cur_pass());
+}
 /* 0.10.3 the editor's own 3D view shows the whole grid: no fog of war, no cutaway while it draws (then the game's back) */
-static struct { uint32_t wmask; float wm[8], cut[12]; int depth; } g_vfx;
+static struct { uint32_t wmask; float wm[8], cut[16]; int depth; } g_vfx;
 void arc__view_effects_off(bool off) {
     if (off) {
         if (g_vfx.depth++) return;
@@ -3432,6 +3440,12 @@ void arc__frame_json(arc_json *j) {
         arc_json_arr_k(j, "eye"); arc_json_num(j, P->eye.x); arc_json_num(j, P->eye.y); arc_json_num(j, P->eye.z); arc_json_end(j);
         arc__rig_json(j);   /* 0.10.0 */
         arc_json_end(j);
+        {   /* 0.10.27 cutaway (Moonbase Raid): on, mode, the cap colour */
+            char hx[8]; fr_hex(hx, g_cut_cap ? g_cut_cap : ARC__CUT_CAP_DEFAULT);
+            static const char *cm[3] = { "off", "clip", "dither" }; int mo = arc_clampi((int)(P->cut[8] + 0.5f), 0, 2);
+            arc_json_obj_k(j, "cutaway"); arc_json_bool_k(j, "on", mo > 0); arc_json_str_k(j, "mode", cm[mo]);
+            arc_json_num_k(j, "radius", P->cut[3]); arc_json_str_k(j, "cap", hx); arc_json_end(j);
+        }
         arc__shots_json(j);
         /* meshes: grouped by mesh, on-screen instances with their boxes (nearest first, at most 24 each) */
         static int stamp[ARC__MAX_MESHES], slot_of[ARC__MAX_MESHES]; static int gen = 0; gen++;

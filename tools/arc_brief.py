@@ -96,8 +96,48 @@ def num_ver(n):   # 1015 -> 0.10.15, 998 -> 0.9.8
     return '%d.%d.%d' % (n // 10000, n // 100 % 100, n % 100) if n >= 10000 else '0.%d.%d' % (n // 100, n % 100)
 
 
+LAYOUT_FILE = 'arc_game.json'
+SRC_EXTS = ('.c', '.h', '.cpp', '.hpp', '.cc', '.hh', '.cxx')
+
+
+def layout(game_dir):
+    """0.10.27: the game's optional arc_game.json, for projects not in the template layout (CMake, C++, nested folders):
+    {"name", "sources": [dirs or files], "tests": [dirs or files], "exe_headless", "extra_exes": {"3d": path, ...}},
+    paths relative to the game folder. {} when absent or unreadable (everything then works as before)."""
+    if not game_dir: return {}
+    p = os.path.join(game_dir, LAYOUT_FILE)
+    if not os.path.isfile(p): return {}
+    try:
+        d = json.loads(read(p) or '{}')
+    except ValueError:
+        print('arc_brief: %s is not valid JSON (ignored)' % p, file=sys.stderr); return {}
+    return d if isinstance(d, dict) else {}
+
+
+def layout_path(game_dir, rel):
+    """An exe path from the layout, relative to the game; Windows tries <path>.exe too. None for no path."""
+    if not rel or not isinstance(rel, str): return None
+    p = os.path.normpath(rel if os.path.isabs(rel) else os.path.join(game_dir, rel))
+    if os.name == 'nt' and not p.lower().endswith('.exe') and not os.path.exists(p): p += '.exe'
+    return p
+
+
+def layout_files(game_dir, entries, exts):
+    fs = []
+    for e in entries if isinstance(entries, list) else [entries] if isinstance(entries, str) else []:
+        q = os.path.join(game_dir, e)
+        if os.path.isfile(q): fs.append(q)
+        elif os.path.isdir(q):
+            for d, dirs, files in os.walk(q):
+                dirs[:] = [x for x in dirs if x not in ('build', '.git', 'node_modules')]
+                fs += [os.path.join(d, f) for f in files if f.endswith(exts)]
+    return sorted(set(os.path.normpath(f) for f in fs))
+
+
 def sources(game_dir, single):
     if single: return [single]
+    L = layout(game_dir)
+    if L.get('sources'): return layout_files(game_dir, L['sources'], SRC_EXTS)
     fs = []
     for pat in ('src/**/*.c', 'src/**/*.h', 'src/**/*.cpp', '*.c'):
         fs += glob.glob(os.path.join(game_dir, pat), recursive=True)
@@ -150,6 +190,8 @@ def title_of(texts, game_dir):
 
 
 def project_name(game_dir):
+    L = layout(game_dir)
+    if isinstance(L.get('name'), str) and L['name']: return L['name']
     m = re.search(r'name=([A-Za-z0-9_-]+)', read(os.path.join(game_dir, 'build.sh')) or read(os.path.join(game_dir, 'build.bat')))
     return m.group(1) if m else None
 
@@ -159,6 +201,8 @@ def headless_exe(game_dir, single, arc):
     if single:
         stem = os.path.splitext(os.path.basename(single))[0]
         cands = [os.path.join(ARC_ROOT, 'build', stem + '_headless' + ext)]
+    elif layout(game_dir).get('exe_headless'):
+        cands = [layout_path(game_dir, layout(game_dir)['exe_headless'])]
     else:
         n = project_name(game_dir)
         cands = [os.path.join(game_dir, 'build', n + '_headless' + ext)] if n else []
@@ -272,8 +316,10 @@ def template_of(game_dir):
 
 def check_files(game_dir, single):
     if single: return []
-    return [f for f in sorted(glob.glob(os.path.join(game_dir, 'tests', '*.md')) + glob.glob(os.path.join(game_dir, 'tests', '*.txt')))
-            if '```arc-check' in read(f) or f.endswith('.txt')]
+    L = layout(game_dir)
+    if L.get('tests'): cands = layout_files(game_dir, L['tests'], ('.md', '.txt'))
+    else: cands = sorted(glob.glob(os.path.join(game_dir, 'tests', '*.md')) + glob.glob(os.path.join(game_dir, 'tests', '*.txt')))
+    return [f for f in cands if '```arc-check' in read(f) or (f.endswith('.txt') and (not L.get('tests') or re.search(r'^\s*expect ', read(f), re.M)))]
 
 
 def run_checks(path):
@@ -327,6 +373,7 @@ def brief(target, check=False, run=True, net=True):
     B = {
         'title': title, 'game_dir': game_dir, 'file': single, 'name': project_name(game_dir) if not single else os.path.splitext(os.path.basename(single))[0],
         'template': template_of(game_dir) if not single else None,
+        'layout': LAYOUT_FILE if not single and layout(game_dir) else None,   # 0.10.27
         'arc': {'path': arc, 'found': arc_how, 'version': arc_ver, 'macros_used': used,
                 'needs': num_ver(needs) if needs else None,
                 'calls_need': num_ver(calls_need) if calls_need else None, 'newest_calls': newest},
@@ -362,6 +409,7 @@ def markdown(B):
              ('; the game checks for %s or later (%s)' % (a['needs'], ', '.join(m[8:] for m in a['macros_used']))) if a['needs'] else ''))
     if a.get('calls_need'): L.append('- **Needs ARC %s or later:** its newest engine calls are %s' % (a['calls_need'], ', '.join('`%s`' % f for f in a['newest_calls'])))
     if B['template']: L.append('- **Started from** the %s template (see NOTES.md).' % B['template'])
+    if B.get('layout'): L.append('- **Layout:** from %s (sources, tests and exes)' % B['layout'])
     if B['file']: L.append('- **File:** %s (in ARC\'s repo)' % B['file'])
     L.append('- **Sources:** ' + ', '.join('%s (%d)' % (s['file'], s['lines']) for s in B['sources'][:12]) + (' ...' if len(B['sources']) > 12 else ''))
     L += ['', '## Callbacks', '']
@@ -394,7 +442,7 @@ def markdown(B):
             L.append('- %s: %s' % (c['file'], c['summary']))
             for b in c['blocks']: L.append('  - %s %s (%d/%d)' % ('ok' if b['ok'] else 'FAILED', b['name'], b['passed'], b['total']))
     elif not B['file']:
-        L += ['', '## Acceptance checks', '', '(not run: add --check)' if check_files(B['game_dir'], None) else 'no check files in tests/']
+        L += ['', '## Acceptance checks', '', '(not run: add --check)' if check_files(B['game_dir'], None) else 'no check files in ' + ', '.join(layout(B['game_dir']).get('tests') or ['tests/'])]
     r = B['requests']
     if r is not None:
         L += ['', '## Open ARC requests for this game', '']

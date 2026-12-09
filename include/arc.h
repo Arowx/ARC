@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.26"
-#define ARC_VERSION_NUM 1026  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.27"
+#define ARC_VERSION_NUM 1027  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -118,6 +118,9 @@ extern "C" {
 #define ARC_HAS_UI_SCROLL      1017  /* arc_ui_begin_scroll / arc_ui_content_height: panels with a height limit, scrolled by drag and wheel */
 #define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_MESHOPT        1023  /* .arcm version 5: geometry through meshoptimizer's codecs (mesh2arcm.py / arc_import.py --meshopt) */
+#define ARC_HAS_MOUSE_PENDING  1027  /* arc_mouse_pending, arc_cam_rig.look_pending, arc_mouse_raw */
+#define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
+#define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
 #define ARC_HAS_OPUS           1024  /* .opus sounds and music (Ogg Opus, CELT: tools/audio_convert.py --opus, arc_import.py --opus) */
 #define ARC_HAS_ZSTD           1020  /* Zstd-compressed .arct (version 2) textures and pack entries (method 2, pack version 2) load */
@@ -501,6 +504,16 @@ ARC_API arc_v2 arc_mouse_delta(void);         /* pixels moved this tick */
 ARC_API void     arc_mouse_capture(bool on);
 ARC_API bool     arc_mouse_captured(void);
 ARC_API float  arc_mouse_wheel(void);         /* wheel steps this tick */
+/* 0.10.27 per-frame mouse look: pixels the captured mouse has moved since the current tick began, not yet seen by
+   tick(). For draw() only: add pending * sensitivity to the camera's yaw / pitch (not to game state), so a 144 Hz
+   screen turns every frame instead of every 60 Hz tick; the next tick still gets the whole movement in
+   arc_mouse_delta(), so state, replays and rewinds are unchanged. (0, 0) headless, in replays and when not captured.
+   ARC_RIG_FIRST rigs do it themselves with arc_cam_rig.look_pending. */
+ARC_API arc_v2 arc_mouse_pending(void);
+/* 0.10.27: captured mouse movement arrives raw, without the system's pointer acceleration: Windows raw input, and the
+   web where the browser granted pointer lock with unadjustedMovement (Chrome, Edge; --mouse-accel asks for the
+   accelerated kind). false on Linux (pointer warping) and headless. */
+ARC_API bool   arc_mouse_raw(void);
 ARC_API arc_key     arc_key_from_name(const char *name);   /* "A", "SPACE", "LEFT", "MOUSE_LEFT", "PAD_A"... */
 ARC_API const char *arc_key_name(arc_key k);
 /* 0.10.26: what is printed on that key on this keyboard (the layout's label: "Z" for ARC_KEY_W on a French AZERTY
@@ -559,6 +572,7 @@ ARC_API const arc_touch *arc_touch_find(int id);   /* NULL: no such finger this 
 
 /* Register a float the game reads every tick. Returns the pointer you pass in, so:
  *     static float speed; arc_var("player.speed", &speed, 6.0f);   (call in init) */
+#define ARC_VARS_MAX 1024   /* 0.10.27 (was 256): past it arc_var prints "ARC warn var table full" and the var is not registered */
 ARC_API float *arc_var(const char *name, float *ptr, float initial);
 ARC_API bool   arc_var_set(const char *name, float value);
 ARC_API float  arc_var_get(const char *name);
@@ -1332,6 +1346,9 @@ ARC_API void arc_set_world_mask(arc_texture mask, arc_v3 origin, float cell, uin
 enum { ARC_CUTAWAY_OFF = 0, ARC_CUTAWAY_CLIP = 1, ARC_CUTAWAY_DITHER = 2 };
 ARC_API void arc_set_cutaway(arc_v3 eye, arc_v3 focus, float radius, float keep_height, int mode);
 ARC_API void arc_mesh_set_cutaway(arc_mesh m, bool on);
+/* 0.10.27 the cap's colour (0xRRGGBB; 0 = the default dark grey 0x292929), on every renderer; lasts until changed.
+   The frame command shows it as frame.cutaway.cap ("#rrggbb"), with frame.cutaway.on / mode / radius. */
+ARC_API void arc_set_cutaway_cap(uint32_t rgb);
 /* depth: DEFAULT tests and (solid meshes) writes; TEST_ONLY tests but never hides what is drawn after it (glows,
    ground effects); ON_TOP ignores depth (markers that show through everything); HIDDEN draws only where something
    nearer already covers it (x-ray). ON_TOP and HIDDEN go in the overlay layer unless a layer is given. */
@@ -2574,6 +2591,9 @@ typedef struct arc_cam_rig {
     arc_v3 eye;               /* FIXED: where it stands */
     float znear, zfar;        /* 0 = 0.1, 500 */
     float aspect;             /* 0.10.2: the view's width / height (0 = the window's); set it for a split-screen viewport */
+    float look_pending;       /* 0.10.27 FIRST: radians per pixel of arc_mouse_pending() added to yaw and pitch when the
+                                 camera is made (in draw), so the view turns every frame; use the game's sensitivity,
+                                 with yaw -= dx * s and pitch -= dy * s as the game turns in tick. 0 = off */
     /* runtime (ARC fills these) */
     arc_v3 eye_now, target_now; float yaw_now, dist_now, shake, shake_time;
     bool started;

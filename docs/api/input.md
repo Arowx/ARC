@@ -22,6 +22,24 @@ ARC_API arc_v2 arc_mouse_delta(void);    // pixels moved this tick
 ARC_API void arc_mouse_capture(bool on);
 ARC_API bool arc_mouse_captured(void);
 ARC_API float arc_mouse_wheel(void);    // wheel steps this tick
+```
+
+0.10.27 per-frame mouse look: pixels the captured mouse has moved since the current tick began, not yet seen by
+   tick(). For draw() only: add pending * sensitivity to the camera's yaw / pitch (not to game state), so a 144 Hz
+   screen turns every frame instead of every 60 Hz tick; the next tick still gets the whole movement in
+   arc_mouse_delta(), so state, replays and rewinds are unchanged. (0, 0) headless, in replays and when not captured.
+   ARC_RIG_FIRST rigs do it themselves with arc_cam_rig.look_pending.
+
+```c
+ARC_API arc_v2 arc_mouse_pending(void);
+```
+
+0.10.27: captured mouse movement arrives raw, without the system's pointer acceleration: Windows raw input, and the
+   web where the browser granted pointer lock with unadjustedMovement (Chrome, Edge; --mouse-accel asks for the
+   accelerated kind). false on Linux (pointer warping) and headless.
+
+```c
+ARC_API bool arc_mouse_raw(void);
 ARC_API arc_key arc_key_from_name(const char *name);    // "A", "SPACE", "LEFT", "MOUSE_LEFT", "PAD_A"...
 ARC_API const char *arc_key_name(arc_key k);
 ```

@@ -329,6 +329,6 @@ static const char *x_key_label(arc_key k) {
     return out;
 }
 static const arc__platform plat_x11 = { "x11", x_init, x_poll, x_present, x_shutdown, x_time, x_sleep,
-                                        x_set_icon, x_toggle_fullscreen, x_fullscreen, NULL, NULL, NULL, x_mouse_capture, x_mouse_captured, &x_threads, x_key_label };
+                                        x_set_icon, x_toggle_fullscreen, x_fullscreen, NULL, NULL, NULL, x_mouse_capture, x_mouse_captured, &x_threads, x_key_label, NULL };   /* (pointer warping: not raw) */
 
 int main(int argc, char **argv) { return arc__run(argc, argv, &plat_x11); }

@@ -886,6 +886,13 @@ void arc_mouse_capture(bool on) {
     if (G.plat && G.plat->mouse_capture) G.plat->mouse_capture(on);
 }
 bool arc_mouse_captured(void) { return g_capture && (!G.plat || !G.plat->mouse_captured || G.plat->mouse_captured()); }
+/* 0.10.27: the platform's movement since this tick's snapshot (g_cur), for draw(); nothing headless or replaying,
+   where the ticks' own recorded input is all there is */
+arc_v2 arc_mouse_pending(void) {
+    if (!g_capture || !G.plat || G.plat == &arc__platform_headless || arc__sim_replaying() || !arc_mouse_captured()) return arc_v2_make(0, 0);
+    return arc_v2_make(g_raw.mx - g_cur.mx, g_raw.my - g_cur.my);
+}
+bool arc_mouse_raw(void) { return arc_mouse_captured() && G.plat && G.plat->mouse_raw && G.plat->mouse_raw(); }
 void arc__input_wheel(float steps) { g_raw_wheel += steps; }
 void arc__input_clear(void) { memset(g_raw.keys, 0, sizeof g_raw.keys); memset(g_latch, 0, sizeof g_latch); }
 /* self-tests: make the platform's input now the current tick's (as a tick would; not recorded), so a test can drive
@@ -1003,7 +1010,7 @@ const char *arc_key_name(arc_key k) {
 /* ======================================================================== */
 
 typedef struct { char name[48]; float *ptr; float initial; } var_rec;
-static var_rec g_vars[256]; static int g_var_count;
+static var_rec g_vars[ARC_VARS_MAX]; static int g_var_count, g_var_dropped;   /* 0.10.27: 1024 (was 256) */
 static float *g_pending_sets_ptr[256];
 static struct { char name[48]; float value; } g_presets[64]; static int g_preset_count;   /* --set name=value before init */
 
@@ -1127,6 +1134,8 @@ float *arc_var(const char *name, float *ptr, float initial) {
     if (g_var_count < ARC__COUNTOF(g_vars)) {
         var_rec *v = &g_vars[g_var_count++];
         snprintf(v->name, sizeof v->name, "%s", name); v->ptr = ptr; v->initial = initial;
+    } else {   /* 0.10.27: say so (it was silent): the var still works as a plain float, but no command, dump or preset sees it */
+        if (g_var_dropped++ < 16) { printf("ARC warn var table full (%d): %s not registered\n", ARC_VARS_MAX, name); fflush(stdout); }
     }
     (void)g_pending_sets_ptr;
     return ptr;
@@ -1473,6 +1482,11 @@ static void write_dump(arc_json *j) {
         arc_json_obj_k(j, "input");
         arc_json_int_k(j, "touches", down); arc_json_bool_k(j, "touch_mode", arc_touch_mode());
         arc_json_bool_k(j, "physical_keys", arc_input_physical());   /* 0.10.26 */
+        {   /* 0.10.27 */
+            arc_v2 mp = arc_mouse_pending();
+            arc_json_obj_k(j, "mouse_pending"); arc_json_num_k(j, "x", mp.x); arc_json_num_k(j, "y", mp.y); arc_json_end(j);
+            arc_json_bool_k(j, "mouse_raw", arc_mouse_raw());
+        }
         arc_json_arr_k(j, "touch");
         for (int i = 0; i < n; i++) {
             const arc_touch *t = arc_touch_get(i);
@@ -1516,6 +1530,8 @@ static void write_dump(arc_json *j) {
         for (int i = 0; i < g_prof_count; i++) arc_json_num_k(j, g_prof[i].name, g_prof[i].last * 1000.0);
         arc_json_end(j);
     }
+    arc_json_num_k(j, "vars_count", g_var_count); arc_json_num_k(j, "vars_max", ARC_VARS_MAX);   /* 0.10.27 */
+    if (g_var_dropped) arc_json_num_k(j, "vars_dropped", g_var_dropped);
     if (g_var_count) {
         arc_json_obj_k(j, "vars");
         for (int i = 0; i < g_var_count; i++) arc_json_num_k(j, g_vars[i].name, *g_vars[i].ptr);
@@ -2407,6 +2423,7 @@ static void usage(void) {
          "  --hot                 reload textures, meshes, animations and sounds when their files change\n"
          "  --dev                 developer keys: ` inspector, F3 FPS overlay, F2 tile editor, F9 timeline\n"
          "  --physical-keys       letter keys by position (US names) on any layout, as arc_app.physical_keys\n"
+         "  --mouse-accel         web: captured mouse with the system's acceleration (default: raw where the browser allows)\n"
          "  --fps                 show the FPS overlay (frame rate, timings, draw calls, frame-time graph)\n"
          "  --timeline            show the replay timeline (F9 with --dev or in a replay)\n"
          "  --frames N            quit after N ticks\n"
@@ -2891,4 +2908,4 @@ static bool hl_init(const arc_app *app, int w, int h) { (void)app; return arc__g
 static void hl_poll(void) {}
 static void hl_present(void) {}
 static void hl_shutdown(void) {}
-const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };

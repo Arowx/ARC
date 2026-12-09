@@ -327,6 +327,25 @@ German QWERTZ and Dvorak players move with the same fingers. Typed text still fo
 `arc_key_label(ARC_KEY_W)` ("Z" on AZERTY), not a fixed letter. Agent `press W` means that position either way, and
 `dump.input.physical_keys` says whether it is on. `--physical-keys` turns it on for a run; the fps template has it on.
 
+## Mouse look on fast screens (0.10.27)
+
+Ticks run at 60 Hz, so a view turned only in `tick()` steps at 60 Hz on a 144 Hz screen. Keep turning game state in
+`tick()` with `arc_mouse_delta()`, and in `draw()` add `arc_mouse_pending()` (movement since the tick began, not yet
+in game state) times the same sensitivity to the camera only. A `ARC_RIG_FIRST` rig does it with
+`rig.look_pending = <radians per pixel>`; anything drawn in the view's frame (a held gun) must add the same amount.
+Pending is (0, 0) headless and in replays, so checks and replays never see it; `dump.input.mouse_pending` shows it and
+`dump.input.mouse_raw` says the mouse arrives without the system's acceleration (Windows raw input; the web where the
+browser grants `unadjustedMovement`; `--mouse-accel` asks for the accelerated kind on the web).
+
+## Projects not in the template layout: `arc_game.json` (0.10.27)
+
+A CMake or C++ project with nested folders can put an `arc_game.json` in its root so `arc_brief`, `arc_report` and the
+MCP server find its parts: `{"name": "x", "sources": ["game/src", "core/src"], "tests": ["tests/acceptance"],
+"exe_headless": "build/x_headless", "extra_exes": {"3d": "build/3d/x_3d_headless"}}` (paths from the root;
+`arc_run` / `arc_start` take `exe: "3d"`). Without it everything works as before. Games have up to `ARC_VARS_MAX`
+(1024) `arc_var`s; past that ARC prints `ARC warn var table full`, which fails `arc_report`, and the dump carries
+`vars_count` / `vars_max`.
+
 ## Releasing: `tools/arc_release.py` (0.9.0)
 
 `python3 <ARC>/tools/arc_release.py --dry-run` first: it runs the doctor and lists what would be built, signed and pushed.

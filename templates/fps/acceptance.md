@@ -151,3 +151,22 @@ expect game.phase == "play"
 expect game.wave == 2
 expect game.to_spawn == 7
 ```
+
+## Mouse look between ticks (0.10.27)
+
+`input.mouse_pending` is what `draw()` adds to the view before the next tick sees it: always 0 headless, so tests and
+replays never depend on it. `input.mouse_raw` says the mouse arrives without the system's acceleration (Windows raw
+input, the web with unadjustedMovement); headless it is false.
+
+```arc-check
+game .
+do step 10
+expect input.mouse_pending exists
+expect input.mouse_raw == false
+do mouse 700 360; step 1
+expect input.mouse_pending.x == 0
+expect input.mouse_pending.y == 0
+expect vars_max == 1024
+expect frame.cutaway.on == false
+expect frame.cutaway.cap == "#292929"
+```

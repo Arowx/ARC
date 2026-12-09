@@ -9,7 +9,8 @@ It runs, in order:
   2. the compiler warning check on the game's own sources (tools/warn_check.py: MSVC when `cl` is on the PATH,
      else clang; skipped when neither is there);
   3. every acceptance file in tests/ (tools/arc_check.py; builds the game headless): blocks and checks passed;
-  4. `state_check` (save, load, compare the dump) when the game has save_state;
+  4. `state_check` (save, load, compare the dump) when the game has save_state, and a 60-tick run whose "ARC warn"
+     lines (0.10.27: a full var table) fail the report;
   5. with --seeds: a seed sweep (tools/sweep.py) with min / median / max of each --field (default: the numbers under
      `game`), after --frames ticks (default 600) with --cmd's commands;
   6. with --sessions: the newest play session (sessions/ or build/sessions/): events, F8 bookmarks and the replay
@@ -72,6 +73,18 @@ def state_check(game, exe, has_save):
     return {'ok': any(l.startswith('ARC ok state_check') for l in lines), 'summary': lines[-1] if lines else 'no state_check line (exit %s)' % r.returncode}
 
 
+def runtime(exe):
+    """0.10.27: the "ARC warn" lines a short headless run prints (a full var table, ...); they fail the report"""
+    if not exe: return {'ok': True, 'skipped': 'no headless build to run'}
+    try:
+        r = subprocess.run([exe, '--headless', '--cmd', 'step 60; quit'], cwd=os.path.dirname(exe),
+                           capture_output=True, text=True, errors='replace', timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {'ok': False, 'error': str(e)}
+    w = [l.strip() for l in (r.stdout + '\n' + r.stderr).splitlines() if l.startswith('ARC warn')]
+    return {'ok': not w, 'warnings': w[:20], 'summary': '%d engine warning%s' % (len(w), '' if len(w) == 1 else 's') if w else 'no engine warnings'}
+
+
 def sweep(exe, seeds, frames, fields, cmd):
     if not exe: return {'ok': False, 'error': 'no headless build to run'}
     tmp = tempfile.mkdtemp(prefix='arc_report_')
@@ -131,9 +144,10 @@ def report(game, seeds=None, frames=600, fields=None, cmd=None, sessions=False):
         exe = arc_brief.headless_exe(game, None, None)
     R['exe'] = exe
     R['state_check'] = state_check(game, exe, 'save_state' in cbs)
+    R['runtime'] = runtime(exe)
     if seeds: R['sweep'] = sweep(exe, seeds, frames, fields, cmd)
     if sessions: R['sessions'] = newest_session(game, exe)
-    parts = [R['doctor'], R['warnings'], R['state_check']] + R['acceptance'] + ([R['sweep']] if seeds else []) + ([R['sessions']] if sessions else [])
+    parts = [R['doctor'], R['warnings'], R['state_check'], R['runtime']] + R['acceptance'] + ([R['sweep']] if seeds else []) + ([R['sessions']] if sessions else [])
     R['ok'] = all(p.get('ok') for p in parts)
     return R
 
@@ -160,6 +174,9 @@ def markdown(R):
         L.append('- **Acceptance:** no check files in tests/')
     s = R['state_check']
     L.append('- **state_check:** %s' % (s.get('summary') or s.get('skipped') or s.get('error')))
+    rt = R.get('runtime') or {}
+    L.append('- **Engine warnings (a 60-tick run):** %s' % (rt.get('summary') or rt.get('skipped') or rt.get('error')))
+    for x in rt.get('warnings', [])[:10]: L.append('  - ' + x)
     if 'sweep' in R:
         sw = R['sweep']
         if 'error' in sw: L.append('- **Sweep:** could not run: ' + sw['error'])

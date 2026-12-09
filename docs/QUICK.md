@@ -36,14 +36,14 @@ arc_app arc_main(int argc, char **argv) {
 - [Random numbers (deterministic, PCG32)](api/random-numbers.md) - 13 names
 - [Memory](api/memory.md) - 28 names
 - [App, time and the main loop](api/app-time-and-the-main-loop.md) - 30 names
-- [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 34 names
-- [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md) - 3 names
+- [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 36 names
+- [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md) - 4 names
 - [JSON writer (for dump() and tools)](api/json-writer.md) - 14 names
 - [Colours, meshes and materials](api/graphics-meshes.md) - 43 names
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
 - [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 41 names
-- [Drawing meshes and mesh styles](api/graphics-drawing.md) - 29 names
+- [Drawing meshes and mesh styles](api/graphics-drawing.md) - 30 names
 - [Skeletal animation](api/graphics-animation.md) - 48 names
 - [Particles, trails, decals and stamps](api/graphics-effects.md) - 34 names
 - [Immediate geometry, quick shapes and 3D lines](api/graphics-shapes.md) - 16 names
@@ -221,6 +221,8 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_mouse_capture` - 0.6.7 mouse look: while captured the pointer is hidden and held inside the window, and ar…
 - `arc_mouse_captured`
 - `arc_mouse_wheel` - wheel steps this tick
+- `arc_mouse_pending` - 0.10.27 per-frame mouse look: pixels the captured mouse has moved since the current tick…
+- `arc_mouse_raw` - 0.10.27: captured mouse movement arrives raw, without the system's pointer acceleration:…
 - `arc_key_from_name` - "A", "SPACE", "LEFT", "MOUSE_LEFT", "PAD_A"...
 - `arc_key_name`
 - `arc_key_label` - 0.10.26: what is printed on that key on this keyboard (the layout's label: "Z" for ARC_KE…
@@ -249,7 +251,8 @@ arc_app arc_main(int argc, char **argv) {
 
 ## [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md)
 
-- `arc_var` - Register a float the game reads every tick.
+- `ARC_VARS_MAX` _(macro)_ - 0.10.27 (was 256): past it arc_var prints "ARC warn var table full" and the var is not re…
+- `arc_var`
 - `arc_var_set`
 - `arc_var_get`
 
@@ -418,6 +421,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_set_world_mask` - 0.9.9 fog of war for every draw at once: `mask` is a small texture, one texel per tile (c…
 - `arc_set_cutaway`
 - `arc_mesh_set_cutaway`
+- `arc_set_cutaway_cap` - 0.10.27 the cap's colour (0xRRGGBB; 0 = the default dark grey 0x292929), on every rendere…
 - `arc_draw_mesh_styled`
 - `arc_draw_mesh_posed_styled` - 0.8.8: the posed draw with a whole arc_mesh_style (outline, x-ray, recolour, paint mask,…
 

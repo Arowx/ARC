@@ -456,7 +456,7 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
         if (C->back) {   /* the cap: what shows through the cut, a flat grey, then the mask and the fog */
             float dist = arc_v3_dist(arc_v3_make(at[A_WX], at[A_WY], at[A_WZ]), P->eye), fog = 0;
             if (P->fog[2] > 0) { if (P->fog[3] > 0) { float kk = P->fog[3] * dist; fog = 1.0f - expf(-kk * kk); } else fog = arc_clampf((dist - P->fog[0]) * P->fog[1], 0, 1); }
-            for (int ch = 0; ch < 3; ch++) { float g = k[10]; g = P->wm[4 + ch] + (g - P->wm[4 + ch]) * wmv; out[ch] = g + (P->fog_col[ch] - g) * fog; }
+            for (int ch = 0; ch < 3; ch++) { float g = k[12 + ch]; g = P->wm[4 + ch] + (g - P->wm[4 + ch]) * wmv; out[ch] = g + (P->fog_col[ch] - g) * fog; }
             out[3] = 1; *discard = false; return;
         }
     }

@@ -96,13 +96,28 @@ static void css_to_px(double x, double y, float *ox, float *oy) {   /* CSS pixel
 static void pointer_at(double x, double y) { float px, py; css_to_px(x, y, &px, &py); arc__input_mouse(px, py); }
 /* mouse look: the browser's pointer lock. It needs a user gesture, so it is asked for at once (deferred to the next
    event) and again on each click while wanted; the browser lets go on Esc, and arc_mouse_captured() then says so */
+/* 0.10.27: pointer lock asking for raw movement (unadjustedMovement: Chrome, Edge), the plain request where the browser
+   refuses that; Module.arcRawMouse says whether raw took. Called from mouse handlers too, where the click counts as
+   the user's gesture the browser wants. --mouse-accel asks for the plain kind. */
+EM_JS(void, web_lock_pointer, (int raw), {
+    var c = document.querySelector('#canvas'); if (!c || !c.requestPointerLock) return;
+    var plain = function () { Module.arcRawMouse = false; try { var q = c.requestPointerLock(); if (q && q.catch) q.catch(function () {}); } catch (e) {} };
+    if (!raw) { plain(); return; }
+    try {
+        var p = c.requestPointerLock({ unadjustedMovement: true });
+        if (p && p.then) p.then(function () { Module.arcRawMouse = true; }, function (e) { if (e && e.name === 'NotSupportedError') plain(); });
+        else Module.arcRawMouse = false;   /* an older browser: no promise, the options were ignored */
+    } catch (e) { plain(); }
+});
+EM_JS(int, web_raw_flag, (void), { return Module.arcRawMouse ? 1 : 0; });
 static bool web_locked(void) { EmscriptenPointerlockChangeEvent st; return emscripten_get_pointerlock_status(&st) == EMSCRIPTEN_RESULT_SUCCESS && st.isActive; }
 static void web_mouse_capture(bool on) {
     WB.cap_want = on;
-    if (on && !web_locked()) emscripten_request_pointerlock("#canvas", 1);
+    if (on && !web_locked()) web_lock_pointer(!arc_arg_flag("mouse-accel"));
     else if (!on && web_locked()) emscripten_exit_pointerlock();
 }
 static bool web_mouse_captured(void) { return web_locked(); }
+static bool web_mouse_raw(void) { return web_locked() && web_raw_flag(); }   /* 0.10.27 */
 static bool on_mouse(int type, const EmscriptenMouseEvent *e, void *u) {
     (void)u;
     if (web_locked()) {
@@ -112,7 +127,7 @@ static bool on_mouse(int type, const EmscriptenMouseEvent *e, void *u) {
             arc__input_mouse_rel((float)e->movementX * sx, (float)e->movementY * sy);
         }
     } else { double ox = 0, oy = 0; web_canvas_origin(&ox, &oy); pointer_at((double)e->clientX - ox, (double)e->clientY - oy); }
-    if (type == EMSCRIPTEN_EVENT_MOUSEDOWN && WB.cap_want && !web_locked()) emscripten_request_pointerlock("#canvas", 0);
+    if (type == EMSCRIPTEN_EVENT_MOUSEDOWN && WB.cap_want && !web_locked()) web_lock_pointer(!arc_arg_flag("mouse-accel"));
     if (type == EMSCRIPTEN_EVENT_MOUSEMOVE && (e->movementX || e->movementY)) arc__input_touch_mode(false);   /* a real mouse again */
     if (type == EMSCRIPTEN_EVENT_MOUSEDOWN || type == EMSCRIPTEN_EVENT_MOUSEUP) {
         bool d = type == EMSCRIPTEN_EVENT_MOUSEDOWN;
@@ -300,7 +315,7 @@ static void web_sleep(double s) { (void)s; }
 static const arc__platform plat_web = { "web", web_init, web_poll, web_present, web_shutdown, web_time, web_sleep,
                                         NULL, web_toggle_fullscreen, web_fullscreen, web_save, web_load, web_save_remove,
                                         web_mouse_capture, web_mouse_captured, NULL,   /* no threads: the loader slices on the main thread */
-                                        web_key_label };
+                                        web_key_label, web_mouse_raw };
 
 static void web_frame(void) {
     if (!arc__frame()) { arc__shutdown(); emscripten_cancel_main_loop(); }

@@ -596,20 +596,23 @@ static void tick(void) {
     tick_world();
     rig.target = eye_pos(); rig.yaw = G.yaw; rig.pitch = G.pitch + G.kick;
     rig.fov_y = *FOV * 0.0174533f;
+    rig.look_pending = G.captured ? 0.0028f * *SENS : 0;   /* 0.10.27: the view turns every frame on fast screens */
     arc_cam_rig_update(&rig, dt);
 }
 
 /* ---- drawing ---- */
 static void draw_gun(void) {
     if (G.phase >= PHASE_DYING) return;
+    arc_v2 mp = arc_mouse_pending();   /* follow the camera's per-frame turn (rig.look_pending), not just the tick's */
+    float vyaw = G.yaw - mp.x * rig.look_pending, vpitch = arc_clampf(G.pitch + G.kick - mp.y * rig.look_pending, -1.55f, 1.55f);
     float bob = G.bob_w;
     float rel = G.reload > 0 ? arc_sinf(3.14159f * (1.0f - (float)G.reload / 80.0f)) : 0;   /* dips down and turns while reloading */
     arc_v3 local = arc_v3_make(-0.2f + G.sway_x + arc_sinf(G.bob_t) * 0.012f * bob,
                                -0.13f + G.sway_y - fabsf(arc_cosf(G.bob_t)) * 0.012f * bob - rel * 0.12f,
                                0.36f - G.kick_rot * 0.05f - G.retract);
     arc_m4 m = arc_m4_translate(eye_pos());
-    m = arc_m4_mul(m, arc_m4_rotate_y(G.yaw));
-    m = arc_m4_mul(m, arc_m4_rotate_x(-(G.pitch + G.kick)));
+    m = arc_m4_mul(m, arc_m4_rotate_y(vyaw));
+    m = arc_m4_mul(m, arc_m4_rotate_x(-vpitch));
     m = arc_m4_mul(m, arc_m4_translate(local));
     m = arc_m4_mul(m, arc_m4_rotate_x(-G.kick_rot * 0.12f - rel * 0.6f));
     m = arc_m4_mul(m, arc_m4_rotate_z(rel * 0.5f));

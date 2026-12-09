@@ -175,7 +175,7 @@ static const char *MESH_FS =
     "uniform sampler2D u_rtex; uniform vec4 u_clip, u_rpar; uniform float u_ramt;\n"
     "uniform vec4 u_m6;\n"
     "uniform highp sampler2DArray u_layers; uniform vec4 u_spl, u_spl2;\n"
-    "uniform highp sampler2D u_wmask; uniform vec4 u_wm0, u_wm1, u_cut0, u_cut1, u_cut2;\n"   /* 0.9.9 world mask (unit 16), cutaway (see arc__pass); cut2.w: this mesh is cut */   /* 0.9.6 splat: layer scales; sharpness, layers, on (see ARC__MAT3_*) */
+    "uniform highp sampler2D u_wmask; uniform vec4 u_wm0, u_wm1, u_cut0, u_cut1, u_cut2, u_cut3;\n"   /* 0.9.9 world mask (unit 16), cutaway (see arc__pass); cut2.w: this mesh is cut */   /* 0.9.6 splat: layer scales; sharpness, layers, on (see ARC__MAT3_*) */
     "uniform sampler2D u_ptex; uniform vec4 u_paint, u_paint3;\n"
     "uniform vec4 u_glow[3];\n"   /* 0.10.15 glow mask groups: colour x strength; u_glow[0].w: on (the mask on unit 5, in place of the emissive map) */   /* 0.8.8 paint mask (unit 10) and the second colour (w: on) */   /* 0.8.8 x: the colour texture's world scale (0 = mesh uv) */   /* 0.8.7 planar reflections (see arc__pass.mirror) */   /* 0.8.4 detail map, arc__mesh_rec.mat2 */
     "uint hx_h(int x, int y) { uint h = (uint(x) * 73856093u) ^ (uint(y) * 19349663u); h ^= h >> 13u; h *= 0x5bd1e995u; h ^= h >> 15u; return h; }\n"
@@ -318,7 +318,7 @@ static const char *MESH_FS =
     "      ivec2 q = ivec2(gl_FragCoord.xy) & 3; int bi = q.y * 4 + q.x;\n"
     "      float bt = float(bi == 0 ? 0 : bi == 1 ? 8 : bi == 2 ? 2 : bi == 3 ? 10 : bi == 4 ? 12 : bi == 5 ? 4 : bi == 6 ? 14 : bi == 7 ? 6 : bi == 8 ? 3 : bi == 9 ? 11 : bi == 10 ? 1 : bi == 11 ? 9 : bi == 12 ? 15 : bi == 13 ? 7 : bi == 14 ? 13 : 5);\n"
     "      if ((bt + 0.5) / 16.0 < fd) discard; }\n"
-    "    if (!gl_FrontFacing) { vec3 cg = mix(u_wm1.rgb, vec3(u_cut2.z), wmv); o_col = vec4(mix(cg, u_fog_col.rgb, fog_f(length(v_wp - u_eye.xyz))), 1.0); return; } }\n"
+    "    if (!gl_FrontFacing) { vec3 cg = mix(u_wm1.rgb, u_cut3.rgb, wmv); o_col = vec4(mix(cg, u_fog_col.rgb, fog_f(length(v_wp - u_eye.xyz))), 1.0); return; } }\n"
     "  float glow = 0.0;\n"
     "  if (v_fx0.x > 0.0) { float nz = dissolve_noise(v_op); if (nz < v_fx0.x) discard; if (v_fx0.y > 0.0 && nz < v_fx0.x + v_fx0.y) glow = v_fx1.w * (1.0 - (nz - v_fx0.x) / v_fx0.y); }\n"
     "  if (v_fx0.w > 0.0) { o_col = vec4(mix(v_tint.rgb, u_fog_col.rgb, fog_f(length(v_wp - u_eye.xyz))), 1.0); return; }\n"   /* outline hull */
@@ -583,7 +583,7 @@ static struct {
     GLuint mesh_prog, line_prog, quad_prog;
     GLint u_sdepth, u_ivp, u_soft; GLuint soft_tex, soft_fbo; int soft_w, soft_h; GLenum soft_fmt; int soft_win;   /* 0.7 soft particles; soft_win: */
                                                                                                                   /* the window's format (index + 1, -1 = none) */
-    GLint u_layers, u_spl, u_spl2, u_wmask, u_wm0, u_wm1, u_cut0, u_cut1, u_cut2; GLuint dummy_arr; bool cut_on; float cut2[4]; GLint u_ntex, u_otex, u_etex, u_m0, u_m1, u_m2, u_m3, u_m4, u_m5, u_dtex, u_mtex, u_rtex, u_clip, u_rpar, u_ramt, u_m6, u_ptex, u_paint, u_paint3, u_glow, u_pat_fs, u_pat_vs, u_pjm, u_env_top, u_env_hor, u_env_bot, u_ltex, u_ltile, u_lidx, u_nlt, u_time;
+    GLint u_layers, u_spl, u_spl2, u_wmask, u_wm0, u_wm1, u_cut0, u_cut1, u_cut2, u_cut3; GLuint dummy_arr; bool cut_on; float cut2[4]; GLint u_ntex, u_otex, u_etex, u_m0, u_m1, u_m2, u_m3, u_m4, u_m5, u_dtex, u_mtex, u_rtex, u_clip, u_rpar, u_ramt, u_m6, u_ptex, u_paint, u_paint3, u_glow, u_pat_fs, u_pat_vs, u_pjm, u_env_top, u_env_hor, u_env_bot, u_ltex, u_ltile, u_lidx, u_nlt, u_time;
     GLuint lt_tex, ltile_tex, lidx_tex; const arc__frame_data *cur_frame;
     GLuint lsh_tex, lsh_fbo; int lsh_res; bool lsh_ok; GLint u_lshadow, u_lsh;   /* 0.9.5 light shadow atlas (6 x 4 faces of lsh_res); lsh_ok: drawn for the pass now */   /* 0.9.5 tiled lights: data (4 x 256 RGBA32F), a pass's tiles (16 x 9 R32UI), its lists (256 x 36 R8UI) */
     GLint u_vp, u_flip, u_eye, u_ld, u_lc, u_amb, u_fc, u_fog, u_rim, u_opaque, u_mflip, u_tex, u_bones, ul_vp, ul_flip, uq_screen, uq_tex, uq_flip, uq_tflip, uq_sdf;
@@ -776,7 +776,7 @@ static bool gl_init(void) {
     GL.u_rpar = glGetUniformLocation(GL.mesh_prog, "u_rpar"); GL.u_m6 = glGetUniformLocation(GL.mesh_prog, "u_m6");
     GL.u_layers = glGetUniformLocation(GL.mesh_prog, "u_layers");
     GL.u_wmask = glGetUniformLocation(GL.mesh_prog, "u_wmask"); GL.u_wm0 = glGetUniformLocation(GL.mesh_prog, "u_wm0"); GL.u_wm1 = glGetUniformLocation(GL.mesh_prog, "u_wm1");
-    GL.u_cut0 = glGetUniformLocation(GL.mesh_prog, "u_cut0"); GL.u_cut1 = glGetUniformLocation(GL.mesh_prog, "u_cut1"); GL.u_cut2 = glGetUniformLocation(GL.mesh_prog, "u_cut2"); GL.u_spl = glGetUniformLocation(GL.mesh_prog, "u_spl"); GL.u_spl2 = glGetUniformLocation(GL.mesh_prog, "u_spl2");
+    GL.u_cut0 = glGetUniformLocation(GL.mesh_prog, "u_cut0"); GL.u_cut1 = glGetUniformLocation(GL.mesh_prog, "u_cut1"); GL.u_cut2 = glGetUniformLocation(GL.mesh_prog, "u_cut2"); GL.u_cut3 = glGetUniformLocation(GL.mesh_prog, "u_cut3"); GL.u_spl = glGetUniformLocation(GL.mesh_prog, "u_spl"); GL.u_spl2 = glGetUniformLocation(GL.mesh_prog, "u_spl2");
     {   /* 0.9.6 a 1 x 1 white array bound while no mesh splats (WebGL checks sampler types) */
         static const uint8_t white[4] = { 255, 255, 255, 255 };
         glGenTextures(1, &GL.dummy_arr); glBindTexture(GL_TEXTURE_2D_ARRAY, GL.dummy_arr);
@@ -1070,7 +1070,7 @@ static void gl_mesh_uniforms(const arc__pass *P, float flip, bool opaque) {
         glUniform4fv(GL.u_wm0, 1, w0); glUniform4fv(GL.u_wm1, 1, w1); glUniform1i(GL.u_wmask, 16);
         glActiveTexture(GL_TEXTURE0 + 16); glBindTexture(GL_TEXTURE_2D, GL.tex[wm ? P->wmask : 1]);
         float c0[4] = { P->cut[0], P->cut[1], P->cut[2], P->cut[3] }, c1[4] = { P->cut[4], P->cut[5], P->cut[6], P->cut[7] }, c2[4] = { P->cut[8], P->cut[9], P->cut[10], 0 };
-        glUniform4fv(GL.u_cut0, 1, c0); glUniform4fv(GL.u_cut1, 1, c1); glUniform4fv(GL.u_cut2, 1, c2);
+        glUniform4fv(GL.u_cut0, 1, c0); glUniform4fv(GL.u_cut1, 1, c1); glUniform4fv(GL.u_cut2, 1, c2); glUniform4fv(GL.u_cut3, 1, P->cut + 12);   /* (0.10.27 cap rgb) */
         GL.cut_on = P->cut[8] > 0.5f; memcpy(GL.cut2, c2, sizeof c2);
     }
     {   /* 0.8.7: the clip plane (mirror passes) and the reflection this pass's reflective meshes sample */

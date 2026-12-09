@@ -120,6 +120,13 @@ ARC_API void arc_set_cutaway(arc_v3 eye, arc_v3 focus, float radius, float keep_
 ARC_API void arc_mesh_set_cutaway(arc_mesh m, bool on);
 ```
 
+0.10.27 the cap's colour (0xRRGGBB; 0 = the default dark grey 0x292929), on every renderer; lasts until changed.
+   The frame command shows it as frame.cutaway.cap ("#rrggbb"), with frame.cutaway.on / mode / radius.
+
+```c
+ARC_API void arc_set_cutaway_cap(uint32_t rgb);
+```
+
 depth: DEFAULT tests and (solid meshes) writes; TEST_ONLY tests but never hides what is drawn after it (glows,
    ground effects); ON_TOP ignores depth (markers that show through everything); HIDDEN draws only where something
    nearer already covers it (x-ray). ON_TOP and HIDDEN go in the overlay layer unless a layer is given.

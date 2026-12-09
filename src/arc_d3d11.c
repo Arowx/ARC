@@ -10,7 +10,7 @@
 #include <d3dcompiler.h>
 
 static const char *HLSL =
-    "cbuffer F : register(b0) { column_major float4x4 vp; float4 eye, ld, lc, amb, fc, fog, rim, screen, misc; column_major float4x4 svp; float4 sh; float4 envt, envh, envb; float4 nlt; float4 tm; column_major float4x4 cvp[3]; float4 cp[3]; float4 shc; column_major float4x4 ivp; float4 soft; float4 clipp, rpar; float4 wm0, wm1, cut0, cut1, cut2; };\n"
+    "cbuffer F : register(b0) { column_major float4x4 vp; float4 eye, ld, lc, amb, fc, fog, rim, screen, misc; column_major float4x4 svp; float4 sh; float4 envt, envh, envb; float4 nlt; float4 tm; column_major float4x4 cvp[3]; float4 cp[3]; float4 shc; column_major float4x4 ivp; float4 soft; float4 clipp, rpar; float4 wm0, wm1, cut0, cut1, cut2, cut3; };\n"
     "cbuffer M : register(b2) { float4 m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11; float4 pat[4]; float4 pjm[32]; float4 glw[3]; };\n"   /* 0.10.15 glw: glow mask groups (colour x strength), glw[0].w on (the mask in etex, t7) */   /* 0.10.1 paint pattern (see arc__pattern) */   /* 0.9.9 m10.w: colour by layer; m11.x: this mesh is cut away */   /* 0.9.6 m9: splat layer scales; m10: sharpness, layers, on */   /* 0.8.9 m8: tint3 rgb, w = blue on */   /* 0.8.8 m7: paint tint2 rgb, w = on (mask t13) */
     "Texture2D ptex : register(t13); SamplerState smp4 : register(s4);\n"   /* 0.8.7 m6.x: the mesh's reflection amount; 0.8.8 m6.y: colour world scale */
     "Texture2D rtex : register(t12); SamplerState smp3 : register(s3);\n"   /* 0.8.7 the mirror pass's picture (clamped, mips) */   /* material (arc__mesh_rec.mat; m2.w = has one); 0.8.4 m3, m4: as GL's u_m3, u_m4 */
@@ -200,7 +200,7 @@ static const char *HLSL =
     "      float fd = saturate((i.wp.y - cut1.w) / cut2.y) * saturate((cut0.w - d) / (0.25 * cut0.w));\n"
     "      int2 q = int2(i.pos.xy) & 3;\n"
     "      if ((B4[q.y * 4 + q.x] + 0.5) / 16.0 < fd) discard; }\n"
-    "    if (!ffc) { float3 cg = lerp(wm1.rgb, float3(cut2.z, cut2.z, cut2.z), wmv); return float4(lerp(cg, fc.rgb, fog_f(length(i.wp - eye.xyz))), 1.0); } }\n"
+    "    if (!ffc) { float3 cg = lerp(wm1.rgb, cut3.rgb, wmv); return float4(lerp(cg, fc.rgb, fog_f(length(i.wp - eye.xyz))), 1.0); } }\n"
     "  float glow = 0.0;\n"
     "  if (i.fx0.x > 0.0) { float nz = dissolve_noise(i.op); if (nz < i.fx0.x) discard; if (i.fx0.y > 0.0 && nz < i.fx0.x + i.fx0.y) glow = i.fx1.w * (1.0 - (nz - i.fx0.x) / i.fx0.y); }\n"
     "  if (i.fx0.w > 0.0) return float4(lerp(i.t.rgb, fc.rgb, fog_f(length(i.wp - eye.xyz))), 1.0);\n"   /* outline hull */
@@ -437,7 +437,7 @@ static const char *HLSL =
     "  return float4(saturate(c), 1.0);\n"
     "}\n";
 
-typedef struct { float vp[16]; float eye[4], ld[4], lc[4], amb[4], fc[4], fog[4], rim[4], screen[4], misc[4]; float svp[16]; float sh[4]; float env[12]; float nlt[4]; float tm[4]; float cvp[48]; float cp[12]; float shc[4]; float ivp[16]; float soft[4]; float clip[4], rpar[4]; float wm0[4], wm1[4], cut0[4], cut1[4], cut2[4]; } d3d_cb;
+typedef struct { float vp[16]; float eye[4], ld[4], lc[4], amb[4], fc[4], fog[4], rim[4], screen[4], misc[4]; float svp[16]; float sh[4]; float env[12]; float nlt[4]; float tm[4]; float cvp[48]; float cp[12]; float shc[4]; float ivp[16]; float soft[4]; float clip[4], rpar[4]; float wm0[4], wm1[4], cut0[4], cut1[4], cut2[4], cut3[4]; } d3d_cb;
 typedef struct { ID3D11Texture2D *tex; ID3D11RenderTargetView *rtv; ID3D11ShaderResourceView *srv; int w, h; } d3d_rt;
 typedef struct { ID3D11Buffer *vb, *ib, *sb; int icount; } d3d_mesh;
 typedef struct { ID3D11Texture2D *tex, *depth; ID3D11ShaderResourceView *srv; ID3D11RenderTargetView *rtv; ID3D11DepthStencilView *dsv; int flags; int w, h; ID3D11ShaderResourceView *dsrv; int fmt; } d3d_tex;
@@ -922,7 +922,7 @@ static void d3d_pass_cb(const arc__pass *P, int pw, int ph, bool opaque) {
     {   /* 0.9.9 world mask (t19) and cutaway */
         bool wm = P->wm[7] > 0.5f && P->wmask && D.texs[P->wmask].srv;
         memcpy(cb.wm0, P->wm, 16); memcpy(cb.wm1, P->wm + 4, 16); cb.wm1[3] = wm ? 1.0f : 0.0f;
-        memcpy(cb.cut0, P->cut, 16); memcpy(cb.cut1, P->cut + 4, 16); memcpy(cb.cut2, P->cut + 8, 16);
+        memcpy(cb.cut0, P->cut, 16); memcpy(cb.cut1, P->cut + 4, 16); memcpy(cb.cut2, P->cut + 8, 16); memcpy(cb.cut3, P->cut + 12, 16);
         D.cut_on = P->cut[8] > 0.5f;
         ID3D11ShaderResourceView *ws = D.texs[wm ? P->wmask : 1].srv; ID3D11DeviceContext_PSSetShaderResources(D.ctx, 19, 1, &ws);
     }

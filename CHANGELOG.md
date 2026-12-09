@@ -2,6 +2,44 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.27 — 9 Dec 2026: mouse look every frame, raw web mouse, 1024 vars, arc_game.json, cutaway cap colour
+
+Three requests from Echo Meridian, one from MOLTEN BREACH, two from Moonbase Raid.
+
+- **Per-frame mouse look** (`incoming/echo-meridian-per-frame-mouse-look-so-the-view-does-not-step-at-60-hz-on-f.md`):
+  - `arc_mouse_pending()`: the pixels the captured mouse has moved since the current tick began. `draw()` adds it
+    to the camera so the view turns every frame on 120-144 Hz screens. The next tick still gets all of it in
+    `arc_mouse_delta()`, so game state, replays, rewinds and determinism are unchanged.
+  - It is (0, 0) headless, in replays and when the mouse isn't captured.
+  - `arc_cam_rig.look_pending` (radians per pixel, 0 = off) makes an `ARC_RIG_FIRST` rig add it itself.
+  - The fps template sets it from its sensitivity, and its gun follows the same view.
+  - `dump.input.mouse_pending {x, y}`. `ARC_HAS_MOUSE_PENDING` 1027.
+- **Raw mouse on the web** (`incoming/echo-meridian-raw-unaccelerated-mouse-look-on-the-web-build.md`):
+  - Pointer lock now asks for `unadjustedMovement` (Chrome, Edge). Where the browser refuses it, or gives no
+    promise, ARC falls back to the plain request. Click-to-capture works as before; desktop builds are unchanged.
+  - `arc_mouse_raw()`: true on Windows raw input, and on the web when the browser granted raw movement.
+    `dump.input.mouse_raw` shows it. `--mouse-accel` asks for the accelerated kind on the web.
+- **build.bat web finds emcc** (`incoming/echo-meridian-arc-check-and-arc-release-should-run-build-bat-as-build-bat.md`,
+  the rest of it): when `emsdk_env.bat` leaves emcc off the PATH, ARC's `build.bat web` and new games' `build.bat`
+  add `%EMSDK%\upstream\emscripten` and `%EMSDK%` before giving up. (The full-path part was done in 0.10.26.)
+- **More vars** (`incoming/moltenbreach-more-vars.md`):
+  - The `arc_var` table holds `ARC_VARS_MAX` = 1024 (was 256).
+  - Past that ARC prints `ARC warn var table full (1024): NAME not registered`, for the first 16 it drops. Before,
+    it said nothing.
+  - The dump carries `vars_count`, `vars_max` and, after drops, `vars_dropped`.
+  - `arc_report` runs the game for 60 ticks and fails on any `ARC warn` line. The doctor warns past 1024 distinct
+    `arc_var` names.
+- **arc_game.json** (`incoming/moonbase-brief-layout.md`):
+  - An optional file in the game's root gives `name`, `sources`, `tests`, `exe_headless` and `extra_exes`, for
+    projects not in the template layout (CMake, C++, nested folders).
+  - `arc_brief`, `arc_report` and the MCP server read it, and `arc_run` / `arc_start` take `exe: "3d"`.
+  - Without the file everything works as before.
+- **Cutaway cap colour** (`incoming/moonbase-cutaway-cap.md`):
+  - `arc_set_cutaway_cap(0xRRGGBB)` lasts until changed, on GL, D3D11 and the software renderer. 0 means the
+    default, which stays the same dark grey (`#292929`), so existing scenes don't change.
+  - `frame.cutaway {on, mode, radius, cap}`. `ARC_HAS_CUTAWAY_CAP` 1027.
+- Self-test `tests/test_v1027.c`; the fps template's acceptance file gains a block for the new dump fields.
+
 ## 0.10.26 — 9 Dec 2026: keys by position (AZERTY WASD); build.bat by full path
 
 Two requests from Echo Meridian.
