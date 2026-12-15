@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.27"
-#define ARC_VERSION_NUM 1027  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.28"
+#define ARC_VERSION_NUM 1028  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -118,6 +118,7 @@ extern "C" {
 #define ARC_HAS_UI_SCROLL      1017  /* arc_ui_begin_scroll / arc_ui_content_height: panels with a height limit, scrolled by drag and wheel */
 #define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_MESHOPT        1023  /* .arcm version 5: geometry through meshoptimizer's codecs (mesh2arcm.py / arc_import.py --meshopt) */
+#define ARC_HAS_DISPLAY_MODES  1028  /* arc_window_set_size, arc_display_modes / _current, arc_window_set_fullscreen_mode */
 #define ARC_HAS_MOUSE_PENDING  1027  /* arc_mouse_pending, arc_cam_rig.look_pending, arc_mouse_raw */
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
@@ -454,6 +455,25 @@ ARC_API bool     arc_window_resized(void);                  /* the window size c
 ARC_API void     arc_window_set_icon(const uint8_t *rgba, int w, int h);   /* desktop; ignored on the web */
 ARC_API void     arc_window_toggle_fullscreen(void);        /* borderless fullscreen on desktop, the Fullscreen API on the web */
 ARC_API bool     arc_window_fullscreen(void);
+/* 0.10.28 window size and screen modes (CubeMark), desktop only: on the web and headless the calls do nothing and
+   return false / 0. */
+typedef struct { int w, h, hz; } arc_display_mode;
+/* The drawing area (client area) becomes w x h, centred on its monitor; leaves fullscreen first. false when it does
+   not fit the monitor's work area. arc_width() / arc_height() follow once the window system has resized it (the
+   next poll). A non-resizable window stays fixed at the new size. */
+ARC_API bool     arc_window_set_size(int w, int h);
+/* The modes of the window's monitor, sorted by width, height, then refresh rate; at most max into out; returns how
+   many it wrote (out NULL: how many there are). Windows: 32-bit modes; Linux: XRandR screen sizes and rates (on a
+   desktop spanning several monitors, often only the combined size). */
+ARC_API int      arc_display_modes(arc_display_mode *out, int max);
+ARC_API arc_display_mode arc_display_current(void);   /* the monitor's mode now; all 0 where unknown */
+/* Switches the window's monitor to w x h at hz (0 = the highest rate it has at that size), with the window borderless
+   over it; false (nothing changed) when the monitor has no such mode. (0, 0, 0) puts the desktop mode back (the
+   window stays borderless over the monitor; arc_window_toggle_fullscreen leaves). ARC puts the desktop mode back
+   when the window loses the focus (alt-tab; Windows also minimises it), sets the mode again when it comes back,
+   and puts it back at exit; on Windows a crash restores it too (CDS_FULLSCREEN). Linux needs XRandR
+   (libXrandr.so.2, loaded when first used); without it this returns false. */
+ARC_API bool     arc_window_set_fullscreen_mode(int w, int h, int hz);
 ARC_API const char *arc_app_dir(void);                      /* folder of the executable, ending in '/' ("/" on the web) */
 /* Saves: small files by key. Desktop: %APPDATA%\<save_folder> or $XDG_DATA_HOME (~/.local/share)/<save_folder>,
    written atomically. Web: localStorage (text stored as is, binary as base64). Headless runs use ./arc_saves

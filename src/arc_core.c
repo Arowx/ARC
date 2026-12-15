@@ -533,6 +533,36 @@ bool arc_window_resized(void) { return G.resized; }
 void arc_window_set_icon(const uint8_t *rgba, int w, int h) { if (G.plat && G.plat->set_icon && rgba && w > 0 && h > 0) G.plat->set_icon(rgba, w, h); }
 void arc_window_toggle_fullscreen(void) { if (G.plat && G.plat->toggle_fullscreen) G.plat->toggle_fullscreen(); }
 bool arc_window_fullscreen(void) { return G.plat && G.plat->fullscreen && G.plat->fullscreen(); }
+/* 0.10.28 window size and screen modes: the platforms do the work */
+bool arc_window_set_size(int w, int h) {
+    if (w < 16 || h < 16 || !G.plat || !G.plat->window_set_size) return false;
+    return G.plat->window_set_size(w, h);
+}
+static int mode_cmp(const void *a, const void *b) {
+    const arc_display_mode *x = (const arc_display_mode *)a, *y = (const arc_display_mode *)b;
+    return x->w != y->w ? (x->w < y->w ? -1 : 1) : x->h != y->h ? (x->h < y->h ? -1 : 1) : x->hz != y->hz ? (x->hz < y->hz ? -1 : 1) : 0;
+}
+int arc_display_modes(arc_display_mode *out, int max) {
+    if (!G.plat || !G.plat->display_modes) return 0;
+    enum { CAP = 512 }; static arc_display_mode m[CAP];
+    int n = G.plat->display_modes(m, CAP), k = 0;
+    if (n <= 0) return 0;
+    if (n > CAP) n = CAP;
+    qsort(m, (size_t)n, sizeof m[0], mode_cmp);
+    for (int i = 0; i < n; i++) if (m[i].w > 0 && m[i].h > 0 && (!k || mode_cmp(&m[i], &m[k - 1]) != 0)) m[k++] = m[i];
+    if (!out) return k;
+    if (k > max) k = max < 0 ? 0 : max;
+    memcpy(out, m, (size_t)k * sizeof m[0]);
+    return k;
+}
+arc_display_mode arc_display_current(void) {
+    arc_display_mode z = { 0, 0, 0 };
+    return G.plat && G.plat->display_current ? G.plat->display_current() : z;
+}
+bool arc_window_set_fullscreen_mode(int w, int h, int hz) {
+    if (!G.plat || !G.plat->fullscreen_mode || w < 0 || h < 0 || hz < 0) return false;
+    return G.plat->fullscreen_mode(w, h, hz);
+}
 
 /* ---- saves ---- */
 #if defined(_WIN32)
@@ -2908,4 +2938,4 @@ static bool hl_init(const arc_app *app, int w, int h) { (void)app; return arc__g
 static void hl_poll(void) {}
 static void hl_present(void) {}
 static void hl_shutdown(void) {}
-const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };

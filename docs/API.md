@@ -301,6 +301,41 @@ ARC_API bool arc_window_resized(void);    // the window size changed since the l
 ARC_API void arc_window_set_icon(const uint8_t *rgba, int w, int h);    // desktop; ignored on the web
 ARC_API void arc_window_toggle_fullscreen(void);    // borderless fullscreen on desktop, the Fullscreen API on the web
 ARC_API bool arc_window_fullscreen(void);
+```
+
+0.10.28 window size and screen modes (CubeMark), desktop only: on the web and headless the calls do nothing and
+   return false / 0.
+
+```c
+typedef struct { int w, h, hz; } arc_display_mode;
+```
+
+The drawing area (client area) becomes w x h, centred on its monitor; leaves fullscreen first. false when it does
+   not fit the monitor's work area. arc_width() / arc_height() follow once the window system has resized it (the
+   next poll). A non-resizable window stays fixed at the new size.
+
+```c
+ARC_API bool arc_window_set_size(int w, int h);
+```
+
+The modes of the window's monitor, sorted by width, height, then refresh rate; at most max into out; returns how
+   many it wrote (out NULL: how many there are). Windows: 32-bit modes; Linux: XRandR screen sizes and rates (on a
+   desktop spanning several monitors, often only the combined size).
+
+```c
+ARC_API int arc_display_modes(arc_display_mode *out, int max);
+ARC_API arc_display_mode arc_display_current(void);    // the monitor's mode now; all 0 where unknown
+```
+
+Switches the window's monitor to w x h at hz (0 = the highest rate it has at that size), with the window borderless
+   over it; false (nothing changed) when the monitor has no such mode. (0, 0, 0) puts the desktop mode back (the
+   window stays borderless over the monitor; arc_window_toggle_fullscreen leaves). ARC puts the desktop mode back
+   when the window loses the focus (alt-tab; Windows also minimises it), sets the mode again when it comes back,
+   and puts it back at exit; on Windows a crash restores it too (CDS_FULLSCREEN). Linux needs XRandR
+   (libXrandr.so.2, loaded when first used); without it this returns false.
+
+```c
+ARC_API bool arc_window_set_fullscreen_mode(int w, int h, int hz);
 ARC_API const char *arc_app_dir(void);    // folder of the executable, ending in '/' ("/" on the web)
 ```
 

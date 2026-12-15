@@ -15,7 +15,9 @@ static struct {
     HWND hwnd; bool vsync; LARGE_INTEGER freq; bool resizable; int min_w, min_h;
     wchar_t high_surrogate; bool fullscreen; WINDOWPLACEMENT placement; DWORD style; HICON icon;
     bool cap_want, cap_on, raw_seen;   /* mouse look (0.6.7): asked for / in effect / raw input arriving */
+    bool mode_on, mode_away; DEVMODEW mode; wchar_t mode_dev[CCHDEVICENAME];   /* 0.10.28 a screen mode set by ARC; away = alt-tabbed out */
 } W;
+static void w_mode_restore(void);
 
 static arc_key map_vk(WPARAM vk) {
     if (vk >= 'A' && vk <= 'Z') return (arc_key)vk;
@@ -112,6 +114,16 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return DefWindowProcW(h, msg, wp, lp);
     case WM_SETFOCUS: case WM_MOVE: w_apply_capture(); return 0;
+    case WM_ACTIVATEAPP:   /* 0.10.28: the desktop's mode while another app has the focus, ours again when back */
+        if (W.mode_on && !wp && !W.mode_away) { ChangeDisplaySettingsExW(W.mode_dev, NULL, NULL, 0, NULL); W.mode_away = true; ShowWindow(h, SW_MINIMIZE); }
+        else if (W.mode_on && wp && W.mode_away) {
+            W.mode_away = false;
+            if (ChangeDisplaySettingsExW(W.mode_dev, &W.mode, NULL, CDS_FULLSCREEN, NULL) == DISP_CHANGE_SUCCESSFUL) {
+                ShowWindow(h, SW_RESTORE);
+                SetWindowPos(h, HWND_TOP, W.mode.dmPosition.x, W.mode.dmPosition.y, (int)W.mode.dmPelsWidth, (int)W.mode.dmPelsHeight, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+            } else W.mode_on = false;
+        }
+        return DefWindowProcW(h, msg, wp, lp);
     case WM_MOUSEWHEEL: arc__input_wheel((float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA); return 0;
     case WM_KILLFOCUS: arc__input_clear();
         if (W.cap_on) { W.cap_on = false; ClipCursor(NULL); while (ShowCursor(TRUE) < 0) {} RAWINPUTDEVICE rid = { 0x01, 0x02, RIDEV_REMOVE, NULL }; RegisterRawInputDevices(&rid, 1, sizeof rid); }
@@ -265,6 +277,7 @@ static void w_toggle_fullscreen(void) {           /* borderless window covering 
                      mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
         W.fullscreen = true;
     } else {
+        if (W.mode_on) w_mode_restore();   /* (0.10.28) */
         SetWindowLongW(W.hwnd, GWL_STYLE, (LONG)W.style);
         SetWindowPlacement(W.hwnd, &W.placement);
         SetWindowPos(W.hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
@@ -272,8 +285,78 @@ static void w_toggle_fullscreen(void) {           /* borderless window covering 
     }
 }
 static bool w_fullscreen(void) { return W.fullscreen; }
+/* ---- 0.10.28 window size and screen modes ---- */
+static bool w_monitor(MONITORINFOEXW *mi) {
+    memset(mi, 0, sizeof *mi); mi->cbSize = sizeof *mi;
+    return W.hwnd && GetMonitorInfoW(MonitorFromWindow(W.hwnd, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)mi);
+}
+static void w_mode_restore(void) {
+    if (!W.mode_on) return;
+    ChangeDisplaySettingsExW(W.mode_dev, NULL, NULL, 0, NULL);
+    W.mode_on = W.mode_away = false;
+}
+static bool w_set_size(int w, int h) {
+    if (!W.hwnd) return false;
+    if (W.fullscreen) w_toggle_fullscreen();   /* (puts the desktop mode back too) */
+    if (IsZoomed(W.hwnd) || IsIconic(W.hwnd)) ShowWindow(W.hwnd, SW_RESTORE);
+    MONITORINFOEXW mi; if (!w_monitor(&mi)) return false;
+    DWORD style = (DWORD)GetWindowLongW(W.hwnd, GWL_STYLE), ex = (DWORD)GetWindowLongW(W.hwnd, GWL_EXSTYLE);
+    RECT r = { 0, 0, w, h }; AdjustWindowRectEx(&r, style, FALSE, ex);
+    int ow = r.right - r.left, oh = r.bottom - r.top;
+    RECT wa = mi.rcWork; int aw = wa.right - wa.left, ah = wa.bottom - wa.top;
+    if (ow > aw || oh > ah) return false;
+    SetWindowPos(W.hwnd, NULL, wa.left + (aw - ow) / 2, wa.top + (ah - oh) / 2, ow, oh, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+    return true;
+}
+static int w_display_modes(arc_display_mode *out, int max) {
+    MONITORINFOEXW mi; if (!w_monitor(&mi)) return 0;
+    DEVMODEW dm; int n = 0;
+    for (DWORD i = 0; n < max; i++) {
+        memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm;
+        if (!EnumDisplaySettingsW(mi.szDevice, i, &dm)) break;
+        if (dm.dmBitsPerPel != 32 || (dm.dmDisplayFlags & DM_INTERLACED)) continue;
+        out[n].w = (int)dm.dmPelsWidth; out[n].h = (int)dm.dmPelsHeight; out[n].hz = dm.dmDisplayFrequency > 1 ? (int)dm.dmDisplayFrequency : 0; n++;
+    }
+    return n;
+}
+static arc_display_mode w_display_current(void) {
+    arc_display_mode m = { 0, 0, 0 };
+    MONITORINFOEXW mi; if (!w_monitor(&mi)) return m;
+    DEVMODEW dm; memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm;
+    if (EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm)) { m.w = (int)dm.dmPelsWidth; m.h = (int)dm.dmPelsHeight; m.hz = dm.dmDisplayFrequency > 1 ? (int)dm.dmDisplayFrequency : 0; }
+    return m;
+}
+static bool w_fullscreen_mode(int w, int h, int hz) {
+    if (!W.hwnd) return false;
+    if (!w || !h) {   /* the desktop mode back; the window stays borderless over the monitor */
+        if (!W.mode_on) return true;
+        w_mode_restore();
+        MONITORINFOEXW mi;
+        if (W.fullscreen && w_monitor(&mi))
+            SetWindowPos(W.hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        return true;
+    }
+    MONITORINFOEXW mi; if (!w_monitor(&mi)) return false;
+    DEVMODEW dm, best; memset(&best, 0, sizeof best); bool found = false;
+    for (DWORD i = 0;; i++) {   /* that size at 32 bits: the rate asked for, else (hz 0) the highest */
+        memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm;
+        if (!EnumDisplaySettingsW(mi.szDevice, i, &dm)) break;
+        if (dm.dmBitsPerPel != 32 || (dm.dmDisplayFlags & DM_INTERLACED) || (int)dm.dmPelsWidth != w || (int)dm.dmPelsHeight != h) continue;
+        if (hz ? (int)dm.dmDisplayFrequency == hz : (!found || dm.dmDisplayFrequency > best.dmDisplayFrequency)) { best = dm; found = true; if (hz) break; }
+    }
+    if (!found) return false;
+    best.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
+    if (ChangeDisplaySettingsExW(mi.szDevice, &best, NULL, CDS_FULLSCREEN, NULL) != DISP_CHANGE_SUCCESSFUL) return false;
+    W.mode = best; W.mode_on = true; W.mode_away = false;
+    memcpy(W.mode_dev, mi.szDevice, sizeof W.mode_dev);
+    if (!W.fullscreen) w_toggle_fullscreen();   /* borderless over the monitor (now the new size) */
+    else if (w_monitor(&mi))
+        SetWindowPos(W.hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    if (w_monitor(&mi)) { W.mode.dmPosition.x = mi.rcMonitor.left; W.mode.dmPosition.y = mi.rcMonitor.top; }   /* (where to put the window back after alt-tab) */
+    return true;
+}
 static void w_present(void) { arc__d3d11_present(W.vsync); }
-static void w_shutdown(void) { if (W.cap_on) { ClipCursor(NULL); while (ShowCursor(TRUE) < 0) {} } audio_stop(); timeEndPeriod(1); if (W.hwnd) DestroyWindow(W.hwnd); if (W.icon) DestroyIcon(W.icon); }
+static void w_shutdown(void) { w_mode_restore(); if (W.cap_on) { ClipCursor(NULL); while (ShowCursor(TRUE) < 0) {} } audio_stop(); timeEndPeriod(1); if (W.hwnd) DestroyWindow(W.hwnd); if (W.icon) DestroyIcon(W.icon); }
 static double w_time(void) { LARGE_INTEGER c; if (!W.freq.QuadPart) QueryPerformanceFrequency(&W.freq); QueryPerformanceCounter(&c); return (double)c.QuadPart / (double)W.freq.QuadPart; }
 static void w_sleep(double s) { if (s > 0) Sleep((DWORD)(s * 1000.0)); }
 /* 0.7.1 threads for the background loader (Win32: CreateThread, SRW locks, condition variables) */
@@ -313,7 +396,7 @@ static const char *w_key_label(arc_key k) {
 }
 static bool w_mouse_raw(void) { return W.cap_on && W.raw_seen; }   /* 0.10.27 */
 static const arc__platform plat_win32 = { "win32", w_init, w_poll, w_present, w_shutdown, w_time, w_sleep,
-                                          w_set_icon, w_toggle_fullscreen, w_fullscreen, NULL, NULL, NULL, w_mouse_capture, w_mouse_captured, &w_threads, w_key_label, w_mouse_raw };
+                                          w_set_icon, w_toggle_fullscreen, w_fullscreen, NULL, NULL, NULL, w_mouse_capture, w_mouse_captured, &w_threads, w_key_label, w_mouse_raw, w_set_size, w_display_modes, w_display_current, w_fullscreen_mode };
 
 int main(int argc, char **argv) {
     /* make stdout line-buffered so agents see ARC lines immediately even when piped */

@@ -2,6 +2,25 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.28 — 15 Dec 2026: window size and fullscreen screen modes
+
+A request from CubeMark (GitHub #24).
+
+- `arc_window_set_size(w, h)`: the drawing area becomes w x h, centred on its monitor. It leaves fullscreen first,
+  and returns false when the size doesn't fit the monitor's work area. A fixed-size window stays fixed at the new size.
+- `arc_display_modes(out, max)` and `arc_display_current()`, with `arc_display_mode {w, h, hz}`: the monitor's modes,
+  sorted and without repeats.
+- `arc_window_set_fullscreen_mode(w, h, hz)`: switches the monitor to that mode (hz 0 = its highest rate there),
+  with the window borderless over it. `(0, 0, 0)` puts the desktop mode back.
+  - ARC also puts the desktop mode back when the window loses the focus (on Windows it minimises too), sets the mode
+    again when the window comes back, and puts it back when the window leaves fullscreen and at exit.
+  - Windows: `EnumDisplaySettings` and `ChangeDisplaySettingsEx(CDS_FULLSCREEN)`, so a crash restores the desktop.
+  - Linux: XRandR screen sizes and rates, with `libXrandr.so.2` loaded on first use, so games still build and run
+    without it. Without it, modes lists the current size and the switch returns false.
+  - Web and headless: every call returns false / 0.
+- `arc_window_toggle_fullscreen` works as before. `ARC_HAS_DISPLAY_MODES` 1028.
+- Self-test `tests/test_v1028.c`. Tried in an X11 window under Xvfb: set size, refusals, mode switch and back.
+
 ## 0.10.27 — 9 Dec 2026: mouse look every frame, raw web mouse, 1024 vars, arc_game.json, cutaway cap colour
 
 Three requests from Echo Meridian, one from MOLTEN BREACH, two from Moonbase Raid.
