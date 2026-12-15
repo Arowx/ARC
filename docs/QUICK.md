@@ -43,7 +43,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
 - [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 41 names
-- [Drawing meshes and mesh styles](api/graphics-drawing.md) - 31 names
+- [Drawing meshes and mesh styles](api/graphics-drawing.md) - 37 names
 - [Skeletal animation](api/graphics-animation.md) - 48 names
 - [Particles, trails, decals and stamps](api/graphics-effects.md) - 34 names
 - [Immediate geometry, quick shapes and 3D lines](api/graphics-shapes.md) - 16 names
@@ -413,6 +413,12 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_texture_name`
 - `arc_draw_mesh`
 - `arc_draw_mesh_instances` - 0.10.29 many copies of one mesh, solid: the same picture as n arc_draw_mesh(m, models[i],…
+- `arc_instances` _(type)_ - 0.10.30 GPU-resident instances: matrices and tints uploaded once, drawn every frame with…
+- `arc_instances_create`
+- `arc_instances_update` - replace copies first ..
+- `arc_instances_destroy`
+- `arc_instances_count` - the copies it holds (0 for a bad id)
+- `arc_draw_instances` - draw copies first ..
 - `arc_draw_mesh_ex`
 - `arc_draw_mesh_tinted` - Recolour a mesh while keeping its light/dark detail (team colours, ownership, damage): co…
 - `arc_draw_mesh_alpha` - See-through and glowing meshes: drawn after everything solid, sorted back to front, witho…

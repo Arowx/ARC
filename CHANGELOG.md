@@ -2,6 +2,34 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.30 — 15 Dec 2026: GPU-resident instance buffers
+
+The third option of CubeMark's #26.
+
+- `arc_instances_create(models, tints, n)`, `arc_instances_update(b, first, models, tints, n)`,
+  `arc_instances_destroy(b)` and `arc_instances_count(b)`.
+  - Copies are uploaded once and stay on the GPU: 160 bytes each, the same record ARC uses for every copy, so
+    shaders are unchanged. Up to 1023 buffers at a time.
+  - D3D11 uses a default-usage vertex buffer and GL / WebGL2 a static buffer. The software renderer keeps its own
+    CPU copy.
+- `arc_draw_instances(m, b, first, count, tint)` draws a range of copies, clipped to the buffer, with any mesh.
+  - Each range becomes one batch in the pass's solid list. It casts shadows (sun and light) and appears in mirror
+    passes, with fog, the world mask, cutaway and post as for other solid copies.
+  - `tint` multiplies every copy's tint on the GPU: a new "tint - 1" uniform, 0 everywhere else.
+  - Mirrored copies: ARC counts them per chunk of 4,096 when the buffer is written, so a draw picks the culling
+    without visiting copies. If a range mixes mirrored and normal copies, it is drawn with no culling.
+  - No per-copy culling, sorting, LODs or mesh styles apply.
+- `stats.instances` counts resident copies, and `frame` lists them per mesh as `resident`, with no boxes.
+  `ARC_HAS_GPU_INSTANCES` 1030.
+- Checked in the software renderer, against `arc_draw_mesh_instances` with 40,000 cubes: whole buffer, two ranges,
+  part ranges, mixed and all-mirrored copies after an update, and with sun shadows. Every case was pixel-identical.
+  The draw tint was within 2/255 of tinting on the CPU.
+- GL under Mesa matched too, apart from 7 to 26 pixels where copies at equal depth draw in a different order.
+- The HLSL and the GLSL ES vertex shader validate with glslang.
+- A million resident cubes cost 0.00 ms of draw calls a frame, against about 30 ms for bulk draws, and nothing is
+  uploaded per frame.
+- Self-test `tests/test_v1030.c`.
+
 ## 0.10.29 — 15 Dec 2026: vsync at run time, more instances, bulk instance draws
 
 Two CubeMark requests: #27, and the first two of the three options in #26. The third, GPU-resident instance

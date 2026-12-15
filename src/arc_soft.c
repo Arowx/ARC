@@ -811,7 +811,18 @@ static void bind_pass(const arc__frame_data *f, const arc__pass *p) {
 }
 
 /* one batch of mesh instances (or the immediate triangles) */
+/* 0.10.30 a batch's copies: the frame's, or a resident buffer's (NULL: gone, or the range runs past it) */
+static struct sib_fwd { arc__instance *d; int cap; } *soft_sib(uint32_t id);
+static const arc__instance *soft_batch_base(const arc__frame_data *f, const arc__mesh_batch *mb) {
+    if (!mb->ibuf) return &f->instances[mb->first];
+    struct sib_fwd *b = soft_sib(mb->ibuf);
+    return b && b->d && mb->first + mb->count <= b->cap ? b->d + mb->first : NULL;
+}
 static void draw_batch(const arc__frame_data *f, const arc__pass *P, const arc__mesh_batch *mb, int blend) {
+    const arc__instance *base = mb ? soft_batch_base(f, mb) : NULL;
+    if (mb && !base) return;
+    float bt[4] = { 1, 1, 1, 0 }; bool btm = mb && mb->ibuf && (mb->btint & 0xFFFFFFu) != 0xFFFFFFu;   /* 0.10.30 the draw's tint */
+    if (btm) arc__unpack_rgb(mb->btint, bt);
     static const arc__instance ident = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }, { 1, 1, 1, 0 }, { 0, 0, 1, 1 }, { 0, 0, 0, 0 }, { 0 }, { 0 } };
     static v3 *tmp = NULL; static int tmp_cap = 0;
     const arc__mesh_rec *M = mb ? &arc__meshes[mb->mesh] : NULL;
@@ -851,7 +862,15 @@ static void draw_batch(const arc__frame_data *f, const arc__pass *P, const arc__
     S.na = C.pat ? A_COUNT : A_BASE;
     if (vcount > tmp_cap) { tmp_cap = vcount; tmp = (v3 *)realloc(tmp, sizeof(v3) * (size_t)tmp_cap); }
     for (int k = 0; k < count; k++) {
-        const arc__instance *in = mb ? &f->instances[mb->first + k] : &ident;
+        const arc__instance *in = mb ? &base[k] : &ident;
+        arc__instance tinted;
+        if (btm) { tinted = *in; tinted.tint[0] *= bt[0]; tinted.tint[1] *= bt[1]; tinted.tint[2] *= bt[2]; in = &tinted; }
+        if (mb && mb->flip == 2) {   /* 0.10.30 a resident range mixing mirrored copies: this copy's own winding */
+            const float *a = in->model;
+            float det = a[0] * (a[5] * a[10] - a[6] * a[9]) - a[4] * (a[1] * a[10] - a[2] * a[9]) + a[8] * (a[1] * a[6] - a[2] * a[5]);
+            C.flipw = (det < 0) ^ (P->mirror != 0);
+            if (!C.cut && !(M && M->double_sided)) C.mode = C.flipw ? 2 : 0;
+        }
         if (alb) {   /* 0.9.9 the colour from this instance's layer of the mesh's texture array */
             int L = arc_clampi(arc__ext_layer(in->extra), 0, alb->layers - 1); const arc__tex_rec *lt = &arc__textures[alb->layer_id[L]];
             C.tex = lt->used && lt->rgba ? lt : NULL;
@@ -1084,8 +1103,9 @@ static void shadow_cascade(const arc__frame_data *f, const arc__pass *P, int ci,
         if (!M->used || M->no_shadow || !M->v || mb->blend || mb->depth) continue;
         const arc__tex_rec *tex = (M->texture && arc__textures[M->texture].used && !M->layers_tex) ? &arc__textures[M->texture] : NULL;   /* (0.9.6 a splat map is no cut-out) */
         if (M->vcount > tv_cap) { tv_cap = M->vcount; tv = (float *)realloc(tv, sizeof(float) * 8 * (size_t)tv_cap); }
+        const arc__instance *base = soft_batch_base(f, mb); if (!base) continue;
         for (int k = 0; k < mb->count; k++) {
-            const arc__instance *in = &f->instances[mb->first + k];
+            const arc__instance *in = &base[k];
             if (arc__ext_unlit(in->extra) || in->fx[3] > 0) continue;
             arc_m4 model; memcpy(model.m, in->model, sizeof model.m);
             arc_m4 mvp = arc_m4_mul(svp, model);
@@ -1145,8 +1165,9 @@ static void lshadow_pass(const arc__frame_data *f, const arc__pass *P) {
             if (!M->used || M->no_shadow || !M->v || mb->blend || mb->depth) continue;
             g_lsh_tex = (M->texture && arc__textures[M->texture].used && !M->layers_tex) ? &arc__textures[M->texture] : NULL;
             if (M->vcount > cv_cap) { cv_cap = M->vcount; cv = (float *)realloc(cv, sizeof(float) * 9 * (size_t)cv_cap); }
+            const arc__instance *base = soft_batch_base(f, mb); if (!base) continue;
             for (int k = 0; k < mb->count; k++) {
-                const arc__instance *in = &f->instances[mb->first + k];
+                const arc__instance *in = &base[k];
                 if (arc__ext_unlit(in->extra) || in->fx[3] > 0) continue;
                 arc_m4 model; memcpy(model.m, in->model, sizeof model.m);
                 arc_m4 mvp = arc_m4_mul(svp, model); const float *m = mvp.m;
@@ -1466,5 +1487,19 @@ static bool soft_read(uint8_t *rgba, int w, int h) {
     if (!S.screen || w != S.w || h != S.h) return false;
     memcpy(rgba, S.screen, (size_t)w * h * 4); return true;
 }
+/* 0.10.30 GPU-resident instance buffers: here, plain CPU arrays */
+static struct sib_fwd g_sib[ARC__MAX_IBUFS];
+static struct sib_fwd *soft_sib(uint32_t id) { return id < ARC__MAX_IBUFS ? &g_sib[id] : NULL; }
+static bool soft_ibuf_create(uint32_t id, int cap) {
+    if (id >= ARC__MAX_IBUFS || cap < 1) return false;
+    free(g_sib[id].d); g_sib[id].d = (arc__instance *)calloc((size_t)cap, sizeof(arc__instance)); g_sib[id].cap = g_sib[id].d ? cap : 0;
+    return g_sib[id].d != NULL;
+}
+static void soft_ibuf_update(uint32_t id, int first, const arc__instance *inst, int n) {
+    if (id >= ARC__MAX_IBUFS || !g_sib[id].d || first < 0 || first + n > g_sib[id].cap) return;
+    memcpy(g_sib[id].d + first, inst, sizeof(arc__instance) * (size_t)n);
+}
+static void soft_ibuf_destroy(uint32_t id) { if (id < ARC__MAX_IBUFS) { free(g_sib[id].d); g_sib[id].d = NULL; g_sib[id].cap = 0; } }
 const arc__backend arc__backend_soft = { "soft", soft_init, soft_shutdown, soft_mesh_create, soft_mesh_update, soft_mesh_destroy, soft_tex_create,
-    soft_target_create, soft_tex_destroy, soft_tex_set_smooth, soft_tex_update, soft_render, soft_read, NULL, NULL, NULL, NULL };   /* compressed: decoded on the CPU; arrays: the layers sampled */
+    soft_target_create, soft_tex_destroy, soft_tex_set_smooth, soft_tex_update, soft_render, soft_read, NULL, NULL, NULL, NULL,
+    soft_ibuf_create, soft_ibuf_update, soft_ibuf_destroy };   /* compressed: decoded on the CPU; arrays: the layers sampled */

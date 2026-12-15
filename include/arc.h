@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.29"
-#define ARC_VERSION_NUM 1029  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.30"
+#define ARC_VERSION_NUM 1030  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -118,7 +118,8 @@ extern "C" {
 #define ARC_HAS_UI_SCROLL      1017  /* arc_ui_begin_scroll / arc_ui_content_height: panels with a height limit, scrolled by drag and wheel */
 #define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_MESHOPT        1023  /* .arcm version 5: geometry through meshoptimizer's codecs (mesh2arcm.py / arc_import.py --meshopt) */
-#define ARC_HAS_MANY_INSTANCES 1029  /* arc_app.max_instances, arc_draw_mesh_instances (GPU-resident buffers: a later release) */
+#define ARC_HAS_GPU_INSTANCES  1030  /* arc_instances_create / update / destroy, arc_draw_instances */
+#define ARC_HAS_MANY_INSTANCES 1029  /* arc_app.max_instances, arc_draw_mesh_instances; 1030: arc_instances (ARC_HAS_GPU_INSTANCES) */
 #define ARC_HAS_VSYNC_SWITCH   1029  /* arc_set_vsync, arc_vsync, arc_app.vsync_off */
 #define ARC_HAS_DISPLAY_MODES  1028  /* arc_window_set_size, arc_display_modes / _current, arc_window_set_fullscreen_mode */
 #define ARC_HAS_MOUSE_PENDING  1027  /* arc_mouse_pending, arc_cam_rig.look_pending, arc_mouse_raw */
@@ -1017,6 +1018,22 @@ ARC_API void arc_draw_mesh(arc_mesh m, arc_m4 model, uint32_t tint);
    them. Several calls a frame are fine; `frame` lists the mesh once with its count, as for single draws. Past
    arc_app.max_instances the rest are dropped (stats.dropped). Every matrix is still sent to the GPU each frame. */
 ARC_API void arc_draw_mesh_instances(arc_mesh m, const arc_m4 *models, const uint32_t *tints, int n);
+/* 0.10.30 GPU-resident instances: matrices and tints uploaded once, drawn every frame with no work per copy on the
+   CPU, for big sets that rarely change (scenery, asteroid fields, benchmarks). A buffer holds n copies (tints NULL
+   = white) and is not tied to a mesh: draw any mesh with it. Solid, lit, shadowed, fogged and post-processed as
+   arc_draw_mesh copies are; no culling or sorting per copy (the GPU still clips what is off screen), and LODs,
+   draw cells and mesh styles do not apply. 160 bytes of GPU memory a copy (1M = 160 MB); the software renderer
+   keeps them in CPU memory. Up to 1024 buffers. id 0 = failed (out of GPU memory, or n < 1). */
+typedef struct { uint32_t id; } arc_instances;
+ARC_API arc_instances arc_instances_create(const arc_m4 *models, const uint32_t *tints, int n);
+/* replace copies first .. first + n - 1 (it never grows: past the end is cut off) */
+ARC_API void arc_instances_update(arc_instances b, int first, const arc_m4 *models, const uint32_t *tints, int n);
+ARC_API void arc_instances_destroy(arc_instances b);
+ARC_API int  arc_instances_count(arc_instances b);   /* the copies it holds (0 for a bad id) */
+/* draw copies first .. first + count - 1 (clipped to the buffer) of mesh m; tint multiplies each copy's tint
+   (0xFFFFFF or 0 = as stored). stats.instances counts them; `frame` lists the mesh with the count (and
+   "resident": the part drawn this way), without per-copy boxes. Mirrored copies (negative scale) are fine. */
+ARC_API void arc_draw_instances(arc_mesh m, arc_instances b, int first, int count, uint32_t tint);
 ARC_API void arc_draw_mesh_ex(arc_mesh m, arc_m4 model, uint32_t tint, float emissive);
 /* Recolour a mesh while keeping its light/dark detail (team colours, ownership, damage):
    colour = lerp(vertex colour, tint * (0.35 + luminance), mix); then lit; whiten 0..1 lifts the result

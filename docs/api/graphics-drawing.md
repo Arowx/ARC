@@ -24,6 +24,34 @@ ARC_API void arc_draw_mesh(arc_mesh m, arc_m4 model, uint32_t tint);
 
 ```c
 ARC_API void arc_draw_mesh_instances(arc_mesh m, const arc_m4 *models, const uint32_t *tints, int n);
+```
+
+0.10.30 GPU-resident instances: matrices and tints uploaded once, drawn every frame with no work per copy on the
+   CPU, for big sets that rarely change (scenery, asteroid fields, benchmarks). A buffer holds n copies (tints NULL
+   = white) and is not tied to a mesh: draw any mesh with it. Solid, lit, shadowed, fogged and post-processed as
+   arc_draw_mesh copies are; no culling or sorting per copy (the GPU still clips what is off screen), and LODs,
+   draw cells and mesh styles do not apply. 160 bytes of GPU memory a copy (1M = 160 MB); the software renderer
+   keeps them in CPU memory. Up to 1024 buffers. id 0 = failed (out of GPU memory, or n < 1).
+
+```c
+typedef struct { uint32_t id; } arc_instances;
+ARC_API arc_instances arc_instances_create(const arc_m4 *models, const uint32_t *tints, int n);
+```
+
+replace copies first .. first + n - 1 (it never grows: past the end is cut off)
+
+```c
+ARC_API void arc_instances_update(arc_instances b, int first, const arc_m4 *models, const uint32_t *tints, int n);
+ARC_API void arc_instances_destroy(arc_instances b);
+ARC_API int arc_instances_count(arc_instances b);    // the copies it holds (0 for a bad id)
+```
+
+draw copies first .. first + count - 1 (clipped to the buffer) of mesh m; tint multiplies each copy's tint
+   (0xFFFFFF or 0 = as stored). stats.instances counts them; `frame` lists the mesh with the count (and
+   "resident": the part drawn this way), without per-copy boxes. Mirrored copies (negative scale) are fine.
+
+```c
+ARC_API void arc_draw_instances(arc_mesh m, arc_instances b, int first, int count, uint32_t tint);
 ARC_API void arc_draw_mesh_ex(arc_mesh m, arc_m4 model, uint32_t tint, float emissive);
 ```
 

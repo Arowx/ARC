@@ -111,7 +111,7 @@ static const char *MESH_VS =
     "layout(location=6) in vec4 i_m0; layout(location=7) in vec4 i_m1; layout(location=8) in vec4 i_m2; layout(location=9) in vec4 i_m3;\n"
     "layout(location=10) in vec4 i_tint; layout(location=11) in vec4 i_par; layout(location=12) in vec4 i_ext;\n"
     "layout(location=13) in vec4 i_fx0; layout(location=14) in vec4 i_fx1; layout(location=15) in vec4 i_uvx;\n"
-    "uniform mat4 u_vp; uniform float u_flip; uniform highp sampler2D u_bones;\n"
+    "uniform mat4 u_vp; uniform float u_flip; uniform highp sampler2D u_bones; uniform vec4 u_btm;\n"
     "uniform vec4 u_pat[4]; uniform vec4 u_pjm[32];\n"   /* 0.10.1 paint pattern (see arc__pattern) */
     "out vec3 v_wp; out vec3 v_n; out vec4 v_col; out vec2 v_uv; flat out vec4 v_tint; flat out vec4 v_par; flat out vec4 v_ext;\n"
     "out vec3 v_op; flat out vec4 v_fx0; flat out vec4 v_fx1; out vec3 v_bp; out float v_pm;\n"
@@ -130,7 +130,7 @@ static const char *MESH_VS =
     "  }\n"
     "  mat4 M = mat4(i_m0, i_m1, i_m2, i_m3);\n"
     "  vec4 wp = M * p;\n"
-    "  v_wp = wp.xyz; v_n = mat3(M) * n; v_col = a_col; v_uv = vec2((1.0 + i_uvx.x) * a_uv.x + i_uvx.y * a_uv.y, i_uvx.z * a_uv.x + (1.0 + i_uvx.w) * a_uv.y) + i_fx1.xy; v_tint = i_tint; v_par = i_par; v_ext = i_ext;\n"
+    "  v_wp = wp.xyz; v_n = mat3(M) * n; v_col = a_col; v_uv = vec2((1.0 + i_uvx.x) * a_uv.x + i_uvx.y * a_uv.y, i_uvx.z * a_uv.x + (1.0 + i_uvx.w) * a_uv.y) + i_fx1.xy; v_tint = vec4(i_tint.rgb * (vec3(1.0) + u_btm.rgb), i_tint.a); v_par = i_par; v_ext = i_ext;\n"
     "  v_op = p.xyz; v_fx0 = i_fx0; v_fx1 = i_fx1;\n"
     "  v_bp = a_pos; v_pm = 1.0;\n"   /* 0.10.1 the bind pose; whether the strongest joint's part takes the pattern */
     "  if (u_pat[0].x > 0.5) { v_pm = u_pat[3].w;\n"
@@ -586,6 +586,7 @@ static struct {
     GLint u_layers, u_spl, u_spl2, u_wmask, u_wm0, u_wm1, u_cut0, u_cut1, u_cut2, u_cut3; GLuint dummy_arr; bool cut_on; float cut2[4]; GLint u_ntex, u_otex, u_etex, u_m0, u_m1, u_m2, u_m3, u_m4, u_m5, u_dtex, u_mtex, u_rtex, u_clip, u_rpar, u_ramt, u_m6, u_ptex, u_paint, u_paint3, u_glow, u_pat_fs, u_pat_vs, u_pjm, u_env_top, u_env_hor, u_env_bot, u_ltex, u_ltile, u_lidx, u_nlt, u_time;
     GLuint lt_tex, ltile_tex, lidx_tex; const arc__frame_data *cur_frame;
     GLuint lsh_tex, lsh_fbo; int lsh_res; bool lsh_ok; GLint u_lshadow, u_lsh;   /* 0.9.5 light shadow atlas (6 x 4 faces of lsh_res); lsh_ok: drawn for the pass now */   /* 0.9.5 tiled lights: data (4 x 256 RGBA32F), a pass's tiles (16 x 9 R32UI), its lists (256 x 36 R8UI) */
+    GLint u_btm; GLuint ibuf[ARC__MAX_IBUFS]; int ibuf_cap[ARC__MAX_IBUFS];   /* 0.10.30 resident instances; u_btm: draw tint - 1 */
     GLint u_vp, u_flip, u_eye, u_ld, u_lc, u_amb, u_fc, u_fog, u_rim, u_opaque, u_mflip, u_tex, u_bones, ul_vp, ul_flip, uq_screen, uq_tex, uq_flip, uq_tflip, uq_sdf;
     GLuint inst_vbo, line_vao, line_vbo, ltri_vao, ltri_vbo, quad_vao, quad_vbo, imm_vao, imm_vbo, ident_vbo, bone_tex;
     GLuint fbo[ARC__MAX_TEXTURES], rbo[ARC__MAX_TEXTURES];
@@ -680,6 +681,14 @@ static void gl_vertex_attribs(void) {
     glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(arc_vertex), (void *)24);
     glEnableVertexAttribArray(3); glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, sizeof(arc_vertex), (void *)28);
 }
+static void gl_instance_attribs(size_t base);
+/* 0.10.30 the batch's copies: the frame's instance buffer at its first, or a resident buffer (false: gone) */
+static bool gl_batch_insts(const arc__mesh_batch *mb) {
+    if (!mb->ibuf) { glBindBuffer(GL_ARRAY_BUFFER, GL.inst_vbo); gl_instance_attribs(sizeof(arc__instance) * (size_t)mb->first); return true; }
+    if (mb->ibuf >= ARC__MAX_IBUFS || !GL.ibuf[mb->ibuf] || mb->first + mb->count > GL.ibuf_cap[mb->ibuf]) return false;
+    glBindBuffer(GL_ARRAY_BUFFER, GL.ibuf[mb->ibuf]); gl_instance_attribs(sizeof(arc__instance) * (size_t)mb->first);
+    return true;
+}
 static void gl_instance_attribs(size_t base) {
     for (int a = 0; a < 4; a++) glVertexAttribPointer((GLuint)(6 + a), 4, GL_FLOAT, GL_FALSE, INST_STRIDE, (void *)(base + (size_t)a * 16));
     glVertexAttribPointer(10, 4, GL_FLOAT, GL_FALSE, INST_STRIDE, (void *)(base + 64));
@@ -764,7 +773,7 @@ static bool gl_init(void) {
     if (GL.zrev && !GL.clipctl) g_gl_defs = "#define ARC_ZREV\n#define ARC_ZFIX\n"; else if (GL.zrev) g_gl_defs = "#define ARC_ZREV\n";
     GL.mesh_prog = gl_program(MESH_VS, MESH_FS); GL.line_prog = gl_program(LINE_VS, LINE_FS); GL.quad_prog = gl_program(QUAD_VS, QUAD_FS);
     if (!GL.mesh_prog || !GL.line_prog || !GL.quad_prog) return false;
-    GL.u_vp = glGetUniformLocation(GL.mesh_prog, "u_vp"); GL.u_flip = glGetUniformLocation(GL.mesh_prog, "u_flip"); GL.u_eye = glGetUniformLocation(GL.mesh_prog, "u_eye");
+    GL.u_btm = glGetUniformLocation(GL.mesh_prog, "u_btm"); GL.u_vp = glGetUniformLocation(GL.mesh_prog, "u_vp"); GL.u_flip = glGetUniformLocation(GL.mesh_prog, "u_flip"); GL.u_eye = glGetUniformLocation(GL.mesh_prog, "u_eye");
     GL.u_ld = glGetUniformLocation(GL.mesh_prog, "u_light_dir"); GL.u_lc = glGetUniformLocation(GL.mesh_prog, "u_light_col");
     GL.u_amb = glGetUniformLocation(GL.mesh_prog, "u_ambient"); GL.u_fc = glGetUniformLocation(GL.mesh_prog, "u_fog_col");
     GL.u_fog = glGetUniformLocation(GL.mesh_prog, "u_fog"); GL.u_rim = glGetUniformLocation(GL.mesh_prog, "u_rim");
@@ -1145,9 +1154,9 @@ static void gl_shadow_pass(const arc__frame_data *f, const arc__pass *P) {
         if (!m->vao || M->no_shadow || mb->blend || mb->depth) continue;
         uint32_t tex = M->texture && GL.tex[M->texture] && !M->layers_tex ? M->texture : 1;   /* (0.9.6 a splat map is no cut-out) */
         glBindTexture(GL_TEXTURE_2D, GL.tex[tex]);
-        glBindVertexArray(m->vao); glBindBuffer(GL_ARRAY_BUFFER, GL.inst_vbo);
+        glBindVertexArray(m->vao);
+        if (!gl_batch_insts(mb)) continue;
         if (!m->sbo) { glVertexAttrib4f(4, 0, 0, 0, 0); glVertexAttrib4f(5, 1, 0, 0, 0); }
-        gl_instance_attribs(sizeof(arc__instance) * (size_t)mb->first);
         glDrawElementsInstanced(GL_TRIANGLES, m->icount, GL_UNSIGNED_INT, 0, mb->count);
     }
     }
@@ -1187,9 +1196,9 @@ static void gl_lshadow_pass(const arc__frame_data *f, const arc__pass *P) {
             if (!m->vao || M->no_shadow || mb->blend || mb->depth) continue;
             uint32_t tex = M->texture && GL.tex[M->texture] && !M->layers_tex ? M->texture : 1;   /* (0.9.6 a splat map is no cut-out) */
             glBindTexture(GL_TEXTURE_2D, GL.tex[tex]);
-            glBindVertexArray(m->vao); glBindBuffer(GL_ARRAY_BUFFER, GL.inst_vbo);
+            glBindVertexArray(m->vao);
+            if (!gl_batch_insts(mb)) continue;
             if (!m->sbo) { glVertexAttrib4f(4, 0, 0, 0, 0); glVertexAttrib4f(5, 1, 0, 0, 0); }
-            gl_instance_attribs(sizeof(arc__instance) * (size_t)mb->first);
             glDrawElementsInstanced(GL_TRIANGLES, m->icount, GL_UNSIGNED_INT, 0, mb->count);
         }
     }
@@ -1379,12 +1388,14 @@ static void gl_draw_batches(const arc__frame_data *f, int first, int count, GLen
             glDepthFunc(zf == ARC__Z_ALWAYS ? GL_ALWAYS : zf == ARC__Z_GREATER ? GL.zgreater : GL.zless);   /* (reversed-Z: swapped) */
             glDepthMask((mb->depth & ARC__Z_NOWRITE) ? GL_FALSE : GL_TRUE);
         }
-        glBindVertexArray(m->vao); glBindBuffer(GL_ARRAY_BUFFER, GL.inst_vbo);
+        glBindVertexArray(m->vao);
+        bool have = gl_batch_insts(mb);
         if (!m->sbo) { glVertexAttrib4f(4, 0, 0, 0, 0); glVertexAttrib4f(5, 1, 0, 0, 0); }
-        gl_instance_attribs(sizeof(arc__instance) * (size_t)mb->first);
-        glFrontFace(mb->flip ? back_front : front);
-        if (M->double_sided || (GL.cut_on && M->cutaway)) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);   /* (0.9.9 cut meshes show their backs: the cap) */
-        glDrawElementsInstanced(GL_TRIANGLES, m->icount, GL_UNSIGNED_INT, 0, mb->count);
+        glFrontFace(mb->flip == 1 ? back_front : front);
+        if (M->double_sided || (GL.cut_on && M->cutaway) || mb->flip == 2) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);   /* (0.9.9 cut meshes show their backs: the cap; 0.10.30 flip 2: mixed windings) */
+        if (mb->ibuf) { float bt[4]; arc__unpack_rgb(mb->btint, bt); bt[0] -= 1.0f; bt[1] -= 1.0f; bt[2] -= 1.0f; bt[3] = 0; glUniform4fv(GL.u_btm, 1, bt); }
+        if (have) glDrawElementsInstanced(GL_TRIANGLES, m->icount, GL_UNSIGNED_INT, 0, mb->count);
+        if (mb->ibuf) { static const float z4[4] = { 0, 0, 0, 0 }; glUniform4fv(GL.u_btm, 1, z4); }
         if (wrap) { glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, GL.tex[tex]); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE); }
     }
     glFrontFace(front); glEnable(GL_CULL_FACE);
@@ -1628,6 +1639,24 @@ static bool gl_read(uint8_t *rgba, int w, int h) {
     for (int y = 0; y < h; y++) memcpy(rgba + (size_t)y * w * 4, tmp + (size_t)(h - 1 - y) * w * 4, (size_t)w * 4);
     free(tmp); return true;
 }
+static bool gl_ibuf_create(uint32_t id, int cap) {   /* 0.10.30 */
+    if (id >= ARC__MAX_IBUFS || cap < 1) return false;
+    while (glGetError() != GL_NO_ERROR) {}
+    if (!GL.ibuf[id]) glGenBuffers(1, &GL.ibuf[id]);
+    glBindBuffer(GL_ARRAY_BUFFER, GL.ibuf[id]);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(sizeof(arc__instance) * (size_t)cap), NULL, GL_STATIC_DRAW);
+    if (glGetError() != GL_NO_ERROR) { glDeleteBuffers(1, &GL.ibuf[id]); GL.ibuf[id] = 0; GL.ibuf_cap[id] = 0; return false; }
+    GL.ibuf_cap[id] = cap;
+    return true;
+}
+static void gl_ibuf_update(uint32_t id, int first, const arc__instance *inst, int n) {
+    if (id >= ARC__MAX_IBUFS || !GL.ibuf[id] || first < 0 || first + n > GL.ibuf_cap[id]) return;
+    glBindBuffer(GL_ARRAY_BUFFER, GL.ibuf[id]);
+    glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)(sizeof(arc__instance) * (size_t)first), (GLsizeiptr)(sizeof(arc__instance) * (size_t)n), inst);
+}
+static void gl_ibuf_destroy(uint32_t id) {
+    if (id < ARC__MAX_IBUFS && GL.ibuf[id]) { glDeleteBuffers(1, &GL.ibuf[id]); GL.ibuf[id] = 0; GL.ibuf_cap[id] = 0; }
+}
 const arc__backend arc__backend_gl = {
 #if defined(ARC_GLES)
     "webgl2",
@@ -1641,4 +1670,4 @@ const arc__backend arc__backend_gl = {
 #else
     NULL,
 #endif
-    gl_tex_create_array };
+    gl_tex_create_array, gl_ibuf_create, gl_ibuf_update, gl_ibuf_destroy };

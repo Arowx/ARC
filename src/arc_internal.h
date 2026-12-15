@@ -57,7 +57,13 @@ enum { ARC__MB_OPAQUE = 0, ARC__MB_ALPHA = 1, ARC__MB_ADD = 2 };
    Shadow maps take only batches with blend 0 and depth 0. */
 enum { ARC__Z_LESS = 0, ARC__Z_ALWAYS = 1, ARC__Z_GREATER = 2, ARC__Z_FUNC = 3, ARC__Z_NOWRITE = 4 };
 typedef struct { uint32_t mesh; int first, count; int flip; int blend; int depth;
-                 uint32_t paint_tex, tint2, tint3; int pat; int glow; } arc__mesh_batch;   /* 0.10.1 pat: index + 1 in arc__frame_data.pats (0 = none); 0.10.15 glow: index + 1 in .glows */
+                 uint32_t paint_tex, tint2, tint3; int pat; int glow;
+                 uint32_t ibuf, btint; } arc__mesh_batch;
+/* 0.10.30 ibuf: 0 = the copies are the frame's instances[first .. first + count - 1]; else a GPU-resident buffer
+   (arc_instances id) and first / count index into it (the backend's own copy, see arc__backend.ibuf_*); such
+   batches are solid (blend 0, depth 0) and sit in the pass's mb range. btint (resident only): each copy's tint is
+   multiplied by it: shaders add (rgb - 1) to a "tint - 1" uniform that is 0 everywhere else. flip 2 (resident
+   only): the range mixes mirrored and unmirrored copies: both faces drawn (no culling). */   /* 0.10.1 pat: index + 1 in arc__frame_data.pats (0 = none); 0.10.15 glow: index + 1 in .glows */
 /* 0.10.15 a glow scheme (arc_mesh_style.emissive_mask): the mask texture and each channel's colour x strength (c[i][3] unused) */
 #define ARC__MAX_GLOWS 256
 typedef struct { uint32_t tex; float c[3][4]; } arc__glow;
@@ -242,7 +248,13 @@ typedef struct {
     /* 0.9.6 (optional; NULL = the software renderer, which samples the layers' CPU copies) a texture array: n layers
        of w x h RGBA8, `levels` mip levels each; level k of layer i is mips[i * levels + k] (sizes mw[k] x mh[k]) */
     bool (*tex_create_array)(uint32_t id, int w, int h, int n, int levels, const uint8_t *const *mips, const int *mw, const int *mh);
+    /* 0.10.30 GPU-resident instance buffers (arc__mesh_batch.ibuf): room for cap instances; copies [first, first + n)
+       replaced; freed */
+    bool (*ibuf_create)(uint32_t id, int cap);
+    void (*ibuf_update)(uint32_t id, int first, const arc__instance *inst, int n);
+    void (*ibuf_destroy)(uint32_t id);
 } arc__backend;
+#define ARC__MAX_IBUFS 1024   /* 0.10.30 resident instance buffers (ids 1 .. 1023) */
 
 /* ---- CPU-side resource records (kept for the software renderer, bounds, stats) ---- */
 typedef struct {

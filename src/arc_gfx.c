@@ -1847,7 +1847,9 @@ bool arc_viewport_world_to_screen(int i, arc_v3 p, arc_v2 *out) {
 static arc__frame_data g_last_frame; static bool g_last_valid;   /* immediate mode: the last frame built */
 void arc__bill_frame(void);
 uint64_t arc__gfx_frame;   /* frames begun: caches use it to avoid freeing what this frame already drew with */
+static int g_rd_n; static long long g_rd_inst;   /* 0.10.30 (the resident draws: see arc_draw_instances) */
 void arc__gfx_begin(void) {
+    g_rd_n = 0; g_rd_inst = 0;
     g_last_valid = false; arc__bill_frame(); arc__gfx_frame++;
     R.raw_count = R.line_count = R.v2_count = R.b2_count = R.imm_count = R.pass_count = R.bone_count = R.lt_count = 0; R.ltri_count = 0; arc__post_nan_count = 0;
     g_lines_thick = 0; g_lines_wmax = 0; g_lines_gmax = 0; g_lines2d_frame = 0; R.lt_ntiles = 0; R.lt_nidx = 0; R.lsh_count = 0;
@@ -1964,6 +1966,91 @@ arc_v3 arc__camera_axis(int i) { return arc_v3_make(R.view.m[i], R.view.m[4 + i]
 void arc_draw_mesh_tinted(arc_mesh m, arc_m4 model, uint32_t tint, float mix, float emissive, float whiten) { draw_mesh_full(m, model, tint, 0, mix, emissive, whiten, 0, 1, -1); }
 void arc_draw_mesh_ex(arc_mesh m, arc_m4 model, uint32_t tint, float emissive) { draw_mesh_full(m, model, tint, 1, 0, emissive, 0, 0, 1, -1); }
 void arc_draw_mesh(arc_mesh m, arc_m4 model, uint32_t tint) { draw_mesh_full(m, model, tint, 1, 0, 0, 0, 0, 1, -1); }
+/* ---- 0.10.30 GPU-resident instance buffers ----
+   The backend keeps the copies (ibuf_*); ARC keeps the size and, to pick the culling for a draw without looking at
+   every copy, which copies are mirrored: a bit each, and a count per chunk of 4096. */
+#define IB_CHUNK 4096
+typedef struct { bool used; int n; uint8_t *mir; int *chunk_mir; } ibuf_rec;
+static ibuf_rec g_ib[ARC__MAX_IBUFS];
+typedef struct { int pass; uint32_t mesh, buf, tint; int first, count, flip; } rdraw;
+static rdraw *g_rd; static int g_rd_n, g_rd_cap;   /* this frame's resident draws (cleared at the frame's start) */
+static long long g_rd_inst;                          /* copies they draw (stats.instances) */
+static bool ib_ok(arc_instances b) { return b.id > 0 && b.id < ARC__MAX_IBUFS && g_ib[b.id].used; }
+static void ib_fill(arc__instance *o, const arc_m4 *m, uint32_t tint) {   /* as arc_draw_mesh's solid copy */
+    memset(o, 0, sizeof *o);
+    memcpy(o->model, m->m, sizeof o->model);
+    float c[4]; arc__unpack_rgb(tint, c); o->tint[0] = c[0]; o->tint[1] = c[1]; o->tint[2] = c[2];
+    o->params[2] = 1; o->params[3] = 1;
+}
+static void ib_write(uint32_t id, int first, const arc_m4 *models, const uint32_t *tints, int n) {
+    ibuf_rec *B = &g_ib[id];
+    enum { STEP = 16384 }; static arc__instance tmp[STEP];
+    for (int done = 0; done < n; done += STEP) {
+        int k = arc_mini(STEP, n - done);
+        for (int i = 0; i < k; i++) {
+            int at = first + done + i; const float *a = models[done + i].m;
+            float det = a[0] * (a[5] * a[10] - a[6] * a[9]) - a[4] * (a[1] * a[10] - a[2] * a[9]) + a[8] * (a[1] * a[6] - a[2] * a[5]);
+            uint8_t was = (uint8_t)((B->mir[at >> 3] >> (at & 7)) & 1), now = det < 0 ? 1 : 0;
+            if (was != now) { B->mir[at >> 3] ^= (uint8_t)(1u << (at & 7)); B->chunk_mir[at / IB_CHUNK] += now ? 1 : -1; }
+            ib_fill(&tmp[i], &models[done + i], tints ? tints[done + i] : 0xFFFFFFu);
+        }
+        arc__gfx->ibuf_update(id, first + done, tmp, k);
+    }
+}
+arc_instances arc_instances_create(const arc_m4 *models, const uint32_t *tints, int n) {
+    arc_instances none = { 0 };
+    if (n < 1 || !models || !arc__gfx || !arc__gfx->ibuf_create) return none;
+    uint32_t id = 0;
+    for (uint32_t i = 1; i < ARC__MAX_IBUFS; i++) if (!g_ib[i].used) { id = i; break; }
+    if (!id) { printf("ARC error arc_instances_create: all %d buffers in use (arc_instances_destroy frees one)\n", ARC__MAX_IBUFS - 1); return none; }
+    ibuf_rec *B = &g_ib[id];
+    B->mir = (uint8_t *)calloc((size_t)n / 8 + 1, 1); B->chunk_mir = (int *)calloc((size_t)n / IB_CHUNK + 1, sizeof(int));
+    if (!B->mir || !B->chunk_mir || !arc__gfx->ibuf_create(id, n)) {
+        free(B->mir); free(B->chunk_mir); B->mir = NULL; B->chunk_mir = NULL;
+        printf("ARC error arc_instances_create: no room for %d instances (%.0f MB on the GPU)\n", n, n * (double)sizeof(arc__instance) / 1048576.0);
+        return none;
+    }
+    B->used = true; B->n = n;
+    ib_write(id, 0, models, tints, n);
+    return (arc_instances){ id };
+}
+void arc_instances_update(arc_instances b, int first, const arc_m4 *models, const uint32_t *tints, int n) {
+    if (!ib_ok(b) || !models || n <= 0 || first < 0 || first >= g_ib[b.id].n) return;
+    if (n > g_ib[b.id].n - first) n = g_ib[b.id].n - first;
+    ib_write(b.id, first, models, tints, n);
+}
+void arc_instances_destroy(arc_instances b) {
+    if (!ib_ok(b)) return;
+    for (int d = 0; d < g_rd_n; d++) if (g_rd[d].buf == b.id) g_rd[d].pass = -1;   /* (drawn earlier this frame: dropped) */
+    arc__gfx->ibuf_destroy(b.id);
+    free(g_ib[b.id].mir); free(g_ib[b.id].chunk_mir);
+    memset(&g_ib[b.id], 0, sizeof g_ib[b.id]);
+}
+int arc_instances_count(arc_instances b) { return ib_ok(b) ? g_ib[b.id].n : 0; }
+void arc_draw_instances(arc_mesh m, arc_instances b, int first, int count, uint32_t tint) {
+    if (!R.in_frame || !mesh_ok(m) || !arc__meshes[m.id].vcount || !ib_ok(b)) return;
+    ibuf_rec *B = &g_ib[b.id];
+    if (first < 0) { count += first; first = 0; }
+    if (count > B->n - first) count = B->n - first;
+    if (count <= 0) return;
+    if (g_rd_n == g_rd_cap) {
+        int nc = g_rd_cap ? g_rd_cap * 2 : 64;
+        rdraw *nr = (rdraw *)realloc(g_rd, sizeof(rdraw) * (size_t)nc); if (!nr) return;
+        g_rd = nr; g_rd_cap = nc;
+    }
+    /* mirrored copies in the range: chunks wholly inside are counted, the two ends bit by bit */
+    long long mir = 0; int last = first + count, c0 = (first + IB_CHUNK - 1) / IB_CHUNK, c1 = last / IB_CHUNK;
+    if (c0 >= c1) { for (int i = first; i < last; i++) mir += (B->mir[i >> 3] >> (i & 7)) & 1; }
+    else {
+        for (int i = first; i < c0 * IB_CHUNK; i++) mir += (B->mir[i >> 3] >> (i & 7)) & 1;
+        for (int c = c0; c < c1; c++) mir += B->chunk_mir[c];
+        for (int i = c1 * IB_CHUNK; i < last; i++) mir += (B->mir[i >> 3] >> (i & 7)) & 1;
+    }
+    rdraw *rd = &g_rd[g_rd_n++];
+    rd->pass = (int)(cur_pass() - R.passes); rd->mesh = m.id; rd->buf = b.id; rd->first = first; rd->count = count;
+    rd->tint = tint ? tint & 0xFFFFFFu : 0xFFFFFFu; rd->flip = mir == 0 ? 0 : mir == count ? 1 : 2;
+    g_rd_inst += count;
+}
 /* 0.10.29 many copies of one mesh: the same picture as n arc_draw_mesh calls, with the checks done once and the
    records written in one loop (the opaque instances are grouped by mesh with a counting sort, as always) */
 void arc_draw_mesh_instances(arc_mesh m, const arc_m4 *models, const uint32_t *tints, int n) {
@@ -3008,7 +3095,7 @@ static void gfx_end_mode(int mode) {
                 else if (nb < ARC__MAX_BATCHES3D) { \
                     arc__mesh_batch *mb = &R.mesh_batches[nb++]; \
                     mb->mesh = ri->key >> 1; mb->flip = (int)(ri->key & 1); mb->blend = ri->blend; mb->depth = ri->z; mb->first = at; mb->count = 1; \
-                    mb->paint_tex = ri->paint; mb->tint2 = ri->paint2; mb->tint3 = ri->paint3; mb->pat = ri->pat; mb->glow = ri->glw; \
+                    mb->paint_tex = ri->paint; mb->tint2 = ri->paint2; mb->tint3 = ri->paint3; mb->pat = ri->pat; mb->glow = ri->glw; mb->ibuf = mb->btint = 0; \
                 } \
                 at++; tris += arc__meshes[ri->key >> 1].icount / 3; \
             }
@@ -3019,7 +3106,7 @@ static void gfx_end_mode(int mode) {
             uint32_t key = R.raw[i].key;
             if (R.mesh_counts[key]++ == 0) {
                 batch_key[nb] = key; arc__mesh_batch *mb = &R.mesh_batches[nb++];
-                mb->mesh = key >> 1; mb->flip = (int)(key & 1); mb->count = 0; mb->blend = 0; mb->depth = 0; mb->paint_tex = mb->tint2 = mb->tint3 = 0; mb->pat = 0; mb->glow = 0;
+                mb->mesh = key >> 1; mb->flip = (int)(key & 1); mb->count = 0; mb->blend = 0; mb->depth = 0; mb->paint_tex = mb->tint2 = mb->tint3 = 0; mb->pat = 0; mb->glow = 0; mb->ibuf = mb->btint = 0;
             }
         }
         for (int b = f0; b < nb; b++) { R.mesh_batches[b].first = at; at += R.mesh_counts[batch_key[b]]; R.mesh_counts[batch_key[b]] = R.mesh_batches[b].first; }
@@ -3028,6 +3115,15 @@ static void gfx_end_mode(int mode) {
             arc__mesh_batch *mb = &R.mesh_batches[b];
             mb->count = R.mesh_counts[batch_key[b]] - mb->first; R.mesh_counts[batch_key[b]] = 0;
             tris += mb->count * (arc__meshes[mb->mesh].icount / 3);
+        }
+        for (int d = 0; d < g_rd_n; d++) {   /* 0.10.30 GPU-resident draws into this pass: a batch each, after the solid ones */
+            const rdraw *rd = &g_rd[d];
+            if (rd->pass != pi || nb >= ARC__MAX_BATCHES3D || !arc__meshes[rd->mesh].used) continue;
+            arc__mesh_batch *mb = &R.mesh_batches[nb++];
+            memset(mb, 0, sizeof *mb);
+            mb->mesh = rd->mesh; mb->first = rd->first; mb->count = rd->count; mb->flip = rd->flip; mb->ibuf = rd->buf; mb->btint = rd->tint;
+            long long t = (long long)tris + (long long)rd->count * (arc__meshes[rd->mesh].icount / 3);
+            tris = t > 2000000000LL ? 2000000000 : (int)t;
         }
         EMIT_SPECIALS(R.raw[tsort[k]].slot < SL_TRANS)
         p->mb_first = b0; p->mb_count = nb - b0;
@@ -3097,7 +3193,7 @@ static void gfx_end_mode(int mode) {
         if (p->mb_count || p->tb_count || p->imm_count || p->line_count || p->ltri_count || p->b2_count || p->clear) passes_drawn++;
     }
     R.stats.draw_calls = nb + R.b2_count + (R.imm_count ? 1 : 0) + (R.line_count ? 1 : 0) + (R.ltri_count ? 1 : 0);
-    R.stats.instances = R.raw_count; R.stats.triangles = tris + R.v2_count / 3;
+    R.stats.instances = (long long)R.raw_count + g_rd_inst > 2000000000LL ? 2000000000 : (int)((long long)R.raw_count + g_rd_inst); R.stats.triangles = tris + R.v2_count / 3;   /* (0.10.30: resident copies too) */
     R.stats.lines = R.line_count / 2 + g_lines_thick; R.stats.quads = R.v2_count / 6; R.stats.passes = passes_drawn;
     R.stats.vertices_2d = R.v2_count; R.stats.vertices_2d_max = arc__max_v2;   /* 0.10.13 */
     R.stats.dropped = g_dropped; g_dropped = 0;
@@ -3509,7 +3605,7 @@ void arc__frame_json(arc_json *j) {
         arc__shots_json(j);
         /* meshes: grouped by mesh, on-screen instances with their boxes (nearest first, at most 24 each) */
         static int stamp[ARC__MAX_MESHES], slot_of[ARC__MAX_MESHES]; static int gen = 0; gen++;
-        typedef struct { uint32_t mesh; int total, shown; } grp;
+        typedef struct { uint32_t mesh; int total, shown, resident; } grp;
         typedef struct { int g, pass; uint32_t tgt, to; float box[4], tbox[4], depth, pos[3]; uint32_t rgb; float alpha; } item;
         grp *gs = (grp *)malloc(sizeof(grp) * 512); item *it = (item *)malloc(sizeof(item) * 4096);
         int ng = 0, ni = 0, skipped = 0;
@@ -3527,7 +3623,8 @@ void arc__frame_json(arc_json *j) {
             if (!M->used) continue;
             int gi;
             if (stamp[mb->mesh] == gen) gi = slot_of[mb->mesh];
-            else { if (ng >= 512) { skipped += mb->count; continue; } gi = ng++; stamp[mb->mesh] = gen; slot_of[mb->mesh] = gi; gs[gi].mesh = mb->mesh; gs[gi].total = gs[gi].shown = 0; }
+            else { if (ng >= 512) { skipped += mb->count; continue; } gi = ng++; stamp[mb->mesh] = gen; slot_of[mb->mesh] = gi; gs[gi].mesh = mb->mesh; gs[gi].total = gs[gi].shown = gs[gi].resident = 0; }
+            if (mb->ibuf) { gs[gi].total += mb->count; gs[gi].resident += mb->count; continue; }   /* 0.10.30: no CPU copies to box */
             for (int k = 0; k < mb->count; k++) {
                 const arc__instance *in = &R.sorted[mb->first + k];
                 if (in->fx[3] > 0) continue;   /* outline hulls */
@@ -3548,6 +3645,7 @@ void arc__frame_json(arc_json *j) {
             const char *nm = g_mname[gs[gi].mesh];
             if (nm[0]) arc_json_str_k(j, "name", nm);
             arc_json_num_k(j, "mesh", gs[gi].mesh); arc_json_num_k(j, "count", gs[gi].total); arc_json_num_k(j, "on_screen", gs[gi].shown);
+            if (gs[gi].resident) arc_json_num_k(j, "resident", gs[gi].resident);   /* 0.10.30 (not in on_screen) */
             arc_json_arr_k(j, "items");
             for (int listed = 0; listed < 24;) {   /* nearest first */
                 int best = -1;
@@ -3624,6 +3722,7 @@ void arc__frame_json(arc_json *j) {
                     const arc__mesh_batch *mb = &R.mesh_batches[b];
                     if ((mb->depth & ARC__Z_FUNC) == ARC__Z_GREATER || !arc__meshes[mb->mesh].used) continue;
                     if (!vcount[mb->mesh] && !von[mb->mesh]) { if (nl >= 512) continue; vlist[nl++] = mb->mesh; }
+                    if (mb->ibuf) { vcount[mb->mesh] += mb->count; continue; }   /* 0.10.30 resident: counted, not boxed */
                     for (int k = 0; k < mb->count; k++) {
                         const arc__instance *in = &R.sorted[mb->first + k]; float box[4], d;
                         if (in->fx[3] > 0) continue;

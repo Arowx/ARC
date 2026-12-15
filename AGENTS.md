@@ -342,7 +342,10 @@ browser grants `unadjustedMovement`; `--mouse-accel` asks for the accelerated ki
 Past 262,144 mesh draws a frame, set `arc_app.max_instances` (up to 16,777,216; room grows as needed, one log line
 each time). For many copies of one solid mesh, `arc_draw_mesh_instances(m, models, tints, n)` gives the same picture
 as n `arc_draw_mesh` calls with less work per copy; every matrix still goes to the GPU each frame, so for millions
-of copies that rarely change wait for GPU-resident buffers (planned for 0.10.30). `arc_set_vsync(bool)` /
+of copies that rarely change use GPU-resident buffers (0.10.30): `arc_instances_create(models, tints, n)` uploads
+once, `arc_draw_instances(mesh, buf, first, count, tint)` draws any range of it each frame with no CPU work per copy,
+`arc_instances_update` replaces a range, `arc_instances_destroy` frees it. 160 bytes of GPU memory a copy; no
+per-copy culling, LODs or styles; `frame` gives their count as `resident`, without boxes. `arc_set_vsync(bool)` /
 `arc_vsync()` switch vsync while running; `arc_app.vsync_off` or `--no-vsync` start with it off (benchmarks).
 
 ## Window size and screen modes (0.10.28)
