@@ -35,7 +35,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Math (header-only, inlined)](api/math.md) - 62 names
 - [Random numbers (deterministic, PCG32)](api/random-numbers.md) - 13 names
 - [Memory](api/memory.md) - 28 names
-- [App, time and the main loop](api/app-time-and-the-main-loop.md) - 35 names
+- [App, time and the main loop](api/app-time-and-the-main-loop.md) - 37 names
 - [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 36 names
 - [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md) - 4 names
 - [JSON writer (for dump() and tools)](api/json-writer.md) - 14 names
@@ -43,7 +43,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
 - [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 41 names
-- [Drawing meshes and mesh styles](api/graphics-drawing.md) - 30 names
+- [Drawing meshes and mesh styles](api/graphics-drawing.md) - 37 names
 - [Skeletal animation](api/graphics-animation.md) - 48 names
 - [Particles, trails, decals and stamps](api/graphics-effects.md) - 34 names
 - [Immediate geometry, quick shapes and 3D lines](api/graphics-shapes.md) - 16 names
@@ -199,6 +199,8 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_window_set_icon` - desktop; ignored on the web
 - `arc_window_toggle_fullscreen` - borderless fullscreen on desktop, the Fullscreen API on the web
 - `arc_window_fullscreen`
+- `arc_set_vsync` - 0.10.29 vsync on or off while running (D3D11 present interval, GLX swap interval).
+- `arc_vsync`
 - `arc_display_mode` _(type)_ - 0.10.28 window size and screen modes (CubeMark), desktop only: on the web and headless th…
 - `arc_window_set_size` - The drawing area (client area) becomes w x h, centred on its monitor; leaves fullscreen f…
 - `arc_display_modes` - The modes of the window's monitor, sorted by width, height, then refresh rate; at most ma…
@@ -410,6 +412,13 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_texture_set_name`
 - `arc_texture_name`
 - `arc_draw_mesh`
+- `arc_draw_mesh_instances` - 0.10.29 many copies of one mesh, solid: the same picture as n arc_draw_mesh(m, models[i],…
+- `arc_instances` _(type)_ - 0.10.30 GPU-resident instances: matrices and tints uploaded once, drawn every frame with…
+- `arc_instances_create`
+- `arc_instances_update` - replace copies first ..
+- `arc_instances_destroy`
+- `arc_instances_count` - the copies it holds (0 for a bad id)
+- `arc_draw_instances` - draw copies first ..
 - `arc_draw_mesh_ex`
 - `arc_draw_mesh_tinted` - Recolour a mesh while keeping its light/dark detail (team colours, ownership, damage): co…
 - `arc_draw_mesh_alpha` - See-through and glowing meshes: drawn after everything solid, sorted back to front, witho…

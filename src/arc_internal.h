@@ -10,7 +10,8 @@
 #define ARC__MAX_TEXTURES  1024
 #define ARC__TPOST_MAX     8      /* 0.8.2: render targets that can have their own post effects at once */
 #define ARC__PSET_MAX      (ARC__TPOST_MAX + ARC_MAX_VIEWPORTS)   /* 0.10.2 backends' post buffer sets: those targets + viewports */
-#define ARC__MAX_INSTANCES (1 << 18)   /* 262,144 mesh draws per frame */
+#define ARC__MAX_INSTANCES (1 << 18)   /* 262,144 mesh draws per frame: the default and the starting room */
+#define ARC__MAX_INSTANCES_TOP (1 << 24)   /* 0.10.29 the most arc_app.max_instances can ask for */
 #define ARC__MAX_LINES     (1 << 17)
 #define ARC__MAX_LTRIS     (1 << 19)   /* 0.10.11 thick-line triangle vertices per frame (allocated at the first thick line) */
 #define ARC__MAX_VERTS2D   (1 << 20)   /* 2D triangle vertices per frame */
@@ -56,7 +57,13 @@ enum { ARC__MB_OPAQUE = 0, ARC__MB_ALPHA = 1, ARC__MB_ADD = 2 };
    Shadow maps take only batches with blend 0 and depth 0. */
 enum { ARC__Z_LESS = 0, ARC__Z_ALWAYS = 1, ARC__Z_GREATER = 2, ARC__Z_FUNC = 3, ARC__Z_NOWRITE = 4 };
 typedef struct { uint32_t mesh; int first, count; int flip; int blend; int depth;
-                 uint32_t paint_tex, tint2, tint3; int pat; int glow; } arc__mesh_batch;   /* 0.10.1 pat: index + 1 in arc__frame_data.pats (0 = none); 0.10.15 glow: index + 1 in .glows */
+                 uint32_t paint_tex, tint2, tint3; int pat; int glow;
+                 uint32_t ibuf, btint; } arc__mesh_batch;
+/* 0.10.30 ibuf: 0 = the copies are the frame's instances[first .. first + count - 1]; else a GPU-resident buffer
+   (arc_instances id) and first / count index into it (the backend's own copy, see arc__backend.ibuf_*); such
+   batches are solid (blend 0, depth 0) and sit in the pass's mb range. btint (resident only): each copy's tint is
+   multiplied by it: shaders add (rgb - 1) to a "tint - 1" uniform that is 0 everywhere else. flip 2 (resident
+   only): the range mixes mirrored and unmirrored copies: both faces drawn (no culling). */   /* 0.10.1 pat: index + 1 in arc__frame_data.pats (0 = none); 0.10.15 glow: index + 1 in .glows */
 /* 0.10.15 a glow scheme (arc_mesh_style.emissive_mask): the mask texture and each channel's colour x strength (c[i][3] unused) */
 #define ARC__MAX_GLOWS 256
 typedef struct { uint32_t tex; float c[3][4]; } arc__glow;
@@ -241,7 +248,13 @@ typedef struct {
     /* 0.9.6 (optional; NULL = the software renderer, which samples the layers' CPU copies) a texture array: n layers
        of w x h RGBA8, `levels` mip levels each; level k of layer i is mips[i * levels + k] (sizes mw[k] x mh[k]) */
     bool (*tex_create_array)(uint32_t id, int w, int h, int n, int levels, const uint8_t *const *mips, const int *mw, const int *mh);
+    /* 0.10.30 GPU-resident instance buffers (arc__mesh_batch.ibuf): room for cap instances; copies [first, first + n)
+       replaced; freed */
+    bool (*ibuf_create)(uint32_t id, int cap);
+    void (*ibuf_update)(uint32_t id, int first, const arc__instance *inst, int n);
+    void (*ibuf_destroy)(uint32_t id);
 } arc__backend;
+#define ARC__MAX_IBUFS 1024   /* 0.10.30 resident instance buffers (ids 1 .. 1023) */
 
 /* ---- CPU-side resource records (kept for the software renderer, bounds, stats) ---- */
 typedef struct {
@@ -512,6 +525,7 @@ typedef struct {
     int (*display_modes)(arc_display_mode *out, int max);
     arc_display_mode (*display_current)(void);
     bool (*fullscreen_mode)(int w, int h, int hz);
+    void (*set_vsync)(bool on);   /* 0.10.29 */
 } arc__platform;
 /* 0.10.26 physical keys: on Windows and Linux, letters, digits and punctuation from the key's position (a PC set-1
    scan code, the same numbers as Linux evdev key codes for this block of the keyboard) instead of the layout */
@@ -533,6 +547,8 @@ typedef struct arc__threads {
 } arc__threads;
 
 extern const arc__backend *arc__gfx;     /* active render backend */
+extern int arc__max_inst;                /* 0.10.29 mesh instances a frame (arc_app.max_instances) */
+extern bool arc__vsync_on;               /* 0.10.29 vsync wanted (the platform reads it at start; arc_set_vsync) */
 extern int arc__max_v2;                  /* 0.10.13 2D vertices a frame (arc_app.max_2d_vertices) */
 extern int arc__msaa;                    /* screen samples asked for (arc_app.msaa or --msaa N), read by GPU backends */
 extern int arc__depth_mode;              /* 0.7.2: ARC_DEPTH_* (arc_app.depth_mode or --depth-mode), set before the backend starts */

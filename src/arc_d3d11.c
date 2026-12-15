@@ -11,7 +11,7 @@
 
 static const char *HLSL =
     "cbuffer F : register(b0) { column_major float4x4 vp; float4 eye, ld, lc, amb, fc, fog, rim, screen, misc; column_major float4x4 svp; float4 sh; float4 envt, envh, envb; float4 nlt; float4 tm; column_major float4x4 cvp[3]; float4 cp[3]; float4 shc; column_major float4x4 ivp; float4 soft; float4 clipp, rpar; float4 wm0, wm1, cut0, cut1, cut2, cut3; };\n"
-    "cbuffer M : register(b2) { float4 m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11; float4 pat[4]; float4 pjm[32]; float4 glw[3]; };\n"   /* 0.10.15 glw: glow mask groups (colour x strength), glw[0].w on (the mask in etex, t7) */   /* 0.10.1 paint pattern (see arc__pattern) */   /* 0.9.9 m10.w: colour by layer; m11.x: this mesh is cut away */   /* 0.9.6 m9: splat layer scales; m10: sharpness, layers, on */   /* 0.8.9 m8: tint3 rgb, w = blue on */   /* 0.8.8 m7: paint tint2 rgb, w = on (mask t13) */
+    "cbuffer M : register(b2) { float4 m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11; float4 pat[4]; float4 pjm[32]; float4 glw[3]; float4 btm; };\n"   /* 0.10.15 glw: glow mask groups (colour x strength), glw[0].w on (the mask in etex, t7) */   /* 0.10.1 paint pattern (see arc__pattern) */   /* 0.9.9 m10.w: colour by layer; m11.x: this mesh is cut away */   /* 0.9.6 m9: splat layer scales; m10: sharpness, layers, on */   /* 0.8.9 m8: tint3 rgb, w = blue on */   /* 0.8.8 m7: paint tint2 rgb, w = on (mask t13) */
     "Texture2D ptex : register(t13); SamplerState smp4 : register(s4);\n"   /* 0.8.7 m6.x: the mesh's reflection amount; 0.8.8 m6.y: colour world scale */
     "Texture2D rtex : register(t12); SamplerState smp3 : register(s3);\n"   /* 0.8.7 the mirror pass's picture (clamped, mips) */   /* material (arc__mesh_rec.mat; m2.w = has one); 0.8.4 m3, m4: as GL's u_m3, u_m4 */
     "Texture2D ntex : register(t5); Texture2D otex : register(t6); Texture2D etex : register(t7); SamplerState smp2 : register(s2);\n"
@@ -146,7 +146,7 @@ static const char *HLSL =
     "    p = mul(S, float4(p, 1.0)); n = mul((float3x3)S, n);\n"
     "  }\n"
     "  float3 wp = i.m0.xyz * p.x + i.m1.xyz * p.y + i.m2.xyz * p.z + i.m3.xyz;\n"
-    "  VM o; o.c = i.c; o.uv = float2((1.0 + i.uvx.x) * i.uv.x + i.uvx.y * i.uv.y, i.uvx.z * i.uv.x + (1.0 + i.uvx.w) * i.uv.y) + i.fx1.xy; o.wp = wp; o.n = i.m0.xyz * n.x + i.m1.xyz * n.y + i.m2.xyz * n.z; o.t = i.t; o.par = i.par; o.ext = i.ext;\n"
+    "  VM o; o.c = i.c; o.uv = float2((1.0 + i.uvx.x) * i.uv.x + i.uvx.y * i.uv.y, i.uvx.z * i.uv.x + (1.0 + i.uvx.w) * i.uv.y) + i.fx1.xy; o.wp = wp; o.n = i.m0.xyz * n.x + i.m1.xyz * n.y + i.m2.xyz * n.z; o.t = float4(i.t.rgb * (1.0 + btm.rgb), i.t.a); o.par = i.par; o.ext = i.ext;\n"
     "  o.op = p; o.fx0 = i.fx0; o.fx1 = i.fx1;\n"
     "  o.bp = i.p; o.pm = 1.0;\n"   /* 0.10.1 the bind pose; whether the strongest joint's part takes the pattern */
     "  if (pat[0].x > 0.5) { o.pm = pat[3].w;\n"
@@ -483,6 +483,7 @@ static struct {
 typedef struct d3d_pset d3d_pset;
 static d3d_pset *PS = &D.ps[0];   /* the post buffers in use */
 
+static void d3d_ibuf_destroy(uint32_t id);   /* 0.10.30 */
 #define REL(x) do { if (x) { IUnknown_Release((IUnknown *)(x)); (x) = NULL; } } while (0)
 
 void arc__d3d11_set_window(HWND hwnd, int w, int h) { D.hwnd = hwnd; D.w = w; D.h = h; }
@@ -717,7 +718,7 @@ static bool d3d_init(void) {
     REL(b_vm); REL(b_vl); REL(b_vq); REL(b_pm); REL(b_pc); REL(b_pt);
 
     D.cb = make_buffer(sizeof(d3d_cb), D3D11_BIND_CONSTANT_BUFFER, 1, NULL);
-    D.cb_mat = make_buffer(816, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* (0.9.9: m11; 0.10.1: pat, pjm; 0.10.15: glw) */
+    D.cb_mat = make_buffer(832, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* (0.10.30: btm, the resident draw tint - 1) */   /* (0.9.9: m11; 0.10.1: pat, pjm; 0.10.15: glw) */
     D.cb_quad = make_buffer(16, D3D11_BIND_CONSTANT_BUFFER, 1, NULL); D.quad_sdf = -1;
     D.cb_post = make_buffer(368, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);
     D3D11_RASTERIZER_DESC rd = { 0 }; rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_BACK; rd.FrontCounterClockwise = TRUE; rd.DepthClipEnable = TRUE; rd.ScissorEnable = TRUE;
@@ -796,6 +797,7 @@ static void d3d_post_free(void) {
 static void d3d_shutdown(void) {
     for (int i = 0; i < ARC__MAX_MESHES; i++) { REL(D.meshes[i].vb); REL(D.meshes[i].ib); REL(D.meshes[i].sb); }
     for (int i = 0; i < ARC__MAX_TEXTURES; i++) { d3d_tex *t = &D.texs[i]; REL(t->srv); REL(t->tex); REL(t->rtv); REL(t->dsv); REL(t->depth); }
+    for (int i = 0; i < ARC__MAX_IBUFS; i++) d3d_ibuf_destroy((uint32_t)i);   /* 0.10.30 */
     REL(D.cb_mat); REL(D.inst_vb); REL(D.imm_vb); REL(D.ident_vb); REL(D.noskin_vb); REL(D.rs_cull_cw); REL(D.line_vb); REL(D.ltri_vb); REL(D.quad_vb); REL(D.cb);
     REL(D.bone_srv); REL(D.bone_tex);
     for (int k = 0; k < 3; k++) { REL(D.lt_srv[k]); REL(D.lt_tex[k]); }
@@ -946,10 +948,29 @@ static void d3d_pass_cb(const arc__pass *P, int pw, int ph, bool opaque) {
     ID3D11DeviceContext_PSSetShaderResources(D.ctx, 14, 3, D.lt_srv);
     { ID3D11ShaderResourceView *ls = lsh ? D.lsh_srv : NULL; ID3D11DeviceContext_PSSetShaderResources(D.ctx, 17, 1, &ls); }
 }
-static struct { uint32_t paint_tex, tint2, tint3; const arc__pattern *pat; const arc__glow *glow; } g_paint;   /* 0.8.8 set per batch before d3d_material */
+static struct { uint32_t paint_tex, tint2, tint3; const arc__pattern *pat; const arc__glow *glow; uint32_t btint; } g_paint;   /* (0.10.30 btint: a resident draw's tint, 0 = none) */   /* 0.8.8 set per batch before d3d_material */
 /* a mesh's material: constants (b2) and maps (t5-t7, white when missing); NULL = none */
+/* 0.10.30 GPU-resident instance buffers: a default-usage vertex buffer each */
+static ID3D11Buffer *g_dib[ARC__MAX_IBUFS]; static int g_dib_cap[ARC__MAX_IBUFS];
+static ID3D11Buffer *d3d_batch_insts(const arc__mesh_batch *mb) {   /* the batch's instance buffer (NULL: gone) */
+    if (!mb->ibuf) return D.inst_vb;
+    return mb->ibuf < ARC__MAX_IBUFS && g_dib[mb->ibuf] && mb->first + mb->count <= g_dib_cap[mb->ibuf] ? g_dib[mb->ibuf] : NULL;
+}
+static bool d3d_ibuf_create(uint32_t id, int cap) {
+    if (id >= ARC__MAX_IBUFS || cap < 1 || (double)cap * sizeof(arc__instance) > 4.0e9) return false;
+    REL(g_dib[id]); g_dib_cap[id] = 0;
+    g_dib[id] = make_buffer((UINT)(sizeof(arc__instance) * (size_t)cap), D3D11_BIND_VERTEX_BUFFER, 2, NULL);
+    if (!g_dib[id]) return false;
+    g_dib_cap[id] = cap; return true;
+}
+static void d3d_ibuf_update(uint32_t id, int first, const arc__instance *inst, int n) {
+    if (id >= ARC__MAX_IBUFS || !g_dib[id] || first < 0 || n <= 0 || first + n > g_dib_cap[id]) return;
+    D3D11_BOX box = { (UINT)(sizeof(arc__instance) * (size_t)first), 0, 0, (UINT)(sizeof(arc__instance) * (size_t)(first + n)), 1, 1 };
+    ID3D11DeviceContext_UpdateSubresource(D.ctx, (ID3D11Resource *)g_dib[id], 0, &box, inst, 0, 0);
+}
+static void d3d_ibuf_destroy(uint32_t id) { if (id < ARC__MAX_IBUFS) { REL(g_dib[id]); g_dib_cap[id] = 0; } }
 static void d3d_material(const arc__mesh_rec *M) {
-    ID3D11DeviceContext *c = D.ctx; bool on = M && M->has_mat; float m[204] = { 0 };
+    ID3D11DeviceContext *c = D.ctx; bool on = M && M->has_mat; float m[208] = { 0 };
     if (on) { memcpy(m, M->mat, 32); m[8] = M->mat[ARC__MAT_ER]; m[9] = M->mat[ARC__MAT_EG]; m[10] = M->mat[ARC__MAT_EB]; m[11] = 1; }
     if (on && M->mat_tex[0] && D.texs[M->mat_tex[0]].srv && D.texs[M->mat_tex[0]].fmt == ARC_TEXFMT_BC5) m[11] = 2;   /* 0.7.1: BC5 normal map: Z rebuilt */
     uint32_t dt = 0, mt = 0;   /* 0.8.4 m3: detail mode, scale, strength, rotate; m4: base mode, rotate, contrast, detail contrast */
@@ -976,7 +997,8 @@ static void d3d_material(const arc__mesh_rec *M) {
     if (g_paint.pat) { memcpy(m + 48, g_paint.pat->p, sizeof g_paint.pat->p); memcpy(m + 64, g_paint.pat->jm, sizeof g_paint.pat->jm); }   /* 0.10.1 */
     uint32_t gt = g_paint.glow && g_paint.glow->tex < ARC__MAX_TEXTURES && D.texs[g_paint.glow->tex].srv ? g_paint.glow->tex : 0;   /* 0.10.15 */
     if (gt) { memcpy(m + 192, g_paint.glow->c, sizeof g_paint.glow->c); m[195] = 1; }
-    memcpy(mm.pData, m, 816);
+    if (g_paint.btint) { float bt[4]; arc__unpack_rgb(g_paint.btint, bt); m[204] = bt[0] - 1.0f; m[205] = bt[1] - 1.0f; m[206] = bt[2] - 1.0f; }   /* 0.10.30 */
+    memcpy(mm.pData, m, 832);
     ID3D11ShaderResourceView *psrv = D.texs[pt ? pt : 1].srv; ID3D11DeviceContext_PSSetShaderResources(c, 13, 1, &psrv);
     ID3D11SamplerState *s4 = d3d_sampler(&D.texs[pt ? pt : 1]); ID3D11DeviceContext_PSSetSamplers(c, 4, 1, &s4);   /* the mask's own filtering */ ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)D.cb_mat, 0); }
     ID3D11ShaderResourceView *dsrv = D.texs[dt ? dt : 1].srv; ID3D11DeviceContext_PSSetShaderResources(c, 10, 1, &dsrv);
@@ -1001,6 +1023,8 @@ static void d3d_draw_batches(const arc__frame_data *f, int first, int count, con
         ID3D11SamplerState *smp = d3d_sampler(t);
         g_paint.paint_tex = mb->paint_tex; g_paint.tint2 = mb->tint2; g_paint.tint3 = mb->tint3; g_paint.pat = mb->pat > 0 && mb->pat <= f->pat_count ? &f->pats[mb->pat - 1] : NULL;
         g_paint.glow = mb->glow > 0 && mb->glow <= f->glow_count ? &f->glows[mb->glow - 1] : NULL;   /* 0.10.15 */
+        g_paint.btint = mb->ibuf ? (mb->btint & 0xFFFFFFu) : 0;   /* 0.10.30 */
+        ID3D11Buffer *ivb = d3d_batch_insts(mb); if (!ivb) continue;
         if (M->mat2[ARC__MAT2_BMODE] > 0.5f) smp = D.smp[((t->flags & ARC_TEX_SMOOTH) ? 1 : 0) | 2 | ((t->flags & ARC_TEX_MIPMAPS) && !t->rtv ? 4 : 0)];   /* 0.8.8: hex / world colour repeats */
         ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &smp);
         d3d_material(M);
@@ -1011,14 +1035,14 @@ static void d3d_draw_batches(const arc__frame_data *f, int first, int count, con
             int op = mb->blend == ARC__MB_OPAQUE;
             if (op != opaque) { opaque = op; d3d_pass_cb(P, pw, ph, op != 0); }
         }
-        ID3D11Buffer *vbs[3] = { dm->vb, dm->sb ? dm->sb : D.noskin_vb, D.inst_vb };
+        ID3D11Buffer *vbs[3] = { dm->vb, dm->sb ? dm->sb : D.noskin_vb, ivb };
         UINT strides[3] = { sizeof(arc_vertex), dm->sb ? 8u : 0u, sizeof(arc__instance) }, offs[3] = { 0, 0, 0 };
         ID3D11DeviceContext_IASetVertexBuffers(c, 0, 3, vbs, strides, offs);
         ID3D11DeviceContext_IASetIndexBuffer(c, dm->ib, DXGI_FORMAT_R32_UINT, 0);
-        ID3D11DeviceContext_RSSetState(c, (M->double_sided || (D.cut_on && M->cutaway)) ? D.rs_none : (mb->flip ^ P->mirror) ? D.rs_cull_cw : D.rs_cull);   /* (0.8.7 mirror passes wind the other way; 0.9.9 cut meshes show their backs: the cap) */
+        ID3D11DeviceContext_RSSetState(c, (M->double_sided || (D.cut_on && M->cutaway) || mb->flip == 2) ? D.rs_none : ((mb->flip == 1) ^ (P->mirror != 0)) ? D.rs_cull_cw : D.rs_cull);   /* (0.8.7 mirror passes wind the other way; 0.9.9 cut meshes show their backs: the cap; 0.10.30 flip 2: mixed windings) */
         ID3D11DeviceContext_DrawIndexedInstanced(c, (UINT)dm->icount, (UINT)mb->count, 0, 0, (UINT)mb->first);
     }
-    ID3D11DeviceContext_RSSetState(c, D.rs_cull); g_paint.paint_tex = g_paint.tint2 = g_paint.tint3 = 0; g_paint.pat = NULL; g_paint.glow = NULL;
+    ID3D11DeviceContext_RSSetState(c, D.rs_cull); g_paint.paint_tex = g_paint.tint2 = g_paint.tint3 = 0; g_paint.pat = NULL; g_paint.glow = NULL; g_paint.btint = 0;
     ID3D11DeviceContext_OMSetBlendState(c, D.bs[ARC__BLEND_NONE], bf, 0xFFFFFFFF); ID3D11DeviceContext_OMSetDepthStencilState(c, D.ds_on, 0);
     if (opaque == 0) d3d_pass_cb(P, pw, ph, true);
 }
@@ -1059,9 +1083,10 @@ static void d3d_shadow_pass(const arc__frame_data *f, const arc__pass *P) {
         const arc__mesh_rec *M = &arc__meshes[mb->mesh];
         if (!dm->vb || M->no_shadow || mb->blend || mb->depth) continue;
         d3d_tex *t = &D.texs[M->texture && D.texs[M->texture].srv && !M->layers_tex ? M->texture : 1];   /* (0.9.6 a splat map is no cut-out) */
+        ID3D11Buffer *ivb = d3d_batch_insts(mb); if (!ivb) continue;
         ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &t->srv);
         ID3D11SamplerState *smp = d3d_sampler(t); ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &smp);
-        ID3D11Buffer *vbs[3] = { dm->vb, dm->sb ? dm->sb : D.noskin_vb, D.inst_vb };
+        ID3D11Buffer *vbs[3] = { dm->vb, dm->sb ? dm->sb : D.noskin_vb, ivb };
         UINT strides[3] = { sizeof(arc_vertex), dm->sb ? 8u : 0u, sizeof(arc__instance) }, offs[3] = { 0, 0, 0 };
         ID3D11DeviceContext_IASetVertexBuffers(c, 0, 3, vbs, strides, offs);
         ID3D11DeviceContext_IASetIndexBuffer(c, dm->ib, DXGI_FORMAT_R32_UINT, 0);
@@ -1107,9 +1132,10 @@ static void d3d_lshadow_pass(const arc__frame_data *f, const arc__pass *P) {
             const arc__mesh_rec *M = &arc__meshes[mb->mesh];
             if (!dm->vb || M->no_shadow || mb->blend || mb->depth) continue;
             d3d_tex *t = &D.texs[M->texture && D.texs[M->texture].srv && !M->layers_tex ? M->texture : 1];   /* (0.9.6 a splat map is no cut-out) */
+            ID3D11Buffer *ivb = d3d_batch_insts(mb); if (!ivb) continue;
             ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &t->srv);
             ID3D11SamplerState *smp = d3d_sampler(t); ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &smp);
-            ID3D11Buffer *vbs[3] = { dm->vb, dm->sb ? dm->sb : D.noskin_vb, D.inst_vb };
+            ID3D11Buffer *vbs[3] = { dm->vb, dm->sb ? dm->sb : D.noskin_vb, ivb };
             UINT strides[3] = { sizeof(arc_vertex), dm->sb ? 8u : 0u, sizeof(arc__instance) }, offs[3] = { 0, 0, 0 };
             ID3D11DeviceContext_IASetVertexBuffers(c, 0, 3, vbs, strides, offs);
             ID3D11DeviceContext_IASetIndexBuffer(c, dm->ib, DXGI_FORMAT_R32_UINT, 0);
@@ -1498,4 +1524,5 @@ static bool d3d_read(uint8_t *rgba, int w, int h) {
     REL(st); REL(bb); return ok;
 }
 const arc__backend arc__backend_d3d11 = { "d3d11", d3d_init, d3d_shutdown, d3d_mesh_create, d3d_mesh_update, d3d_mesh_destroy, d3d_tex_create,
-    d3d_target_create, d3d_tex_destroy, d3d_tex_set_smooth, d3d_tex_update, d3d_render, d3d_read, d3d_compressed_formats, d3d_tex_create_compressed, NULL, d3d_tex_create_array };
+    d3d_target_create, d3d_tex_destroy, d3d_tex_set_smooth, d3d_tex_update, d3d_render, d3d_read, d3d_compressed_formats, d3d_tex_create_compressed, NULL, d3d_tex_create_array,
+    d3d_ibuf_create, d3d_ibuf_update, d3d_ibuf_destroy };

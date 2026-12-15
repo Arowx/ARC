@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.28"
-#define ARC_VERSION_NUM 1028  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.30"
+#define ARC_VERSION_NUM 1030  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -118,6 +118,9 @@ extern "C" {
 #define ARC_HAS_UI_SCROLL      1017  /* arc_ui_begin_scroll / arc_ui_content_height: panels with a height limit, scrolled by drag and wheel */
 #define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_MESHOPT        1023  /* .arcm version 5: geometry through meshoptimizer's codecs (mesh2arcm.py / arc_import.py --meshopt) */
+#define ARC_HAS_GPU_INSTANCES  1030  /* arc_instances_create / update / destroy, arc_draw_instances */
+#define ARC_HAS_MANY_INSTANCES 1029  /* arc_app.max_instances, arc_draw_mesh_instances; 1030: arc_instances (ARC_HAS_GPU_INSTANCES) */
+#define ARC_HAS_VSYNC_SWITCH   1029  /* arc_set_vsync, arc_vsync, arc_app.vsync_off */
 #define ARC_HAS_DISPLAY_MODES  1028  /* arc_window_set_size, arc_display_modes / _current, arc_window_set_fullscreen_mode */
 #define ARC_HAS_MOUSE_PENDING  1027  /* arc_mouse_pending, arc_cam_rig.look_pending, arc_mouse_raw */
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
@@ -432,6 +435,13 @@ typedef struct {
        ARC_KEY_W on AZERTY). Arrows, F-keys and the like are the same either way. Also --physical-keys, or
        arc_input_physical_keys at run time. false = keys follow the layout on Windows and Linux, as before. */
     bool physical_keys;
+    /* 0.10.29: mesh instances a frame (each arc_draw_mesh, each copy in arc_draw_mesh_instances, each particle);
+       0 = 262,144, up to 16,777,216. Room grows as frames need it (one "ARC log mesh instances" line each time),
+       about 320 bytes an instance on the CPU and 160 on the GPU. Past it later draws are dropped (stats.dropped). */
+    int max_instances;
+    /* 0.10.29: start with vsync off (frame rate not tied to the screen's refresh): for benchmarks. --no-vsync does
+       the same; arc_set_vsync switches it at run time. false = vsync on, as before. */
+    bool vsync_off;
 } arc_app;
 
 ARC_GAME_API arc_app  arc_main(int argc, char **argv);   /* YOU implement this */
@@ -455,6 +465,10 @@ ARC_API bool     arc_window_resized(void);                  /* the window size c
 ARC_API void     arc_window_set_icon(const uint8_t *rgba, int w, int h);   /* desktop; ignored on the web */
 ARC_API void     arc_window_toggle_fullscreen(void);        /* borderless fullscreen on desktop, the Fullscreen API on the web */
 ARC_API bool     arc_window_fullscreen(void);
+/* 0.10.29 vsync on or off while running (D3D11 present interval, GLX swap interval). The web always follows the
+   browser's refresh (arc_set_vsync is ignored there, arc_vsync() says true); headless only records it. */
+ARC_API void     arc_set_vsync(bool on);
+ARC_API bool     arc_vsync(void);
 /* 0.10.28 window size and screen modes (CubeMark), desktop only: on the web and headless the calls do nothing and
    return false / 0. */
 typedef struct { int w, h, hz; } arc_display_mode;
@@ -999,6 +1013,27 @@ ARC_API const char *arc_mesh_name(arc_mesh m);                              /* "
 ARC_API void        arc_texture_set_name(arc_texture t, const char *name);
 ARC_API const char *arc_texture_name(arc_texture t);
 ARC_API void arc_draw_mesh(arc_mesh m, arc_m4 model, uint32_t tint);
+/* 0.10.29 many copies of one mesh, solid: the same picture as n arc_draw_mesh(m, models[i], tints[i]) calls (tints
+   NULL = white), with the checks done once and the instances written in one loop, so a frame can feed far more of
+   them. Several calls a frame are fine; `frame` lists the mesh once with its count, as for single draws. Past
+   arc_app.max_instances the rest are dropped (stats.dropped). Every matrix is still sent to the GPU each frame. */
+ARC_API void arc_draw_mesh_instances(arc_mesh m, const arc_m4 *models, const uint32_t *tints, int n);
+/* 0.10.30 GPU-resident instances: matrices and tints uploaded once, drawn every frame with no work per copy on the
+   CPU, for big sets that rarely change (scenery, asteroid fields, benchmarks). A buffer holds n copies (tints NULL
+   = white) and is not tied to a mesh: draw any mesh with it. Solid, lit, shadowed, fogged and post-processed as
+   arc_draw_mesh copies are; no culling or sorting per copy (the GPU still clips what is off screen), and LODs,
+   draw cells and mesh styles do not apply. 160 bytes of GPU memory a copy (1M = 160 MB); the software renderer
+   keeps them in CPU memory. Up to 1024 buffers. id 0 = failed (out of GPU memory, or n < 1). */
+typedef struct { uint32_t id; } arc_instances;
+ARC_API arc_instances arc_instances_create(const arc_m4 *models, const uint32_t *tints, int n);
+/* replace copies first .. first + n - 1 (it never grows: past the end is cut off) */
+ARC_API void arc_instances_update(arc_instances b, int first, const arc_m4 *models, const uint32_t *tints, int n);
+ARC_API void arc_instances_destroy(arc_instances b);
+ARC_API int  arc_instances_count(arc_instances b);   /* the copies it holds (0 for a bad id) */
+/* draw copies first .. first + count - 1 (clipped to the buffer) of mesh m; tint multiplies each copy's tint
+   (0xFFFFFF or 0 = as stored). stats.instances counts them; `frame` lists the mesh with the count (and
+   "resident": the part drawn this way), without per-copy boxes. Mirrored copies (negative scale) are fine. */
+ARC_API void arc_draw_instances(arc_mesh m, arc_instances b, int first, int count, uint32_t tint);
 ARC_API void arc_draw_mesh_ex(arc_mesh m, arc_m4 model, uint32_t tint, float emissive);
 /* Recolour a mesh while keeping its light/dark detail (team colours, ownership, damage):
    colour = lerp(vertex colour, tint * (0.35 + luminance), mix); then lit; whiten 0..1 lifts the result

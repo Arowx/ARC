@@ -16,7 +16,7 @@
 #include <errno.h>
 #include <linux/input.h>
 
-static struct { Display *dpy; Window win; GLXContext ctx; Atom wm_delete; int w, h; XIM im; XIC ic; bool fullscreen, resizable;
+static struct { Display *dpy; Window win; GLXContext ctx; Atom wm_delete; int w, h; XIM im; XIC ic; bool fullscreen, resizable; void *swap_ext, *swap_mesa;
                 bool cap_want, cap_on, focused; Cursor blank; } X;   /* cap: mouse look (0.6.7) */
 static void x_apply_capture(void);
 
@@ -188,7 +188,8 @@ static bool x_init(const arc_app *app, int w, int h) {
     typedef void (*swap_ext)(Display *, GLXDrawable, int); typedef int (*swap_mesa)(unsigned);
     swap_ext se = (swap_ext)glXGetProcAddressARB((const GLubyte *)"glXSwapIntervalEXT");
     swap_mesa sm = (swap_mesa)glXGetProcAddressARB((const GLubyte *)"glXSwapIntervalMESA");
-    int vsync = arc_arg_flag("no-vsync") ? 0 : 1;
+    int vsync = arc__vsync_on ? 1 : 0;   /* (0.10.29: --no-vsync or arc_app.vsync_off) */
+    X.swap_ext = (void *)se; X.swap_mesa = (void *)sm;
     if (se) se(X.dpy, X.win, vsync); else if (sm) sm((unsigned)vsync);
     X.w = w; X.h = h; X.focused = true;   /* until told otherwise (FocusOut) */
     X.resizable = app->resizable;
@@ -264,6 +265,11 @@ static void x_toggle_fullscreen(void) {
     XSendEvent(X.dpy, DefaultRootWindow(X.dpy), False, SubstructureRedirectMask | SubstructureNotifyMask, &ev); XFlush(X.dpy);
 }
 static bool x_fullscreen(void) { return X.fullscreen; }
+static void x_set_vsync(bool on) {   /* 0.10.29 */
+    typedef void (*swap_ext)(Display *, GLXDrawable, int); typedef int (*swap_mesa)(unsigned);
+    if (!X.dpy) return;
+    if (X.swap_ext) ((swap_ext)X.swap_ext)(X.dpy, X.win, on ? 1 : 0); else if (X.swap_mesa) ((swap_mesa)X.swap_mesa)(on ? 1u : 0u);
+}
 /* ---- 0.10.28 window size and screen modes. XRandR's screen sizes and rates (RandR 1.1 calls, which every server
    with RandR answers), loaded from libXrandr.so.2 on first use, so games still build and run without it. ---- */
 typedef struct { int width, height, mwidth, mheight; } xrr_size;
@@ -434,6 +440,6 @@ static const char *x_key_label(arc_key k) {
 }
 static const arc__platform plat_x11 = { "x11", x_init, x_poll, x_present, x_shutdown, x_time, x_sleep,
                                         x_set_icon, x_toggle_fullscreen, x_fullscreen, NULL, NULL, NULL, x_mouse_capture, x_mouse_captured, &x_threads, x_key_label, NULL,
-                                        x_set_size, x_display_modes, x_display_current, x_fullscreen_mode };   /* (pointer warping: not raw) */
+                                        x_set_size, x_display_modes, x_display_current, x_fullscreen_mode, x_set_vsync };   /* (pointer warping: not raw) */
 
 int main(int argc, char **argv) { return arc__run(argc, argv, &plat_x11); }

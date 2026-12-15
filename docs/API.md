@@ -276,7 +276,7 @@ ARC_API bool arc_read_pool(arc_reader *r, arc_pool *p);
 ```c
 typedef struct arc_json arc_json;
 typedef struct arc_net_ev arc_net_ev;    // 0.8 multiplayer events (see Multiplayer below)
-typedef struct { const char *title; int width, height; int tick_hz; uint32_t clear_color; size_t perm_mb, frame_mb; void (*init)(void); void (*tick)(void); void (*draw)(float alpha); void (*dump)(arc_json *j); void (*shutdown)(void); bool (*command)(const char *name, int argc, const char **argv); bool resizable; int min_width, min_height; const char *save_folder; bool immediate; const char *own_flags; int msaa; bool hidpi; bool dev_keys; size_t (*save_state)(void *buf, size_t cap); bool (*load_state)(const void *buf, size_t size); bool hot_reload; void (*reloaded)(void); bool sessions; void (*draw_loading)(float progress); int depth_mode; void (*net_event)(const arc_net_ev *ev); size_t (*net_state)(void *buf, size_t cap); size_t (*net_input)(void *buf, size_t cap); void (*draw_top)(float alpha); bool browser_decode; int max_2d_vertices; bool physical_keys; } arc_app;
+typedef struct { const char *title; int width, height; int tick_hz; uint32_t clear_color; size_t perm_mb, frame_mb; void (*init)(void); void (*tick)(void); void (*draw)(float alpha); void (*dump)(arc_json *j); void (*shutdown)(void); bool (*command)(const char *name, int argc, const char **argv); bool resizable; int min_width, min_height; const char *save_folder; bool immediate; const char *own_flags; int msaa; bool hidpi; bool dev_keys; size_t (*save_state)(void *buf, size_t cap); bool (*load_state)(const void *buf, size_t size); bool hot_reload; void (*reloaded)(void); bool sessions; void (*draw_loading)(float progress); int depth_mode; void (*net_event)(const arc_net_ev *ev); size_t (*net_state)(void *buf, size_t cap); size_t (*net_input)(void *buf, size_t cap); void (*draw_top)(float alpha); bool browser_decode; int max_2d_vertices; bool physical_keys; int max_instances; bool vsync_off; } arc_app;
 ARC_GAME_API arc_app arc_main(int argc, char **argv);    // YOU implement this
 ```
 
@@ -301,6 +301,14 @@ ARC_API bool arc_window_resized(void);    // the window size changed since the l
 ARC_API void arc_window_set_icon(const uint8_t *rgba, int w, int h);    // desktop; ignored on the web
 ARC_API void arc_window_toggle_fullscreen(void);    // borderless fullscreen on desktop, the Fullscreen API on the web
 ARC_API bool arc_window_fullscreen(void);
+```
+
+0.10.29 vsync on or off while running (D3D11 present interval, GLX swap interval). The web always follows the
+   browser's refresh (arc_set_vsync is ignored there, arc_vsync() says true); headless only records it.
+
+```c
+ARC_API void arc_set_vsync(bool on);
+ARC_API bool arc_vsync(void);
 ```
 
 0.10.28 window size and screen modes (CubeMark), desktop only: on the web and headless the calls do nothing and
@@ -953,6 +961,43 @@ ARC_API const char *arc_mesh_name(arc_mesh m);    // "" if none
 ARC_API void arc_texture_set_name(arc_texture t, const char *name);
 ARC_API const char *arc_texture_name(arc_texture t);
 ARC_API void arc_draw_mesh(arc_mesh m, arc_m4 model, uint32_t tint);
+```
+
+0.10.29 many copies of one mesh, solid: the same picture as n arc_draw_mesh(m, models[i], tints[i]) calls (tints
+   NULL = white), with the checks done once and the instances written in one loop, so a frame can feed far more of
+   them. Several calls a frame are fine; `frame` lists the mesh once with its count, as for single draws. Past
+   arc_app.max_instances the rest are dropped (stats.dropped). Every matrix is still sent to the GPU each frame.
+
+```c
+ARC_API void arc_draw_mesh_instances(arc_mesh m, const arc_m4 *models, const uint32_t *tints, int n);
+```
+
+0.10.30 GPU-resident instances: matrices and tints uploaded once, drawn every frame with no work per copy on the
+   CPU, for big sets that rarely change (scenery, asteroid fields, benchmarks). A buffer holds n copies (tints NULL
+   = white) and is not tied to a mesh: draw any mesh with it. Solid, lit, shadowed, fogged and post-processed as
+   arc_draw_mesh copies are; no culling or sorting per copy (the GPU still clips what is off screen), and LODs,
+   draw cells and mesh styles do not apply. 160 bytes of GPU memory a copy (1M = 160 MB); the software renderer
+   keeps them in CPU memory. Up to 1024 buffers. id 0 = failed (out of GPU memory, or n < 1).
+
+```c
+typedef struct { uint32_t id; } arc_instances;
+ARC_API arc_instances arc_instances_create(const arc_m4 *models, const uint32_t *tints, int n);
+```
+
+replace copies first .. first + n - 1 (it never grows: past the end is cut off)
+
+```c
+ARC_API void arc_instances_update(arc_instances b, int first, const arc_m4 *models, const uint32_t *tints, int n);
+ARC_API void arc_instances_destroy(arc_instances b);
+ARC_API int arc_instances_count(arc_instances b);    // the copies it holds (0 for a bad id)
+```
+
+draw copies first .. first + count - 1 (clipped to the buffer) of mesh m; tint multiplies each copy's tint
+   (0xFFFFFF or 0 = as stored). stats.instances counts them; `frame` lists the mesh with the count (and
+   "resident": the part drawn this way), without per-copy boxes. Mirrored copies (negative scale) are fine.
+
+```c
+ARC_API void arc_draw_instances(arc_mesh m, arc_instances b, int first, int count, uint32_t tint);
 ARC_API void arc_draw_mesh_ex(arc_mesh m, arc_m4 model, uint32_t tint, float emissive);
 ```
 
