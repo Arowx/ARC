@@ -506,6 +506,12 @@ typedef struct {
     const char *(*key_label)(arc_key k);
     /* 0.10.27: captured mouse movement is raw (no pointer acceleration): arc_mouse_raw */
     bool (*mouse_raw)(void);
+    /* 0.10.28: window size and screen modes; NULL = not on this platform. display_modes writes up to max raw modes
+       (core sorts and removes repeats) */
+    bool (*window_set_size)(int w, int h);
+    int (*display_modes)(arc_display_mode *out, int max);
+    arc_display_mode (*display_current)(void);
+    bool (*fullscreen_mode)(int w, int h, int hz);
 } arc__platform;
 /* 0.10.26 physical keys: on Windows and Linux, letters, digits and punctuation from the key's position (a PC set-1
    scan code, the same numbers as Linux evdev key codes for this block of the keyboard) instead of the layout */

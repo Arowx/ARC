@@ -337,6 +337,14 @@ Pending is (0, 0) headless and in replays, so checks and replays never see it; `
 `dump.input.mouse_raw` says the mouse arrives without the system's acceleration (Windows raw input; the web where the
 browser grants `unadjustedMovement`; `--mouse-accel` asks for the accelerated kind on the web).
 
+## Window size and screen modes (0.10.28)
+
+For a resolution option: `arc_window_set_size(w, h)` makes the drawing area w x h, centred, and returns false when it
+doesn't fit the monitor; read `arc_width()` / `arc_height()` again from the next tick. For real fullscreen modes, list
+`arc_display_modes()`, then `arc_window_set_fullscreen_mode(w, h, hz)` (hz 0 = highest); `(0, 0, 0)` puts the desktop
+mode back. ARC itself puts the desktop back on alt-tab and at exit, so games need no cleanup. Desktop only: headless
+and on the web the calls return false / 0, so a check can only prove they link; try them by hand on Windows.
+
 ## Projects not in the template layout: `arc_game.json` (0.10.27)
 
 A CMake or C++ project with nested folders can put an `arc_game.json` in its root so `arc_brief`, `arc_report` and the

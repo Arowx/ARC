@@ -16,7 +16,7 @@
 #include <errno.h>
 #include <linux/input.h>
 
-static struct { Display *dpy; Window win; GLXContext ctx; Atom wm_delete; int w, h; XIM im; XIC ic; bool fullscreen;
+static struct { Display *dpy; Window win; GLXContext ctx; Atom wm_delete; int w, h; XIM im; XIC ic; bool fullscreen, resizable;
                 bool cap_want, cap_on, focused; Cursor blank; } X;   /* cap: mouse look (0.6.7) */
 static void x_apply_capture(void);
 
@@ -152,6 +152,7 @@ static void audio_stop(void) { if (A.run) { A.run = 0; pthread_join(A.thread, NU
 
 typedef GLXContext (*glXCreateContextAttribsARBProc)(Display *, GLXFBConfig, GLXContext, Bool, const int *);
 
+static void x_mode_focus(bool in);   /* 0.10.28 (below) */
 static bool x_init(const arc_app *app, int w, int h) {
     X.dpy = XOpenDisplay(NULL);
     if (!X.dpy) { fprintf(stderr, "ARC error cannot open X display (use --headless on servers)\n"); return false; }
@@ -190,6 +191,7 @@ static bool x_init(const arc_app *app, int w, int h) {
     int vsync = arc_arg_flag("no-vsync") ? 0 : 1;
     if (se) se(X.dpy, X.win, vsync); else if (sm) sm((unsigned)vsync);
     X.w = w; X.h = h; X.focused = true;   /* until told otherwise (FocusOut) */
+    X.resizable = app->resizable;
     {   /* where the pointer already is: games should not wait for the first movement to know */
         Window r, c; int rx, ry, wx, wy; unsigned mask;
         if (XQueryPointer(X.dpy, X.win, &r, &c, &rx, &ry, &wx, &wy, &mask)) arc__input_mouse((float)wx, (float)wy);
@@ -235,8 +237,8 @@ static void x_poll(void) {
             } else arc__input_mouse((float)e.xmotion.x, (float)e.xmotion.y);
             break;
         case ConfigureNotify: X.w = e.xconfigure.width; X.h = e.xconfigure.height; arc__set_size(X.w, X.h); break;
-        case FocusOut: arc__input_clear(); if (X.ic) XUnsetICFocus(X.ic); X.focused = false; x_apply_capture(); break;
-        case FocusIn: if (X.ic) XSetICFocus(X.ic); X.focused = true; x_apply_capture(); break;
+        case FocusOut: arc__input_clear(); if (X.ic) XUnsetICFocus(X.ic); X.focused = false; x_apply_capture(); x_mode_focus(false); break;
+        case FocusIn: if (X.ic) XSetICFocus(X.ic); X.focused = true; x_apply_capture(); x_mode_focus(true); break;
         case ClientMessage: if ((Atom)e.xclient.data.l[0] == X.wm_delete) arc__quit_requested = true; break;
         default: break;
         }
@@ -251,8 +253,10 @@ static void x_set_icon(const uint8_t *rgba, int w, int h) {
     XChangeProperty(X.dpy, X.win, XInternAtom(X.dpy, "_NET_WM_ICON", False), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)d, (int)n);
     XFlush(X.dpy); free(d);
 }
+static void rr_restore(void);
 static void x_toggle_fullscreen(void) {
     X.fullscreen = !X.fullscreen;
+    if (!X.fullscreen) rr_restore();   /* (0.10.28: leaving fullscreen puts the desktop mode back) */
     XEvent ev; memset(&ev, 0, sizeof ev);
     ev.type = ClientMessage; ev.xclient.window = X.win; ev.xclient.message_type = XInternAtom(X.dpy, "_NET_WM_STATE", False);
     ev.xclient.format = 32; ev.xclient.data.l[0] = X.fullscreen ? 1 : 0; ev.xclient.data.l[1] = (long)XInternAtom(X.dpy, "_NET_WM_STATE_FULLSCREEN", False);
@@ -260,8 +264,108 @@ static void x_toggle_fullscreen(void) {
     XSendEvent(X.dpy, DefaultRootWindow(X.dpy), False, SubstructureRedirectMask | SubstructureNotifyMask, &ev); XFlush(X.dpy);
 }
 static bool x_fullscreen(void) { return X.fullscreen; }
+/* ---- 0.10.28 window size and screen modes. XRandR's screen sizes and rates (RandR 1.1 calls, which every server
+   with RandR answers), loaded from libXrandr.so.2 on first use, so games still build and run without it. ---- */
+typedef struct { int width, height, mwidth, mheight; } xrr_size;
+typedef struct xrr_conf xrr_conf;
+static struct {
+    bool tried, ok; void *lib;
+    xrr_conf *(*get)(Display *, Window); xrr_size *(*sizes)(xrr_conf *, int *); short *(*rates)(xrr_conf *, int, int *);
+    unsigned short (*cur)(xrr_conf *, unsigned short *); short (*cur_rate)(xrr_conf *);
+    int (*set)(Display *, xrr_conf *, Drawable, int, unsigned short, short, Time); void (*free_)(xrr_conf *);
+    int (*query)(Display *, int *, int *);
+    bool on, away; int size, rate;                 /* ARC's mode */
+    int desk_size, desk_rate; unsigned short desk_rot;   /* the desktop's, to put back */
+} RR;
+static bool rr_load(void) {
+    if (RR.tried) return RR.ok;
+    RR.tried = true;
+    if (!X.dpy || !(RR.lib = dlopen("libXrandr.so.2", RTLD_NOW))) return false;
+#define RR_SYM(f, n) *(void **)(&RR.f) = dlsym(RR.lib, n)
+    RR_SYM(get, "XRRGetScreenInfo"); RR_SYM(sizes, "XRRConfigSizes"); RR_SYM(rates, "XRRConfigRates");
+    RR_SYM(cur, "XRRConfigCurrentConfiguration"); RR_SYM(cur_rate, "XRRConfigCurrentRate");
+    RR_SYM(set, "XRRSetScreenConfigAndRate"); RR_SYM(free_, "XRRFreeScreenConfigInfo"); RR_SYM(query, "XRRQueryExtension");
+#undef RR_SYM
+    int ev, er;
+    RR.ok = RR.get && RR.sizes && RR.rates && RR.cur && RR.cur_rate && RR.set && RR.free_ && RR.query && RR.query(X.dpy, &ev, &er);
+    return RR.ok;
+}
+static bool rr_apply(int size, int rate, unsigned short rot) {
+    xrr_conf *c = RR.get(X.dpy, DefaultRootWindow(X.dpy)); if (!c) return false;
+    int st = RR.set(X.dpy, c, DefaultRootWindow(X.dpy), size, rot, (short)rate, CurrentTime);
+    RR.free_(c); XSync(X.dpy, False);
+    return st == 0;   /* (RRSetConfigSuccess) */
+}
+static void rr_restore(void) {
+    if (!RR.on) return;
+    if (!RR.away) rr_apply(RR.desk_size, RR.desk_rate, RR.desk_rot);
+    RR.on = RR.away = false;
+}
+static void rr_atexit(void) { if (RR.on && X.dpy) rr_restore(); }
+static void x_mode_focus(bool in) {
+    if (!RR.on) return;
+    if (!in && !RR.away) { rr_apply(RR.desk_size, RR.desk_rate, RR.desk_rot); RR.away = true; }
+    else if (in && RR.away) { RR.away = false; if (!rr_apply(RR.size, RR.rate, RR.desk_rot)) RR.on = false; }
+}
+static void x_screen_size(int *w, int *h) { *w = DisplayWidth(X.dpy, DefaultScreen(X.dpy)); *h = DisplayHeight(X.dpy, DefaultScreen(X.dpy)); }
+static bool x_set_size(int w, int h) {
+    if (!X.dpy) return false;
+    if (X.fullscreen) { rr_restore(); x_toggle_fullscreen(); XSync(X.dpy, False); }
+    int sw, sh; x_screen_size(&sw, &sh);
+    if (w > sw || h > sh) return false;
+    if (!X.resizable) {   /* a fixed-size window is fixed at the new size */
+        XSizeHints *sh2 = XAllocSizeHints();
+        if (sh2) { sh2->flags = PMinSize | PMaxSize; sh2->min_width = sh2->max_width = w; sh2->min_height = sh2->max_height = h; XSetWMNormalHints(X.dpy, X.win, sh2); XFree(sh2); }
+    }
+    XMoveResizeWindow(X.dpy, X.win, (sw - w) / 2, (sh - h) / 2, (unsigned)w, (unsigned)h); XFlush(X.dpy);
+    return true;
+}
+static int x_display_modes(arc_display_mode *out, int max) {
+    if (!rr_load()) {   /* without XRandR: the one mode there is */
+        if (max < 1 || !X.dpy) return 0;
+        x_screen_size(&out[0].w, &out[0].h); out[0].hz = 0; return 1;
+    }
+    xrr_conf *c = RR.get(X.dpy, DefaultRootWindow(X.dpy)); if (!c) return 0;
+    int ns = 0, n = 0; xrr_size *s = RR.sizes(c, &ns);
+    for (int i = 0; i < ns && n < max; i++) {
+        int nr = 0; short *r = RR.rates(c, i, &nr);
+        if (nr <= 0) { out[n].w = s[i].width; out[n].h = s[i].height; out[n].hz = 0; n++; continue; }
+        for (int k = 0; k < nr && n < max; k++) { out[n].w = s[i].width; out[n].h = s[i].height; out[n].hz = r[k]; n++; }
+    }
+    RR.free_(c);
+    return n;
+}
+static arc_display_mode x_display_current(void) {
+    arc_display_mode m = { 0, 0, 0 };
+    if (!X.dpy) return m;
+    x_screen_size(&m.w, &m.h);
+    if (rr_load()) { xrr_conf *c = RR.get(X.dpy, DefaultRootWindow(X.dpy)); if (c) { m.hz = RR.cur_rate(c); RR.free_(c); } }
+    return m;
+}
+static bool x_fullscreen_mode(int w, int h, int hz) {
+    if (!X.dpy || !rr_load()) return false;
+    if (!w || !h) { rr_restore(); return true; }
+    xrr_conf *c = RR.get(X.dpy, DefaultRootWindow(X.dpy)); if (!c) return false;
+    int ns = 0, size = -1, rate = 0; xrr_size *s = RR.sizes(c, &ns);
+    for (int i = 0; i < ns && size < 0; i++) if (s[i].width == w && s[i].height == h) size = i;
+    if (size >= 0) {
+        int nr = 0; short *r = RR.rates(c, size, &nr);
+        for (int k = 0; k < nr; k++) if (hz ? r[k] == hz : r[k] > rate) rate = r[k];
+        if (hz && rate != hz) size = -1;
+    }
+    unsigned short rot = 1; int cur = RR.cur(c, &rot), cur_rate = RR.cur_rate(c);
+    RR.free_(c);
+    if (size < 0) return false;
+    if (!RR.on) { RR.desk_size = cur; RR.desk_rate = cur_rate; RR.desk_rot = rot; }
+    if (!rr_apply(size, rate, rot)) return false;
+    static bool hooked; if (!hooked) { hooked = true; atexit(rr_atexit); }
+    RR.on = true; RR.away = false; RR.size = size; RR.rate = rate;
+    if (!X.fullscreen) x_toggle_fullscreen();
+    return true;
+}
 static void x_present(void) { glXSwapBuffers(X.dpy, X.win); }
 static void x_shutdown(void) {
+    if (X.dpy) rr_restore();
     audio_stop(); if (P.init) for (int s = 0; s < ARC_MAX_PADS; s++) pad_close(s);
     if (X.ic) XDestroyIC(X.ic);
     if (X.im) XCloseIM(X.im);
@@ -329,6 +433,7 @@ static const char *x_key_label(arc_key k) {
     return out;
 }
 static const arc__platform plat_x11 = { "x11", x_init, x_poll, x_present, x_shutdown, x_time, x_sleep,
-                                        x_set_icon, x_toggle_fullscreen, x_fullscreen, NULL, NULL, NULL, x_mouse_capture, x_mouse_captured, &x_threads, x_key_label, NULL };   /* (pointer warping: not raw) */
+                                        x_set_icon, x_toggle_fullscreen, x_fullscreen, NULL, NULL, NULL, x_mouse_capture, x_mouse_captured, &x_threads, x_key_label, NULL,
+                                        x_set_size, x_display_modes, x_display_current, x_fullscreen_mode };   /* (pointer warping: not raw) */
 
 int main(int argc, char **argv) { return arc__run(argc, argv, &plat_x11); }

@@ -35,7 +35,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Math (header-only, inlined)](api/math.md) - 62 names
 - [Random numbers (deterministic, PCG32)](api/random-numbers.md) - 13 names
 - [Memory](api/memory.md) - 28 names
-- [App, time and the main loop](api/app-time-and-the-main-loop.md) - 30 names
+- [App, time and the main loop](api/app-time-and-the-main-loop.md) - 35 names
 - [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 36 names
 - [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md) - 4 names
 - [JSON writer (for dump() and tools)](api/json-writer.md) - 14 names
@@ -199,6 +199,11 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_window_set_icon` - desktop; ignored on the web
 - `arc_window_toggle_fullscreen` - borderless fullscreen on desktop, the Fullscreen API on the web
 - `arc_window_fullscreen`
+- `arc_display_mode` _(type)_ - 0.10.28 window size and screen modes (CubeMark), desktop only: on the web and headless th…
+- `arc_window_set_size` - The drawing area (client area) becomes w x h, centred on its monitor; leaves fullscreen f…
+- `arc_display_modes` - The modes of the window's monitor, sorted by width, height, then refresh rate; at most ma…
+- `arc_display_current` - the monitor's mode now; all 0 where unknown
+- `arc_window_set_fullscreen_mode` - Switches the window's monitor to w x h at hz (0 = the highest rate it has at that size),…
 - `arc_app_dir` - folder of the executable, ending in '/' ("/" on the web)
 - `arc_save` - Saves: small files by key.
 - `arc_load` - NULL if none; zero-terminated
