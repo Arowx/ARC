@@ -33,7 +33,7 @@ static bool scene_cell_drawable(int cell);
 static uint32_t scene_lod_pick(uint32_t mesh, const float *model);
 static void scene_lod_forget(uint32_t mesh);
 static int g_lines_thick, g_lines2d_frame; static float g_lines_wmax, g_lines_gmax;
-bool arc__post_nan; int arc__post_nan_count; int arc__max_v2 = ARC__MAX_VERTS2D;   /* 0.10.12 (see arc_internal.h) */   /* 0.10.11 this frame's thick lines, widest, brightest */
+bool arc__post_nan; int arc__post_nan_count; int arc__max_v2 = ARC__MAX_VERTS2D; int arc__max_inst = ARC__MAX_INSTANCES;   /* 0.10.12 (see arc_internal.h) */   /* 0.10.11 this frame's thick lines, widest, brightest */
 static bool g_lod_any;   /* some mesh has LODs */
 static void over_limit(int which) {
     static bool told[LIM_COUNT];
@@ -49,8 +49,9 @@ static void over_limit(int which) {
     if (told[which]) return;
     told[which] = true;
     printf("ARC error draw limit: more than %d %s in one frame; later ones are dropped (counted in stats.dropped).%s%s\n",
-           which == LIM_VERTS2D ? arc__max_v2 : L[which].max, L[which].what, L[which].tip,
-           which == LIM_VERTS2D ? " arc_app.max_2d_vertices raises it; stats.vertices_2d shows how much a frame uses" : "");
+           which == LIM_VERTS2D ? arc__max_v2 : which == LIM_INSTANCES ? arc__max_inst : L[which].max, L[which].what, L[which].tip,
+           which == LIM_VERTS2D ? " arc_app.max_2d_vertices raises it; stats.vertices_2d shows how much a frame uses"
+           : which == LIM_INSTANCES ? " arc_app.max_instances raises it (up to 16,777,216); arc_draw_mesh_instances draws many copies of a mesh cheaply" : "");
     fflush(stdout);
 }
 int arc__gfx_dropped_total(void) { return g_dropped_total; }
@@ -85,7 +86,7 @@ static struct {
     uint8_t *lt_idx; int lt_nidx, lt_cidx;                               /* light lists */
     /* per-frame lists */
     float *bones; int bone_count;
-    raw_instance *raw; int raw_count;
+    raw_instance *raw; int raw_count, raw_cap;   /* 0.10.29 raw_cap: room in raw / sorted (grows up to arc__max_inst) */
     arc__instance *sorted; arc__mesh_batch *mesh_batches; int mesh_batch_count;
     int *mesh_counts;
     arc_vertex *imm; int imm_count;
@@ -363,8 +364,11 @@ bool arc__gfx_init(const arc__backend *backend, int w, int h) {
     if (arc__depth_mode != ARC_DEPTH_STANDARD)
         printf("ARC log depth: %s on %s%s\n", arc__depth_mode == ARC_DEPTH_REVERSED_INFINITE ? "reversed-Z, no far plane" : "reversed-Z", backend->name,
                arc__depth_precise ? " (float depth, 0..1 clip range)" : " (float depth, but no 0..1 clip range here: a smaller precision gain)");
-    R.raw = (raw_instance *)arc__xalloc(sizeof(raw_instance) * ARC__MAX_INSTANCES);
-    R.sorted = (arc__instance *)arc__xalloc(sizeof(arc__instance) * ARC__MAX_INSTANCES);
+    if (arc__max_inst < ARC__MAX_INSTANCES) arc__max_inst = ARC__MAX_INSTANCES;   /* 0.10.29 arc_app.max_instances */
+    if (arc__max_inst > ARC__MAX_INSTANCES_TOP) arc__max_inst = ARC__MAX_INSTANCES_TOP;
+    R.raw_cap = ARC__MAX_INSTANCES;   /* (grown on demand: inst_room) */
+    R.raw = (raw_instance *)arc__xalloc(sizeof(raw_instance) * (size_t)R.raw_cap);
+    R.sorted = (arc__instance *)arc__xalloc(sizeof(arc__instance) * (size_t)R.raw_cap);
     R.mesh_batches = (arc__mesh_batch *)arc__xalloc(sizeof(arc__mesh_batch) * ARC__MAX_BATCHES3D);
     R.mesh_counts = (int *)arc__xalloc(sizeof(int) * ARC__MAX_MESHES * 2);
     R.imm = (arc_vertex *)arc__xalloc(sizeof(arc_vertex) * ARC__MAX_IMM);
@@ -1863,6 +1867,24 @@ void arc__gfx_begin(void) {
     R.w = arc_width(); R.h = arc_height();
     begin_pass(0, true, R.clear);
 }
+/* 0.10.29: room for k more instances this frame, growing raw / sorted (and the sort's index lists) up to
+   arc__max_inst; false when full. Pointers into R.raw do not survive a call (it may move). */
+static int *g_tsort, *g_tmerge; static int g_tsort_cap;
+static bool inst_room(int k) {
+    if (R.raw_count + k <= R.raw_cap) return true;
+    if (R.raw_count + k > arc__max_inst) return false;
+    long long want = (long long)R.raw_cap * 2;
+    if (want < R.raw_count + k) want = R.raw_count + k;
+    if (want > arc__max_inst) want = arc__max_inst;
+    raw_instance *nr = (raw_instance *)realloc(R.raw, sizeof(raw_instance) * (size_t)want);
+    if (!nr) return false;
+    R.raw = nr;
+    arc__instance *ns = (arc__instance *)realloc(R.sorted, sizeof(arc__instance) * (size_t)want);
+    if (!ns) return false;
+    R.sorted = ns; R.raw_cap = (int)want;
+    printf("ARC log mesh instances: room grown to %d a frame (arc_app.max_instances %d)\n", R.raw_cap, arc__max_inst); fflush(stdout);
+    return true;
+}
 /* one mesh instance. blend: ARC__MB_*; alpha 1 = opaque look; bone_base < 0 = not posed */
 static raw_instance *draw_mesh_full(arc_mesh m, arc_m4 model, uint32_t tint, float multiply, float mix, float emissive, float whiten,
                            int blend, float alpha, int bone_base) {
@@ -1870,7 +1892,8 @@ static raw_instance *draw_mesh_full(arc_mesh m, arc_m4 model, uint32_t tint, flo
     if (!R.in_frame) { arc__hint("draw-outside", "a mesh was drawn outside draw() (from tick() or init()): nothing shows, because each frame's draw list starts empty. Draw in draw(), or set arc_app.immediate to draw from tick()."); return NULL; }
     if (arc__draw_cell && !scene_cell_drawable(arc__draw_cell)) { g_culled++; return NULL; }   /* 0.7.1 cells */
     if (g_lod_any) m.id = scene_lod_pick(m.id, model.m);                                       /* 0.7.1 LOD */
-    if (R.raw_count >= ARC__MAX_INSTANCES) { over_limit(LIM_INSTANCES); return NULL; }
+    if (!inst_room(1)) { over_limit(LIM_INSTANCES); return NULL; }
+    inst_room(3);   /* (room for a styled draw's silhouette and hull too, before any pointer into R.raw is taken) */
     const float *a = model.m;   /* mirrored (negative determinant) instances are batched separately and wound the other way */
     float det = a[0] * (a[5] * a[10] - a[6] * a[9]) - a[4] * (a[1] * a[10] - a[2] * a[9]) + a[8] * (a[1] * a[6] - a[2] * a[5]);
     raw_instance *r = &R.raw[R.raw_count++];
@@ -1941,6 +1964,40 @@ arc_v3 arc__camera_axis(int i) { return arc_v3_make(R.view.m[i], R.view.m[4 + i]
 void arc_draw_mesh_tinted(arc_mesh m, arc_m4 model, uint32_t tint, float mix, float emissive, float whiten) { draw_mesh_full(m, model, tint, 0, mix, emissive, whiten, 0, 1, -1); }
 void arc_draw_mesh_ex(arc_mesh m, arc_m4 model, uint32_t tint, float emissive) { draw_mesh_full(m, model, tint, 1, 0, emissive, 0, 0, 1, -1); }
 void arc_draw_mesh(arc_mesh m, arc_m4 model, uint32_t tint) { draw_mesh_full(m, model, tint, 1, 0, 0, 0, 0, 1, -1); }
+/* 0.10.29 many copies of one mesh: the same picture as n arc_draw_mesh calls, with the checks done once and the
+   records written in one loop (the opaque instances are grouped by mesh with a counting sort, as always) */
+void arc_draw_mesh_instances(arc_mesh m, const arc_m4 *models, const uint32_t *tints, int n) {
+    if (n <= 0 || !models) return;
+    if (g_lod_any || arc__draw_cell) {   /* LODs pick per instance, cells may hide the lot: the one-at-a-time path */
+        for (int i = 0; i < n; i++) draw_mesh_full(m, models[i], tints ? tints[i] : 0xFFFFFFu, 1, 0, 0, 0, 0, 1, -1);
+        return;
+    }
+    if (!mesh_ok(m) || !arc__meshes[m.id].vcount) return;
+    if (!R.in_frame) { draw_mesh_full(m, models[0], 0xFFFFFFu, 1, 0, 0, 0, 0, 1, -1); return; }   /* (its hint) */
+    int fit = n;
+    if (!inst_room(fit)) {   /* as many as fit; the rest are dropped as single draws would be */
+        fit = arc__max_inst - R.raw_count;
+        if (fit > 0 && !inst_room(fit)) fit = R.raw_cap - R.raw_count;
+        if (fit < 0) fit = 0;
+        for (int i = fit; i < n; i++) over_limit(LIM_INSTANCES);
+    }
+    float white[3] = { 1, 1, 1 }; uint32_t last = 0xFFFFFFu; float col[4] = { 1, 1, 1, 0 };
+    raw_instance *r = &R.raw[R.raw_count];
+    for (int i = 0; i < fit; i++, r++) {
+        const float *a = models[i].m;
+        float det = a[0] * (a[5] * a[10] - a[6] * a[9]) - a[4] * (a[1] * a[10] - a[2] * a[9]) + a[8] * (a[1] * a[6] - a[2] * a[5]);
+        r->key = m.id * 2u + (det < 0 ? 1u : 0u);
+        r->blend = 0; r->depth = 0; r->slot = SL_FAST; r->z = 0; r->order = 0; r->paint = r->paint2 = r->paint3 = 0; r->pat = 0; r->glw = 0;
+        memcpy(r->inst.model, a, sizeof r->inst.model);
+        if (tints) { if (tints[i] != last) { last = tints[i]; arc__unpack_rgb(last, col); } memcpy(r->inst.tint, col, sizeof white); }
+        else memcpy(r->inst.tint, white, sizeof white);
+        r->inst.tint[3] = 0;
+        r->inst.params[0] = 0; r->inst.params[1] = 0; r->inst.params[2] = 1; r->inst.params[3] = 1;
+        r->inst.extra[0] = 0; r->inst.extra[1] = 0; r->inst.extra[2] = 0; r->inst.extra[3] = 0;
+        memset(r->inst.fx, 0, sizeof r->inst.fx); memset(r->inst.uvx, 0, sizeof r->inst.uvx);
+    }
+    R.raw_count += fit;
+}
 void arc_draw_mesh_alpha(arc_mesh m, arc_m4 model, uint32_t tint, float alpha) { draw_mesh_full(m, model, tint, 1, 0, 0, 0, ARC__MB_ALPHA, alpha, -1); }
 void arc_draw_mesh_additive(arc_mesh m, arc_m4 model, uint32_t tint, float intensity) { draw_mesh_full(m, model, tint, 1, 0, 0, 0, ARC__MB_ADD, intensity, -1); }
 /* skinning matrices for this frame (3 rows of 4); returns the first index, or -1 when the frame is full */
@@ -2125,7 +2182,7 @@ void arc_draw_mesh_styled(arc_mesh m, arc_m4 model, const arc_mesh_style *st) {
     }
     r->glw = glow_index(m, st);   /* 0.10.15 */
     if (r->glw && r->slot == SL_FAST) r->slot = SL_PAINT;
-    if (st->xray > 0 && R.raw_count < ARC__MAX_INSTANCES) {   /* the silhouette: a hologram of it where something nearer hides it */
+    if (st->xray > 0 && R.raw_count < R.raw_cap) {   /* the silhouette: a hologram of it where something nearer hides it */
         raw_instance *x = &R.raw[R.raw_count++]; *x = *r;
         x->blend = ARC__MB_ADD; x->depth = r->depth;
         arc__unpack_rgb(st->xray_rgb ? st->xray_rgb : 0x40E0FF, x->inst.tint); x->inst.tint[3] = 0;
@@ -2134,7 +2191,7 @@ void arc_draw_mesh_styled(arc_mesh m, arc_m4 model, const arc_mesh_style *st) {
         x->slot = SL_XRAY; x->z = ARC__Z_GREATER | ARC__Z_NOWRITE; x->order = st->order; x->paint = x->paint2 = x->paint3 = 0; x->pat = 0; x->glw = 0;
         if (r->slot < SL_TRANS) r->slot = SL_XOBJ;   /* the solid mesh itself after its silhouette */
     }
-    if (st->outline > 0 && !arc__meshes[m.id].double_sided && R.raw_count < ARC__MAX_INSTANCES) {   /* the hull: same mesh, culled the other way */
+    if (st->outline > 0 && !arc__meshes[m.id].double_sided && R.raw_count < R.raw_cap) {   /* the hull: same mesh, culled the other way */
         raw_instance *o = &R.raw[R.raw_count++]; *o = *r;
         o->key ^= 1u; o->blend = ARC__MB_OPAQUE; o->depth = 0; o->paint = o->paint2 = o->paint3 = 0; o->pat = 0; o->glw = 0;
         set_order(o, st->depth, st->layer, st->order);
@@ -2914,8 +2971,11 @@ static void gfx_end_mode(int mode) {
        keeping submission order, and runs of the same mesh and state become batches. Drawing order:
        SL_BG, SL_PRE, SL_FAST, SL_POST, SL_XRAY, SL_XOBJ | immediate, lines | SL_TRANS, SL_OVER */
     static uint32_t batch_key[ARC__MAX_BATCHES3D];
-    static int *tsort, *tmerge;
-    if (!tsort) { tsort = (int *)arc__xalloc(sizeof(int) * ARC__MAX_INSTANCES); tmerge = (int *)arc__xalloc(sizeof(int) * ARC__MAX_INSTANCES); }
+    if (g_tsort_cap < R.raw_cap) {   /* (0.10.29: as large as the instance arrays) */
+        free(g_tsort); free(g_tmerge); g_tsort_cap = R.raw_cap;
+        g_tsort = (int *)arc__xalloc(sizeof(int) * (size_t)g_tsort_cap); g_tmerge = (int *)arc__xalloc(sizeof(int) * (size_t)g_tsort_cap);
+    }
+    int *tsort = g_tsort, *tmerge = g_tmerge;
     int nb = 0, tris = R.imm_count / 3;
     for (int pi = 0; pi < R.pass_count; pi++) {
         arc__pass *p = &R.passes[pi];

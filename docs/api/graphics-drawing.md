@@ -15,6 +15,15 @@ ARC_API const char *arc_mesh_name(arc_mesh m);    // "" if none
 ARC_API void arc_texture_set_name(arc_texture t, const char *name);
 ARC_API const char *arc_texture_name(arc_texture t);
 ARC_API void arc_draw_mesh(arc_mesh m, arc_m4 model, uint32_t tint);
+```
+
+0.10.29 many copies of one mesh, solid: the same picture as n arc_draw_mesh(m, models[i], tints[i]) calls (tints
+   NULL = white), with the checks done once and the instances written in one loop, so a frame can feed far more of
+   them. Several calls a frame are fine; `frame` lists the mesh once with its count, as for single draws. Past
+   arc_app.max_instances the rest are dropped (stats.dropped). Every matrix is still sent to the GPU each frame.
+
+```c
+ARC_API void arc_draw_mesh_instances(arc_mesh m, const arc_m4 *models, const uint32_t *tints, int n);
 ARC_API void arc_draw_mesh_ex(arc_mesh m, arc_m4 model, uint32_t tint, float emissive);
 ```
 

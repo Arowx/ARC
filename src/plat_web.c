@@ -315,7 +315,7 @@ static void web_sleep(double s) { (void)s; }
 static const arc__platform plat_web = { "web", web_init, web_poll, web_present, web_shutdown, web_time, web_sleep,
                                         NULL, web_toggle_fullscreen, web_fullscreen, web_save, web_load, web_save_remove,
                                         web_mouse_capture, web_mouse_captured, NULL,   /* no threads: the loader slices on the main thread */
-                                        web_key_label, web_mouse_raw, NULL, NULL, NULL, NULL };
+                                        web_key_label, web_mouse_raw, NULL, NULL, NULL, NULL, NULL };
 
 static void web_frame(void) {
     if (!arc__frame()) { arc__shutdown(); emscripten_cancel_main_loop(); }

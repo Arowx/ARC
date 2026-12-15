@@ -337,6 +337,14 @@ Pending is (0, 0) headless and in replays, so checks and replays never see it; `
 `dump.input.mouse_raw` says the mouse arrives without the system's acceleration (Windows raw input; the web where the
 browser grants `unadjustedMovement`; `--mouse-accel` asks for the accelerated kind on the web).
 
+## Many instances and vsync (0.10.29)
+
+Past 262,144 mesh draws a frame, set `arc_app.max_instances` (up to 16,777,216; room grows as needed, one log line
+each time). For many copies of one solid mesh, `arc_draw_mesh_instances(m, models, tints, n)` gives the same picture
+as n `arc_draw_mesh` calls with less work per copy; every matrix still goes to the GPU each frame, so for millions
+of copies that rarely change wait for GPU-resident buffers (planned for 0.10.30). `arc_set_vsync(bool)` /
+`arc_vsync()` switch vsync while running; `arc_app.vsync_off` or `--no-vsync` start with it off (benchmarks).
+
 ## Window size and screen modes (0.10.28)
 
 For a resolution option: `arc_window_set_size(w, h)` makes the drawing area w x h, centred, and returns false when it

@@ -230,7 +230,7 @@ static bool w_init(const arc_app *app, int w, int h) {
     RECT cr; GetClientRect(W.hwnd, &cr); w = cr.right - cr.left; h = cr.bottom - cr.top; arc__set_size(w, h);
     arc__d3d11_set_window(W.hwnd, w, h);
     POINT cp; if (GetCursorPos(&cp) && ScreenToClient(W.hwnd, &cp)) arc__input_mouse((float)cp.x, (float)cp.y);   /* where the pointer already is */
-    W.vsync = !arc_arg_flag("no-vsync");
+    W.vsync = arc__vsync_on;   /* (0.10.29: --no-vsync or arc_app.vsync_off) */
     timeBeginPeriod(1);
     if (!arc__gfx_init(&arc__backend_d3d11, w, h)) return false;
     audio_start();
@@ -356,6 +356,7 @@ static bool w_fullscreen_mode(int w, int h, int hz) {
     return true;
 }
 static void w_present(void) { arc__d3d11_present(W.vsync); }
+static void w_set_vsync(bool on) { W.vsync = on; }   /* 0.10.29: the next present */
 static void w_shutdown(void) { w_mode_restore(); if (W.cap_on) { ClipCursor(NULL); while (ShowCursor(TRUE) < 0) {} } audio_stop(); timeEndPeriod(1); if (W.hwnd) DestroyWindow(W.hwnd); if (W.icon) DestroyIcon(W.icon); }
 static double w_time(void) { LARGE_INTEGER c; if (!W.freq.QuadPart) QueryPerformanceFrequency(&W.freq); QueryPerformanceCounter(&c); return (double)c.QuadPart / (double)W.freq.QuadPart; }
 static void w_sleep(double s) { if (s > 0) Sleep((DWORD)(s * 1000.0)); }
@@ -396,7 +397,7 @@ static const char *w_key_label(arc_key k) {
 }
 static bool w_mouse_raw(void) { return W.cap_on && W.raw_seen; }   /* 0.10.27 */
 static const arc__platform plat_win32 = { "win32", w_init, w_poll, w_present, w_shutdown, w_time, w_sleep,
-                                          w_set_icon, w_toggle_fullscreen, w_fullscreen, NULL, NULL, NULL, w_mouse_capture, w_mouse_captured, &w_threads, w_key_label, w_mouse_raw, w_set_size, w_display_modes, w_display_current, w_fullscreen_mode };
+                                          w_set_icon, w_toggle_fullscreen, w_fullscreen, NULL, NULL, NULL, w_mouse_capture, w_mouse_captured, &w_threads, w_key_label, w_mouse_raw, w_set_size, w_display_modes, w_display_current, w_fullscreen_mode, w_set_vsync };
 
 int main(int argc, char **argv) {
     /* make stdout line-buffered so agents see ARC lines immediately even when piped */

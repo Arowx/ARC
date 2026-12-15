@@ -534,6 +534,23 @@ void arc_window_set_icon(const uint8_t *rgba, int w, int h) { if (G.plat && G.pl
 void arc_window_toggle_fullscreen(void) { if (G.plat && G.plat->toggle_fullscreen) G.plat->toggle_fullscreen(); }
 bool arc_window_fullscreen(void) { return G.plat && G.plat->fullscreen && G.plat->fullscreen(); }
 /* 0.10.28 window size and screen modes: the platforms do the work */
+/* 0.10.29 vsync: wanted at start unless --no-vsync or arc_app.vsync_off; switched with arc_set_vsync */
+bool arc__vsync_on = true;
+void arc_set_vsync(bool on) {
+#ifdef __EMSCRIPTEN__
+    (void)on;   /* (the browser's refresh decides) */
+#else
+    arc__vsync_on = on;
+    if (G.plat && G.plat->set_vsync) G.plat->set_vsync(on);
+#endif
+}
+bool arc_vsync(void) {
+#ifdef __EMSCRIPTEN__
+    return true;
+#else
+    return arc__vsync_on;
+#endif
+}
 bool arc_window_set_size(int w, int h) {
     if (w < 16 || h < 16 || !G.plat || !G.plat->window_set_size) return false;
     return G.plat->window_set_size(w, h);
@@ -2638,6 +2655,8 @@ int arc__startup(int argc, char **argv, const arc__platform *plat) {
 
     arc__msaa = G.app.msaa;
     if (G.app.max_2d_vertices > 0) arc__max_v2 = G.app.max_2d_vertices;   /* 0.10.13 */
+    if (G.app.max_instances > 0) arc__max_inst = G.app.max_instances;      /* 0.10.29 (arc__gfx_init clamps it) */
+    arc__vsync_on = !(G.app.vsync_off || arc_arg_flag("no-vsync"));       /* 0.10.29 */
     if (G.headless && arc_arg_flag("audio-sim")) { g_audio_sim = true; arc__audio_test_mode = true; arc__audio_init(44100); }   /* 0.10.13 */
     if ((v = arc_arg_value("msaa"))) arc__msaa = atoi(v);
     arc__depth_mode = G.app.depth_mode >= ARC_DEPTH_STANDARD && G.app.depth_mode <= ARC_DEPTH_REVERSED_INFINITE ? G.app.depth_mode : ARC_DEPTH_STANDARD;
@@ -2938,4 +2957,4 @@ static bool hl_init(const arc_app *app, int w, int h) { (void)app; return arc__g
 static void hl_poll(void) {}
 static void hl_present(void) {}
 static void hl_shutdown(void) {}
-const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };

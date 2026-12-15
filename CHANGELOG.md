@@ -2,6 +2,31 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.29 — 15 Dec 2026: vsync at run time, more instances, bulk instance draws
+
+Two CubeMark requests: #27, and the first two of the three options in #26. The third, GPU-resident instance
+buffers, is planned for 0.10.30.
+
+- **Vsync (#27):**
+  - `arc_set_vsync(bool)` and `arc_vsync()` switch it while running: the D3D11 present interval, and the GLX swap
+    interval on Linux. The web follows the browser's refresh, and `arc_vsync()` says true there.
+  - `arc_app.vsync_off` starts with vsync off. `--no-vsync` does the same, as before.
+  - `ARC_HAS_VSYNC_SWITCH` 1029.
+- **Instance limit (#26 option 1):**
+  - `arc_app.max_instances`: 0 means 262,144 as before; it goes up to 16,777,216.
+  - The CPU arrays start at 262,144 and double as frames need more, up to that limit, with an
+    `ARC log mesh instances: room grown to N` line each time. The renderers already grew their GPU buffers.
+  - The draw-limit error now names `arc_app.max_instances`.
+- **Bulk draws (#26 option 2):** `arc_draw_mesh_instances(m, models, tints, n)`, with tints NULL meaning white.
+  - Gives the same picture as n `arc_draw_mesh` calls: pixel-identical in the software renderer, mirrored copies
+    included.
+  - The checks are done once and the copies written in one loop; solid copies keep using the linear counting sort.
+  - `frame` lists the mesh once with its count. Past the limit the rest are dropped and counted, as single draws are.
+  - With LODs or draw cells in use, it draws them one at a time so those still apply.
+  - Measured with a million cubes in the software renderer: about 10-15% less CPU than single draws. Most of the
+    cost is writing each copy's 160-byte record, which only GPU-resident buffers avoid.
+- `ARC_HAS_MANY_INSTANCES` 1029. Self-test `tests/test_v1029.c`.
+
 ## 0.10.28 — 15 Dec 2026: window size and fullscreen screen modes
 
 A request from CubeMark (GitHub #24).
