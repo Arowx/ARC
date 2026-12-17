@@ -3301,8 +3301,8 @@ ARC_API uint32_t arc_net_seq(void);    // the sequence number of the last comman
 Events (also given to arc_app.net_event): poll until false, e.g. in tick(). The queue holds the last 64.
 
 ```c
-enum { ARC_NET_EV_NONE, ARC_NET_EV_START, ARC_NET_EV_JOINED, ARC_NET_EV_LEFT, ARC_NET_EV_REJOINED, ARC_NET_EV_TURN, ARC_NET_EV_READY, ARC_NET_EV_NAME, ARC_NET_EV_CONNECTED, ARC_NET_EV_DESYNC, ARC_NET_EV_HOST_LOST, ARC_NET_EV_REFUSED, ARC_NET_EV_VERSION, ARC_NET_EV_WAITING, ARC_NET_EV_RESUMED, ARC_NET_EV_DROPPED, ARC_NET_EV_ROOM, ARC_NET_EV_TURN_DONE };
-struct arc_net_ev { int type; int player; uint32_t seq; bool sequenced; char text[160]; };
+enum { ARC_NET_EV_NONE, ARC_NET_EV_START, ARC_NET_EV_JOINED, ARC_NET_EV_LEFT, ARC_NET_EV_REJOINED, ARC_NET_EV_TURN, ARC_NET_EV_READY, ARC_NET_EV_NAME, ARC_NET_EV_CONNECTED, ARC_NET_EV_DESYNC, ARC_NET_EV_HOST_LOST, ARC_NET_EV_REFUSED, ARC_NET_EV_VERSION, ARC_NET_EV_WAITING, ARC_NET_EV_RESUMED, ARC_NET_EV_DROPPED, ARC_NET_EV_ROOM, ARC_NET_EV_TURN_DONE, ARC_NET_EV_PRIVATE, ARC_NET_EV_DEALT, ARC_NET_EV_DEAL, ARC_NET_EV_REVEALED };
+struct arc_net_ev { int type; int player; uint32_t seq; bool sequenced; char text[160]; bool valid; };
 ARC_API bool arc_net_event(arc_net_ev *ev);
 ```
 
@@ -3397,6 +3397,43 @@ ARC_API bool arc_net_relay_available(void);    // a relay this build can speak i
 enum { ARC_NET_TURNS_ALTERNATE = 0, ARC_NET_TURNS_SIMULTANEOUS = 1 };
 #define ARC_NET_EVERYONE (-2)    // arc_net_turn_owner() and the TURN event's player, simultaneous turns
 ARC_API unsigned arc_net_turn_waiting(void);    // bit i = player i still to end this turn (alternating: the owner's bit)
+```
+
+---- Private messages and secret dealing (0.10.32) ----
+   For games where players must not see each other's hands or roles (Traitors: social deduction). Everything else in a
+   session is a sequenced command that every machine applies, so every machine knows it; these go outside the sequence,
+   only to the players they are for, and never touch the game state or the desync hashes.
+     - arc_net_whisper(mask, text) sends text (up to 1024 bytes) only to the players in mask (bit p = player p; the sender
+       only if its own bit is set). The host or relay forwards it to them alone. They get ARC_NET_EV_PRIVATE: player = the
+       sender, seq = the sequence number it was sent after (which phase it belongs to), text = its first 159 bytes;
+       arc_net_private_text() = all of it, for the private event arc_net_event returned last (or the net_event callback is
+       handling). The host / relay keeps each player's private messages, so a player who leaves and rejoins gets theirs
+       again (and a rejoining game that has seen them skips them). Not in the command log, logs or replays.
+     - arc_net_deal(cards, n) (the host, after the start; n >= players in the match): the RELAY shuffles the cards with its
+       own randomness and gives each player in the match one, privately (ARC_NET_EV_DEALT, text = my card;
+       arc_net_my_card()). It also puts one sequenced entry in the stream with a commitment per player (SHA-1 of a secret
+       salt and the card): ARC_NET_EV_DEAL, then arc_net_deal_commit(p) on every machine. A new deal replaces the last.
+     - arc_net_reveal() shows my card to everyone, sequenced: every machine checks it against my commitment and gets
+       ARC_NET_EV_REVEALED (player, text = card, valid); arc_net_revealed(p, &valid) after. Lying gives valid = false
+       everywhere. Once a deal.
+     - Determinism: keep only your own card and the public commitments / reveals in the game's state; rules that depend on
+       a hidden role run once it is revealed. (The commitments and reveals are part of the hashed session view.)
+     - What it protects against: players inspecting their own game (dump, memory, the command log). Not whoever runs the
+       relay: it deals and forwards. On a LAN, the host machine deals and forwards, so it could see everything.
+     - arc_net_private_supported(): the host / relay understands this (a relay or host older than 0.10.32 does not:
+       whisper and deal return false). Agent commands: net whisper MASK TEXT | net deal CARD... | net reveal |
+       net wait private [N] (at least N private messages, a card counting); `dump` "net" gains "deal" (public) and
+       "private" (this machine's card and whispers).
+
+```c
+ARC_API bool arc_net_private_supported(void);
+ARC_API bool arc_net_whisper(uint32_t to_mask, const char *text);
+ARC_API const char *arc_net_private_text(void);
+ARC_API bool arc_net_deal(const char *const *cards, int n);
+ARC_API const char *arc_net_my_card(void);    // "" before a deal
+ARC_API const char *arc_net_deal_commit(int p);    // 40 hex digits, NULL = not dealt
+ARC_API bool arc_net_reveal(void);
+ARC_API const char *arc_net_revealed(int p, bool *valid);    // NULL = not revealed
 ```
 
 ---- Real-time rollback matches (0.8.1) ----

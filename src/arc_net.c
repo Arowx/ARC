@@ -321,6 +321,11 @@ typedef struct net_machine {
     /* 0.8.5 online: a client of a relay room (the room's host is its player 0); the relay list (desc, --net-relay), the
        URL in use, the room code, what HELLO asks for (create / join), the WebSocket masks' generator */
     bool online; int online_op; char room[8]; char d_relay[512], flag_relay[512], relay_url[300]; ncore_url rurl; uint64_t ws_rng;
+    /* 0.10.32 private messages and dealing: caps (what the host / relay understands: NCORE_CAP_*), each player's private
+       log on a LAN host (for rejoins), and this machine's own: what it received (priv_seen: the last id, for rejoins),
+       its card and salt, and the full text of the last private event returned (ev_priv: by event slot) */
+    uint8_t caps; ncore_privlog plog[NET_MAXP]; ncore_privlog mine; uint32_t priv_seen;
+    char my_card[NCORE_CARD_MAX + 1], my_salt[33]; int ev_priv[64], last_priv; uint64_t deal_rng;
 } net_machine;
 static net_machine g_net0;
 static net_machine *NET = &g_net0;
@@ -375,12 +380,15 @@ static void view_write(arc_writer *w, const net_view *v) {
        to 8 players gives the same bytes, so the same hashes and snapshots, as before */
     bool wide = false; for (int i = 8; i < NET_MAXP; i++) wide |= v->p[i].used;
     int nslot = wide ? NET_MAXP : 8;
-    uint8_t st = (uint8_t)((v->started ? 1 : 0) | (v->simul ? 2 : 0) | (wide ? 4 : 0)); arc_write(w, &st, 1); arc_write(w, &v->seed, 8); arc_write(w, &v->owner, 4); arc_write(w, &v->turn, 4);
+    uint8_t st = (uint8_t)((v->started ? 1 : 0) | (v->simul ? 2 : 0) | (wide ? 4 : 0) | (v->dealt ? 8 : 0)); arc_write(w, &st, 1); arc_write(w, &v->seed, 8); arc_write(w, &v->owner, 4); arc_write(w, &v->turn, 4);
     arc_write(w, &v->rng.state, 8); arc_write(w, &v->rng.inc, 8);
     if (v->simul) { uint8_t d[2] = { (uint8_t)(v->done & 0xFF), (uint8_t)(v->done >> 8) }; arc_write(w, d, wide ? 2 : 1); }   /* 0.8.5 simultaneous turns (absent otherwise: the same bytes as 0.8.0) */
     for (int i = 0; i < nslot; i++) {
         uint8_t f = (uint8_t)((v->p[i].used ? 1 : 0) | (v->p[i].connected ? 2 : 0) | (v->p[i].ready ? 4 : 0) | (v->p[i].in_match ? 8 : 0));
         arc_write(w, &f, 1); arc_write(w, v->p[i].name, sizeof v->p[i].name);
+    }
+    if (v->dealt) for (int i = 0; i < nslot; i++) {     /* 0.10.32 the deal's commitments and reveals (st bit 8) */
+        arc_write(w, v->commit[i], sizeof v->commit[i]); arc_write(w, &v->rev[i].state, 1); arc_write(w, v->rev[i].card, sizeof v->rev[i].card);
     }
 }
 static bool view_read(arc_reader *r, net_view *v) {
@@ -393,25 +401,55 @@ static bool view_read(arc_reader *r, net_view *v) {
         uint8_t f = 0; arc_read(r, &f, 1); arc_read(r, v->p[i].name, sizeof v->p[i].name); v->p[i].name[sizeof v->p[i].name - 1] = 0;
         v->p[i].used = f & 1; v->p[i].connected = (f & 2) != 0; v->p[i].ready = (f & 4) != 0; v->p[i].in_match = (f & 8) != 0;
     }
+    v->dealt = (st & 8) != 0;
+    if (v->dealt) for (int i = 0; i < nslot; i++) {
+        arc_read(r, v->commit[i], sizeof v->commit[i]); v->commit[i][40] = 0; arc_read(r, &v->rev[i].state, 1);
+        arc_read(r, v->rev[i].card, sizeof v->rev[i].card); v->rev[i].card[NCORE_CARD_MAX] = 0;
+    }
     return !r->fail;
 }
 
 /* ---- events ---- */
-static void ev_push(int type, int player, uint32_t seq, bool sequenced, const char *text) {
+static void ev_push_ex(int type, int player, uint32_t seq, bool sequenced, const char *text, bool valid, int priv) {
     net_machine *N = NET;
     arc_net_ev e; memset(&e, 0, sizeof e);
-    e.type = type; e.player = player; e.seq = seq; e.sequenced = sequenced; snprintf(e.text, sizeof e.text, "%s", text ? text : "");
+    e.type = type; e.player = player; e.seq = seq; e.sequenced = sequenced; snprintf(e.text, sizeof e.text, "%s", text ? text : ""); e.valid = valid;
     int at = (N->ev_head + N->ev_n) % 64;
-    N->evq[at] = e;
+    N->evq[at] = e; N->ev_priv[at] = priv; N->last_priv = priv;   /* (0.10.32: priv = index in N->mine, -1 = none) */
     if (N->ev_n < 64) N->ev_n++; else N->ev_head = (N->ev_head + 1) % 64;
     if (G.app.net_event) G.app.net_event(&e);
 }
+static void ev_push(int type, int player, uint32_t seq, bool sequenced, const char *text) { ev_push_ex(type, player, seq, sequenced, text, false, -1); }
 bool arc_net_event(arc_net_ev *ev) {
     net_machine *N = NET;
     if (!N->ev_n) { if (ev) memset(ev, 0, sizeof *ev); return false; }
     if (ev) *ev = N->evq[N->ev_head];
+    N->last_priv = N->ev_priv[N->ev_head];
     N->ev_head = (N->ev_head + 1) % 64; N->ev_n--;
     return true;
+}
+/* 0.10.32 a private message for this machine (from its host / relay, or this host's own delivery): kept, and an event.
+   id: the host's number for it in this player's private log (a rejoin sends them all again: those seen are skipped) */
+static void net_priv_in(uint32_t id, int kind, int from, uint32_t seq, const char *text) {
+    net_machine *N = NET;
+    if (id && id <= N->priv_seen) return;
+    if (id) N->priv_seen = id;
+    ncore_priv *e = ncore_priv_add(&N->mine, kind, from, seq, text);
+    int idx = e ? (int)(e - N->mine.it) : -1;
+    if (kind == NCORE_PRIV_CARD) {                     /* "SALT CARD" */
+        const char *sp = strchr(text, ' ');
+        if (!sp || sp - text > 32) return;
+        snprintf(N->my_salt, sizeof N->my_salt, "%.*s", (int)(sp - text), text); snprintf(N->my_card, sizeof N->my_card, "%s", sp + 1);
+        if (g_net_verbose) net_out("ARC net dealt %s\n", N->my_card); else net_out("ARC net dealt (a card)\n");
+        ev_push_ex(ARC_NET_EV_DEALT, from, seq, false, N->my_card, false, idx);
+    } else {
+        net_out("ARC net private from=%d seq=%u bytes=%u\n", from, seq, (unsigned)strlen(text));
+        ev_push_ex(ARC_NET_EV_PRIVATE, from, seq, false, text, false, idx);
+    }
+}
+const char *arc_net_private_text(void) {
+    net_machine *N = NET; int i = N->last_priv;
+    return i >= 0 && i < N->mine.n ? N->mine.it[i].text : "";
 }
 
 /* ======================================================================== */
@@ -746,11 +784,20 @@ static void net_apply(net_entry *e) {
             }
             if (tr & NCORE_TURN_ADVANCED) net_turn_event(e);
             break;
+        case NK_DEAL: {                                /* 0.10.32 the commitments (every machine; the cards came privately) */
+            int n = 0; for (int i = 0; i < NET_MAXP; i++) n += N->V.commit[i][0] != 0;
+            snprintf(line, sizeof line, "%d cards dealt", n);
+            if (g_net_verbose || !N->cur_backlog) net_out("ARC net deal players=%d seq=%u\n", n, e->seq);
+            ev_push(ARC_NET_EV_DEAL, e->from, e->seq, true, line); break; }
+        case NK_REVEAL: {
+            bool ok = N->V.rev[e->from].state == 1;
+            if (g_net_verbose || !N->cur_backlog) net_out("ARC net revealed player=%d card=%s valid=%d seq=%u\n", e->from, N->V.rev[e->from].card, ok, e->seq);
+            ev_push_ex(ARC_NET_EV_REVEALED, e->from, e->seq, true, N->V.rev[e->from].card, ok, -1); break; }
         default: break;
         }
         (void)line;
     }
-    if (e->from == N->local && N->mode == MODE_CLIENT && N->inflight > 0 && (e->kind == NK_CMD || e->kind == NK_TURN || e->kind == NK_READY || e->kind == NK_NAME || e->kind == NK_START)) N->inflight--;
+    if (e->from == N->local && N->mode == MODE_CLIENT && N->inflight > 0 && (e->kind == NK_CMD || e->kind == NK_TURN || e->kind == NK_READY || e->kind == NK_NAME || e->kind == NK_START || e->kind == NK_DEAL || e->kind == NK_REVEAL)) N->inflight--;
     N->cur_backlog = false;
 }
 static bool net_by_tick(void) { return NET->replay || ((g_resim || g_in_past) && NET->mode != MODE_OFFLINE); }
@@ -822,13 +869,18 @@ static void host_hello(net_conn *pc, net_rd *r) {
     if (!rejoin) ncore_unique_name(&N->AV, h.name, nm, sizeof nm); else snprintf(nm, sizeof nm, "%s", N->AV.p[slot].name);
     net_conn *c = &N->conns[slot]; *c = *pc; memset(pc, 0, sizeof *pc); pc->fd = NET_BAD;
     c->state = C_LIVE; c->next_ping = net_now();
-    m_begin(M_WELCOME); m_u16(NET_PROTO); m_u8((unsigned)slot); m_u8((unsigned)maxp); m_u64(N->session); m_str(N->d_name); conn_queue(c);
+    m_begin(M_WELCOME); m_u16(NET_PROTO); m_u8((unsigned)slot); m_u8((unsigned)maxp); m_u64(N->session); m_str(N->d_name);
+    m_str(""); m_u8(NCORE_CAP_PRIVATE); conn_queue(c);   /* (no room on a LAN; 0.10.32 caps) */
     for (uint32_t i = from; i < (uint32_t)N->log_n; i++) send_seq(c, &N->log[i]);
     m_begin(M_CAUGHT_UP); m_u32((uint32_t)N->log_n); conn_queue(c);
+    if (!rejoin) ncore_priv_free(&N->plog[slot]);       /* 0.10.32: a new player's slot starts empty; a returning one gets theirs again */
+    for (int i = 0; i < N->plog[slot].n; i++) { ncore_priv_msg(&N->plog[slot].it[i]); conn_queue(c); }
     net_out("ARC log net player %d %s %s (sent %u commands)\n", slot, rejoin ? "rejoining:" : "joining:", nm, (unsigned)N->log_n - from);
     if (rejoin) host_assign(NK_REJOIN, slot, 0, ""); else host_assign(NK_JOIN, slot, 0, nm);
     host_send_pings();
 }
+static void host_whisper(int from, uint32_t mask, uint32_t seq, int kind, const char *text);   /* 0.10.32 (below) */
+static const char *host_deal(char cards[][NCORE_CARD_MAX + 1], int n);
 static void host_message(int p, int type, net_rd *r) {
     net_machine *N = NET; net_conn *c = &N->conns[p];
     switch (type) {
@@ -849,6 +901,15 @@ static void host_message(int p, int type, net_rd *r) {
     case M_PONG: { double t = r_f64(r); c->ping_ms = (int)((net_now() - t) * 1000.0 + 0.5); break; }
     case M_SYNC: { uint32_t id = r_u32(r); m_begin(M_SYNCED); m_u32(id); m_u32((uint32_t)N->log_n); conn_queue(c); break; }
     case M_BYE: host_drop(p, "left"); break;
+    case M_WHISPER: {                                  /* 0.10.32: to the masked players only */
+        unsigned mask = r_u16(r); uint32_t s = r_u32(r); char text[NCORE_WHISPER_MAX + 1]; r_str(r, text, sizeof text);
+        if (!r->bad) host_whisper(p, mask, s, NCORE_PRIV_WHISPER, text);
+        break; }
+    case M_DEAL: {                                     /* (on a LAN the host machine deals: another player may not) */
+        unsigned n = r_u8(r); for (unsigned i = 0; i < n; i++) { char t[NCORE_CARD_MAX + 1]; r_str(r, t, sizeof t); }
+        if (r->bad) break;
+        m_begin(M_REFUSED); m_str("only the host deals"); m_str("deal"); conn_queue(c);
+        break; }
     default: break;
     }
 }
@@ -1026,6 +1087,7 @@ static void client_message(int type, net_rd *r) {
             log_clear(); N->session = session; view_reset(&N->V, true, session);
         }
         char room[16] = ""; if (r_more(r)) r_str(r, room, sizeof room);   /* 0.8.5: a relay names the room */
+        N->caps = r_more(r) ? (uint8_t)r_u8(r) : 0;    /* 0.10.32: what this host / relay understands */
         N->local = (int)slot; N->desc.max_players = (int)maxp; snprintf(N->d_name, sizeof N->d_name, "%s", hn);
         c->state = C_LIVE; N->status = ARC_NET_CONNECTED; N->message[0] = 0; N->auto_retry = false;
         bool new_room = false;
@@ -1068,6 +1130,10 @@ static void client_message(int type, net_rd *r) {
         N->desync_seq = s; N->desync_upto = upto; N->desync_pending = true; N->desync_have = 0;
         for (unsigned i = 0; i < n && !r->bad; i++) { unsigned p = r_u8(r); uint64_t h = r_u64(r); if (p < NET_MAXP) { N->desync_have |= (uint16_t)(1u << p); N->desync_hashes[p] = h; } }
         if ((uint32_t)N->napplied >= upto) net_write_report();
+        break; }
+    case M_PRIV: {                                     /* 0.10.32 a private message for this machine */
+        uint32_t id = r_u32(r); unsigned kind = r_u8(r), from = r_u8(r); uint32_t s = r_u32(r); char text[NCORE_WHISPER_MAX + 1]; r_str(r, text, sizeof text);
+        if (!r->bad) net_priv_in(id, (int)kind, (int)from, s, text);
         break; }
     case M_PING: { double t = r_f64(r); m_begin(M_PONG); m_f64(t); conn_queue(c); break; }
     case M_PONG: { double t = r_f64(r); c->ping_ms = (int)((net_now() - t) * 1000.0 + 0.5); break; }
@@ -1217,10 +1283,11 @@ static void net_token(void) {
     uint64_t t = (uint64_t)(arc__plat_time() * 1e9) ^ ((uint64_t)(uintptr_t)N << 17) ^ (uint64_t)time(NULL) * 0x9E3779B97F4A7C15ull;
     arc_rng r; arc_rng_seed(&r, t, 99); N->token = ((uint64_t)arc_rng_u32(&r) << 32) | arc_rng_u32(&r); if (!N->token) N->token = 1;
 }
+static void net_priv_reset(void);   /* 0.10.32 (below) */
 static void net_begin_session(int mode) {
     net_machine *N = NET;
     if (N->log_n > N->napplied && !net_quiet()) { printf("ARC log net: %d offline commands not applied yet were dropped\n", N->log_n - N->napplied); fflush(stdout); }
-    log_clear(); N->mode = mode; N->touched = true; N->inflight = 0; N->ev_n = 0;
+    log_clear(); N->mode = mode; N->touched = true; N->inflight = 0; N->ev_n = 0; net_priv_reset();
     N->desync_seq = 0; N->desync_pending = N->desync_done = false; N->was_connected = false; N->sim_dropped = false;
     if (N->hring) memset(N->hring, 0, sizeof(net_hrow) * NET_HASH_RING);
     memset(N->tokens, 0, sizeof N->tokens); N->catching = false; N->last_hash = 0; N->last_hash_seq = 0;
@@ -1566,6 +1633,101 @@ unsigned arc_net_turn_waiting(void) {
     return N->V.owner >= 0 && N->V.owner < NET_MAXP ? 1u << N->V.owner : 0;
 }
 uint32_t arc_net_seq(void) { return (uint32_t)NET->napplied; }
+/* ======================================================================== */
+/* 0.10.32 Private messages (whispers) and secret dealing                    */
+/* ======================================================================== */
+/* host: put a private message in each masked player's log and send it (this machine's own: straight in) */
+static void host_whisper(int from, uint32_t mask, uint32_t seq, int kind, const char *text) {
+    net_machine *N = NET;
+    for (int q = 0; q < NET_MAXP; q++) {
+        if (!(mask & (1u << q)) || !N->AV.p[q].used) continue;
+        ncore_priv *e = ncore_priv_add(&N->plog[q], kind, from, seq, text);
+        if (!e) continue;
+        if (q == N->local) net_priv_in(e->id, kind, from, seq, e->text);
+        else if (N->conns[q].state == C_LIVE) { ncore_priv_msg(e); conn_queue(&N->conns[q]); }
+    }
+}
+static uint64_t net_deal_rnd(void) {   /* the LAN host's dealing: splitmix64 seeded once from the clock and this process */
+    net_machine *N = NET;
+    if (!N->deal_rng) { double t = arc__plat_time(); uint64_t a; memcpy(&a, &t, sizeof a); N->deal_rng = a ^ N->token ^ (uint64_t)(uintptr_t)N ^ 0x9E3779B97F4A7C15ull; }
+    uint64_t z = (N->deal_rng += 0x9E3779B97F4A7C15ull);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; return z ^ (z >> 31);
+}
+/* host: deal (asked by the host's own game: LAN) - shuffle, NK_DEAL with the commitments, each player's card privately */
+static const char *host_deal(char cards[][NCORE_CARD_MAX + 1], int n) {
+    net_machine *N = NET;
+    static char card_of[NET_MAXP][NCORE_CARD_MAX + 1], salt_of[NET_MAXP][33]; char text[NET_MAXP * 48 + 16];
+    if (!N->AV.started) return "the match has not started";
+    if (!ncore_deal(&N->AV, cards, n, net_deal_rnd, card_of, salt_of, text, sizeof text)) return "fewer cards than players in the match";
+    uint32_t seq = host_assign(NK_DEAL, 0, NCORE_FREE, text);
+    for (int p = 0; p < NET_MAXP; p++) if (card_of[p][0]) {
+        char t[80]; snprintf(t, sizeof t, "%.32s %.31s", salt_of[p], card_of[p]);
+        host_whisper(0, 1u << p, seq, NCORE_PRIV_CARD, t);
+    }
+    memset(card_of, 0, sizeof card_of); memset(salt_of, 0, sizeof salt_of);
+    return NULL;
+}
+bool arc_net_private_supported(void) {
+    net_machine *N = NET;
+    return N->mode == MODE_HOST || (N->mode == MODE_CLIENT && (N->caps & NCORE_CAP_PRIVATE));
+}
+bool arc_net_whisper(uint32_t to_mask, const char *text) {
+    net_machine *N = NET;
+    if (!text || !arc_net_private_supported()) { net_set_message(N->mode == MODE_CLIENT ? "the host or relay does not take private messages (it needs ARC 0.10.32)" : "not in a session"); return false; }
+    if (strlen(text) > NCORE_WHISPER_MAX) { net_refuse_local("a private message is at most 1024 bytes", "whisper"); return false; }
+    to_mask &= (1u << NET_MAXP) - 1u;
+    if (!to_mask) return false;
+    if (net_by_tick()) return true;                    /* (a replay or a re-simulation: sent the first time) */
+    if (N->mode == MODE_HOST) { host_whisper(N->local, to_mask, (uint32_t)N->napplied, NCORE_PRIV_WHISPER, text); return true; }
+    net_conn *c = &N->conns[0]; if (c->state != C_LIVE) { net_set_message("not connected"); return false; }
+    m_begin(M_WHISPER); m_u16((unsigned)to_mask); m_u32((uint32_t)N->napplied); m_str(text); conn_queue(c);
+    return true;
+}
+bool arc_net_deal(const char *const *cards, int n) {
+    net_machine *N = NET;
+    if (!cards || n < 1 || n > 255) { net_refuse_local("deal 1 to 255 cards", "deal"); return false; }
+    for (int i = 0; i < n; i++) if (!cards[i] || !cards[i][0] || strlen(cards[i]) > NCORE_CARD_MAX || strpbrk(cards[i], "\r\n")) { net_refuse_local("a card is 1 to 31 bytes on one line", "deal"); return false; }
+    if (!arc_net_private_supported()) { net_set_message("the host or relay cannot deal (it needs ARC 0.10.32)"); return false; }
+    if (N->mode != MODE_HOST && !net_room_host()) { net_refuse_local("only the host deals", "deal"); return false; }
+    if (net_by_tick()) return true;
+    if (N->mode == MODE_HOST) {
+        static char cs[256][NCORE_CARD_MAX + 1]; for (int i = 0; i < n; i++) snprintf(cs[i], sizeof cs[i], "%s", cards[i]);
+        const char *why = host_deal(cs, n);
+        if (why) { net_refuse_local(why, "deal"); return false; }
+        return true;
+    }
+    net_conn *c = &N->conns[0]; if (c->state != C_LIVE) { net_set_message("not connected"); return false; }
+    m_begin(M_DEAL); m_u8((unsigned)n); for (int i = 0; i < n; i++) m_str(cards[i]);
+    conn_queue(c); N->inflight++;                      /* (back as the NK_DEAL entry, or refused) */
+    return true;
+}
+const char *arc_net_my_card(void) { return NET->my_card; }
+const char *arc_net_deal_commit(int p) { const net_view *v = &NET->V; return p >= 0 && p < NET_MAXP && v->dealt && v->commit[p][0] ? v->commit[p] : NULL; }
+const char *arc_net_revealed(int p, bool *valid) {
+    const net_view *v = &NET->V;
+    if (valid) *valid = false;
+    if (p < 0 || p >= NET_MAXP || !v->dealt || !v->rev[p].state) return NULL;
+    if (valid) *valid = v->rev[p].state == 1;
+    return v->rev[p].card;
+}
+static bool net_reveal_as(const char *card) {          /* card NULL = mine (tests: another card, to check the refusal) */
+    net_machine *N = NET;
+    if (!N->my_card[0] || !N->my_salt[0]) { net_refuse_local("you have not been dealt a card", "reveal"); return false; }
+    char t[80]; snprintf(t, sizeof t, "%.32s %.31s", N->my_salt, card ? card : N->my_card);
+    const char *why = ncore_cmd_check(N->mode == MODE_HOST ? &N->AV : &N->V, arc_net_local_player(), NK_REVEAL, &(unsigned){ 0 }, false);
+    if (why) { net_refuse_local(why, "reveal"); return false; }
+    if (net_by_tick()) return true;
+    if (N->mode == MODE_HOST) { host_assign(NK_REVEAL, N->local, NCORE_FREE, t); return true; }
+    if (!net_client_send(NK_REVEAL, NCORE_FREE, t)) { net_refuse_local("not connected", "reveal"); return false; }
+    return true;
+}
+bool arc_net_reveal(void) { return net_reveal_as(NULL); }
+/* a new session, or none: nothing private carries over */
+static void net_priv_reset(void) {
+    net_machine *N = NET;
+    for (int p = 0; p < NET_MAXP; p++) ncore_priv_free(&N->plog[p]);
+    ncore_priv_free(&N->mine); N->priv_seen = 0; N->my_card[0] = N->my_salt[0] = 0; N->caps = 0; N->last_priv = -1;
+}
 bool arc_net_turn_end(void) {
     net_machine *N = NET;
     if (N->mode == MODE_OFFLINE && !(N->replay && N->replay_session)) {
@@ -1765,6 +1927,27 @@ void arc__net_dump_json(arc_json *j) {
         arc_json_int_k(j, "ping_ms", N->ping_table[i]); arc_json_end(j);
     }
     arc_json_end(j);
+    if (N->V.dealt) {                                  /* 0.10.32 the deal: public (the same on every machine) */
+        arc_json_obj_k(j, "deal");
+        arc_json_arr_k(j, "commits");
+        for (int i = 0; i < NET_MAXP; i++) if (N->V.commit[i][0]) { arc_json_obj(j); arc_json_int_k(j, "player", i); arc_json_str_k(j, "commit", N->V.commit[i]); arc_json_end(j); }
+        arc_json_end(j);
+        arc_json_arr_k(j, "revealed");
+        for (int i = 0; i < NET_MAXP; i++) if (N->V.rev[i].state) { arc_json_obj(j); arc_json_int_k(j, "player", i); arc_json_str_k(j, "card", N->V.rev[i].card); arc_json_bool_k(j, "valid", N->V.rev[i].state == 1); arc_json_end(j); }
+        arc_json_end(j);
+        arc_json_end(j);
+    }
+    if (N->mine.n || N->my_card[0]) {                  /* 0.10.32 this machine's private messages and card (never hashed) */
+        arc_json_obj_k(j, "private");
+        if (N->my_card[0]) arc_json_str_k(j, "card", N->my_card);
+        arc_json_arr_k(j, "whispers");
+        for (int i = N->mine.n > 64 ? N->mine.n - 64 : 0; i < N->mine.n; i++) if (N->mine.it[i].kind == NCORE_PRIV_WHISPER) {
+            arc_json_obj(j); arc_json_int_k(j, "from", N->mine.it[i].from); arc_json_int_k(j, "seq", N->mine.it[i].seq); arc_json_str_k(j, "text", N->mine.it[i].text); arc_json_end(j);
+        }
+        arc_json_end(j);
+        arc_json_end(j);
+    }
+    arc_json_bool_k(j, "private_supported", arc_net_private_supported());
     rb_dump(j);                                        /* 0.8.1 */
     arc_json_end(j);
 }
@@ -1824,9 +2007,9 @@ void arc__net_shutdown(void) {
 /* Agent commands: net ...                                                  */
 /* ======================================================================== */
 enum { W_NONE, W_STARTED, W_TURN, W_CONNECTED, W_PLAYERS, W_SEQ, W_DESYNC, W_STATUS, W_TURNNO, W_SYNC,
-       W_TICK, W_CONFIRMED, W_WAITING, W_RESUMED, W_DROPPED, W_ALONE, W_TIME, W_COUNT };   /* (0.8.1: the rollback ones; 0.8.5: time) */
+       W_TICK, W_CONFIRMED, W_WAITING, W_RESUMED, W_DROPPED, W_ALONE, W_TIME, W_PRIVATE, W_COUNT };   /* (0.10.32: private) */   /* (0.8.1: the rollback ones; 0.8.5: time) */
 static const char *const w_names[] = { "", "started", "turn", "connected", "players", "seq", "desync", "status", "turn_number", "sync",
-                                       "tick", "confirmed", "waiting", "resumed", "dropped", "alone", "time" };
+                                       "tick", "confirmed", "waiting", "resumed", "dropped", "alone", "time", "private" };
 static bool net_wait_cond(void) {
     net_machine *N = NET;
     switch (N->wait.kind) {
@@ -1843,7 +2026,8 @@ static bool net_wait_cond(void) {
         if (N->mode != MODE_CLIENT) return true;
         return N->sync_known && (uint32_t)N->napplied >= N->sync_target && N->inflight == 0;
     case W_TICK: case W_CONFIRMED: case W_WAITING: case W_RESUMED: case W_DROPPED: case W_ALONE: return rb_wait_cond(N->wait.kind, N->wait.arg);
-    case W_TIME: return net_now() >= N->wait.deadline;   /* 0.8.5: real seconds, the network running meanwhile */
+    case W_TIME: return net_now() >= N->wait.deadline;
+    case W_PRIVATE: return N->mine.n >= N->wait.arg;   /* 0.10.32: at least N private messages (a card counts) */   /* 0.8.5: real seconds, the network running meanwhile */
     default: return true;
     }
 }
@@ -1901,6 +2085,20 @@ void arc__net_agent(int argc, const char **argv, const char *line) {
         if (!*rest) printf("ARC error net %s TEXT\n", sub);
         else if (arc_net_command_ex(rest, !strcmp(sub, "free") ? ARC_NET_FREE : 0)) printf("ARC ok net %s %s\n", sub, rest);
     } else if (!strcmp(sub, "end_turn")) { if (arc_net_turn_end()) printf("ARC ok net end_turn\n"); }
+    else if (!strcmp(sub, "whisper")) {                /* 0.10.32: net whisper MASK TEXT (MASK: 0b0110, 0x6 or 6) */
+        if (argc < 4) printf("ARC error net whisper MASK TEXT\n");
+        else {
+            const char *m = argv[2]; unsigned long mask = !strncmp(m, "0b", 2) ? strtoul(m + 2, NULL, 2) : strtoul(m, NULL, 0);
+            const char *t = strstr(rest, argv[3]);
+            if (arc_net_whisper((uint32_t)mask, t ? t : argv[3])) printf("ARC ok net whisper 0x%lx\n", mask); else printf("ARC error net whisper: %s\n", N->message[0] ? N->message : "refused");
+        }
+    } else if (!strcmp(sub, "deal")) {                 /* net deal CARD CARD ... */
+        if (argc < 3) printf("ARC error net deal CARD...\n");
+        else if (arc_net_deal((const char *const *)(argv + 2), argc - 2)) printf("ARC ok net deal %d cards\n", argc - 2);
+        else printf("ARC error net deal: %s\n", N->message[0] ? N->message : "refused");
+    } else if (!strcmp(sub, "reveal")) {               /* net reveal [CARD]: a CARD other than mine tests the check */
+        if (net_reveal_as(argc > 2 ? argv[2] : NULL)) printf("ARC ok net reveal\n");
+    }
     else if (!strcmp(sub, "log")) {
         if (argc > 2) { if (arc_net_log_save(argv[2])) printf("ARC ok net log %s (%d commands)\n", argv[2], N->log_n); else printf("ARC error net log cannot write %s\n", argv[2]); }
         else { char b[NET_TEXT_MAX + 64]; for (int i = 0; i < N->log_n; i++) { net_log_line(&N->log[i], b, sizeof b); printf("ARC net log %s\n", b); } printf("ARC ok net log %d\n", N->log_n); }
@@ -1915,7 +2113,7 @@ void arc__net_agent(int argc, const char **argv, const char *line) {
         if (!k || k == W_SYNC) { printf("ARC error net wait started|turn|turn_number N|connected|players N|seq N|desync|status NAME|tick N|confirmed N|waiting|resumed|dropped|alone [SECONDS] | time SECONDS\n"); fflush(stdout); return; }
         int ai = 3;
         N->wait.arg = 0; N->wait.name[0] = 0;
-        if (k == W_PLAYERS || k == W_SEQ || k == W_TURNNO || k == W_TICK || k == W_CONFIRMED) { N->wait.arg = argc > 3 ? atoll(argv[3]) : 1; ai = 4; }
+        if (k == W_PLAYERS || k == W_SEQ || k == W_TURNNO || k == W_TICK || k == W_CONFIRMED || k == W_PRIVATE) { N->wait.arg = argc > 3 ? atoll(argv[3]) : 1; ai = 4; }
         if (k == W_STATUS) { snprintf(N->wait.name, sizeof N->wait.name, "%s", argc > 3 ? argv[3] : "connected"); ai = 4; }
         if (k == W_TIME) ai = 3;                        /* net wait time SECONDS */
         N->wait.kind = k; N->wait.deadline = net_now() + (argc > ai ? atof(argv[ai]) : k == W_TIME ? 1.0 : 60.0);

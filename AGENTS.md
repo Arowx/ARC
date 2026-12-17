@@ -337,6 +337,15 @@ Pending is (0, 0) headless and in replays, so checks and replays never see it; `
 `dump.input.mouse_raw` says the mouse arrives without the system's acceleration (Windows raw input; the web where the
 browser grants `unadjustedMovement`; `--mouse-accel` asks for the accelerated kind on the web).
 
+## Private messages and secret dealing (0.10.32)
+
+For hidden roles or hands: `arc_net_whisper(mask, text)` (only those players receive it: ARC_NET_EV_PRIVATE),
+`arc_net_deal(cards, n)` (the host asks; the relay shuffles and deals, ARC_NET_EV_DEALT privately, ARC_NET_EV_DEAL with
+the public commitments), `arc_net_reveal()` (ARC_NET_EV_REVEALED with `valid`). Keep only your own card and the
+public commitments / reveals in the game state. Tests: `net whisper MASK TEXT`, `net deal CARD...`, `net reveal [CARD]`,
+`net wait private [N]`; `dump` "net" has "deal" and "private". Needs a 0.10.32 relay or host
+(`arc_net_private_supported()`).
+
 ## Up to 16 players (0.10.31)
 
 Turn-based sessions (LAN and relay) take up to `ARC_NET_MAX_PLAYERS` = 16 players (`d.max_players` 2..16, 0 = 16);

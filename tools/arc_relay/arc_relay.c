@@ -94,6 +94,25 @@ static void rnd_seed(void) {
     if (CFG.seed) s = CFG.seed;
     g_rng = s ? s : 1; for (int i = 0; i < 8; i++) (void)rnd64();
 }
+/* 0.10.32 dealing's own randomness, apart from the room codes' generator (whose outputs players see): SHA-1 of a secret
+   key and a counter. The key: /dev/urandom where there is one, else the clock, process and counters */
+static struct { uint8_t key[20]; uint64_t n; bool init; } g_deal;
+static uint64_t deal_rnd(void) {
+    if (!g_deal.init) {
+        ncore_sha1 s; ncore_sha1_init(&s);
+        uint64_t mix[4] = { (uint64_t)time(NULL), (uint64_t)(now_s() * 1e9), rnd64(), (uint64_t)(uintptr_t)&s };
+        ncore_sha1_add(&s, mix, sizeof mix);
+#if !defined(_WIN32)
+        uint8_t u[32]; FILE *f = fopen("/dev/urandom", "rb"); if (f) { if (fread(u, sizeof u, 1, f) == 1) ncore_sha1_add(&s, u, sizeof u); fclose(f); }
+#else
+        LARGE_INTEGER q; QueryPerformanceCounter(&q); uint64_t w[3] = { (uint64_t)q.QuadPart, (uint64_t)GetCurrentProcessId(), (uint64_t)GetTickCount64() };
+        ncore_sha1_add(&s, w, sizeof w);
+#endif
+        ncore_sha1_end(&s, g_deal.key); g_deal.init = true;
+    }
+    ncore_sha1 s; ncore_sha1_init(&s); ncore_sha1_add(&s, g_deal.key, sizeof g_deal.key); g_deal.n++; ncore_sha1_add(&s, &g_deal.n, sizeof g_deal.n);
+    uint8_t d[20]; ncore_sha1_end(&s, d); uint64_t v; memcpy(&v, d, sizeof v); return v;
+}
 
 /* ======================================================================== */
 /* Connections and rooms                                                    */
@@ -118,6 +137,7 @@ typedef struct {
     int restoring; double restore_until; int restore_conn;   /* 1 = collecting returning players, 2 = one of them sends the log */
     struct { bool known; uint32_t ip; uint16_t port; double last; } ua[NCORE_MAXP];   /* 0.10.4 each slot's UDP address (network order) */
     double udp_tok, udp_at;                                  /* forwarded datagrams per second (a token bucket) */
+    ncore_privlog plog[NCORE_MAXP];                          /* 0.10.32 each slot's private messages (rejoins get them again) */
 } rroom;
 static rconn *C; static int NC;
 static rroom *RM; static int NR;
@@ -185,6 +205,14 @@ static void room_assign(rroom *r, int kind, int from, int flags, const char *tex
     if (kind == NK_CMD) STAT.commands++;
     if (CFG.verbose) rlog("room %s seq %d from %d %s %s", r->code, r->log_n, from, nk_names[kind], text);
 }
+/* 0.10.32 a private message: into each masked player's log, and to them if they are here */
+static void room_whisper(rroom *r, int from, unsigned mask, uint32_t seq, int kind, const char *text) {
+    for (int q = 0; q < NCORE_MAXP; q++) {
+        if (!(mask & (1u << q)) || !r->AV.p[q].used) continue;
+        ncore_priv *e = ncore_priv_add(&r->plog[q], kind, from, seq, text);
+        if (e && r->conn[q] >= 0 && C[r->conn[q]].state == CS_LIVE) { ncore_priv_msg(e); c_send(&C[r->conn[q]]); }
+    }
+}
 static void room_pings(rroom *r) {
     m_begin(M_PINGS); m_u8(NCORE_MAXP);
     for (int p = 0; p < NCORE_MAXP; p++) { int ci = r->conn[p]; m_u16((unsigned)(ci >= 0 && C[ci].state == CS_LIVE && C[ci].ping_ms >= 0 ? C[ci].ping_ms : 0xFFFF)); }
@@ -193,6 +221,7 @@ static void room_pings(rroom *r) {
 static void room_free(rroom *r, const char *why) {
     rlog("room %s closed (%s): %d commands", r->code, why, r->log_n);
     free(r->log); nb_free(&r->text); free(r->hring);
+    for (int p = 0; p < NCORE_MAXP; p++) ncore_priv_free(&r->plog[p]);
     memset(r, 0, sizeof *r);
 }
 static int room_find(const char *code) { for (int i = 0; i < NR; i++) if (RM[i].used && !strcmp(RM[i].code, code)) return i; return -1; }
@@ -273,9 +302,12 @@ static void room_admit(int ci, int ri, double now) {
     char nm[32];
     if (!rejoin) ncore_unique_name(&r->AV, h->name, nm, sizeof nm); else snprintf(nm, sizeof nm, "%s", r->AV.p[slot].name);
     r->conn[slot] = ci; c->room = ri; c->slot = slot; c->state = CS_LIVE; c->next_ping = now;
-    m_begin(M_WELCOME); m_u16(NET_PROTO); m_u8((unsigned)slot); m_u8((unsigned)r->maxp); m_u64(r->session); m_str(r->name); m_str(r->code); c_send(c);
+    m_begin(M_WELCOME); m_u16(NET_PROTO); m_u8((unsigned)slot); m_u8((unsigned)r->maxp); m_u64(r->session); m_str(r->name); m_str(r->code);
+    m_u8(NCORE_CAP_PRIVATE); c_send(c);                /* (0.10.32 caps) */
     for (uint32_t i = from; i < (uint32_t)r->log_n; i++) send_seq_r(c, r, (int)i);
     m_begin(M_CAUGHT_UP); m_u32((uint32_t)r->log_n); c_send(c);
+    if (!rejoin) ncore_priv_free(&r->plog[slot]);      /* 0.10.32: a new player starts with nothing; a returning one gets theirs */
+    for (int i = 0; i < r->plog[slot].n; i++) { ncore_priv_msg(&r->plog[slot].it[i]); c_send(c); }
     rlog("room %s player %d %s %s from %s (sent %u commands)", r->code, slot, rejoin ? "rejoined:" : "joined:", nm, c->ip, (unsigned)r->log_n - from);
     if (rejoin) room_assign(r, NK_REJOIN, slot, 0, "", now); else room_assign(r, NK_JOIN, slot, 0, nm, now);
     room_pings(r);
@@ -359,6 +391,28 @@ static void on_live(int ci, int type, net_rd *rd, double now) {
     case M_PONG: { double t = r_f64(rd); if (!rd->bad) c->ping_ms = (int)((now - t) * 1000.0 + 0.5); break; }
     case M_SYNC: { uint32_t id = r_u32(rd); m_begin(M_SYNCED); m_u32(id); m_u32((uint32_t)r->log_n); c_send(c); break; }
     case M_BYE: room_drop(ci, "left", now); c_close_after(c, now); break;
+    case M_WHISPER: {                                  /* 0.10.32: to the masked players only (and kept for their rejoins) */
+        unsigned mask = r_u16(rd); uint32_t s = r_u32(rd); char text[NCORE_WHISPER_MAX + 1]; r_str(rd, text, sizeof text);
+        if (rd->bad) return;
+        room_whisper(r, p, mask, s, NCORE_PRIV_WHISPER, text);
+        break; }
+    case M_DEAL: {                                     /* the room's host asks; the relay shuffles and deals */
+        unsigned n = r_u8(rd); static char cards[256][NCORE_CARD_MAX + 1];
+        for (unsigned i = 0; i < n; i++) r_str(rd, cards[i], sizeof cards[i]);
+        if (rd->bad) return;
+        static char card_of[NCORE_MAXP][NCORE_CARD_MAX + 1], salt_of[NCORE_MAXP][33]; char text[NCORE_MAXP * 48 + 16];
+        const char *why = p != 0 ? "only the host deals" : !r->AV.started ? "the match has not started"
+                        : !ncore_deal(&r->AV, cards, (int)n, deal_rnd, card_of, salt_of, text, sizeof text) ? "fewer cards than players in the match" : NULL;
+        if (why) { m_begin(M_REFUSED); m_str(why); m_str("deal"); c_send(c); return; }
+        room_assign(r, NK_DEAL, 0, NCORE_FREE, text, now);
+        uint32_t s = (uint32_t)r->log_n;
+        for (int q = 0; q < NCORE_MAXP; q++) if (card_of[q][0]) {
+            char t[80]; snprintf(t, sizeof t, "%.32s %.31s", salt_of[q], card_of[q]);
+            room_whisper(r, 0, 1u << q, s, NCORE_PRIV_CARD, t);
+        }
+        memset(card_of, 0, sizeof card_of); memset(salt_of, 0, sizeof salt_of); memset(cards, 0, sizeof cards);
+        rlog("room %s: dealt %u cards", r->code, n);   /* (never the cards) */
+        break; }
     default: break;
     }
 }

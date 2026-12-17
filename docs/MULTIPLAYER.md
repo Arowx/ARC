@@ -19,6 +19,10 @@ under "Multiplayer (0.8)"; `samples/netturns/netturns.c` is a complete small gam
 - **Up to 16 players** (0.10.31; 8 before) in turn-based sessions, LAN or relay: `arc_net_desc.max_players` 2..16
   (0 = 16). Real-time rollback matches stay at `ARC_NET_ROLLBACK_PLAYERS` (4). Builds before and after 0.10.31 speak
   different network protocols (1 and 2) and refuse each other with a message; update games and the relay together.
+- **Private messages and secret dealing** (0.10.32): `arc_net_whisper(mask, text)` reaches only the players in the mask;
+  `arc_net_deal(cards, n)` has the relay shuffle and deal one card to each player privately, with public commitments so
+  `arc_net_reveal()` can prove a card. They stay out of the command sequence and the game state; see "Private messages
+  and secret dealing" in `include/arc.h`.
 - **Desyncs are caught.** After each command, each machine hashes its rules state and sends the hash to the host; on a
   mismatch every machine prints `ARC error desync seq=N tick=T` and writes a report folder for an agent to diff.
 - **Offline, nothing changes.** Without a session `arc_net_command` applies locally (next tick, through `command()`), the

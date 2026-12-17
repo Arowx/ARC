@@ -64,7 +64,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Files](api/files.md) - 5 names
 - [Loading in the background (0.7.1)](api/loading-in-the-background.md) - 21 names
 - [Developer tools (0.7.2): tile level editor, replay timeline](api/developer-tools.md) - 99 names
-- [Multiplayer (0.8): deterministic maths, turn-based LAN sessions](api/multiplayer.md) - 95 names
+- [Multiplayer (0.8): deterministic maths, turn-based LAN sessions](api/multiplayer.md) - 103 names
 
 ## [Math (header-only, inlined)](api/math.md)
 
@@ -1299,6 +1299,14 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_net_relay_available` - a relay this build can speak is set (the lobby shows the online buttons)
 - `ARC_NET_EVERYONE` _(macro)_ - arc_net_turn_owner() and the TURN event's player, simultaneous turns
 - `arc_net_turn_waiting` - bit i = player i still to end this turn (alternating: the owner's bit)
+- `arc_net_private_supported` - ---- Private messages and secret dealing (0.10.32) ---- For games where players must not…
+- `arc_net_whisper`
+- `arc_net_private_text`
+- `arc_net_deal`
+- `arc_net_my_card` - "" before a deal
+- `arc_net_deal_commit` - 40 hex digits, NULL = not dealt
+- `arc_net_reveal`
+- `arc_net_revealed` - NULL = not revealed
 - `ARC_NET_NO_DELAY` _(macro)_
 - `ARC_NET_INPUT_MAX` _(macro)_ - bytes of one player's input for one tick
 - `ARC_NET_MAX_ROLLBACK` _(macro)_
