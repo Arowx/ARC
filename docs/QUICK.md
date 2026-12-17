@@ -1252,7 +1252,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_fmodf`
 - `arc_fabsf`
 - `ARC_NET_PORT` _(macro)_ - ---- Sessions: turn-based multiplayer over a LAN, hosted by a player's own game ---- The…
-- `ARC_NET_MAX_PLAYERS` _(macro)_
+- `ARC_NET_MAX_PLAYERS` _(macro)_ - 0.10.31: 16 (was 8) for turn-based sessions, LAN and relay; real-time rollback keeps ARC_…
 - `arc_net_desc` _(type)_
 - `arc_net_setup`
 - `arc_net_host`

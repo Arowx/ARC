@@ -3258,7 +3258,13 @@ ARC_API float arc_fabsf(float x);
 
 ```c
 #define ARC_NET_PORT 47800
-#define ARC_NET_MAX_PLAYERS 8
+```
+
+0.10.31: 16 (was 8) for turn-based sessions, LAN and relay; real-time rollback keeps ARC_NET_ROLLBACK_PLAYERS.
+   Builds before 0.10.31 and after cannot play together (network protocol 2: refused with "a different ARC").
+
+```c
+#define ARC_NET_MAX_PLAYERS 16
 enum { ARC_NET_OFFLINE, ARC_NET_HOSTING, ARC_NET_JOINING, ARC_NET_CONNECTED, ARC_NET_LOST, ARC_NET_REFUSED, ARC_NET_UNAVAILABLE };
 enum { ARC_NET_FREE = 1 };    // arc_net_command_ex flags: allowed whoever's turn it is, and before the match starts
 typedef struct { int port; const char *name; const char *game; const char *version; int max_players; uint64_t seed; void *user; int mode; int input_delay; int max_rollback; const char *relay; int turns; } arc_net_desc;

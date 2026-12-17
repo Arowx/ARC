@@ -299,7 +299,7 @@ typedef struct net_machine {
     bool catching;                                     /* client: receiving the backlog (until CAUGHT_UP) */
     bool desc_set;                                     /* arc_net_setup was called */
     net_hrow *hring; uint64_t last_hash; uint32_t last_hash_seq;
-    uint32_t desync_seq, desync_upto; bool desync_pending, desync_done; uint64_t desync_hashes[NET_MAXP]; uint8_t desync_have;
+    uint32_t desync_seq, desync_upto; bool desync_pending, desync_done; uint64_t desync_hashes[NET_MAXP]; uint16_t desync_have;
     net_buf sbuf;                                      /* the hashed bytes */
     int ping_table[NET_MAXP];
     arc_net_ev evq[64]; int ev_head, ev_n;
@@ -371,10 +371,14 @@ static net_entry *log_append(uint32_t seq, int from, int flags, int kind, const 
 }
 /* the view as bytes, field by field (no padding): hashed with the game's state, and kept in ARC's state snapshots */
 static void view_write(arc_writer *w, const net_view *v) {
-    uint8_t st = (uint8_t)((v->started ? 1 : 0) | (v->simul ? 2 : 0)); arc_write(w, &st, 1); arc_write(w, &v->seed, 8); arc_write(w, &v->owner, 4); arc_write(w, &v->turn, 4);
+    /* 0.10.31: slots 8..15 (and the done mask's high byte) only once one of them is used: st bit 4. A session of up
+       to 8 players gives the same bytes, so the same hashes and snapshots, as before */
+    bool wide = false; for (int i = 8; i < NET_MAXP; i++) wide |= v->p[i].used;
+    int nslot = wide ? NET_MAXP : 8;
+    uint8_t st = (uint8_t)((v->started ? 1 : 0) | (v->simul ? 2 : 0) | (wide ? 4 : 0)); arc_write(w, &st, 1); arc_write(w, &v->seed, 8); arc_write(w, &v->owner, 4); arc_write(w, &v->turn, 4);
     arc_write(w, &v->rng.state, 8); arc_write(w, &v->rng.inc, 8);
-    if (v->simul) arc_write(w, &v->done, 1);          /* 0.8.5 simultaneous turns (absent otherwise: the same bytes as 0.8.0) */
-    for (int i = 0; i < NET_MAXP; i++) {
+    if (v->simul) { uint8_t d[2] = { (uint8_t)(v->done & 0xFF), (uint8_t)(v->done >> 8) }; arc_write(w, d, wide ? 2 : 1); }   /* 0.8.5 simultaneous turns (absent otherwise: the same bytes as 0.8.0) */
+    for (int i = 0; i < nslot; i++) {
         uint8_t f = (uint8_t)((v->p[i].used ? 1 : 0) | (v->p[i].connected ? 2 : 0) | (v->p[i].ready ? 4 : 0) | (v->p[i].in_match ? 8 : 0));
         arc_write(w, &f, 1); arc_write(w, v->p[i].name, sizeof v->p[i].name);
     }
@@ -383,8 +387,9 @@ static bool view_read(arc_reader *r, net_view *v) {
     memset(v, 0, sizeof *v); uint8_t st = 0;
     arc_read(r, &st, 1); arc_read(r, &v->seed, 8); arc_read(r, &v->owner, 4); arc_read(r, &v->turn, 4);
     arc_read(r, &v->rng.state, 8); arc_read(r, &v->rng.inc, 8); v->started = (st & 1) != 0; v->simul = (st & 2) != 0;
-    if (v->simul) arc_read(r, &v->done, 1);
-    for (int i = 0; i < NET_MAXP; i++) {
+    bool wide = (st & 4) != 0; int nslot = wide ? NET_MAXP : 8;
+    if (v->simul) { uint8_t d[2] = { 0, 0 }; arc_read(r, d, wide ? 2 : 1); v->done = (uint16_t)(d[0] | (d[1] << 8)); }
+    for (int i = 0; i < nslot; i++) {
         uint8_t f = 0; arc_read(r, &f, 1); arc_read(r, v->p[i].name, sizeof v->p[i].name); v->p[i].name[sizeof v->p[i].name - 1] = 0;
         v->p[i].used = f & 1; v->p[i].connected = (f & 2) != 0; v->p[i].ready = (f & 4) != 0; v->p[i].in_match = (f & 8) != 0;
     }
@@ -1061,7 +1066,7 @@ static void client_message(int type, net_rd *r) {
         uint32_t s = r_u32(r), upto = r_u32(r); unsigned n = r_u8(r);
         if (N->desync_seq) break;
         N->desync_seq = s; N->desync_upto = upto; N->desync_pending = true; N->desync_have = 0;
-        for (unsigned i = 0; i < n && !r->bad; i++) { unsigned p = r_u8(r); uint64_t h = r_u64(r); if (p < NET_MAXP) { N->desync_have |= (uint8_t)(1u << p); N->desync_hashes[p] = h; } }
+        for (unsigned i = 0; i < n && !r->bad; i++) { unsigned p = r_u8(r); uint64_t h = r_u64(r); if (p < NET_MAXP) { N->desync_have |= (uint16_t)(1u << p); N->desync_hashes[p] = h; } }
         if ((uint32_t)N->napplied >= upto) net_write_report();
         break; }
     case M_PING: { double t = r_f64(r); m_begin(M_PONG); m_f64(t); conn_queue(c); break; }
@@ -1996,7 +2001,11 @@ int arc_net_lobby(const arc_net_desc *desc) {
         arc_ui_end();
         return result;
     }
-    arc_ui_begin(arc_fmt("Lobby: %s", N->d_name), x, y, w);
+    int listed = 0; for (int i = 0; i < NET_MAXP; i++) listed += N->V.p[i].used;
+    if (listed > 8) {   /* 0.10.31: up to 16 names: past 8 the lobby scrolls (drag or wheel) when the screen is short */
+        static float lobby_scroll; float max_h = (float)arc_height() - y - 16.0f;
+        arc_ui_begin_scroll(arc_fmt("Lobby: %s", N->d_name), x, y, w, max_h > 200.0f ? max_h : 200.0f, &lobby_scroll);
+    } else arc_ui_begin(arc_fmt("Lobby: %s", N->d_name), x, y, w);
     if (N->online) arc_ui_label(arc_fmt("Room code: %s%s", N->room, net_room_host() ? "  (give it to the other players)" : ""));   /* 0.8.5 */
     int count = 0, ready = 0;
     for (int i = 0; i < NET_MAXP; i++) {
@@ -2007,6 +2016,7 @@ int arc_net_lobby(const arc_net_desc *desc) {
         arc_ui_label(arc_fmt("%d. %s%s%s  %s%s", i + 1, N->V.p[i].name, i == 0 ? " (host)" : "", i == N->local ? " (you)" : "",
                              !c ? "gone" : N->V.p[i].ready ? "ready" : "not ready", c && i != 0 && ping >= 0 ? arc_fmt("  %d ms", ping) : ""));
     }
+    arc_ui_label(arc_fmt("%d / %d players", count, N->desc.max_players));
     bool me_ready = N->local >= 0 && N->V.p[N->local].ready;
     if (arc_ui_toggle("Ready", &me_ready)) arc_net_set_ready(me_ready);
     if (arc_net_is_host()) {

@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.30"
-#define ARC_VERSION_NUM 1030  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.31"
+#define ARC_VERSION_NUM 1031  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -118,6 +118,7 @@ extern "C" {
 #define ARC_HAS_UI_SCROLL      1017  /* arc_ui_begin_scroll / arc_ui_content_height: panels with a height limit, scrolled by drag and wheel */
 #define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_MESHOPT        1023  /* .arcm version 5: geometry through meshoptimizer's codecs (mesh2arcm.py / arc_import.py --meshopt) */
+#define ARC_HAS_NET_16_PLAYERS 1031  /* ARC_NET_MAX_PLAYERS 16 (turn-based, LAN and relay; NET_PROTO 2) */
 #define ARC_HAS_GPU_INSTANCES  1030  /* arc_instances_create / update / destroy, arc_draw_instances */
 #define ARC_HAS_MANY_INSTANCES 1029  /* arc_app.max_instances, arc_draw_mesh_instances; 1030: arc_instances (ARC_HAS_GPU_INSTANCES) */
 #define ARC_HAS_VSYNC_SWITCH   1029  /* arc_set_vsync, arc_vsync, arc_app.vsync_off */
@@ -3229,7 +3230,9 @@ ARC_API float arc_fabsf(float x);
    `dump` gains a "net" object. --net-sim lag=MS,jitter=MS,loss=P,drop_at=TICK,rejoin_at=TICK,timeout=MS,seed=N
    simulates a bad network on this machine's sends (deterministic for a seed). See docs/MULTIPLAYER.md. */
 #define ARC_NET_PORT 47800
-#define ARC_NET_MAX_PLAYERS 8
+/* 0.10.31: 16 (was 8) for turn-based sessions, LAN and relay; real-time rollback keeps ARC_NET_ROLLBACK_PLAYERS.
+   Builds before 0.10.31 and after cannot play together (network protocol 2: refused with "a different ARC"). */
+#define ARC_NET_MAX_PLAYERS 16
 enum { ARC_NET_OFFLINE, ARC_NET_HOSTING, ARC_NET_JOINING, ARC_NET_CONNECTED, ARC_NET_LOST, ARC_NET_REFUSED, ARC_NET_UNAVAILABLE };
 enum { ARC_NET_FREE = 1 };   /* arc_net_command_ex flags: allowed whoever's turn it is, and before the match starts */
 typedef struct {
@@ -3237,7 +3240,7 @@ typedef struct {
     const char *name;         /* the session's name in LAN lists (NULL = "<player name>'s game") */
     const char *game;         /* game id; joining another game is refused (NULL = arc_app.title) */
     const char *version;      /* the game's version; a client with another one is refused (NULL = "") */
-    int max_players;          /* 2..8 (0 = 8) */
+    int max_players;          /* 2..16 (0 = 16; 0.10.31, was 8); rollback: 2..ARC_NET_ROLLBACK_PLAYERS */
     uint64_t seed;            /* the match seed (0 = picked when arc_net_start is called) */
     void *user;               /* yours (arc_net_desc_get()->user) */
     /* 0.8.1 real-time rollback (see "Real-time rollback matches" below); zero = turn-based as in 0.8.0 */

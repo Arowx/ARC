@@ -61,6 +61,8 @@ typedef int rsock;
 /* ======================================================================== */
 /* Settings, clock, log, random                                             */
 /* ======================================================================== */
+#define RELAY_STR2(x) #x
+#define RELAY_STR(x) RELAY_STR2(x)   /* (0.10.31: the protocol number in messages) */
 static struct {
     int port; char bind[64]; int max_rooms, max_conns, max_conns_ip, creates_min, bad_min, rate_msgs, rate_bytes, max_log, code_len, max_log_mb;
     double room_idle, room_quiet, restore_wait; bool raw, verbose; uint64_t seed;
@@ -296,7 +298,7 @@ static void room_restored(rroom *r, double now) {
 /* ======================================================================== */
 static void on_hello(int ci, net_rd *rd, double now) {
     rconn *c = &C[ci]; ncore_hello *h = &c->hello;
-    if (!ncore_hello_read(rd, h)) { c_refuse(c, R_PROTOCOL, "this game speaks another network protocol: update ARC (the relay runs protocol 1)", now); return; }
+    if (!ncore_hello_read(rd, h)) { c_refuse(c, R_PROTOCOL, "this game speaks another network protocol: update ARC (the relay runs protocol " RELAY_STR(NET_PROTO) ": ARC 0.10.31 or later)", now); return; }
     if (h->op == NCORE_OP_LAN) { c_refuse(c, R_RELAY, "this is an ARC relay: host or join a room by code (arc_net_host_online / arc_net_join_online)", now); return; }
     int s = ip_slot(c->ip); ip_window(s, now);
     if (h->op == NCORE_OP_CREATE) {
