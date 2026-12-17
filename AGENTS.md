@@ -346,6 +346,13 @@ public commitments / reveals in the game state. Tests: `net whisper MASK TEXT`, 
 `net wait private [N]`; `dump` "net" has "deal" and "private". Needs a 0.10.32 relay or host
 (`arc_net_private_supported()`).
 
+## Fellow holders and commands as a card (0.10.33)
+
+`arc_net_deal_ex(cards, n, known, nk)`: holders of the `known` cards learn each other (ARC_NET_EV_FELLOWS,
+`arc_net_fellows()` mask). `arc_net_command_as_card("traitor", "pick 5")`: sequenced with no sender. In `command()`,
+`arc_net_command_from() == ARC_NET_FROM_CARD` and `arc_net_command_card()` is the card, so the rules must accept that
+sender for card actions. It ignores turns. Agent: `net deal CARD... known=CARD,CARD`, `net cmd_as_card CARD TEXT`.
+
 ## Up to 16 players (0.10.31)
 
 Turn-based sessions (LAN and relay) take up to `ARC_NET_MAX_PLAYERS` = 16 players (`d.max_players` 2..16, 0 = 16);

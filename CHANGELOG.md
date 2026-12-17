@@ -2,6 +2,43 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.33 — 17 Dec 2026: fellow holders and commands sent as a card
+
+Traitors' #33, with the night-chat gap left by #30 closed the way #33 assumes.
+
+- **Fellow holders:** `arc_net_deal_ex(cards, n, known, nk)` deals like `arc_net_deal`, and also tells the holders of
+  each `known` card, privately, who else holds it.
+  - The event is `ARC_NET_EV_FELLOWS` (text "CARD P Q ..."), and `arc_net_fellows()` gives the mask. Whisper among
+    yourselves with that mask.
+  - Nobody else learns anything, and the fellows message comes back on a rejoin like other private messages.
+- **Card commands:** `arc_net_command_as_card(card, text)`. The host or relay checks the sender holds `card` in the
+  current deal, using a record of the deal it now keeps and never sends or logs.
+  - It then sequences a new `card` entry from `ARC_NET_FROM_CARD` (-3), never a player. The entry's text is
+    `LEN:CARD COMMAND`, because messages turn control characters into spaces.
+  - In `command()`, `arc_net_command_from()` is `ARC_NET_FROM_CARD` and `arc_net_command_card()` is the card.
+  - The command log, `--net-verbose`, desync reports, rejoin backlogs and the relay's `--verbose` log all show -3.
+  - Turns are not involved: a player may send after ending the turn, and it doesn't end the turn. If several holders
+    send, each is sequenced and the game decides.
+  - The sender's own game treats it like anyone's: it isn't counted in flight, and a refusal comes back with a flag
+    saying so.
+  - Without the card, it's refused on the player's own machine first, so nothing is sent (`ARC_NET_EV_REFUSED`, to
+    them alone). The host and relay check again.
+- **Compatibility:** a second capability bit, `NCORE_CAP_CARDS`. Against a 0.10.32 relay, both calls return false with
+  a message. Everything else is unchanged when they aren't used.
+- **Agent commands and dump:** `net deal CARD... known=CARD,CARD` and `net cmd_as_card CARD TEXT`. `dump` "net"
+  "private" gains "fellows". netturns' `order` logs a card command as `CARD:order`. `ARC_HAS_NET_CARDS` 1033.
+- **Checked by hand** with netturns_headless on a relay, 4 players, each sending `order hello` as "traitor":
+  - With one traitor, only its command was applied, on all four machines; the three others were refused privately.
+  - With two traitors and `known=traitor`, the two learned each other, nobody else learned anything, and both
+    commands were applied.
+  - Every machine's net log, including a player who left and rejoined, shows `-3 card 7:traitor order hello`. The
+    game sections are identical, with no desync.
+  - A LAN pair worked the same way. This run found a client-side bug: the tab separator was turned into a space in
+    transit. Fixed with the length prefix.
+- Self-test `tests/test_v1033.c`: the text round trip, fellows, the card check, and that a card entry leaves the view
+  alone.
+- **Note:** on a LAN the host machine sees who sent a card command, and a relay's operator could too. Players can't.
+
 ## 0.10.32 — 17 Dec 2026: private messages and secret dealing
 
 A request from Traitors (GitHub #30). Everything here stays outside the sequenced command stream, so lockstep, the game

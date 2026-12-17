@@ -22,7 +22,9 @@ under "Multiplayer (0.8)"; `samples/netturns/netturns.c` is a complete small gam
 - **Private messages and secret dealing** (0.10.32): `arc_net_whisper(mask, text)` reaches only the players in the mask;
   `arc_net_deal(cards, n)` has the relay shuffle and deal one card to each player privately, with public commitments so
   `arc_net_reveal()` can prove a card. They stay out of the command sequence and the game state; see "Private messages
-  and secret dealing" in `include/arc.h`.
+  and secret dealing" in `include/arc.h`. 0.10.33: `arc_net_deal_ex` tells the holders of chosen cards about each other
+  (the traitors know the traitors), and `arc_net_command_as_card(card, text)` puts a command in the sequence signed only
+  by the card (`arc_net_command_from() == ARC_NET_FROM_CARD`), so acting together names nobody.
 - **Desyncs are caught.** After each command, each machine hashes its rules state and sends the hash to the host; on a
   mismatch every machine prints `ARC error desync seq=N tick=T` and writes a report folder for an agent to diff.
 - **Offline, nothing changes.** Without a session `arc_net_command` applies locally (next tick, through `command()`), the
