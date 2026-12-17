@@ -240,3 +240,13 @@ At this scale a Worker would cost nothing and need no server. What it would take
   wss), which brings back the desktop TLS question above.
 - Limits move to Cloudflare's (requests per day, CPU per message, Object storage); restarts are Cloudflare's business
   (with the log in storage, a room survives them without the players' help).
+
+## Private messages and dealing (0.10.32)
+
+A relay of ARC 0.10.32 or later also forwards private messages (`arc_net_whisper`) to the players they are for, and
+deals cards for `arc_net_deal`. It shuffles with its own randomness (SHA-1 over a key from `/dev/urandom`, apart from
+the room codes' generator), puts the commitments in the room's log and sends each player their card privately. It keeps
+each player's private messages (up to 4096 a player) so a rejoining player gets them again. It never logs a card or a
+whisper's text. Players can't read each other's cards, but whoever runs the relay could: it deals them. A relay that
+restarts loses the private messages, though the room's log comes back as before. Older relays don't advertise this
+(the welcome's capability byte), and games get `false` from `arc_net_whisper` and `arc_net_deal` there.

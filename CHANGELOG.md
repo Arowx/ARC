@@ -2,6 +2,50 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.32 — 17 Dec 2026: private messages and secret dealing
+
+A request from Traitors (GitHub #30). Everything here stays outside the sequenced command stream, so lockstep, the game
+state and the desync hashes are not affected.
+
+- **Whispers:** `arc_net_whisper(mask, text)` sends up to 1024 bytes to the players in `mask` only. The host or relay
+  forwards it and keeps it in each receiver's private log.
+  - Receivers get `ARC_NET_EV_PRIVATE`: player = the sender, `seq` = what the sender had applied when it sent it,
+    `text` = its start. `arc_net_private_text()` gives the whole text.
+  - A player who leaves and rejoins gets theirs again. Each message has an id per player, and a game that saw it
+    already skips it.
+- **Dealing:** `arc_net_deal(cards, n)` can only be called by the room's host, after the start.
+  - The relay (on a LAN, the host machine) shuffles with its own randomness and gives each player in the match one card
+    privately: `ARC_NET_EV_DEALT`, `arc_net_my_card()`.
+  - In the stream it puts one new entry kind, `deal`, with each player's commitment: SHA-1 of "SALT|CARD", with a
+    128-bit salt sent only to that player. This raises `ARC_NET_EV_DEAL`; read them with `arc_net_deal_commit(p)`.
+- **Revealing:** `arc_net_reveal()` sends a sequenced `reveal` entry (salt and card). Every machine checks it against
+  the commitment and raises `ARC_NET_EV_REVEALED` with the new `arc_net_ev.valid`; read it after with
+  `arc_net_revealed(p, &valid)`.
+  - A forged card is `valid == false` everywhere, and a second reveal is refused.
+  - The commitments and reveals are part of the session view (hashed). Their bytes are only written after a deal, so
+    sessions without one hash as before.
+- **Compatibility:** there's no protocol bump. A capability byte on the end of the welcome tells a client whether its
+  host or relay knows all this (`arc_net_private_supported()`).
+  - Against a 0.10.31 relay, `arc_net_whisper` and `arc_net_deal` return false with a message. 0.10.31 and 0.10.32
+    games and relays still play together otherwise.
+- **The relay:** deals from a separate generator (SHA-1 over a key from `/dev/urandom`). It keeps up to 4096 private
+  messages a player, and never logs cards or whisper texts.
+- **Agent commands:** `net whisper MASK TEXT` (MASK as 0b0110, 0x6 or 6), `net deal CARD...`, `net reveal [CARD]`
+  (another CARD tests the check) and `net wait private [N]`. `dump` "net" gains "deal" (commits, revealed),
+  "private" (card, whispers) and "private_supported". `ARC_HAS_NET_PRIVATE` 1032.
+- **Checked by hand** with netturns_headless:
+  - 4 players on a relay, run four times: each player got a different card and the deal varied. No card was in any
+    other machine's dump or log until its owner revealed it.
+  - The whisper to players 1 and 2 reached only them.
+  - A's reveal was valid and D's forged one invalid on all four machines, and the four game sections were identical
+    at the same sequence number.
+  - B left and rejoined, and got its card and whisper back.
+  - A LAN game of 3 played the same way, and a 0.10.31 relay refused whisper and deal cleanly.
+- Self-test `tests/test_v1032.c`: dealing, commitments, true, forged and repeated reveals, redealing, and the private
+  log's limits.
+- **Security:** this stops players reading other roles in their own game (dump, memory, the command log). It does not
+  protect against whoever runs the relay; on a LAN, the host machine deals and sees everything.
+
 ## 0.10.31 — 17 Dec 2026: up to 16 players
 
 A request from Traitors (GitHub #29).

@@ -64,7 +64,16 @@ NCORE_FN void nb_drop_front(net_buf *b, size_t n) { if (n >= b->n) { b->n = 0; r
 NCORE_FN void nb_free(net_buf *b) { free(b->b); memset(b, 0, sizeof *b); }
 
 enum { M_HELLO = 1, M_WELCOME, M_REFUSE, M_CMD, M_SEQ, M_REFUSED, M_HASH, M_DESYNC, M_PING, M_PONG, M_PINGS, M_BYE, M_SYNC, M_SYNCED, M_CAUGHT_UP,
-       M_RESTORE_FROM, M_RESTORED };       /* 0.8.5: a relay that restarted asks a returning player for the room's log */
+       M_RESTORE_FROM, M_RESTORED,         /* 0.8.5: a relay that restarted asks a returning player for the room's log */
+       M_WHISPER, M_PRIV, M_DEAL };        /* 0.10.32 private messages and secret dealing (outside the sequence):
+                                              WHISPER client -> host: u16 to_mask, u32 after_seq, str text;
+                                              PRIV host -> one player: u32 id, u8 kind (NCORE_PRIV_*), u8 from, u32 seq, str text;
+                                              DEAL client (the room's host) -> host / relay: u8 n, n x str card */
+enum { NCORE_PRIV_WHISPER, NCORE_PRIV_CARD };   /* M_PRIV kinds (CARD: text = "SALT CARD") */
+#define NCORE_CAP_PRIVATE 1                 /* 0.10.32 M_WELCOME's trailing u8 caps: whispers and dealing understood */
+#define NCORE_WHISPER_MAX 1024              /* bytes of a whisper */
+#define NCORE_CARD_MAX 31                   /* bytes of a dealt card */
+#define NCORE_PRIV_KEEP 4096                /* private messages kept a player (for rejoins); the oldest go first */
 enum { R_PROTOCOL = 1, R_VERSION, R_FULL, R_STARTED, R_SESSION, R_ROOM, R_RELAY };   /* (0.8.5: no such room; relay limits) */
 /* the message being built (one at a time); m_finish writes its length */
 static struct { uint8_t b[NET_TEXT_MAX + 1024]; size_t n; } g_msg;
@@ -108,8 +117,10 @@ NCORE_FN int ncore_next(const net_buf *in, net_rd *r, int *type, size_t *total) 
 /* ======================================================================== */
 /* The session view: what the sequence has made of the session so far       */
 /* ======================================================================== */
-enum { NK_CMD, NK_JOIN, NK_LEAVE, NK_REJOIN, NK_READY, NK_NAME, NK_START, NK_TURN, NK_COUNT };
-static const char *const nk_names[NK_COUNT] = { "cmd", "join", "leave", "rejoin", "ready", "name", "start", "turn" };
+enum { NK_CMD, NK_JOIN, NK_LEAVE, NK_REJOIN, NK_READY, NK_NAME, NK_START, NK_TURN, NK_DEAL, NK_REVEAL, NK_COUNT };
+static const char *const nk_names[NK_COUNT] = { "cmd", "join", "leave", "rejoin", "ready", "name", "start", "turn", "deal", "reveal" };
+/* 0.10.32 NK_DEAL (from the host / relay): text = "P:COMMIT P:COMMIT ..." (40 hex digits: SHA-1 of "SALT|CARD"), one per
+   player dealt; NK_REVEAL (a player, any time after a deal): text = "SALT CARD", checked against the commitment */
 #ifndef NCORE_RNG
 typedef struct { uint64_t state, inc; } ncore_no_rng;
 #define NCORE_RNG ncore_no_rng
@@ -121,7 +132,11 @@ typedef struct {
     NCORE_RNG rng;                                     /* arc_rand_* inside command() (machines only) */
     struct { bool used, connected, ready, in_match; char name[32]; } p[NCORE_MAXP];
     bool simul; uint16_t done;                         /* 0.8.5 simultaneous turns: on, and who has ended this turn (0.10.31: 16 bits) */
+    bool dealt;                                        /* 0.10.32 the last deal: commitments, and what has been revealed */
+    char commit[NCORE_MAXP][41];                       /* "" = not dealt a card */
+    struct { uint8_t state; char card[NCORE_CARD_MAX + 1]; } rev[NCORE_MAXP];   /* state: 0 hidden, 1 valid, 2 not the card dealt */
 } net_view;
+NCORE_FN bool ncore_reveal_ok(const char *commit, const char *salt, const char *card);   /* (below, with SHA-1) */
 enum { NCORE_TURN_DONE = 1, NCORE_TURN_ADVANCED = 2 };   /* what view_apply did to the turn */
 NCORE_FN int next_owner(const net_view *v) {
     for (int k = 1; k <= NCORE_MAXP; k++) { int i = (v->owner + k) % NCORE_MAXP; if (v->p[i].in_match && v->p[i].connected) return i; }
@@ -156,6 +171,29 @@ NCORE_FN int view_apply(net_view *v, int kind, int from, const char *text) {
         for (int i = 0; i < NCORE_MAXP; i++) { v->p[i].in_match = v->p[i].used && v->p[i].connected; if (v->owner < 0 && v->p[i].in_match) v->owner = i; }
         if (v->owner < 0) v->owner = 0;
         NCORE_RNG_SEED(v->rng, v->seed);
+        break;
+    case NK_DEAL: {                                    /* 0.10.32 a new deal: its commitments; nothing revealed yet */
+        v->dealt = true; memset(v->commit, 0, sizeof v->commit); memset(v->rev, 0, sizeof v->rev);
+        for (const char *t = text; *t; ) {
+            while (*t == ' ') t++;
+            int p = 0; while (*t >= '0' && *t <= '9') p = p * 10 + (*t++ - '0');
+            if (*t != ':') break;
+            t++;
+            int k = 0; char h[41]; while (*t && *t != ' ' && k < 40) h[k++] = *t++;
+            h[k] = 0;
+            while (*t && *t != ' ') t++;
+            if (p >= 0 && p < NCORE_MAXP && k == 40) memcpy(v->commit[p], h, 41);
+        }
+        break; }
+    case NK_REVEAL:                                    /* 0.10.32 "SALT CARD": valid only if it is the card committed to */
+        if (okp && v->dealt) {
+            char salt[40]; int k = 0; const char *t = text;
+            while (*t && *t != ' ' && k < 39) salt[k++] = *t++;
+            salt[k] = 0;
+            if (*t == ' ') t++;
+            snprintf(v->rev[from].card, sizeof v->rev[from].card, "%.31s", t);
+            v->rev[from].state = v->commit[from][0] && ncore_reveal_ok(v->commit[from], salt, t) ? 1 : 2;
+        }
         break;
     case NK_TURN:
         if (v->simul && v->started) {
@@ -192,6 +230,10 @@ NCORE_FN const char *ncore_cmd_check(const net_view *v, int p, unsigned kind, un
         if (owner_powers && v->owner >= 0 && v->owner < NCORE_MAXP && !v->p[v->owner].connected) return NULL;   /* the host passes an absent player's turn */
         return "not your turn";
     case NK_READY: case NK_NAME: *flags |= NCORE_FREE; return NULL;
+    case NK_REVEAL:                                    /* 0.10.32: any time after a deal, once */
+        if (!v->dealt || !v->commit[p][0]) return "you have not been dealt a card";
+        if (v->rev[p].state) return "you have revealed your card already";
+        *flags |= NCORE_FREE; return NULL;
     case NK_START:
         if (!owner_powers) return "only the host starts the match";
         if (v->started) return "the match has started already";
@@ -355,6 +397,57 @@ NCORE_FN void ncore_sha1_end(ncore_sha1 *s, uint8_t out[20]) {
     ncore_sha1_add(s, L, 8);
     for (int i = 0; i < 5; i++) { out[4 * i] = (uint8_t)(s->h[i] >> 24); out[4 * i + 1] = (uint8_t)(s->h[i] >> 16); out[4 * i + 2] = (uint8_t)(s->h[i] >> 8); out[4 * i + 3] = (uint8_t)s->h[i]; }
 }
+/* ---- 0.10.32 secret dealing: commitments (SHA-1 of "SALT|CARD", hex), the shuffle, and the private log ---- */
+NCORE_FN void ncore_commit(const char *salt, const char *card, char out[41]) {
+    static const char hx[] = "0123456789abcdef";
+    ncore_sha1 s; ncore_sha1_init(&s); ncore_sha1_add(&s, salt, strlen(salt)); ncore_sha1_add(&s, "|", 1); ncore_sha1_add(&s, card, strlen(card));
+    uint8_t d[20]; ncore_sha1_end(&s, d);
+    for (int i = 0; i < 20; i++) { out[2 * i] = hx[d[i] >> 4]; out[2 * i + 1] = hx[d[i] & 15]; }
+    out[40] = 0;
+}
+NCORE_FN bool ncore_reveal_ok(const char *commit, const char *salt, const char *card) {
+    char c[41]; ncore_commit(salt, card, c); return strcmp(c, commit) == 0;
+}
+/* deal: shuffle n cards with rnd (the dealer's own randomness), one to each player in the match in index order; out:
+   each player's card and salt ("" = not dealt), and the public NK_DEAL text. false = fewer cards than players, not started */
+NCORE_FN bool ncore_deal(const net_view *v, char cards[][NCORE_CARD_MAX + 1], int n, uint64_t (*rnd)(void),
+                         char card_of[][NCORE_CARD_MAX + 1], char salt_of[][33], char *text, size_t text_n) {
+    int players = 0; for (int p = 0; p < NCORE_MAXP; p++) players += v->p[p].in_match;
+    if (!v->started || n < players || players < 1 || !text_n) return false;
+    for (int i = n - 1; i > 0; i--) {                  /* Fisher-Yates */
+        int k = (int)(rnd() % (uint64_t)(i + 1)); char t[NCORE_CARD_MAX + 1];
+        memcpy(t, cards[i], sizeof t); memcpy(cards[i], cards[k], sizeof t); memcpy(cards[k], t, sizeof t);
+    }
+    size_t at = 0; int next = 0; text[0] = 0;
+    for (int p = 0; p < NCORE_MAXP; p++) {
+        card_of[p][0] = 0; salt_of[p][0] = 0;
+        if (!v->p[p].in_match) continue;
+        snprintf(card_of[p], NCORE_CARD_MAX + 1, "%s", cards[next++]);
+        uint64_t a = rnd(), b = rnd(); snprintf(salt_of[p], 33, "%016llx%016llx", (unsigned long long)a, (unsigned long long)b);
+        char c[41]; ncore_commit(salt_of[p], card_of[p], c);
+        int w = snprintf(text + at, at < text_n ? text_n - at : 0, "%s%d:%s", at ? " " : "", p, c);
+        if (w > 0) at += (size_t)w;
+    }
+    return at < text_n;
+}
+/* each player's private messages (whispers to them, their card), kept by a host / relay so a rejoin gets them back */
+typedef struct { uint32_t id, seq; uint8_t kind, from; char *text; } ncore_priv;
+typedef struct { ncore_priv *it; int n, cap; uint32_t next_id; } ncore_privlog;
+NCORE_FN ncore_priv *ncore_priv_add(ncore_privlog *L, int kind, int from, uint32_t seq, const char *text) {
+    if (L->n >= NCORE_PRIV_KEEP) { free(L->it[0].text); L->n--; memmove(L->it, L->it + 1, sizeof *L->it * (size_t)L->n); }
+    if (L->n == L->cap) {
+        int nc = L->cap ? L->cap * 2 : 16; ncore_priv *ni = (ncore_priv *)realloc(L->it, sizeof *ni * (size_t)nc);
+        if (!ni) return NULL;
+        L->it = ni; L->cap = nc;
+    }
+    size_t len = strlen(text); if (len > NCORE_WHISPER_MAX) len = NCORE_WHISPER_MAX;
+    char *t = (char *)malloc(len + 1); if (!t) return NULL;
+    memcpy(t, text, len); t[len] = 0;
+    ncore_priv *e = &L->it[L->n++]; e->id = ++L->next_id; e->seq = seq; e->kind = (uint8_t)kind; e->from = (uint8_t)from; e->text = t;
+    return e;
+}
+NCORE_FN void ncore_priv_free(ncore_privlog *L) { for (int i = 0; i < L->n; i++) free(L->it[i].text); free(L->it); memset(L, 0, sizeof *L); }
+NCORE_FN void ncore_priv_msg(const ncore_priv *e) { m_begin(M_PRIV); m_u32(e->id); m_u8(e->kind); m_u8(e->from); m_u32(e->seq); m_str(e->text); }
 NCORE_FN void ncore_sha1_of(const void *data, size_t n, uint8_t out[20]) { ncore_sha1 s; ncore_sha1_init(&s); ncore_sha1_add(&s, data, n); ncore_sha1_end(&s, out); }
 /* base64 (with padding) into out (cap >= 4 * ceil(n / 3) + 1) */
 NCORE_FN size_t ncore_base64(const uint8_t *p, size_t n, char *out, size_t cap) {
