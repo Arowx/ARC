@@ -229,6 +229,7 @@ static void draw(float alpha) {
 static void init(void) {
     arc_net_desc d; memset(&d, 0, sizeof d);
     d.game = "netturns"; d.version = "1.0"; d.max_players = 4;
+    if (arc_arg_value("max-players")) d.max_players = atoi(arc_arg_value("max-players"));   /* 0.10.31 tests: up to 16 (players past 4 have no units) */
     if (arc_arg_flag("simultaneous")) d.turns = ARC_NET_TURNS_SIMULTANEOUS;   /* 0.8.5 */
     arc_net_setup(&d);
     arc_var("netturns.hp", &unit_hp, 10.0f);

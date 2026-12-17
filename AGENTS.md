@@ -337,6 +337,13 @@ Pending is (0, 0) headless and in replays, so checks and replays never see it; `
 `dump.input.mouse_raw` says the mouse arrives without the system's acceleration (Windows raw input; the web where the
 browser grants `unadjustedMovement`; `--mouse-accel` asks for the accelerated kind on the web).
 
+## Up to 16 players (0.10.31)
+
+Turn-based sessions (LAN and relay) take up to `ARC_NET_MAX_PLAYERS` = 16 players (`d.max_players` 2..16, 0 = 16);
+rollback matches stay at 4. Size per-player arrays with `ARC_NET_MAX_PLAYERS` and `#if ARC_HAS_NET_16_PLAYERS` for
+code that needs 16. Network protocol 2: games and the relay must all be 0.10.31 or later (older ones are refused
+with a message). Sessions of up to 8 players keep the same state bytes and desync hashes as before.
+
 ## Many instances and vsync (0.10.29)
 
 Past 262,144 mesh draws a frame, set `arc_app.max_instances` (up to 16,777,216; room grows as needed, one log line

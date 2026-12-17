@@ -16,6 +16,9 @@ under "Multiplayer (0.8)"; `samples/netturns/netturns.c` is a complete small gam
   refuses commands from a player whose turn it isn't, except those sent with `ARC_NET_FREE` (chat, ready, lobby settings).
 - **Everything that affects who plays is in the same sequence:** joins, leaves, rejoins, ready flags, names, the start
   and every end of turn. Every machine sees them at the same point.
+- **Up to 16 players** (0.10.31; 8 before) in turn-based sessions, LAN or relay: `arc_net_desc.max_players` 2..16
+  (0 = 16). Real-time rollback matches stay at `ARC_NET_ROLLBACK_PLAYERS` (4). Builds before and after 0.10.31 speak
+  different network protocols (1 and 2) and refuse each other with a message; update games and the relay together.
 - **Desyncs are caught.** After each command, each machine hashes its rules state and sends the hash to the host; on a
   mismatch every machine prints `ARC error desync seq=N tick=T` and writes a report folder for an agent to diff.
 - **Offline, nothing changes.** Without a session `arc_net_command` applies locally (next tick, through `command()`), the

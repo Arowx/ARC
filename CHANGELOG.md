@@ -2,6 +2,37 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.31 — 17 Dec 2026: up to 16 players
+
+A request from Traitors (GitHub #29).
+
+- **Player limit:** `ARC_NET_MAX_PLAYERS` and the session core's `NCORE_MAXP` go from 8 to 16 for turn-based
+  sessions, LAN and relay.
+  - `arc_net_desc.max_players` is 2..16, and 0 now means 16. Real-time rollback keeps `ARC_NET_ROLLBACK_PLAYERS` (4).
+  - `ARC_HAS_NET_16_PLAYERS` 1031.
+- **Per-player masks** widened to 16 bits: the simultaneous-turn `done` mask, the desync hash rows' `have`, and the
+  client's `desync_have`.
+  - Player counts, slots and the `M_PINGS` and `DESYNC` lists already sent counts and indexes as bytes, so they carry
+    16 players without changes.
+- **Network protocol 2 (`NET_PROTO`):**
+  - Builds before 0.10.31 and after it refuse each other with the existing "another network protocol" message.
+  - The relay's own refusal now names its protocol and the ARC version it needs. Its status line says
+    `protocol 2`, and RELAY.md is updated to match.
+- **Same bytes for up to 8 players:** the session view's bytes (hashed with the game state, kept in snapshots)
+  include slots 8-15, and the second byte of the `done` mask, only once one of those slots is used. A flag bit in the
+  header byte marks this. Sessions of up to 8 players give the same bytes and hashes as before.
+- **Relay memory per room:** about twice as large, at most 140 KB for the desync ring, which is only made once a
+  room plays.
+- **Lobby:** the ready-made lobby scrolls when more than 8 players are listed, and shows "N / max players". The
+  "waiting for" text fits 16 indexes.
+- **Tests:**
+  - netturns gains `--max-players N` (default 4).
+  - By hand: 12 players on one relay with simultaneous turns; both turns ended only after all 12 had ended them; no
+    errors; the 12 game sections are identical. Then 16 players with a 17th refused ("the game is full", relay and
+    client). Then 10 players on a LAN.
+  - Self-test `tests/test_v1031.c`: 14 players' turn masks, a player past 8 leaving, and a desync from player 15.
+- `build.bat` prints `templates 7`; it had a hard-coded 6, though the fps template was already checked.
+
 ## 0.10.30 — 15 Dec 2026: GPU-resident instance buffers
 
 The third option of CubeMark's #26.

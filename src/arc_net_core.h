@@ -25,9 +25,9 @@
 #define NCORE_FN static inline
 #endif
 
-#define NET_PROTO 1
+#define NET_PROTO 2   /* 0.10.31: 16 players (wider masks); 1 = up to 8 */
 #define NET_MAGIC 0x4E435241u              /* "ARCN" */
-#define NCORE_MAXP 8                        /* = ARC_NET_MAX_PLAYERS */
+#define NCORE_MAXP 16                       /* = ARC_NET_MAX_PLAYERS (0.10.31, was 8) */
 /* 0.10.4 real-time matches through the relay: datagrams to the relay's UDP port (the same number as its TCP port).
    Every one: "ARU", NCORE_UDP_VER, u8 type, u64 session (the room's), then by type (little-endian):
      REG    client -> relay   u8 slot, u64 token (the HELLO token): "this address is my slot" (every second: keeps NAT
@@ -120,7 +120,7 @@ typedef struct {
     bool started; uint64_t seed; int32_t owner, turn;
     NCORE_RNG rng;                                     /* arc_rand_* inside command() (machines only) */
     struct { bool used, connected, ready, in_match; char name[32]; } p[NCORE_MAXP];
-    bool simul; uint8_t done;                          /* 0.8.5 simultaneous turns: on, and who has ended this turn */
+    bool simul; uint16_t done;                         /* 0.8.5 simultaneous turns: on, and who has ended this turn (0.10.31: 16 bits) */
 } net_view;
 enum { NCORE_TURN_DONE = 1, NCORE_TURN_ADVANCED = 2 };   /* what view_apply did to the turn */
 NCORE_FN int next_owner(const net_view *v) {
@@ -159,7 +159,7 @@ NCORE_FN int view_apply(net_view *v, int kind, int from, const char *text) {
         break;
     case NK_TURN:
         if (v->simul && v->started) {
-            if (okp) v->done |= (uint8_t)(1u << from);
+            if (okp) v->done |= (uint16_t)(1u << from);
             r = NCORE_TURN_DONE | ncore_simul_check(v);
             break;
         }
@@ -266,12 +266,12 @@ NCORE_FN void ncore_unique_name(const net_view *v, const char *name, char *out, 
    own, player 0); ref < 0 (a relay, which runs no rules): any two hashes that differ. ring: ring_n rows, by seq % ring_n.
    true = a mismatch at seq */
 #define NET_HASH_RING 1024
-typedef struct { uint32_t seq; uint8_t have; uint64_t h[NCORE_MAXP]; } net_hrow;
+typedef struct { uint32_t seq; uint16_t have; uint64_t h[NCORE_MAXP]; } net_hrow;   /* (0.10.31: 16-bit have) */
 NCORE_FN bool ncore_hash_put(net_hrow *ring, int ring_n, uint32_t seq, int player, uint64_t h, int ref) {
     if (player < 0 || player >= NCORE_MAXP || !seq || !ring || ring_n <= 0) return false;
     net_hrow *r = &ring[seq % (uint32_t)ring_n];
     if (r->seq != seq) { memset(r, 0, sizeof *r); r->seq = seq; }
-    r->have |= (uint8_t)(1u << player); r->h[player] = h;
+    r->have |= (uint16_t)(1u << player); r->h[player] = h;
     int base = ref;
     if (base < 0) { for (int p = 0; p < NCORE_MAXP; p++) if (r->have & (1u << p)) { base = p; break; } }
     if (base < 0 || !(r->have & (1u << base))) return false;

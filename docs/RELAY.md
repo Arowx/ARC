@@ -28,7 +28,7 @@ One port speaks both:
 - **WebSocket** (RFC 6455, binary frames): the web build's transport, and the desktop builds' default (`ws://`).
 - **ARC's raw TCP protocol**: the same messages as a LAN session, for desktop builds given a `tcp://` address.
   (`--no-raw` turns it off.)
-- A plain `GET` (no upgrade) answers one line of status: `ARC relay (protocol 1): 3 rooms, 7 connections` (health checks).
+- A plain `GET` (no upgrade) answers one line of status: `ARC relay (protocol 2): 3 rooms, 7 connections` (health checks; protocol 2 = ARC 0.10.31 and later, up to 16 players a room).
 
 Logs go to stdout, one line per event (`relay   12.345 room K7QF created by Ann from 203.0.113.9: chariot 1.2 (ARC 0.8.4), up to 4 players`,
 joins, drops, the start, desyncs, refusals, rooms closing). `--verbose` adds every command.
@@ -168,7 +168,7 @@ WantedBy=multi-user.target
 ```sh
 sudo systemctl daemon-reload && sudo systemctl enable --now arc-relay
 journalctl -u arc-relay -f          # the log
-curl -s https://relay.example.com/  # "ARC relay (protocol 1): 0 rooms, 1 connections"
+curl -s https://relay.example.com/  # "ARC relay (protocol 2): 0 rooms, 1 connections"
 ```
 
 `systemctl restart arc-relay` is safe mid-match: the players reconnect and the rooms are restored (above).

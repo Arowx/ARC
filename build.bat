@@ -159,7 +159,7 @@ for %%T in (tactics shooter platformer racer cards deck fps) do (
   python tools\arc_check.py build\tpl_%%T\tests\acceptance.md > build\tpl_%%T.txt 2>&1 || (type build\tpl_%%T.txt & echo ARC error template %%T & exit /b 1)
   echo template %%T passed
 )
-echo ARC ok templates 6
+echo ARC ok templates 7
 rem 0.9.8: every program ARC ships compiled with /W3 /WX: any MSVC warning fails the test (file and line printed)
 python tools\warn_check.py --msvc
 rem 0.9.8: --draw-last, --shot-at, --no-assets, reset, arc_batch, arc_import --fit
