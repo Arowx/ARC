@@ -154,7 +154,9 @@ static bool command(const char *name, int argc, const char **argv) {
     }
     if (!strcmp(name, "order") && argc >= 1) {                                         /* recorded in sequence order */
         S.orders++;
-        char t[48]; snprintf(t, sizeof t, "%d:%s ", from, argv[0]);
+        char t[48];
+        if (from == ARC_NET_FROM_CARD) snprintf(t, sizeof t, "%s:%s ", arc_net_command_card(), argv[0]);   /* 0.10.33: sent as a card (no player) */
+        else snprintf(t, sizeof t, "%d:%s ", from, argv[0]);
         for (const char *c = t; *c; c++) { S.order_hash ^= (uint8_t)*c; S.order_hash *= 16777619u; }
         strncat(S.order_log, t, sizeof S.order_log - strlen(S.order_log) - 1);
         return true;

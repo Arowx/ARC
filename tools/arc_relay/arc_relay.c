@@ -138,6 +138,7 @@ typedef struct {
     struct { bool known; uint32_t ip; uint16_t port; double last; } ua[NCORE_MAXP];   /* 0.10.4 each slot's UDP address (network order) */
     double udp_tok, udp_at;                                  /* forwarded datagrams per second (a token bucket) */
     ncore_privlog plog[NCORE_MAXP];                          /* 0.10.32 each slot's private messages (rejoins get them again) */
+    char held[NCORE_MAXP][NCORE_CARD_MAX + 1];               /* 0.10.33 the current deal (card commands are checked; never logged) */
 } rroom;
 static rconn *C; static int NC;
 static rroom *RM; static int NR;
@@ -303,7 +304,7 @@ static void room_admit(int ci, int ri, double now) {
     if (!rejoin) ncore_unique_name(&r->AV, h->name, nm, sizeof nm); else snprintf(nm, sizeof nm, "%s", r->AV.p[slot].name);
     r->conn[slot] = ci; c->room = ri; c->slot = slot; c->state = CS_LIVE; c->next_ping = now;
     m_begin(M_WELCOME); m_u16(NET_PROTO); m_u8((unsigned)slot); m_u8((unsigned)r->maxp); m_u64(r->session); m_str(r->name); m_str(r->code);
-    m_u8(NCORE_CAP_PRIVATE); c_send(c);                /* (0.10.32 caps) */
+    m_u8(NCORE_CAP_PRIVATE | NCORE_CAP_CARDS); c_send(c);   /* (0.10.32 caps; 0.10.33 cards) */
     for (uint32_t i = from; i < (uint32_t)r->log_n; i++) send_seq_r(c, r, (int)i);
     m_begin(M_CAUGHT_UP); m_u32((uint32_t)r->log_n); c_send(c);
     if (!rejoin) ncore_priv_free(&r->plog[slot]);      /* 0.10.32: a new player starts with nothing; a returning one gets theirs */
@@ -396,9 +397,20 @@ static void on_live(int ci, int type, net_rd *rd, double now) {
         if (rd->bad) return;
         room_whisper(r, p, mask, s, NCORE_PRIV_WHISPER, text);
         break; }
+    case M_CMD_CARD: {                                 /* 0.10.33 a command as a card: checked, then sequenced with no sender */
+        unsigned flags = r_u8(rd); char card[NCORE_CARD_MAX + 1], text[NET_TEXT_MAX + 1]; r_str(rd, card, sizeof card); r_str(rd, text, sizeof text);
+        if (rd->bad) return;
+        (void)flags;
+        const char *why = ncore_card_check(&r->AV, p, r->held, card);
+        if (!why && (r->log_n >= CFG.max_log || r->text.n + strlen(text) > (size_t)CFG.max_log_mb << 20)) why = "the room's log is full";
+        if (why) { m_begin(M_REFUSED); m_str(why); m_str(text); m_u8(1); c_send(c); return; }
+        char t[NET_TEXT_MAX + 1]; ncore_card_text(t, sizeof t, card, text);
+        room_assign(r, NK_CARD, NCORE_FROM_CARD, NCORE_FREE, t, now);
+        break; }
     case M_DEAL: {                                     /* the room's host asks; the relay shuffles and deals */
-        unsigned n = r_u8(rd); static char cards[256][NCORE_CARD_MAX + 1];
+        unsigned n = r_u8(rd), nk = 0; static char cards[256][NCORE_CARD_MAX + 1], known[256][NCORE_CARD_MAX + 1];
         for (unsigned i = 0; i < n; i++) r_str(rd, cards[i], sizeof cards[i]);
+        if (r_more(rd)) { nk = r_u8(rd); for (unsigned i = 0; i < nk; i++) r_str(rd, known[i], sizeof known[i]); }   /* 0.10.33 */
         if (rd->bad) return;
         static char card_of[NCORE_MAXP][NCORE_CARD_MAX + 1], salt_of[NCORE_MAXP][33]; char text[NCORE_MAXP * 48 + 16];
         const char *why = p != 0 ? "only the host deals" : !r->AV.started ? "the match has not started"
@@ -406,11 +418,19 @@ static void on_live(int ci, int type, net_rd *rd, double now) {
         if (why) { m_begin(M_REFUSED); m_str(why); m_str("deal"); c_send(c); return; }
         room_assign(r, NK_DEAL, 0, NCORE_FREE, text, now);
         uint32_t s = (uint32_t)r->log_n;
+        memcpy(r->held, card_of, sizeof r->held);
         for (int q = 0; q < NCORE_MAXP; q++) if (card_of[q][0]) {
             char t[80]; snprintf(t, sizeof t, "%.32s %.31s", salt_of[q], card_of[q]);
             room_whisper(r, 0, 1u << q, s, NCORE_PRIV_CARD, t);
         }
-        memset(card_of, 0, sizeof card_of); memset(salt_of, 0, sizeof salt_of); memset(cards, 0, sizeof cards);
+        for (int q = 0; q < NCORE_MAXP; q++) {         /* 0.10.33 holders of a "known" card learn each other */
+            if (!card_of[q][0] || !ncore_fellows_named(card_of[q], known, (int)nk)) continue;
+            uint32_t m = ncore_fellows(card_of, q, known, (int)nk);
+            char t[NCORE_MAXP * 4 + 40]; int k = snprintf(t, sizeof t, "%.31s", card_of[q]);
+            for (int o = 0; o < NCORE_MAXP; o++) if (m & (1u << o)) k += snprintf(t + k, sizeof t - (size_t)k, " %d", o);
+            room_whisper(r, 0, 1u << q, s, NCORE_PRIV_FELLOWS, t);
+        }
+        memset(card_of, 0, sizeof card_of); memset(salt_of, 0, sizeof salt_of); memset(cards, 0, sizeof cards); memset(known, 0, sizeof known);
         rlog("room %s: dealt %u cards", r->code, n);   /* (never the cards) */
         break; }
     default: break;

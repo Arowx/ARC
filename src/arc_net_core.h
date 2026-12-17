@@ -65,12 +65,17 @@ NCORE_FN void nb_free(net_buf *b) { free(b->b); memset(b, 0, sizeof *b); }
 
 enum { M_HELLO = 1, M_WELCOME, M_REFUSE, M_CMD, M_SEQ, M_REFUSED, M_HASH, M_DESYNC, M_PING, M_PONG, M_PINGS, M_BYE, M_SYNC, M_SYNCED, M_CAUGHT_UP,
        M_RESTORE_FROM, M_RESTORED,         /* 0.8.5: a relay that restarted asks a returning player for the room's log */
-       M_WHISPER, M_PRIV, M_DEAL };        /* 0.10.32 private messages and secret dealing (outside the sequence):
+       M_WHISPER, M_PRIV, M_DEAL,
+       M_CMD_CARD };                       /* 0.10.33 a command sent as a card: u8 flags, str card, str text (client -> host) */        /* 0.10.32 private messages and secret dealing (outside the sequence):
                                               WHISPER client -> host: u16 to_mask, u32 after_seq, str text;
                                               PRIV host -> one player: u32 id, u8 kind (NCORE_PRIV_*), u8 from, u32 seq, str text;
-                                              DEAL client (the room's host) -> host / relay: u8 n, n x str card */
-enum { NCORE_PRIV_WHISPER, NCORE_PRIV_CARD };   /* M_PRIV kinds (CARD: text = "SALT CARD") */
+                                              DEAL client (the room's host) -> host / relay: u8 n, n x str card
+                                              [0.10.33: u8 nk, nk x str card whose holders learn each other] */
+enum { NCORE_PRIV_WHISPER, NCORE_PRIV_CARD, NCORE_PRIV_FELLOWS };   /* M_PRIV kinds (CARD: text = "SALT CARD"; 0.10.33
+                                              FELLOWS: text = "CARD P Q ...", the other players dealt the same card) */
 #define NCORE_CAP_PRIVATE 1                 /* 0.10.32 M_WELCOME's trailing u8 caps: whispers and dealing understood */
+#define NCORE_CAP_CARDS 2                   /* 0.10.33 fellow holders, and commands sent as a card */
+#define NCORE_FROM_CARD (-3)                /* = ARC_NET_FROM_CARD: the sender of an NK_CARD entry (no player) */
 #define NCORE_WHISPER_MAX 1024              /* bytes of a whisper */
 #define NCORE_CARD_MAX 31                   /* bytes of a dealt card */
 #define NCORE_PRIV_KEEP 4096                /* private messages kept a player (for rejoins); the oldest go first */
@@ -117,8 +122,10 @@ NCORE_FN int ncore_next(const net_buf *in, net_rd *r, int *type, size_t *total) 
 /* ======================================================================== */
 /* The session view: what the sequence has made of the session so far       */
 /* ======================================================================== */
-enum { NK_CMD, NK_JOIN, NK_LEAVE, NK_REJOIN, NK_READY, NK_NAME, NK_START, NK_TURN, NK_DEAL, NK_REVEAL, NK_COUNT };
-static const char *const nk_names[NK_COUNT] = { "cmd", "join", "leave", "rejoin", "ready", "name", "start", "turn", "deal", "reveal" };
+enum { NK_CMD, NK_JOIN, NK_LEAVE, NK_REJOIN, NK_READY, NK_NAME, NK_START, NK_TURN, NK_DEAL, NK_REVEAL, NK_CARD, NK_COUNT };
+static const char *const nk_names[NK_COUNT] = { "cmd", "join", "leave", "rejoin", "ready", "name", "start", "turn", "deal", "reveal", "card" };
+/* 0.10.33 NK_CARD: a game command sent as a card, from NCORE_FROM_CARD (never a player): text = "LEN:CARD COMMAND"
+   (LEN = the card's length: cards may hold spaces, and messages turn control characters into spaces) */
 /* 0.10.32 NK_DEAL (from the host / relay): text = "P:COMMIT P:COMMIT ..." (40 hex digits: SHA-1 of "SALT|CARD"), one per
    player dealt; NK_REVEAL (a player, any time after a deal): text = "SALT CARD", checked against the commitment */
 #ifndef NCORE_RNG
@@ -429,6 +436,37 @@ NCORE_FN bool ncore_deal(const net_view *v, char cards[][NCORE_CARD_MAX + 1], in
         if (w > 0) at += (size_t)w;
     }
     return at < text_n;
+}
+NCORE_FN void ncore_card_text(char *out, size_t n, const char *card, const char *cmd) {
+    snprintf(out, n, "%d:%.31s %.4000s", (int)(strlen(card) > NCORE_CARD_MAX ? NCORE_CARD_MAX : strlen(card)), card, cmd);
+}
+/* split an NK_CARD text: the card into card (cap NCORE_CARD_MAX + 1), the command's start returned (NULL = garbled) */
+NCORE_FN const char *ncore_card_split(const char *t, char *card) {
+    int len = 0; while (*t >= '0' && *t <= '9') len = len * 10 + (*t++ - '0');
+    if (*t != ':' || len < 1 || len > NCORE_CARD_MAX || (int)strlen(t + 1) < len + 1 || t[1 + len] != ' ') return NULL;
+    memcpy(card, t + 1, (size_t)len); card[len] = 0;
+    return t + 2 + len;
+}
+NCORE_FN bool ncore_fellows_named(const char *card, char known[][NCORE_CARD_MAX + 1], int nk) {
+    for (int i = 0; i < nk; i++) if (!strcmp(known[i], card)) return true;
+    return false;
+}
+/* 0.10.33 the other players dealt the same card as p, when that card is one whose holders learn each other: a mask */
+NCORE_FN uint32_t ncore_fellows(char card_of[][NCORE_CARD_MAX + 1], int p, char known[][NCORE_CARD_MAX + 1], int nk) {
+    if (!card_of[p][0]) return 0;
+    bool k = false; for (int i = 0; i < nk; i++) if (!strcmp(known[i], card_of[p])) k = true;
+    if (!k) return 0;
+    uint32_t m = 0; for (int q = 0; q < NCORE_MAXP; q++) if (q != p && !strcmp(card_of[q], card_of[p])) m |= 1u << q;
+    return m;
+}
+/* may player p send a command as `card`? held = the cards of the current deal (kept by the host / relay) */
+NCORE_FN const char *ncore_card_check(const net_view *v, int p, char held[][NCORE_CARD_MAX + 1], const char *card) {
+    if (p < 0 || p >= NCORE_MAXP) return "not a player";
+    if (!v->started) return "the match has not started";
+    if (!v->dealt || !held[p][0]) return "no cards have been dealt";
+    if (!v->p[p].in_match) return "not in the match";
+    if (strcmp(held[p], card)) return "you do not hold that card";
+    return NULL;
 }
 /* each player's private messages (whispers to them, their card), kept by a host / relay so a rejoin gets them back */
 typedef struct { uint32_t id, seq; uint8_t kind, from; char *text; } ncore_priv;

@@ -19,7 +19,7 @@
 #define NET_MAXP ARC_NET_MAX_PLAYERS
 #define NET_DISC_PORT_OFS 1
 #define NET_NO_TICK (~(uint64_t)0)
-typedef char net_maxp_check[(NCORE_MAXP == ARC_NET_MAX_PLAYERS && NCORE_FREE == ARC_NET_FREE) ? 1 : -1];
+typedef char net_maxp_check[(NCORE_MAXP == ARC_NET_MAX_PLAYERS && NCORE_FREE == ARC_NET_FREE && NCORE_FROM_CARD == ARC_NET_FROM_CARD) ? 1 : -1];
 
 /* ======================================================================== */
 /* Sockets (BSD on Linux/macOS, Winsock loaded at run time on Windows)      */
@@ -326,6 +326,9 @@ typedef struct net_machine {
        its card and salt, and the full text of the last private event returned (ev_priv: by event slot) */
     uint8_t caps; ncore_privlog plog[NET_MAXP]; ncore_privlog mine; uint32_t priv_seen;
     char my_card[NCORE_CARD_MAX + 1], my_salt[33]; int ev_priv[64], last_priv; uint64_t deal_rng;
+    /* 0.10.33 the host's record of the current deal (card commands are checked against it; never sent or logged), the
+       players dealt my card when it is one whose holders learn each other, and the card of the command being applied */
+    char held[NET_MAXP][NCORE_CARD_MAX + 1]; uint32_t fellows; const char *cur_card;
 } net_machine;
 static net_machine g_net0;
 static net_machine *NET = &g_net0;
@@ -436,6 +439,15 @@ static void net_priv_in(uint32_t id, int kind, int from, uint32_t seq, const cha
     if (id) N->priv_seen = id;
     ncore_priv *e = ncore_priv_add(&N->mine, kind, from, seq, text);
     int idx = e ? (int)(e - N->mine.it) : -1;
+    if (kind == NCORE_PRIV_FELLOWS) {                  /* 0.10.33 "CARD P Q ...": the others dealt my card */
+        N->fellows = 0;
+        const char *t = strchr(text, ' ');
+        while (t && *t) { while (*t == ' ') t++; if (!*t) break; int q = atoi(t); if (q >= 0 && q < NET_MAXP) N->fellows |= 1u << q; while (*t && *t != ' ') t++; }
+        int nf = 0; for (int q = 0; q < NET_MAXP; q++) nf += (N->fellows >> q) & 1;
+        net_out("ARC net fellows %d\n", nf);
+        ev_push_ex(ARC_NET_EV_FELLOWS, from, seq, false, text, false, idx);
+        return;
+    }
     if (kind == NCORE_PRIV_CARD) {                     /* "SALT CARD" */
         const char *sp = strchr(text, ' ');
         if (!sp || sp - text > 32) return;
@@ -731,6 +743,11 @@ static void net_rec_write(const net_entry *e);
 static void net_run_game_command(const net_entry *e) {
     net_machine *N = NET;
     char buf[NET_TEXT_MAX + 1]; snprintf(buf, sizeof buf, "%s", entry_text(e));
+    if (e->kind == NK_CARD) {                          /* 0.10.33 "LEN:CARD COMMAND": from no player */
+        static char card[NCORE_CARD_MAX + 1]; const char *cmd = ncore_card_split(entry_text(e), card);
+        if (!cmd) { if (!net_quiet()) { printf("ARC error net garbled card command (seq %u)\n", e->seq); fflush(stdout); } return; }
+        snprintf(buf, sizeof buf, "%s", cmd); N->cur_card = card;
+    } else N->cur_card = NULL;
     const char *argv[64]; int argc = 0;
     for (char *p = strtok(buf, " \t"); p && argc < 64; p = strtok(NULL, " \t")) argv[argc++] = p;
     if (!argc) return;
@@ -753,7 +770,7 @@ static void net_apply(net_entry *e) {
     const char *t = entry_text(e);
     N->cur_backlog = e->backlog != 0;
     if (g_net_verbose) net_out("ARC net apply seq=%u tick=%llu from=%d %s %s\n", e->seq, (unsigned long long)G.ticks, e->from, nk_names[e->kind], t);
-    if (e->kind == NK_CMD) net_run_game_command(e);
+    if (e->kind == NK_CMD || e->kind == NK_CARD) { net_run_game_command(e); N->cur_card = NULL; }
     else {
         int tr = view_apply(&N->V, e->kind, e->from, t);
         char line[160];
@@ -870,7 +887,7 @@ static void host_hello(net_conn *pc, net_rd *r) {
     net_conn *c = &N->conns[slot]; *c = *pc; memset(pc, 0, sizeof *pc); pc->fd = NET_BAD;
     c->state = C_LIVE; c->next_ping = net_now();
     m_begin(M_WELCOME); m_u16(NET_PROTO); m_u8((unsigned)slot); m_u8((unsigned)maxp); m_u64(N->session); m_str(N->d_name);
-    m_str(""); m_u8(NCORE_CAP_PRIVATE); conn_queue(c);   /* (no room on a LAN; 0.10.32 caps) */
+    m_str(""); m_u8(NCORE_CAP_PRIVATE | NCORE_CAP_CARDS); conn_queue(c);   /* (no room on a LAN; 0.10.32 caps) */
     for (uint32_t i = from; i < (uint32_t)N->log_n; i++) send_seq(c, &N->log[i]);
     m_begin(M_CAUGHT_UP); m_u32((uint32_t)N->log_n); conn_queue(c);
     if (!rejoin) ncore_priv_free(&N->plog[slot]);       /* 0.10.32: a new player's slot starts empty; a returning one gets theirs again */
@@ -880,7 +897,7 @@ static void host_hello(net_conn *pc, net_rd *r) {
     host_send_pings();
 }
 static void host_whisper(int from, uint32_t mask, uint32_t seq, int kind, const char *text);   /* 0.10.32 (below) */
-static const char *host_deal(char cards[][NCORE_CARD_MAX + 1], int n);
+static const char *host_deal(char cards[][NCORE_CARD_MAX + 1], int n, char known[][NCORE_CARD_MAX + 1], int nk);
 static void host_message(int p, int type, net_rd *r) {
     net_machine *N = NET; net_conn *c = &N->conns[p];
     switch (type) {
@@ -905,8 +922,18 @@ static void host_message(int p, int type, net_rd *r) {
         unsigned mask = r_u16(r); uint32_t s = r_u32(r); char text[NCORE_WHISPER_MAX + 1]; r_str(r, text, sizeof text);
         if (!r->bad) host_whisper(p, mask, s, NCORE_PRIV_WHISPER, text);
         break; }
+    case M_CMD_CARD: {                                 /* 0.10.33 a command as a card: checked against the deal, sent with no sender */
+        unsigned flags = r_u8(r); char card[NCORE_CARD_MAX + 1], text[NET_TEXT_MAX + 1]; r_str(r, card, sizeof card); r_str(r, text, sizeof text);
+        if (r->bad) break;
+        (void)flags;
+        const char *why = ncore_card_check(&N->AV, p, N->held, card);
+        if (why) { m_begin(M_REFUSED); m_str(why); m_str(text); m_u8(1); conn_queue(c); break; }
+        char t[NET_TEXT_MAX + 1]; ncore_card_text(t, sizeof t, card, text);
+        host_assign(NK_CARD, NCORE_FROM_CARD, NCORE_FREE, t);
+        break; }
     case M_DEAL: {                                     /* (on a LAN the host machine deals: another player may not) */
         unsigned n = r_u8(r); for (unsigned i = 0; i < n; i++) { char t[NCORE_CARD_MAX + 1]; r_str(r, t, sizeof t); }
+        if (r_more(r)) { unsigned nk = r_u8(r); for (unsigned i = 0; i < nk; i++) { char t[NCORE_CARD_MAX + 1]; r_str(r, t, sizeof t); } }
         if (r->bad) break;
         m_begin(M_REFUSED); m_str("only the host deals"); m_str("deal"); conn_queue(c);
         break; }
@@ -1119,7 +1146,8 @@ static void client_message(int type, net_rd *r) {
     case M_CAUGHT_UP: { uint32_t s = r_u32(r); N->backlog_end = s; N->catching = false; break; }
     case M_REFUSED: {
         char why[128], text[NET_TEXT_MAX + 1]; r_str(r, why, sizeof why); r_str(r, text, sizeof text);
-        if (N->inflight > 0) N->inflight--;
+        bool uncounted = r_more(r) && r_u8(r) != 0;     /* 0.10.33: a card command (never counted in flight) */
+        if (N->inflight > 0 && !uncounted) N->inflight--;
         printf("ARC error net refused (%s): %s\n", why, text); fflush(stdout);
         char t[160]; snprintf(t, sizeof t, "%.30s: %.120s", why, text);
         ev_push(ARC_NET_EV_REFUSED, N->local, 0, false, t);
@@ -1612,6 +1640,7 @@ bool arc_net_command_ex(const char *text, int flags) {
 }
 bool arc_net_command(const char *text) { return arc_net_command_ex(text, 0); }
 int  arc_net_command_from(void) { return NET->applying ? NET->cur_from : -1; }
+const char *arc_net_command_card(void) { return NET->applying && NET->cur_card ? NET->cur_card : NULL; }   /* 0.10.33 */
 bool arc_net_applying(void) { return NET->applying; }
 bool arc_net_catching_up(void) { return NET->cur_backlog || g_resim; }
 int  arc_net_turn_owner(void) { return net_session() ? (NET->V.started ? (NET->V.simul ? ARC_NET_EVERYONE : NET->V.owner) : -1) : 0; }
@@ -1654,17 +1683,23 @@ static uint64_t net_deal_rnd(void) {   /* the LAN host's dealing: splitmix64 see
     z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; return z ^ (z >> 31);
 }
 /* host: deal (asked by the host's own game: LAN) - shuffle, NK_DEAL with the commitments, each player's card privately */
-static const char *host_deal(char cards[][NCORE_CARD_MAX + 1], int n) {
+static const char *host_deal(char cards[][NCORE_CARD_MAX + 1], int n, char known[][NCORE_CARD_MAX + 1], int nk) {
     net_machine *N = NET;
-    static char card_of[NET_MAXP][NCORE_CARD_MAX + 1], salt_of[NET_MAXP][33]; char text[NET_MAXP * 48 + 16];
+    static char salt_of[NET_MAXP][33]; char text[NET_MAXP * 48 + 16];
     if (!N->AV.started) return "the match has not started";
-    if (!ncore_deal(&N->AV, cards, n, net_deal_rnd, card_of, salt_of, text, sizeof text)) return "fewer cards than players in the match";
+    if (!ncore_deal(&N->AV, cards, n, net_deal_rnd, N->held, salt_of, text, sizeof text)) return "fewer cards than players in the match";
     uint32_t seq = host_assign(NK_DEAL, 0, NCORE_FREE, text);
-    for (int p = 0; p < NET_MAXP; p++) if (card_of[p][0]) {
-        char t[80]; snprintf(t, sizeof t, "%.32s %.31s", salt_of[p], card_of[p]);
+    for (int p = 0; p < NET_MAXP; p++) if (N->held[p][0]) {
+        char t[80]; snprintf(t, sizeof t, "%.32s %.31s", salt_of[p], N->held[p]);
         host_whisper(0, 1u << p, seq, NCORE_PRIV_CARD, t);
     }
-    memset(card_of, 0, sizeof card_of); memset(salt_of, 0, sizeof salt_of);
+    for (int p = 0; p < NET_MAXP; p++) {               /* 0.10.33 holders of a "known" card learn each other */
+        uint32_t m = ncore_fellows(N->held, p, known, nk); if (!m && !(N->held[p][0] && ncore_fellows_named(N->held[p], known, nk))) continue;
+        char t[NET_MAXP * 4 + 40]; int k = snprintf(t, sizeof t, "%.31s", N->held[p]);
+        for (int q = 0; q < NET_MAXP; q++) if (m & (1u << q)) k += snprintf(t + k, sizeof t - (size_t)k, " %d", q);
+        host_whisper(0, 1u << p, seq, NCORE_PRIV_FELLOWS, t);
+    }
+    memset(salt_of, 0, sizeof salt_of);
     return NULL;
 }
 bool arc_net_private_supported(void) {
@@ -1683,22 +1718,46 @@ bool arc_net_whisper(uint32_t to_mask, const char *text) {
     m_begin(M_WHISPER); m_u16((unsigned)to_mask); m_u32((uint32_t)N->napplied); m_str(text); conn_queue(c);
     return true;
 }
-bool arc_net_deal(const char *const *cards, int n) {
+bool arc_net_deal_ex(const char *const *cards, int n, const char *const *known, int nk) {
     net_machine *N = NET;
-    if (!cards || n < 1 || n > 255) { net_refuse_local("deal 1 to 255 cards", "deal"); return false; }
-    for (int i = 0; i < n; i++) if (!cards[i] || !cards[i][0] || strlen(cards[i]) > NCORE_CARD_MAX || strpbrk(cards[i], "\r\n")) { net_refuse_local("a card is 1 to 31 bytes on one line", "deal"); return false; }
+    if (!cards || n < 1 || n > 255 || nk < 0 || nk > 255 || (nk && !known)) { net_refuse_local("deal 1 to 255 cards", "deal"); return false; }
+    for (int i = 0; i < n + nk; i++) { const char *c = i < n ? cards[i] : known[i - n];
+        if (!c || !c[0] || strlen(c) > NCORE_CARD_MAX || strpbrk(c, "\r\n\t")) { net_refuse_local("a card is 1 to 31 bytes on one line, no tabs", "deal"); return false; } }
     if (!arc_net_private_supported()) { net_set_message("the host or relay cannot deal (it needs ARC 0.10.32)"); return false; }
+    if (nk && N->mode == MODE_CLIENT && !(N->caps & NCORE_CAP_CARDS)) { net_set_message("the relay cannot tell holders of a card about each other (it needs ARC 0.10.33)"); return false; }
     if (N->mode != MODE_HOST && !net_room_host()) { net_refuse_local("only the host deals", "deal"); return false; }
     if (net_by_tick()) return true;
     if (N->mode == MODE_HOST) {
-        static char cs[256][NCORE_CARD_MAX + 1]; for (int i = 0; i < n; i++) snprintf(cs[i], sizeof cs[i], "%s", cards[i]);
-        const char *why = host_deal(cs, n);
+        static char cs[256][NCORE_CARD_MAX + 1], ks[256][NCORE_CARD_MAX + 1];
+        for (int i = 0; i < n; i++) snprintf(cs[i], sizeof cs[i], "%s", cards[i]);
+        for (int i = 0; i < nk; i++) snprintf(ks[i], sizeof ks[i], "%s", known[i]);
+        const char *why = host_deal(cs, n, ks, nk);
         if (why) { net_refuse_local(why, "deal"); return false; }
         return true;
     }
     net_conn *c = &N->conns[0]; if (c->state != C_LIVE) { net_set_message("not connected"); return false; }
     m_begin(M_DEAL); m_u8((unsigned)n); for (int i = 0; i < n; i++) m_str(cards[i]);
+    if (nk) { m_u8((unsigned)nk); for (int i = 0; i < nk; i++) m_str(known[i]); }
     conn_queue(c); N->inflight++;                      /* (back as the NK_DEAL entry, or refused) */
+    return true;
+}
+bool arc_net_deal(const char *const *cards, int n) { return arc_net_deal_ex(cards, n, NULL, 0); }
+uint32_t arc_net_fellows(void) { return NET->fellows; }
+bool arc_net_command_as_card(const char *card, const char *text) {   /* 0.10.33 */
+    net_machine *N = NET;
+    if (!card || !text || !*text || strlen(text) > NET_TEXT_MAX - NCORE_CARD_MAX - 2 || strpbrk(text, "\r\n")) { net_refuse_local("a command is one line", text ? text : ""); return false; }
+    if (N->mode == MODE_CLIENT && !(N->caps & NCORE_CAP_CARDS)) { net_set_message("the relay cannot take commands as a card (it needs ARC 0.10.33)"); return false; }
+    if (N->mode == MODE_OFFLINE) { net_set_message("not in a session"); return false; }
+    if (strcmp(N->my_card, card)) { net_refuse_local(N->my_card[0] ? "you do not hold that card" : "no cards have been dealt", text); return false; }   /* (refused here: nothing goes out) */
+    if (net_by_tick()) return true;
+    if (N->mode == MODE_HOST) {
+        const char *why = ncore_card_check(&N->AV, N->local, N->held, card);
+        if (why) { net_refuse_local(why, text); return false; }
+        char t[NET_TEXT_MAX + 1]; ncore_card_text(t, sizeof t, card, text);
+        host_assign(NK_CARD, NCORE_FROM_CARD, NCORE_FREE, t); return true;
+    }
+    net_conn *c = &N->conns[0]; if (c->state != C_LIVE) { net_set_message("not connected"); return false; }
+    m_begin(M_CMD_CARD); m_u8(0); m_str(card); m_str(text); conn_queue(c);   /* (not counted in flight: nothing marks it as mine) */
     return true;
 }
 const char *arc_net_my_card(void) { return NET->my_card; }
@@ -1727,6 +1786,7 @@ static void net_priv_reset(void) {
     net_machine *N = NET;
     for (int p = 0; p < NET_MAXP; p++) ncore_priv_free(&N->plog[p]);
     ncore_priv_free(&N->mine); N->priv_seen = 0; N->my_card[0] = N->my_salt[0] = 0; N->caps = 0; N->last_priv = -1;
+    memset(N->held, 0, sizeof N->held); N->fellows = 0; N->cur_card = NULL;   /* (0.10.33) */
 }
 bool arc_net_turn_end(void) {
     net_machine *N = NET;
@@ -1940,6 +2000,7 @@ void arc__net_dump_json(arc_json *j) {
     if (N->mine.n || N->my_card[0]) {                  /* 0.10.32 this machine's private messages and card (never hashed) */
         arc_json_obj_k(j, "private");
         if (N->my_card[0]) arc_json_str_k(j, "card", N->my_card);
+        if (N->fellows) { arc_json_arr_k(j, "fellows"); for (int q = 0; q < NET_MAXP; q++) if (N->fellows & (1u << q)) arc_json_int(j, q); arc_json_end(j); }   /* 0.10.33 */
         arc_json_arr_k(j, "whispers");
         for (int i = N->mine.n > 64 ? N->mine.n - 64 : 0; i < N->mine.n; i++) if (N->mine.it[i].kind == NCORE_PRIV_WHISPER) {
             arc_json_obj(j); arc_json_int_k(j, "from", N->mine.it[i].from); arc_json_int_k(j, "seq", N->mine.it[i].seq); arc_json_str_k(j, "text", N->mine.it[i].text); arc_json_end(j);
@@ -2092,10 +2153,19 @@ void arc__net_agent(int argc, const char **argv, const char *line) {
             const char *t = strstr(rest, argv[3]);
             if (arc_net_whisper((uint32_t)mask, t ? t : argv[3])) printf("ARC ok net whisper 0x%lx\n", mask); else printf("ARC error net whisper: %s\n", N->message[0] ? N->message : "refused");
         }
-    } else if (!strcmp(sub, "deal")) {                 /* net deal CARD CARD ... */
-        if (argc < 3) printf("ARC error net deal CARD...\n");
-        else if (arc_net_deal((const char *const *)(argv + 2), argc - 2)) printf("ARC ok net deal %d cards\n", argc - 2);
+    } else if (!strcmp(sub, "deal")) {                 /* net deal CARD CARD ... [known=CARD,CARD] (0.10.33: their holders learn each other) */
+        const char *cs[256], *ks[64]; int n = 0, nk = 0; static char kb[512];
+        for (int i = 2; i < argc; i++) {
+            if (!strncmp(argv[i], "known=", 6)) { snprintf(kb, sizeof kb, "%s", argv[i] + 6); for (char *p = strtok(kb, ","); p && nk < 64; p = strtok(NULL, ",")) ks[nk++] = p; }
+            else if (n < 256) cs[n++] = argv[i];
+        }
+        if (!n) printf("ARC error net deal CARD... [known=CARD,...]\n");
+        else if (arc_net_deal_ex(cs, n, ks, nk)) printf("ARC ok net deal %d cards\n", n);
         else printf("ARC error net deal: %s\n", N->message[0] ? N->message : "refused");
+    } else if (!strcmp(sub, "cmd_as_card")) {          /* 0.10.33: net cmd_as_card CARD TEXT */
+        const char *t = argc > 3 ? strstr(rest, argv[3]) : NULL;
+        if (argc < 4) printf("ARC error net cmd_as_card CARD TEXT\n");
+        else if (arc_net_command_as_card(argv[2], t)) printf("ARC ok net cmd_as_card\n");
     } else if (!strcmp(sub, "reveal")) {               /* net reveal [CARD]: a CARD other than mine tests the check */
         if (net_reveal_as(argc > 2 ? argv[2] : NULL)) printf("ARC ok net reveal\n");
     }

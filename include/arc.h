@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.32"
-#define ARC_VERSION_NUM 1032  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.33"
+#define ARC_VERSION_NUM 1033  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -118,6 +118,7 @@ extern "C" {
 #define ARC_HAS_UI_SCROLL      1017  /* arc_ui_begin_scroll / arc_ui_content_height: panels with a height limit, scrolled by drag and wheel */
 #define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_MESHOPT        1023  /* .arcm version 5: geometry through meshoptimizer's codecs (mesh2arcm.py / arc_import.py --meshopt) */
+#define ARC_HAS_NET_CARDS      1033  /* arc_net_deal_ex (fellow holders), arc_net_command_as_card, ARC_NET_FROM_CARD */
 #define ARC_HAS_NET_PRIVATE    1032  /* arc_net_whisper, arc_net_deal, arc_net_reveal (and their events) */
 #define ARC_HAS_NET_16_PLAYERS 1031  /* ARC_NET_MAX_PLAYERS 16 (turn-based, LAN and relay; NET_PROTO 2) */
 #define ARC_HAS_GPU_INSTANCES  1030  /* arc_instances_create / update / destroy, arc_draw_instances */
@@ -3309,7 +3310,10 @@ enum { ARC_NET_EV_NONE, ARC_NET_EV_START, ARC_NET_EV_JOINED, ARC_NET_EV_LEFT, AR
           DEALT (not sequenced): this machine's card from the last deal (text). DEAL (sequenced): a deal's commitments are
           in (arc_net_deal_commit). REVEALED (sequenced): `player` showed their card: text = the card, valid = it is the
           card they were dealt */
-       ARC_NET_EV_PRIVATE, ARC_NET_EV_DEALT, ARC_NET_EV_DEAL, ARC_NET_EV_REVEALED };
+       ARC_NET_EV_PRIVATE, ARC_NET_EV_DEALT, ARC_NET_EV_DEAL, ARC_NET_EV_REVEALED,
+       /* 0.10.33 FELLOWS (not sequenced): after a deal_ex, the other players dealt my card: text = "CARD P Q ..."
+          (just "CARD" when I am its only holder); arc_net_fellows() */
+       ARC_NET_EV_FELLOWS };
 struct arc_net_ev {
     int type;                 /* ARC_NET_EV_* */
     int player;               /* who joined, left, has the turn now, was refused...; -1 if none */
@@ -3428,6 +3432,24 @@ ARC_API const char *arc_net_my_card(void);             /* "" before a deal */
 ARC_API const char *arc_net_deal_commit(int p);        /* 40 hex digits, NULL = not dealt */
 ARC_API bool arc_net_reveal(void);
 ARC_API const char *arc_net_revealed(int p, bool *valid);   /* NULL = not revealed */
+/* 0.10.33 Fellow holders and commands sent as a card (Traitors: the traitors know each other and act together, unnamed).
+     - arc_net_deal_ex(cards, n, known, nk) deals as arc_net_deal; the holders of each card named in `known` are also told,
+       privately, which other players hold the same card (ARC_NET_EV_FELLOWS; arc_net_fellows(): bit p = player p).
+       Nobody else learns it. Whisper among yourselves with arc_net_whisper(arc_net_fellows() | my bit, ...).
+     - arc_net_command_as_card(card, text) sends a game command signed only by a card I hold in the current deal. The
+       host / relay checks that I hold it and sequences it with no sender: inside command(), arc_net_command_from() is
+       ARC_NET_FROM_CARD and arc_net_command_card() the card ("traitor"). The command log, --net-verbose, desync reports
+       and rejoin backlogs carry no player for it ("card" entries, from -3). It ignores turns (allowed from a player who
+       has ended this turn, and it does not end it), and several holders may each send: all are sequenced; the game
+       decides. Refused (to me alone: ARC_NET_EV_REFUSED) before a deal or when I do not hold the card - checked on this
+       machine first, so nothing is sent then. My own machine does not treat it as mine either (not in flight).
+       Against a host / relay older than 0.10.33 both return false. Agent: net deal CARD... known=CARD,CARD |
+       net cmd_as_card CARD TEXT. (On a LAN the host machine sees who sent it; a relay's operator could too.) */
+#define ARC_NET_FROM_CARD (-3)
+ARC_API bool arc_net_deal_ex(const char *const *cards, int n, const char *const *known, int nk);
+ARC_API uint32_t arc_net_fellows(void);
+ARC_API bool arc_net_command_as_card(const char *card, const char *text);
+ARC_API const char *arc_net_command_card(void);       /* inside command(): the card a card command was sent as, else NULL */
 
 /* ---- Real-time rollback matches (0.8.1) ----
    For action games: every machine runs the whole simulation every tick from every player's INPUT (not commands), GGPO

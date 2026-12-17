@@ -64,7 +64,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Files](api/files.md) - 5 names
 - [Loading in the background (0.7.1)](api/loading-in-the-background.md) - 21 names
 - [Developer tools (0.7.2): tile level editor, replay timeline](api/developer-tools.md) - 99 names
-- [Multiplayer (0.8): deterministic maths, turn-based LAN sessions](api/multiplayer.md) - 103 names
+- [Multiplayer (0.8): deterministic maths, turn-based LAN sessions](api/multiplayer.md) - 108 names
 
 ## [Math (header-only, inlined)](api/math.md)
 
@@ -1307,6 +1307,11 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_net_deal_commit` - 40 hex digits, NULL = not dealt
 - `arc_net_reveal`
 - `arc_net_revealed` - NULL = not revealed
+- `ARC_NET_FROM_CARD` _(macro)_ - 0.10.33 Fellow holders and commands sent as a card (Traitors: the traitors know each othe…
+- `arc_net_deal_ex`
+- `arc_net_fellows`
+- `arc_net_command_as_card`
+- `arc_net_command_card` - inside command(): the card a card command was sent as, else NULL
 - `ARC_NET_NO_DELAY` _(macro)_
 - `ARC_NET_INPUT_MAX` _(macro)_ - bytes of one player's input for one tick
 - `ARC_NET_MAX_ROLLBACK` _(macro)_

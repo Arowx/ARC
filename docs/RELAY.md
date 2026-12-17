@@ -250,3 +250,7 @@ each player's private messages (up to 4096 a player) so a rejoining player gets 
 whisper's text. Players can't read each other's cards, but whoever runs the relay could: it deals them. A relay that
 restarts loses the private messages, though the room's log comes back as before. Older relays don't advertise this
 (the welcome's capability byte), and games get `false` from `arc_net_whisper` and `arc_net_deal` there.
+
+0.10.33: the relay also remembers the current deal (never logged) so it can check commands sent as a card
+(`arc_net_command_as_card`). It sequences them with no sender (from -3, kind `card`), and its `--verbose` log shows
+them the same way. With `arc_net_deal_ex` it tells the holders of the chosen cards which other players hold them.

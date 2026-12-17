@@ -3301,7 +3301,7 @@ ARC_API uint32_t arc_net_seq(void);    // the sequence number of the last comman
 Events (also given to arc_app.net_event): poll until false, e.g. in tick(). The queue holds the last 64.
 
 ```c
-enum { ARC_NET_EV_NONE, ARC_NET_EV_START, ARC_NET_EV_JOINED, ARC_NET_EV_LEFT, ARC_NET_EV_REJOINED, ARC_NET_EV_TURN, ARC_NET_EV_READY, ARC_NET_EV_NAME, ARC_NET_EV_CONNECTED, ARC_NET_EV_DESYNC, ARC_NET_EV_HOST_LOST, ARC_NET_EV_REFUSED, ARC_NET_EV_VERSION, ARC_NET_EV_WAITING, ARC_NET_EV_RESUMED, ARC_NET_EV_DROPPED, ARC_NET_EV_ROOM, ARC_NET_EV_TURN_DONE, ARC_NET_EV_PRIVATE, ARC_NET_EV_DEALT, ARC_NET_EV_DEAL, ARC_NET_EV_REVEALED };
+enum { ARC_NET_EV_NONE, ARC_NET_EV_START, ARC_NET_EV_JOINED, ARC_NET_EV_LEFT, ARC_NET_EV_REJOINED, ARC_NET_EV_TURN, ARC_NET_EV_READY, ARC_NET_EV_NAME, ARC_NET_EV_CONNECTED, ARC_NET_EV_DESYNC, ARC_NET_EV_HOST_LOST, ARC_NET_EV_REFUSED, ARC_NET_EV_VERSION, ARC_NET_EV_WAITING, ARC_NET_EV_RESUMED, ARC_NET_EV_DROPPED, ARC_NET_EV_ROOM, ARC_NET_EV_TURN_DONE, ARC_NET_EV_PRIVATE, ARC_NET_EV_DEALT, ARC_NET_EV_DEAL, ARC_NET_EV_REVEALED, ARC_NET_EV_FELLOWS };
 struct arc_net_ev { int type; int player; uint32_t seq; bool sequenced; char text[160]; bool valid; };
 ARC_API bool arc_net_event(arc_net_ev *ev);
 ```
@@ -3434,6 +3434,28 @@ ARC_API const char *arc_net_my_card(void);    // "" before a deal
 ARC_API const char *arc_net_deal_commit(int p);    // 40 hex digits, NULL = not dealt
 ARC_API bool arc_net_reveal(void);
 ARC_API const char *arc_net_revealed(int p, bool *valid);    // NULL = not revealed
+```
+
+0.10.33 Fellow holders and commands sent as a card (Traitors: the traitors know each other and act together, unnamed).
+     - arc_net_deal_ex(cards, n, known, nk) deals as arc_net_deal; the holders of each card named in `known` are also told,
+       privately, which other players hold the same card (ARC_NET_EV_FELLOWS; arc_net_fellows(): bit p = player p).
+       Nobody else learns it. Whisper among yourselves with arc_net_whisper(arc_net_fellows() | my bit, ...).
+     - arc_net_command_as_card(card, text) sends a game command signed only by a card I hold in the current deal. The
+       host / relay checks that I hold it and sequences it with no sender: inside command(), arc_net_command_from() is
+       ARC_NET_FROM_CARD and arc_net_command_card() the card ("traitor"). The command log, --net-verbose, desync reports
+       and rejoin backlogs carry no player for it ("card" entries, from -3). It ignores turns (allowed from a player who
+       has ended this turn, and it does not end it), and several holders may each send: all are sequenced; the game
+       decides. Refused (to me alone: ARC_NET_EV_REFUSED) before a deal or when I do not hold the card - checked on this
+       machine first, so nothing is sent then. My own machine does not treat it as mine either (not in flight).
+       Against a host / relay older than 0.10.33 both return false. Agent: net deal CARD... known=CARD,CARD |
+       net cmd_as_card CARD TEXT. (On a LAN the host machine sees who sent it; a relay's operator could too.)
+
+```c
+#define ARC_NET_FROM_CARD (-3)
+ARC_API bool arc_net_deal_ex(const char *const *cards, int n, const char *const *known, int nk);
+ARC_API uint32_t arc_net_fellows(void);
+ARC_API bool arc_net_command_as_card(const char *card, const char *text);
+ARC_API const char *arc_net_command_card(void);    // inside command(): the card a card command was sent as, else NULL
 ```
 
 ---- Real-time rollback matches (0.8.1) ----
