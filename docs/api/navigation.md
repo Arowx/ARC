@@ -105,6 +105,16 @@ agents keep `radius` apart: pushes overlapping ones away from each other and bac
 
 ```c
 ARC_API void arc_nav_agents_separate(arc_nav_agent *agents, int n, arc_navmesh nm);
+```
+
+0.10.34 the same pushes for big crowds: only the pairs an arc_spatial finds overlapping (s: one sized for n, cell
+   about 2-4 times the agents' radius; it is cleared and filled here). The pairs are found from the positions at the
+   start and pushed in order, so a push that makes a new overlap is seen the next tick (arc_nav_agents_separate sees
+   it at once: results can differ a little, not for the worse). s NULL = arc_nav_agents_separate. Returns the pairs
+   pushed (the brute-force way checks n * (n - 1) / 2). Uses the frame arena for the pair list.
+
+```c
+ARC_API int arc_nav_agents_separate_ex(arc_nav_agent *agents, int n, arc_navmesh nm, arc_spatial *s);
 ARC_API float arc_nav_agent_remaining(const arc_nav_agent *a);    // distance left along the stored path
 ARC_API void arc_nav_agent_draw(const arc_nav_agent *a, uint32_t rgb);    // its path, from draw
 ```

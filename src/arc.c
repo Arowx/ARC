@@ -29,6 +29,7 @@
 #include "arc_fx.c"
 #include "arc_bill.c"
 #include "arc_collide.c"
+#include "arc_spatial.c"   /* 0.10.34 */
 #include "arc_nav.c"
 #include "arc_phys.c"
 #include "arc_terrain.c"

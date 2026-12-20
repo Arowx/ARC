@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.33"
-#define ARC_VERSION_NUM 1033  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.34"
+#define ARC_VERSION_NUM 1034  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -118,6 +118,7 @@ extern "C" {
 #define ARC_HAS_UI_SCROLL      1017  /* arc_ui_begin_scroll / arc_ui_content_height: panels with a height limit, scrolled by drag and wheel */
 #define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_MESHOPT        1023  /* .arcm version 5: geometry through meshoptimizer's codecs (mesh2arcm.py / arc_import.py --meshopt) */
+#define ARC_HAS_SPATIAL        1034  /* arc_spatial (grid spatial hash), arc_nav_agents_separate_ex */
 #define ARC_HAS_NET_CARDS      1033  /* arc_net_deal_ex (fellow holders), arc_net_command_as_card, ARC_NET_FROM_CARD */
 #define ARC_HAS_NET_PRIVATE    1032  /* arc_net_whisper, arc_net_deal, arc_net_reveal (and their events) */
 #define ARC_HAS_NET_16_PLAYERS 1031  /* ARC_NET_MAX_PLAYERS 16 (turn-based, LAN and relay; NET_PROTO 2) */
@@ -2339,6 +2340,44 @@ ARC_API void arc_ragdoll_draw(arc_physics w, const arc_ragdoll *r, arc_mesh unit
 ARC_API void arc_ragdoll_remove(arc_physics w, arc_ragdoll *r);
 
 /* ======================================================================== */
+/* Spatial hash (0.10.34): who is near here, for thousands of units         */
+/* ======================================================================== */
+/* A uniform grid on the x/z plane, rebuilt each tick: arc_spatial_clear, then arc_spatial_insert every unit (an id of
+   yours, a circle, and a mask of bits you choose: team 1, team 2, air, ground, building...), then ask. Queries see an
+   item when its circle touches the query shape and (item mask & query mask) != 0. Plain data in an arena you give
+   (fixed capacity, nothing allocated after init); results are sorted by id (ties: insertion order) and use only
+   + - * / and arc_sqrtf, so every machine gets the same lists: safe in lockstep and rollback rules. Positions outside
+   the bounds count in the edge cells (still found, just slower). Pick a cell about the size of the usual query radius;
+   `stats` prints an `ARC spatial` line (items, cells used, the fullest cell) for the last hash filled.
+   Memory: the arena needs about 60 bytes per item plus 4 per cell. */
+typedef struct arc_spatial {
+    int max, n, dropped, gw, gh;
+    float cell, inv, x0, z0, x1, z1, max_r;
+    int *id, *cellof, *scratch;   /* items as inserted (index = insertion order) */
+    uint32_t *mask;
+    float *x, *z, *r;
+    int *start, *sidx;            /* built at the first query after inserts: items sorted by cell (counting sort) */
+    float *sx, *sz, *sr;
+    uint32_t *smask, *tests;      /* tests[0]: distance tests the queries made since the last clear (the cost to
+                                     watch); tests[1]: 1 when the sorted copy is current */
+} arc_spatial;
+typedef struct { int items, cells, cells_used, largest_cell, dropped; uint32_t tests; } arc_spatial_stats;
+ARC_API bool arc_spatial_init(arc_spatial *s, arc_arena *a, int max_items, float cell, float x0, float z0, float x1, float z1);
+ARC_API void arc_spatial_clear(arc_spatial *s);                       /* each tick, before inserting */
+ARC_API void arc_spatial_insert(arc_spatial *s, int id, float x, float z, float radius, uint32_t mask);   /* past max: dropped (counted) */
+/* items whose circle touches the circle (x, z, r), sorted by id; returns how many there are (may be > max: out holds
+   the first max) */
+ARC_API int  arc_spatial_query_radius(const arc_spatial *s, float x, float z, float r, uint32_t mask, int *out, int max);
+ARC_API int  arc_spatial_query_rect(const arc_spatial *s, float x0, float z0, float x1, float z1, uint32_t mask, int *out, int max);
+/* the nearest within r, measured as centre distance minus the item's radius; ties: the lower id; -1 = none. filter
+   (may be NULL) skips items, e.g. the dead or the unseen */
+ARC_API int  arc_spatial_nearest(const arc_spatial *s, float x, float z, float r, uint32_t mask, bool (*filter)(int id, void *user), void *user);
+/* every pair of overlapping circles (centres closer than the radii's sum) once, both in the mask, as (lower id,
+   higher id), sorted; returns the count (out holds the first max) */
+ARC_API int  arc_spatial_pairs(const arc_spatial *s, uint32_t mask, int (*out)[2], int max);
+ARC_API arc_spatial_stats arc_spatial_get_stats(const arc_spatial *s);
+
+/* ======================================================================== */
 /* Navigation (0.9.2): navmeshes, paths, agents that follow them            */
 /* ======================================================================== */
 /* A navmesh is the walkable surface as triangles. Build it once (in init, or when the level loads) from any mix of
@@ -2417,6 +2456,12 @@ ARC_API void arc_nav_agent_update(arc_nav_agent *a, arc_navmesh nm, float dt);  
 /* agents keep `radius` apart: pushes overlapping ones away from each other and back onto the surface (in tick,
    after the updates; n agents in one array, O(n^2): fine for a few hundred) */
 ARC_API void arc_nav_agents_separate(arc_nav_agent *agents, int n, arc_navmesh nm);
+/* 0.10.34 the same pushes for big crowds: only the pairs an arc_spatial finds overlapping (s: one sized for n, cell
+   about 2-4 times the agents' radius; it is cleared and filled here). The pairs are found from the positions at the
+   start and pushed in order, so a push that makes a new overlap is seen the next tick (arc_nav_agents_separate sees
+   it at once: results can differ a little, not for the worse). s NULL = arc_nav_agents_separate. Returns the pairs
+   pushed (the brute-force way checks n * (n - 1) / 2). Uses the frame arena for the pair list. */
+ARC_API int arc_nav_agents_separate_ex(arc_nav_agent *agents, int n, arc_navmesh nm, arc_spatial *s);
 ARC_API float arc_nav_agent_remaining(const arc_nav_agent *a);   /* distance left along the stored path */
 ARC_API void arc_nav_agent_draw(const arc_nav_agent *a, uint32_t rgb);   /* its path, from draw */
 

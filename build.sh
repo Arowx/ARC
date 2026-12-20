@@ -86,6 +86,8 @@ case "$target" in
             python3 tools/arc_check.py tests/glow_mask_check.md --exe build/lights_headless > build/glow_mask_check.txt || { cat build/glow_mask_check.txt; exit 1; }; tail -1 build/glow_mask_check.txt
             ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY samples/action/action.c src/arc.c -o build/action_headless -lm   # 0.10.0 brains, senses, shots, camera rigs
             python3 tools/arc_check.py tests/action_check.md --exe build/action_headless > build/action_check.txt || { cat build/action_check.txt; exit 1; }; tail -1 build/action_check.txt
+            ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY samples/rts/rts.c src/arc.c -o build/rts_headless -lm   # 0.10.34 spatial hash (RTS #35)
+            python3 tools/arc_check.py tests/rts_check.md --exe build/rts_headless > build/rts_check.txt || { cat build/rts_check.txt; exit 1; }; tail -1 build/rts_check.txt
             ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY tests/review_game.c src/arc.c -o build/review_headless -lm   # 0.10.1 review sheets, UI layout
             python3 tools/arc_check.py tests/review_check.md --exe build/review_headless > build/review_check.txt || { cat build/review_check.txt; exit 1; }; tail -1 build/review_check.txt
             python3 tools/arc_check.py tests/card_check.md --exe build/review_headless > build/card_check.txt || { cat build/card_check.txt; exit 1; }; tail -1 build/card_check.txt   # 0.10.6 landscape card, SDF UI font
