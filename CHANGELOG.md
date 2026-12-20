@@ -2,6 +2,49 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.35 — 20 Dec 2026: flow fields and crowds (RTS #36)
+
+The second RTS request: one flow field per order, and crowds that follow them. Navmeshes and `arc_nav_agent` are
+unchanged.
+
+- **`arc_flow`:** a cost grid on the x/z plane (0 blocked, 1 normal, up to 254 slow) and a cache of flow fields.
+  - Costs: `arc_flow_set_cost`, `arc_flow_set_costs` (from an `arc_grid` and a cost function),
+    `arc_flow_set_costs_terrain` (steep = blocked; units also take their height from that terrain) and
+    `arc_flow_block_box` for buildings (blocks nest, so overlapping buildings come off one at a time).
+  - `arc_flow_field(f, goal, radius)` returns a field index. The cells within the radius are the goal; a goal in a
+    blocked area moves to the nearest open cell.
+    - Fields for the same goal cell and radius are shared.
+    - When all `max_fields` are in use, the least recently used is recycled.
+    - A cost change marks every field, and each is rebuilt the next time it's asked for.
+  - Fields are an integer Dijkstra: straight steps cost 10 x the cell's cost and diagonals 14 x, with no corner
+    cutting past blocked cells. Each cell then points at its cheapest neighbour.
+  - Queries: `arc_flow_dir` (blended between cell centres; 0,0 at the goal), `arc_flow_distance` (world units, -1
+    unreachable), `arc_flow_line_clear`, `arc_flow_cost`, `arc_flow_blocked_at`, `arc_flow_draw` (an arrow per
+    cell) and `arc_flow_get_stats` (builds, evictions, fields, blocked cells).
+  - `arc_flow_save` / `arc_flow_load` keep the costs and the cache's bookkeeping, about 2 bytes a cell. Fields are
+    recomputed from those when next used, and that doesn't count as a build, so `state_check` and rewind stay exact.
+  - `ARC_HAS_FLOW` 1035.
+- **Crowds:** `arc_crowd_unit` (plain data), `arc_crowd_order`, `arc_crowd_update`, `arc_crowd_formation`.
+  - Each tick, each unit follows its field and steers round slower units ahead. Units are then pushed apart through
+    an `arc_spatial`: higher priority, or moving over idle, gives way less. They are kept out of blocked cells; a
+    unit inside a newly built wall moves to the nearest open cell.
+  - Group arrival: a unit arrives in the goal area or by touching an arrived unit of the same field.
+  - Idle units pushed aside by moving ones walk back once those have passed.
+  - `stuck` is set after `stuck_time` (1 s) without progress; progress is measured again after a field is rebuilt.
+  - Formations: `arc_crowd_formation` gives slots in rows facing the way the group travels, front units to the
+    front row. With `slotted` set, a unit's last stretch goes straight to its slot.
+  - Everything uses + - * / and `arc_sqrtf` in a fixed order.
+- **`samples/rts`:** units are `arc_crowd_unit`s.
+  - Mouse: left-drag selects, right-click orders (SHIFT: formation), F shows the field.
+  - Commands: `select all|none|team T|box ...`, `order X Z [form]`, `stop`, `build wall` / `unbuild wall`.
+  - `bench` here: crowd 1,000 units moving 0.70–0.80 ms a tick (target 1.5); a new 128 x 128 field 0.85 ms best of
+    five (target 2).
+  - The dump gains `units_arrived`, `_moving`, `_stuck`, `_inside_blocked`, `selected`, `flow_fields_built`,
+    `flow_fields`, `flow_blocked_cells` and `walls`.
+- `tests/rts_check.md` gains the issue's three blocks and a formation block (7 blocks, 20 checks). Self-test `tests/test_v1035.c`:
+  exact distances, sharing, rebuilds, no corner cutting, blocked goals, LRU recycling, save / load, and a 60-unit
+  crowd round a wall run twice with identical results.
+
 ## 0.10.34 — 20 Dec 2026: the spatial hash (RTS #35)
 
 The first of the three RTS requests: a spatial hash, and the start of `samples/rts`.

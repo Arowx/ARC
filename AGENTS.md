@@ -364,6 +364,19 @@ may use them. Crowds of navmesh agents: `arc_nav_agents_separate_ex(agents, n, n
 `arc_nav_agents_separate`. `stats` prints `ARC spatial ... tests=N` (distance tests: the cost) for the last hash filled;
 `samples/rts` shows it with 4096 units (`spawn 600 cluster 50 50`, `spatial_test 500`, `bench`).
 
+## Groups of units: flow fields and crowds (0.10.35)
+
+For RTS orders to dozens or hundreds of units, don't give each an `arc_nav_agent`. Make one `arc_flow` cost grid in
+init (`arc_flow_create(w, h, origin, cell, 0)`; buildings with `arc_flow_block_box`, ground with
+`arc_flow_set_costs` / `_terrain`). On an order: `int f = arc_flow_field(flow, goal, radius)` (radius about
+`0.6f * sqrt(n)` for n units, so the group fits) and `arc_crowd_order(units, ids, n, f)`; every tick
+`arc_crowd_update(units, n, flow, &hash, NULL, arc_dt())`. Units are `arc_crowd_unit`s in the game state; put
+`arc_flow_save` / `arc_flow_load` in save_state / load_state beside them. Fields are shared, cached and rebuilt after
+cost changes by themselves; `arc_flow_get_stats(flow).builds` counts builds for tests. For formations,
+`arc_crowd_formation` gives slots: set `slot` and `slotted` after the order. Dump `arrived`, `stuck` and
+`arc_flow_blocked_at(pos)` counts. `samples/rts` shows it (`select all; order 110 110; build wall 40 0 44 100`,
+`bench`).
+
 ## Up to 16 players (0.10.31)
 
 Turn-based sessions (LAN and relay) take up to `ARC_NET_MAX_PLAYERS` = 16 players (`d.max_players` 2..16, 0 = 16);
