@@ -7,7 +7,7 @@
  *   Benchmark: --bench 20000  (draws N spinning meshes; see `stats`)
  * Art, sound and music are made with Ludo and live in samples/demo/assets (assets/manifest.json says how); without
  * them (or with --no-assets) the game draws code-made shapes instead, so ARC's own tests never depend on the art.
- * The test tunables (line_test, nan_test, text_test, ...) are ARC's engine checks: line_test and nan_test show the
+ * The test tunables (line_test, nan_test, water_test, text_test, ...) are ARC's engine checks: line_test, nan_test and water_test show the
  * old plain arena and camera, so their pictures stay comparable. */
 #include "../../include/arc.h"
 #include <stdio.h>
@@ -40,6 +40,7 @@ static struct {
 static float v_enemy_nav;   /* 0.10.19: 1 = bugs find their way round the cover on the navmesh, 0 = straight at the robot */
 static float v_speed, v_enemy_speed, v_fire_rate, v_bullet_speed, v_spawn_rate, v_sens, v_invert, v_combo_time;
 static float v_line_test;   /* 0.10.11: 1 draws a few thick, glowing vector lines over the arena */
+static float v_water_test;  /* 0.10.37: 1 floods the arena (arc_draw_water at 0.25): shallows, foam at the walls */
 static float v_nan_test;    /* 0.10.12: 1 turns bloom on and draws a cube whose glow is NaN (post effects must not spread it) */
 static float v_text_test, v_save_test;   /* 0.10.12: a centred DOCK button label; save once to --save-dir */
 static float v_offset2d_test;   /* 0.10.13: a panel and a label laid out from (0, 0) inside the safe area */
@@ -72,7 +73,7 @@ static const prop PROPS[] = {
 static struct { float x, z, r, h; } g_col[MAX_COLLIDERS]; static int g_ncol;
 
 static float sens(void) { return v_sens > 0 ? v_sens : 1.0f; }
-static bool classic_view(void) { return v_line_test > 0.5f || v_nan_test > 0.5f; }   /* the engine checks' plain arena */
+static bool classic_view(void) { return v_line_test > 0.5f || v_nan_test > 0.5f || v_water_test > 0.5f; }   /* the engine checks' plain arena */
 static arc_v3 cam_forward(float yaw) { return arc_v3_make(-sinf(yaw), 0, -cosf(yaw)); }
 static arc_v3 cam_right(float yaw) { return arc_v3_make(cosf(yaw), 0, -sinf(yaw)); }
 
@@ -234,6 +235,7 @@ static void init(void) {
     arc_var("combo.time", &v_combo_time, 1.6f);
     arc_var("enemy.nav", &v_enemy_nav, 1.0f);   /* 0.10.19 */
     arc_var("line_test", &v_line_test, 0.0f);
+    arc_var("water_test", &v_water_test, 0.0f);
     arc_var("nan_test", &v_nan_test, 0.0f);
     arc_var("text_test", &v_text_test, 0.0f);
     arc_var("save_test", &v_save_test, 0.0f);
@@ -628,6 +630,11 @@ static void draw(float alpha) {
         static bool posted; if (!posted) { posted = true; arc_set_post(&(arc_post){ .bloom = 0.6f, .bloom_threshold = 1.0f, .exposure = 1.0f }); }
         volatile float zero = 0.0f;
         arc_draw_mesh_ex(m_shard, arc_m4_trs_y(arc_v3_make(p.x + 3, 1, p.z), 0, arc_v3_make(2, 2, 2)), 0xFFFFFF, zero / zero);
+    }
+    if (v_water_test > 0.5f) {   /* 0.10.37: a flooded arena (Tidepunk): the floor shows through, foam at the walls */
+        arc_water w = arc_water_default();
+        w.level = 0.25f; w.x0 = -ARENA; w.z0 = -ARENA; w.x1 = ARENA; w.z1 = ARENA;
+        arc_draw_water(&w);
     }
     if (v_line_test > 0.5f) {   /* 0.10.11: a vector-style wireframe, 4 pixels wide, glowing */
         static const arc_v3 ship[] = { { 0, 0, -1.5f }, { 1, 0, 1 }, { 1, 0, 1 }, { 0, 0, 0.5f }, { 0, 0, 0.5f }, { -1, 0, 1 }, { -1, 0, 1 }, { 0, 0, -1.5f } };

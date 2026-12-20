@@ -2,6 +2,34 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.37 — 20 Dec 2026: stylised water (Tidepunk)
+
+Nothing changes for games that don't call `arc_draw_water`: no new pass, no new frame JSON.
+
+- **`arc_draw_water(&w)`** in draw, with `arc_water w = arc_water_default()` and at least `w.level` set.
+  - A flat plane at `level`, drawn over the pass's solid meshes, immediate triangles and lines, and under its
+    see-through meshes, as a full-screen pass that reads the depth drawn so far. Nothing new is uploaded per frame.
+  - **Depth colour:** `shallow_rgb` to `deep_rgb` by the depth of the floor under each point (`deep` = full colour);
+    `clarity` is how much of the floor shows through the shallows.
+  - **Foam** (`foam_rgb`, `foam_width`, `foam_amount`) wherever the surface meets something: shorelines, rocks,
+    hulls, pillars. Broken ribbons with a crisp line at the contact; no foam mesh to place.
+  - **Waves** (`wave_scale`, `wave_speed`, `wave_strength`): moving normals from noise, or from the game's tiling
+    `normal_map`.
+  - **Light:** lit by the pass's sun and ambient, with a sun glint, fresnel reflection (`reflect`) of the sky
+    gradient or, with `arc_reflection_plane` at the same height, of the mirror pass; `caustics` on the floor in the
+    shallows; fog by distance.
+  - `x0, z0, x1, z1` limit it to a rectangle (all 0 = endless). A field left 0 takes its default; a negative
+    `clarity`, `foam_amount`, `wave_strength`, `reflect` or `caustics` turns that part off.
+  - One surface per pass (the last call wins); the same picture on the software renderer, GL 3.3, WebGL2 and D3D11,
+    in all three depth modes and with post effects.
+- **`frame.water`**: `level`, `on_screen` (the plane is in view, inside its rectangle), `drawn`. Missing when no water
+  was drawn.
+- **`samples/water`:** an archipelago from noise in a rising and falling tide, rocks and boats with foam round them.
+  `tide LEVEL` / `tide on`, `reflect 0|1`, `fx 0|1` (post), `water 0|1`, `view YAW PITCH DIST`.
+- **Demo:** a `water_test` tunable floods the arena (off by default, so its other pictures are unchanged).
+- Checks: `tests/water_check.md` (the request's block on the demo, and no water when it isn't called),
+  `tests/water_island_check.md`; self-test `tests/test_v1037.c`.
+
 ## 0.10.36 — 20 Dec 2026: RTS camera, selection, bars and minimap (RTS #37)
 
 The last of the three RTS requests. Existing rig kinds and their defaults are unchanged.

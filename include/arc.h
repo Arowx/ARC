@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.36"
-#define ARC_VERSION_NUM 1036  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.37"
+#define ARC_VERSION_NUM 1037  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -118,6 +118,7 @@ extern "C" {
 #define ARC_HAS_UI_SCROLL      1017  /* arc_ui_begin_scroll / arc_ui_content_height: panels with a height limit, scrolled by drag and wheel */
 #define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_MESHOPT        1023  /* .arcm version 5: geometry through meshoptimizer's codecs (mesh2arcm.py / arc_import.py --meshopt) */
+#define ARC_HAS_WATER          1037  /* arc_water, arc_draw_water */
 #define ARC_HAS_RTS_UI         1036  /* ARC_RIG_RTS, arc_select_*, arc_draw_bars, arc_draw_minimap */
 #define ARC_HAS_FLOW           1035  /* arc_flow (cost grid, flow fields), arc_crowd_* */
 #define ARC_HAS_SPATIAL        1034  /* arc_spatial (grid spatial hash), arc_nav_agents_separate_ex */
@@ -956,6 +957,32 @@ ARC_API void arc_mesh_set_cast_shadow(arc_mesh m, bool on);
 ARC_API void arc_reflection_plane(float y, float strength, float scale);
 ARC_API void arc_mesh_set_reflective(arc_mesh m, float amount);   /* 0..1 (0 = not reflective) */
 ARC_API void arc_mesh_set_reflected(arc_mesh m, bool on);         /* false: left out of the mirror pass (default true) */
+/* 0.10.37 water: a lake, sea or river surface at `level`, shaded per pixel from the depth already drawn, so its
+   colour follows the real depth of whatever is under it (terrain, rocks, units standing in it), and foam rings
+   everything that meets the surface. Waves are animated normals only (no geometry): the game's tide and walkability
+   stay its own. Call arc_draw_water in draw() after the solid scene (anywhere in draw: it is drawn after the pass's
+   solid meshes and lines, before its see-through meshes and particles). One surface a pass (the last call wins).
+     arc_water w = arc_water_default(); w.level = G.tide; w.x0 = -64; w.z0 = -64; w.x1 = 192; w.z1 = 192;
+     arc_draw_water(&w);
+   It works with the light, fog, post (bright foam and highlights bloom) and arc_reflection_plane: with a plane within
+   0.05 of the level, the surface reflects the mirror pass instead of the sky gradient. Nothing is drawn while the
+   camera is below the level. All four renderers; `frame.water` = { level, on_screen, drawn }. Zero in a field means
+   its default (as arc_water_default); a negative clarity, foam_amount, wave_strength, reflect or caustics turns it off. */
+typedef struct {
+    float level;                       /* world y of the surface (move it every tick for a tide) */
+    float x0, z0, x1, z1;              /* the area covered (all 0 = everything the camera sees) */
+    uint32_t shallow_rgb, deep_rgb;    /* colour at depth 0 and at depth `deep` (0x6CD9C4, 0x1F6E85) */
+    float deep;                        /* the depth where deep_rgb is reached (2) */
+    float clarity;                     /* 0..1: how much of the floor shows through at depth 0 (0.8), none at `deep` */
+    uint32_t foam_rgb; float foam_width, foam_amount;  /* foam where the surface meets anything (0xF4FBFA, 0.4 world
+                                                          units, 1), broken by noise into ribbons that drift */
+    float wave_scale, wave_speed, wave_strength;       /* waves per world unit (0.35), speed (0.6), steepness (0.35) */
+    arc_texture normal_map;            /* optional: a tangent-space normal map used instead of the built-in noise */
+    float reflect;                     /* 0..1 sky / mirror reflection, by Fresnel (0.5) */
+    float caustics;                    /* 0..1 moving caustic light on the floor under shallow water (0.6) */
+} arc_water;
+ARC_API arc_water arc_water_default(void);
+ARC_API void      arc_draw_water(const arc_water *w);
 /* Post-processing of the 3D picture (2D drawing stays untouched on top). Zero means "off/default" everywhere:
    bloom makes bright parts glow (emissive, glowing particles, light above bloom_threshold); tonemap rolls bright
    colours off smoothly instead of clipping them. NULL turns it all off. Kept until changed. */

@@ -42,7 +42,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Colours, meshes and materials](api/graphics-meshes.md) - 43 names
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
-- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 41 names
+- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 44 names
 - [Drawing meshes and mesh styles](api/graphics-drawing.md) - 37 names
 - [Skeletal animation](api/graphics-animation.md) - 48 names
 - [Particles, trails, decals and stamps](api/graphics-effects.md) - 34 names
@@ -396,6 +396,9 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_reflection_plane` - Planar reflections (0.8.7): polished floors, water, ice.
 - `arc_mesh_set_reflective` - 0..1 (0 = not reflective)
 - `arc_mesh_set_reflected` - false: left out of the mirror pass (default true)
+- `arc_water` _(type)_ - 0.10.37 water: a lake, sea or river surface at `level`, shaded per pixel from the depth a…
+- `arc_water_default`
+- `arc_draw_water`
 - `arc_post` _(type)_ - Post-processing of the 3D picture (2D drawing stays untouched on top).
 - `arc_lut_build` - A colour-grading table for arc_post.lut: fn maps each colour (0..1, in place) to its grad…
 - `arc_set_post`

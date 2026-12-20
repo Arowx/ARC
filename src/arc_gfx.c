@@ -1453,6 +1453,50 @@ void arc_mesh_set_reflected(arc_mesh m, bool on) { if (m.id && m.id < ARC__MAX_M
 void arc_reflection_plane(float y, float strength, float scale) {   /* 0.8.7 */
     R.refl_y = y; R.refl_strength = arc_clampf(strength, 0, 1); R.refl_scale = scale > 0 ? arc_clampf(scale, 0.1f, 1) : 0.5f;
 }
+/* 0.10.37 water */
+static struct { bool drawn, on_screen; float level; } g_water_fr;
+void arc__water_frame_reset(void) { memset(&g_water_fr, 0, sizeof g_water_fr); }
+arc_water arc_water_default(void) {
+    arc_water w; memset(&w, 0, sizeof w);
+    w.shallow_rgb = 0x6CD9C4; w.deep_rgb = 0x1F6E85; w.deep = 2.0f; w.clarity = 0.8f;
+    w.foam_rgb = 0xF4FBFA; w.foam_width = 0.4f; w.foam_amount = 1.0f;
+    w.wave_scale = 0.35f; w.wave_speed = 0.6f; w.wave_strength = 0.35f; w.reflect = 0.5f; w.caustics = 0.6f;
+    return w;
+}
+static float water_f(float v, float def) { return v < 0 ? 0.0f : v > 0 ? v : def; }
+void arc_draw_water(const arc_water *w) {
+    if (!w || !R.in_frame || !R.pass_count) return;
+    arc__pass *p = cur_pass();
+    arc_water d = arc_water_default();
+    float *o = p->wtr;
+    bool area = !(w->x0 == 0 && w->z0 == 0 && w->x1 == 0 && w->z1 == 0);
+    o[0] = w->level; o[1] = w->deep > 0 ? w->deep : d.deep; o[2] = arc_clampf(water_f(w->clarity, d.clarity), 0, 1); o[3] = area ? 1.0f : 0.0f;
+    o[4] = arc_minf(w->x0, w->x1); o[5] = arc_minf(w->z0, w->z1); o[6] = arc_maxf(w->x0, w->x1); o[7] = arc_maxf(w->z0, w->z1);
+    arc__unpack_rgb(w->shallow_rgb ? w->shallow_rgb : d.shallow_rgb, o + 8); o[11] = w->foam_width > 0 ? w->foam_width : d.foam_width;
+    arc__unpack_rgb(w->deep_rgb ? w->deep_rgb : d.deep_rgb, o + 12); o[15] = water_f(w->foam_amount, d.foam_amount);
+    arc__unpack_rgb(w->foam_rgb ? w->foam_rgb : d.foam_rgb, o + 16); o[19] = arc_clampf(water_f(w->reflect, d.reflect), 0, 1);
+    o[20] = w->wave_scale > 0 ? w->wave_scale : d.wave_scale; o[21] = w->wave_speed > 0 ? w->wave_speed : d.wave_speed;
+    o[22] = water_f(w->wave_strength, d.wave_strength); o[23] = arc_clampf(water_f(w->caustics, d.caustics), 0, 1);
+    uint32_t nm = w->normal_map.id && w->normal_map.id < ARC__MAX_TEXTURES && arc__textures[w->normal_map.id].used ? w->normal_map.id : 0;
+    o[24] = nm ? 1.0f : 0.0f;
+    o[25] = R.refl_strength > 0 && fabsf(R.refl_y - w->level) < 0.05f ? 1.0f : 0.0f;
+    o[26] = o[27] = 0;
+    p->water = 1; p->water_nmap = nm;
+    /* frame.water: does any of the surface fall in the view? (rays through a grid of the view's pixels) */
+    g_water_fr.drawn = true; g_water_fr.level = w->level;
+    for (int gy = 0; gy <= 8 && !g_water_fr.on_screen; gy++) for (int gx = 0; gx <= 8; gx++) {
+        arc_v3 ro, rd; arc_screen_ray(arc_v2_make((float)gx / 8.0f * (float)arc_target_width(), (float)gy / 8.0f * (float)arc_target_height()), &ro, &rd);
+        if (ro.y <= w->level || rd.y > -1e-5f) continue;
+        float t = (w->level - ro.y) / rd.y; arc_v3 h = arc_v3_add(ro, arc_v3_scale(rd, t));
+        if (area && (h.x < o[4] || h.x > o[6] || h.z < o[5] || h.z > o[7])) continue;
+        g_water_fr.on_screen = true; break;
+    }
+}
+static void water_json(arc_json *j) {
+    if (!g_water_fr.drawn) return;
+    arc_json_obj_k(j, "water"); arc_json_num_k(j, "level", g_water_fr.level); arc_json_bool_k(j, "on_screen", g_water_fr.on_screen);
+    arc_json_bool_k(j, "drawn", true); arc_json_end(j);
+}
 void arc_mesh_set_cast_shadow(arc_mesh m, bool on) { if (m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used) { arc__meshes[m.id].no_shadow = !on; if (arc__meshes[m.id].pending) arc__meshes[m.id].pend_set |= 8; } }
 static void post_pack(const arc_post *q, float *out) {
     memset(out, 0, sizeof(float) * ARC__POST_COUNT);
@@ -2549,6 +2593,7 @@ typedef struct { float x, y, w, h; uint32_t rgb; int off; uint32_t tgt; float sc
 typedef struct { float x, y, w, h; uint32_t rgb, tex, tgt; uint8_t kind; } frec_quad;   /* kind 1: arc_draw_select_box (0.10.36) */
 static uint8_t g_fr_kind;
 void arc__rts_frame_reset(void);
+void arc__water_frame_reset(void);
 void arc__rts_json(arc_json *j);
 /* 0.10.7 (Moonbase Raid): a render target drawn somewhere (the screen or another target): its source rectangle in the
    target's pixels and where that lands, so things drawn into the target can be placed on the screen */
@@ -2579,7 +2624,7 @@ static uint32_t fr_map(uint32_t tgt, float b[4]) {
     return tgt;
 }
 void arc__frame_target_name(uint32_t id, char *out, size_t n) { if (id < ARC__MAX_TEXTURES && g_tname[id][0]) snprintf(out, n, "%s", g_tname[id]); else snprintf(out, n, "#%u", (unsigned)id); }
-void arc__frame_record(bool on) { arc__rts_frame_reset(); g_fr.on = on; g_fr.depth = 0; g_fr.nt = g_fr.ns = g_fr.nr = g_fr.nchars = g_fr.nb = 0; }
+void arc__frame_record(bool on) { arc__rts_frame_reset(); arc__water_frame_reset(); g_fr.on = on; g_fr.depth = 0; g_fr.nt = g_fr.ns = g_fr.nr = g_fr.nchars = g_fr.nb = 0; }
 /* 0.10.9 (Moonbase Raid) immediate mode: every tick's frame is recorded while it is drawn (arc__frame_record(true)
    before the tick), then kept, recording off (this), so `frame` describes the frame it shows without drawing again */
 void arc__frame_keep(void) { g_fr.on = false; g_fr.depth = 0; }
@@ -3005,6 +3050,7 @@ static int refl_pass_one(int nb, int vport) {
     int at = -1;
     for (int pi = 0; pi < R.pass_count && at < 0; pi++) {
         const arc__pass *p = &R.passes[pi]; if (vport ? p->vport != vport : p->target != 0) continue;
+        if (p->water && p->wtr[25] > 0) { at = pi; break; }   /* 0.10.37 water at the plane's height */
         for (int b = p->mb_first; b < p->mb_first + p->mb_count + p->tb_count; b++) if (arc__meshes[R.mesh_batches[b].mesh].reflect > 0) { at = pi; break; }
     }
     if (at < 0 || R.pass_count >= ARC__MAX_PASSES) return nb;
@@ -3021,7 +3067,7 @@ static int refl_pass_one(int nb, int vport) {
     memset(M->post, 0, sizeof M->post); M->soft = 0; M->shadow[0] = 0;
     if (M->sky[3] > 0) memcpy(M->sky_ivp, arc_m4_inverse(M->view_proj_std).m, sizeof M->sky_ivp);
     M->imm_count = M->line_count = M->b2_count = M->ltri_count = 0;
-    M->mirror = 1; M->clip[0] = 0; M->clip[1] = 1; M->clip[2] = 0; M->clip[3] = -(y + 0.005f); M->refl_tex = 0;
+    M->mirror = 1; M->clip[0] = 0; M->clip[1] = 1; M->clip[2] = 0; M->clip[3] = -(y + 0.005f); M->refl_tex = 0; M->water = 0;
     pass_lights(M, P->nlights, vport);   /* its own tiles: the mirrored view */
     M->lsh_n = 0;   /* no light shadows in the mirror (as no sun shadows) */
     int mb0 = nb, ranges[2][2] = { { P->mb_first, P->mb_count }, { P->mb_first + P->mb_count, P->tb_count } };
@@ -3158,7 +3204,7 @@ static void gfx_end_mode(int mode) {
         memcpy(p->sky, src->sky, sizeof p->sky);
         if (p->sky[3] > 0) memcpy(p->sky_ivp, arc_m4_inverse(src->view_proj_std).m, sizeof p->sky_ivp);
     }
-    for (int pi = 0; pi < R.pass_count; pi++) if (!R.passes[pi].target || R.passes[pi].vport || R.passes[pi].soft || R.passes[pi].post[ARC__POST_ON] > 0) {
+    for (int pi = 0; pi < R.pass_count; pi++) if (!R.passes[pi].target || R.passes[pi].vport || R.passes[pi].soft || R.passes[pi].water || R.passes[pi].post[ARC__POST_ON] > 0) {
         arc__pass *p = &R.passes[pi]; arc_m4 iv = arc_m4_inverse(p->view_proj);
         if (p->zrev) {   /* reversed: fold depth * 2 - 1 -> depth into it (see arc__pass.zrev) */
             arc_m4 h = arc_m4_identity(); h.m[10] = 0.5f; h.m[14] = 0.5f;
@@ -3751,6 +3797,7 @@ void arc__frame_json(arc_json *j) {
     }
     arc__markers_json(j);   /* 0.9.9 ground markers */
     arc__rts_json(j);       /* 0.10.36 bars, minimap */
+    water_json(j);          /* 0.10.37 */
     /* 2D, as drawn (only while recording) */
     arc_json_arr_k(j, "texts");
     for (int i = 0; i < g_fr.nt; i++) {
