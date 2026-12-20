@@ -57,7 +57,8 @@ arc_app arc_main(int argc, char **argv) {
 - [UX: easing, screen transitions, captions, colour blindness, localisation](api/ux.md) - 42 names
 - [Collision: ray tests, a static collision world, a character controller](api/collision.md) - 18 names
 - [Physics (0.9.4): deterministic rigid bodies](api/physics.md) - 53 names
-- [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md) - 28 names
+- [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md) - 10 names
+- [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md) - 29 names
 - [Action (0.10.0): AI brains, senses, shots, camera rigs](api/action.md) - 80 names
 - [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 36 names
 - [Profiling](api/profiling.md) - 3 names
@@ -945,6 +946,19 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_ragdoll_draw` - each part as `unit` (diameter 1, height 1) scaled
 - `arc_ragdoll_remove`
 
+## [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md)
+
+- `arc_spatial` _(type)_ - A uniform grid on the x/z plane, rebuilt each tick: arc_spatial_clear, then arc_spatial_i…
+- `arc_spatial_stats` _(type)_
+- `arc_spatial_init`
+- `arc_spatial_clear` - each tick, before inserting
+- `arc_spatial_insert` - past max: dropped (counted)
+- `arc_spatial_query_radius` - items whose circle touches the circle (x, z, r), sorted by id; returns how many there are…
+- `arc_spatial_query_rect`
+- `arc_spatial_nearest` - the nearest within r, measured as centre distance minus the item's radius; ties: the lowe…
+- `arc_spatial_pairs` - every pair of overlapping circles (centres closer than the radii's sum) once, both in the…
+- `arc_spatial_get_stats`
+
 ## [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md)
 
 - `arc_navmesh` _(type)_ - A navmesh is the walkable surface as triangles.
@@ -973,6 +987,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_nav_agent_stop`
 - `arc_nav_agent_update` - in tick
 - `arc_nav_agents_separate` - agents keep `radius` apart: pushes overlapping ones away from each other and back onto th…
+- `arc_nav_agents_separate_ex` - 0.10.34 the same pushes for big crowds: only the pairs an arc_spatial finds overlapping (…
 - `arc_nav_agent_remaining` - distance left along the stored path
 - `arc_nav_agent_draw` - its path, from draw
 

@@ -96,6 +96,9 @@ python tools\arc_check.py tests\glow_mask_check.md --exe build\lights_headless.e
 rem 0.10.0: brains, senses, shots, camera rigs (samples\action)
 cl %CFLAGS% /DARC_HEADLESS_ONLY samples\action\action.c src\arc.c /Fo:build\ /Fe:build\action_headless.exe || exit /b 1
 python tools\arc_check.py tests\action_check.md --exe build\action_headless.exe || exit /b 1
+rem 0.10.34: the spatial hash (samples\rts, RTS #35)
+cl %CFLAGS% /DARC_HEADLESS_ONLY samples\rts\rts.c src\arc.c /Fo:build\ /Fe:build\rts_headless.exe || exit /b 1
+python tools\arc_check.py tests\rts_check.md --exe build\rts_headless.exe || exit /b 1
 rem 0.10.1: review sheets and UI layout (tests\review_game.c)
 cl %CFLAGS% /DARC_HEADLESS_ONLY tests\review_game.c src\arc.c /Fo:build\ /Fe:build\review_headless.exe || exit /b 1
 python tools\arc_check.py tests\review_check.md --exe build\review_headless.exe || exit /b 1

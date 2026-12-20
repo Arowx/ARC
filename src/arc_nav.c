@@ -599,6 +599,37 @@ void arc_nav_agents_separate(arc_nav_agent *ag, int n, arc_navmesh h) {
         ag[j].pos = navm_slide(m, ag[j].pos, arc_v3_scale(dir, wj));
     }
 }
+/* 0.10.34 the same pushes, for the pairs an arc_spatial finds */
+static void nav_push_pair(navm_mesh *m, arc_nav_agent *ag, int i, int j) {
+    float want = ag[i].radius + ag[j].radius; if (want <= 0) return;
+    float dx = ag[j].pos.x - ag[i].pos.x, dz = ag[j].pos.z - ag[i].pos.z, d = sqrtf(dx * dx + dz * dz);
+    if (d >= want) return;
+    float push = (want - d) * 0.5f;
+    if (d < 1e-6f) { dx = 1; dz = 0; d = 1; }
+    arc_v3 dir = arc_v3_make(dx / d * push, 0, dz / d * push);
+    float wi = ag[i].moving || !ag[j].moving ? 1.0f : 0.25f, wj = ag[j].moving || !ag[i].moving ? 1.0f : 0.25f;
+    ag[i].pos = navm_slide(m, ag[i].pos, arc_v3_scale(dir, -wi));
+    ag[j].pos = navm_slide(m, ag[j].pos, arc_v3_scale(dir, wj));
+}
+int arc_nav_agents_separate_ex(arc_nav_agent *ag, int n, arc_navmesh h, arc_spatial *s) {
+    if (!s) { arc_nav_agents_separate(ag, n, h); return n > 1 ? n * (n - 1) / 2 : 0; }
+    navm_mesh *m = navm_get(h); if (!m || !m->built) return 0;
+    arc_spatial_clear(s);
+    for (int i = 0; i < n; i++) arc_spatial_insert(s, i, ag[i].pos.x, ag[i].pos.z, ag[i].radius, 1);
+    arc_arena *fa = arc_frame(); size_t mark = arc_arena_mark(fa);
+    int cap = n * 4 + 64, (*pr)[2] = (int (*)[2])arc_arena_alloc(fa, sizeof(int) * 2 * (size_t)cap, 8);
+    if (!pr) return 0;
+    int np = arc_spatial_pairs(s, 1, pr, cap);
+    if (np > cap) {   /* (a dense crowd: room for all of them) */
+        arc_arena_pop(fa, mark); cap = np;
+        pr = (int (*)[2])arc_arena_alloc(fa, sizeof(int) * 2 * (size_t)cap, 8);
+        if (!pr) return 0;
+        np = arc_spatial_pairs(s, 1, pr, cap);
+    }
+    for (int k = 0; k < np; k++) nav_push_pair(m, ag, pr[k][0], pr[k][1]);
+    arc_arena_pop(fa, mark);
+    return np;
+}
 float arc_nav_agent_remaining(const arc_nav_agent *a) {
     if (!a->moving || a->ncorners == 0) return 0;
     float l = 0; arc_v3 p = a->pos;

@@ -547,6 +547,7 @@ typedef struct arc__threads {
 } arc__threads;
 
 extern const arc__backend *arc__gfx;     /* active render backend */
+void arc__spatial_stats_line(void);       /* 0.10.34 `stats` */
 extern int arc__max_inst;                /* 0.10.29 mesh instances a frame (arc_app.max_instances) */
 extern bool arc__vsync_on;               /* 0.10.29 vsync wanted (the platform reads it at start; arc_set_vsync) */
 extern int arc__max_v2;                  /* 0.10.13 2D vertices a frame (arc_app.max_2d_vertices) */

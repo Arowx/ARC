@@ -353,6 +353,17 @@ public commitments / reveals in the game state. Tests: `net whisper MASK TEXT`, 
 `arc_net_command_from() == ARC_NET_FROM_CARD` and `arc_net_command_card()` is the card, so the rules must accept that
 sender for card actions. It ignores turns. Agent: `net deal CARD... known=CARD,CARD`, `net cmd_as_card CARD TEXT`.
 
+## Thousands of units: the spatial hash (0.10.34)
+
+For "who is near here?" with hundreds or thousands of units (RTS targeting, separation, splash damage, box select),
+don't loop over every pair. Keep an `arc_spatial` (made once with `arc_spatial_init(&s, arc_perm(), max, cell, x0, z0,
+x1, z1)`; cell about the usual query radius). Each tick: `arc_spatial_clear`, `arc_spatial_insert(&s, id, x, z,
+radius, team_bits)` per unit, then `arc_spatial_query_radius` / `_query_rect` / `_nearest` (with a filter for the dead
+or unseen) / `_pairs` (overlaps, for separation). Results are sorted by id and bit-identical everywhere, so rules code
+may use them. Crowds of navmesh agents: `arc_nav_agents_separate_ex(agents, n, nm, &s)` instead of
+`arc_nav_agents_separate`. `stats` prints `ARC spatial ... tests=N` (distance tests: the cost) for the last hash filled;
+`samples/rts` shows it with 4096 units (`spawn 600 cluster 50 50`, `spatial_test 500`, `bench`).
+
 ## Up to 16 players (0.10.31)
 
 Turn-based sessions (LAN and relay) take up to `ARC_NET_MAX_PLAYERS` = 16 players (`d.max_players` 2..16, 0 = 16);

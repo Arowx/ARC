@@ -2,6 +2,36 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.34 — 20 Dec 2026: the spatial hash (RTS #35)
+
+The first of the three RTS requests: a spatial hash, and the start of `samples/rts`.
+
+- **`arc_spatial`:** a uniform grid on the x/z plane, plain data in an arena you give (`arc_spatial_init`). Fill it each
+  tick with `arc_spatial_clear` and `arc_spatial_insert(s, id, x, z, radius, mask)`.
+  - Queries: `arc_spatial_query_radius`, `arc_spatial_query_rect`, `arc_spatial_nearest` (with an optional filter) and
+    `arc_spatial_pairs` (every overlapping pair once, as (lower, higher)). An item counts when its circle touches the
+    query shape and its mask shares a bit with the query's.
+  - Results are sorted by id (ties: insertion order) and use only exact float operations, so every machine gets the
+    same lists: safe in lockstep and rollback rules. A query returns the full count and writes the first `max`.
+  - Positions outside the bounds count in the edge cells. Past `max_items`, inserts are dropped and counted.
+  - The first query after inserts counting-sorts the items by cell, so a row of cells is one run of memory.
+    2,000 inserts and 2,000 radius-6 queries take about 0.7 ms here (`samples/rts`, `bench`).
+  - `arc_spatial_get_stats` and a `stats` line, `ARC spatial items= cells= cells_used= largest_cell= dropped= tests=`,
+    for the last hash filled. `ARC_HAS_SPATIAL` 1034.
+- **`arc_nav_agents_separate_ex(agents, n, nm, s)`:** the same pushes as `arc_nav_agents_separate` for the pairs the
+  hash finds. The pairs come from the positions at the start and are pushed in order, so the results can differ a
+  little from the brute-force version (which sees new overlaps at once). It returns the pairs pushed; NULL `s` is the
+  old behaviour. `arc_nav_agents_separate` itself is unchanged.
+- **`samples/rts`:** up to 4096 units on a 128 x 128 field, kept apart with `arc_spatial_pairs` (up to 6 passes a
+  tick) and drawn with one `arc_draw_mesh_instances` per team. Commands: `spawn N random|cluster X Z [TEAM]`, `clear`,
+  `spatial_test N` (radius, rect, nearest and pairs against brute force) and `bench`. Its checks are
+  `tests/rts_check.md`, run by `build.sh test` / `build.bat test`:
+  - 2,000 units, 500 queries of each kind: no mismatches;
+  - 600 units dropped in a radius-4 cluster: none overlapping after 120 ticks, about 4,500 distance tests a pass
+    (brute force: 179,700).
+- Self-test `tests/test_v1034.c`: queries, rects, nearest with a filter, pairs and the mask against brute force on 250
+  circles inserted backwards with ids out of order; capped lists, dropping, clearing; `separate_ex` on a 200-agent crowd.
+
 ## 0.10.33 — 17 Dec 2026: fellow holders and commands sent as a card
 
 Traitors' #33, with the night-chat gap left by #30 closed the way #33 assumes.

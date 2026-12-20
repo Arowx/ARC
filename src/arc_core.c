@@ -2362,6 +2362,7 @@ static bool run_command(const char *line) {
         arc_frame_times ft = arc_get_frame_times();
         printf("ARC frames last=%d p50=%.3f p95=%.3f p99=%.3f max=%.3f max_1s=%.3f low1_fps=%.1f\n", ft.samples, ft.p50, ft.p95, ft.p99, ft.max, ft.max_1s, ft.low1_fps);
         for (int i = 0; i < g_prof_count; i++) printf("ARC prof %s %.3f ms (%d calls)\n", g_prof[i].name, g_prof[i].last * 1000.0, g_prof[i].last_calls);
+        arc__spatial_stats_line();   /* 0.10.34 */
         printf("ARC scene culled=%d lod=%d,%d,%d,%d cells_visible=%d static_draws=%d\n", s.culled, s.lod_instances[0], s.lod_instances[1], s.lod_instances[2], s.lod_instances[3], s.cells_visible, s.static_draws);
         arc_frame_budget fb = arc_get_frame_budget();
         printf("ARC budget target=%.2f frame=%.3f over=%d tick=%.3f draw=%.3f sort=%.3f submit=%.3f present=%.3f audio=%.3f other=%.3f\n", fb.budget_ms, fb.frame_ms, fb.over ? 1 : 0,
