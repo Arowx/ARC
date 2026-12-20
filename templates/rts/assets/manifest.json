@@ -1,0 +1,227 @@
+{
+ "version": 1,
+ "assets": {
+  "meshes/barracks.arcm": {
+   "source": "barracks.glb",
+   "options": [
+    "--footprint",
+    "4.6",
+    "--texture-size",
+    "512"
+   ],
+   "prompt": "toy army barracks hut, plastic playset building (Ludo create3DModelImage + create3DModel prop)"
+  },
+  "meshes/blocks.arcm": {
+   "source": "blocks.glb",
+   "options": [
+    "--footprint",
+    "2",
+    "--texture-size",
+    "512"
+   ],
+   "prompt": "stack of wooden alphabet toy blocks (Ludo create3DModelImage + create3DModel prop)"
+  },
+  "meshes/bricks.arcm": {
+   "source": "bricks.glb",
+   "options": [
+    "--footprint",
+    "2",
+    "--texture-size",
+    "512"
+   ],
+   "prompt": "heap of colourful toy building bricks (Ludo create3DModelImage + create3DModel prop)"
+  },
+  "meshes/crayon.arcm": {
+   "source": "crayon.glb",
+   "options": [
+    "--footprint",
+    "7.2",
+    "--texture-size",
+    "512"
+   ],
+   "prompt": "giant wax crayon lying on its side (Ludo create3DModelImage + create3DModel prop)"
+  },
+  "meshes/factory.arcm": {
+   "source": "factory.glb",
+   "options": [
+    "--footprint",
+    "5.6",
+    "--texture-size",
+    "512"
+   ],
+   "prompt": "toy tank factory building, plastic playset with chimney (Ludo create3DModelImage + create3DModel prop)"
+  },
+  "meshes/hq.arcm": {
+   "source": "hq.glb",
+   "options": [
+    "--footprint",
+    "5.6",
+    "--texture-size",
+    "512"
+   ],
+   "prompt": "toy army command HQ building made of plastic, toy soldier playset (Ludo create3DModelImage + create3DModel prop)"
+  },
+  "meshes/rifle.arcm": {
+   "source": "rifle.glb",
+   "options": [
+    "--origin",
+    "centre",
+    "--texture-size",
+    "256",
+    "--fit-uniform",
+    "0.9",
+    "0.9",
+    "0.9"
+   ],
+   "prompt": "toy plastic army rifle, held by the rifleman (Ludo create3DModelImage + create3DModel prop)"
+  },
+  "meshes/rifleman.arcm": {
+   "source": "rifleman.glb",
+   "options": [
+    "--height",
+    "1.55",
+    "--texture-size",
+    "512"
+   ],
+   "anims": [
+    "idle.glb",
+    "walk.glb",
+    "shoot.glb",
+    "death.glb"
+   ],
+   "prompt": "green plastic toy army rifleman, rigged mixamo; clips idle/walk/shoot/death from Ludo presets idle_rifle, walk_loop_quaternius (in place), rifle_burst, death01_quaternius (Ludo create3DModelImage + create3DModel rig + animate3DModelPreset)"
+  },
+  "meshes/tank.arcm": {
+   "source": "tank.glb",
+   "options": [
+    "--footprint",
+    "2.3",
+    "--texture-size",
+    "512"
+   ],
+   "prompt": "green plastic toy army tank, chunky toy soldier style (Ludo create3DModelImage + create3DModel prop)"
+  },
+  "meshes/tree.arcm": {
+   "source": "tree.glb",
+   "options": [
+    "--footprint",
+    "1.6",
+    "--texture-size",
+    "512"
+   ],
+   "prompt": "toy train-set tree, plastic, rounded (Ludo create3DModelImage + create3DModel prop)"
+  },
+  "meshes/worker.arcm": {
+   "source": "worker.glb",
+   "options": [
+    "--height",
+    "1.5",
+    "--texture-size",
+    "512"
+   ],
+   "anims": [
+    "idle.glb",
+    "walk.glb",
+    "dig.glb",
+    "build.glb",
+    "death.glb"
+   ],
+   "prompt": "green plastic toy army man with a shovel (worker), rigged mixamo; clips idle/walk/dig/build/death from Ludo presets idle_loop_quaternius, walk_loop_quaternius (in place), dig_shovel, hammer_craft, death01_quaternius (Ludo create3DModelImage + create3DModel rig + animate3DModelPreset)"
+  },
+  "music/music.opus": {
+   "source": "music.mp3",
+   "options": [
+    "--music",
+    "--opus"
+   ],
+   "prompt": "cheerful toy-box military march: snare rolls, toy trumpets, glockenspiel, tuba, pizzicato; 90 s loop (Ludo createMusic)"
+  },
+  "sfx/alarm.mp3": {
+   "source": "alarm.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: alarm (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "sfx/boom.mp3": {
+   "source": "boom.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: boom (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "sfx/build.mp3": {
+   "source": "build.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: build (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "sfx/cannon.mp3": {
+   "source": "cannon.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: cannon (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "sfx/defeat.mp3": {
+   "source": "defeat.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: defeat (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "sfx/fall.mp3": {
+   "source": "fall.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: fall (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "sfx/gather.mp3": {
+   "source": "gather.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: gather (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "sfx/rifle.mp3": {
+   "source": "rifle.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: rifle (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "sfx/select.mp3": {
+   "source": "select.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: select (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "sfx/victory.mp3": {
+   "source": "victory.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: victory (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "sfx/vo_attack.mp3": {
+   "source": "vo_attack.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: vo_attack (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "sfx/vo_bricks.mp3": {
+   "source": "vo_bricks.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: vo_bricks (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "sfx/vo_built.mp3": {
+   "source": "vo_built.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: vo_built (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "sfx/vo_move.mp3": {
+   "source": "vo_move.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: vo_move (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "sfx/vo_ready.mp3": {
+   "source": "vo_ready.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: vo_ready (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "sfx/vo_yes.mp3": {
+   "source": "vo_yes.mp3",
+   "options": [],
+   "prompt": "toy soldier RTS: vo_yes (Ludo createSoundEffect / createSpeechPreset)"
+  },
+  "textures/rug.jpg": {
+   "source": "rug.webp",
+   "options": [
+    "resized to 1024, low-frequency brightness removed (wrapped blur), recoloured slate blue (luminance detail kept), JPEG q85"
+   ],
+   "prompt": "seamless toy-room play rug texture with roads and grass (Ludo createTile)"
+  }
+ }
+}

@@ -127,7 +127,7 @@ you found replays headless. `docs/MCP.md` has the details.
 
 ## Starting a new game from a template (0.9.1)
 
-`python3 <ARC>/tools/new_game.py ../MyGame --template tactics` (or `shooter`, `platformer`, `racer`, `cards`, `deck`, `fps`;
+`python3 <ARC>/tools/new_game.py ../MyGame --template tactics` (or `shooter`, `platformer`, `racer`, `cards`, `deck`, `fps`, `rts`;
 `--list-templates`) makes a playable game: the rules in `tick()`, a full `dump()`, debug commands for
 agents, tunables, `save_state`/`load_state` (so rewind and the timeline work), `tests/acceptance.md` with checks of its
 rules (`python3 <ARC>/tools/arc_check.py tests/acceptance.md`, which builds the game with its own script: `game .`), a
@@ -141,6 +141,10 @@ passing.
 hitscan blaster with head shots and reloading, walkers that path round cover on a navmesh and fire dodgeable plasma,
 diving drones, exploding barrels, pickups and waves. Its level is one `MAP` of strings that the navmesh, the shots'
 walls, collisions and drawing all read. Aim in scripts with `look YAW PITCH` (degrees) and `fire`.
+0.10.38: `--template rts` is Toy Box Battalion, a toy-soldier RTS skirmish against an AI on the 0.10.34-0.10.36 RTS
+features: workers gather bricks, a Barracks and a Factory train riflemen and tanks, the tan AI attacks in waves, win by
+destroying its HQ. Script it with `select army; amove X Z`, `train rifle 5`, `build barracks X Z`, `spawn KIND N X Z
+[tan]`, `ai off`, `ai_wave`, `kill_hq tan` (the game's `NOTES.md` lists them all).
 
 ## Seeing the screen without pictures: `frame` (0.9.0)
 
