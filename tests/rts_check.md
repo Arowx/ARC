@@ -83,3 +83,48 @@ do spawn 49 cluster 20 20; select all; order 90 70 form; step 900
 expect game.units_arrived == 49
 expect game.units_overlapping == 0
 ```
+
+## Box and click selection (0.10.36, #37)
+
+```arc-check
+game samples/rts/rts.c
+args --size 1280x720 --seed 1
+do look_at 50 50; spawn 20 cluster 50 50; step 2
+do mouse 400 160; press MOUSE_LEFT; step 1; mouse 880 560; step 1
+expect frame.rects[kind=select] exists
+do release MOUSE_LEFT; step 2
+expect game.selected == 20
+do mouse 5 5; click; step 2
+expect game.selected == 0
+```
+
+## The RTS camera
+
+```arc-check
+game samples/rts/rts.c
+args --size 1280x720 --seed 1
+do look_at 50 50; step 2
+do press D; step 60; release D; step 30
+expect game.cam.x > 55
+do mouse 1279 360; step 60; mouse 640 360; step 30
+expect game.cam.x > 60
+do wheel 5; step 30
+expect game.cam.zoom < 12
+do wheel -50; step 60
+expect game.cam.zoom <= 60
+expect game.cam.pitch > 1.0
+```
+
+## Bars and the minimap
+
+```arc-check
+game samples/rts/rts.c
+args --size 1280x720 --seed 1
+do look_at 50 50; spawn 300 random; step 2
+expect frame.bars.on_screen > 0
+expect frame.minimap.dots == 300
+do minimap_click 0.9 0.1; step 30
+expect game.cam.x > 80
+expect game.cam.z < 20
+expect frame.dropped == 0
+```

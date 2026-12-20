@@ -147,10 +147,16 @@ ARC_API bool arc_shots_load(const void *buf, int size);
    arc_m4_trs_y(pos, yaw, ...) whose front is +z; pitch > 0 looks up (FIRST) or raises the eye (ORBIT).
    Commands: `cam` (the rig's state), `cam rig topdown|follow|orbit|first|off`, `cam shake N`. `frame` shows the
    rig in "camera".
+0.10.36 ARC_RIG_RTS: a perspective strategy camera over `target` (on the ground), `distance`-free: `zoom` is the
+   eye's distance, the pitch eases from pitch_near (zoomed in) to pitch_far (zoomed out), yaw turns it. `bounds`
+   keep the target inside the map, arc_cam_rig_set_terrain puts it on the ground, follow_lag smooths pans and zoom.
+   arc_cam_rig_rts_input(r, dt) in tick reads WASD / arrows (by position with arc_app.physical_keys), the screen
+   edge, the wheel, Q / E and a middle-button drag. Its screen right is (-cos yaw, 0, sin yaw): yaw = pi looks
+   toward -z with +x to the right.
 
 ```c
-typedef enum { ARC_RIG_TOPDOWN = 0, ARC_RIG_FOLLOW, ARC_RIG_ORBIT, ARC_RIG_FIRST, ARC_RIG_FIXED } arc_rig_kind;
-typedef struct arc_cam_rig { arc_rig_kind kind; arc_v3 target; float yaw, pitch; float distance, height; float look_ahead; float aim_height; float ortho_half; float bounds[4]; bool has_bounds; float fov_y; float follow_lag; float collide_radius; arc_v3 eye; float znear, zfar; float aspect; float look_pending; arc_v3 eye_now, target_now; float yaw_now, dist_now, shake, shake_time; bool started; float blend_left, blend_len; arc_camera blend_from; } arc_cam_rig;
+typedef enum { ARC_RIG_TOPDOWN = 0, ARC_RIG_FOLLOW, ARC_RIG_ORBIT, ARC_RIG_FIRST, ARC_RIG_FIXED, ARC_RIG_RTS } arc_rig_kind;
+typedef struct arc_cam_rig { arc_rig_kind kind; arc_v3 target; float yaw, pitch; float distance, height; float look_ahead; float aim_height; float ortho_half; float bounds[4]; bool has_bounds; float fov_y; float follow_lag; float collide_radius; arc_v3 eye; float znear, zfar; float aspect; float look_pending; float zoom, zoom_min, zoom_max; float pitch_near, pitch_far; float pan_speed; int edge_pan; float rotate_speed; arc_v3 eye_now, target_now; float yaw_now, dist_now, shake, shake_time; float zoom_now, pitch_now; arc_v2 drag_last; bool dragging, mouse_seen; bool started; float blend_left, blend_len; arc_camera blend_from; } arc_cam_rig;
 ARC_API void arc_cam_rig_set_world(arc_cworld cw, arc_physics phys, uint32_t phys_mask, bool (*grid_blocks)(int x, int z, void *user), void *user, float cell);    // for every rig
 ARC_API void arc_cam_rig_update(arc_cam_rig *r, float dt);    // lag, collision, blend and shake
 ARC_API arc_camera arc_cam_rig_camera(const arc_cam_rig *r);    // for arc_set_camera
@@ -158,4 +164,11 @@ ARC_API void arc_cam_rig_blend(arc_cam_rig *from, const arc_cam_rig *to, float s
 ARC_API bool arc_cam_rig_blending(const arc_cam_rig *r);
 ARC_API void arc_cam_rig_shake(arc_cam_rig *r, float amount);    // trauma 0..1 added; decays by itself
 ARC_API void arc_cam_rig_snap(arc_cam_rig *r);    // no lag this update (after a teleport)
+```
+
+0.10.36 RTS: move target / yaw / zoom from the player's input (before arc_cam_rig_update); the mouse wheel
+   belongs to the camera then. arc_cam_rig_set_terrain (under Terrain) puts its target on the ground.
+
+```c
+ARC_API void arc_cam_rig_rts_input(arc_cam_rig *r, float dt);
 ```

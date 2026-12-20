@@ -73,6 +73,7 @@ static bool w_is_touch(UINT32 id) {
     DWORD t = 0; return fn && fn(id, &t) && t == 2;   /* PT_TOUCH */
 }
 static bool w_mouse_from_touch(void) { return (GetMessageExtraInfo() & 0xFFFFFF00) == 0xFF515700; }   /* (promoted from touch or pen) */
+static bool w_tracking_leave;   /* 0.10.36 TrackMouseEvent(TME_LEAVE) asked for */
 static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CLOSE: arc__quit_requested = true; return 0;
@@ -97,8 +98,13 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             arc__input_touch((long long)id, phase, (float)pt.x, (float)pt.y);
         }
         break; }   /* (on to DefWindowProc: the first finger also becomes the mouse) */
+    case WM_MOUSELEAVE:   /* 0.10.36: out of the window with no button held: (-1, -1), so edge panning stops */
+        w_tracking_leave = false;
+        if (!W.cap_on && !(GetKeyState(VK_LBUTTON) & 0x8000) && !(GetKeyState(VK_RBUTTON) & 0x8000) && !(GetKeyState(VK_MBUTTON) & 0x8000)) arc__input_mouse(-1, -1);
+        return 0;
     case WM_MOUSEMOVE:
         if (!w_mouse_from_touch()) arc__input_touch_mode(false);   /* 0.10.11: a real mouse again */
+        if (!W.cap_on && !w_tracking_leave) { TRACKMOUSEEVENT tme; tme.cbSize = sizeof tme; tme.dwFlags = TME_LEAVE; tme.hwndTrack = h; tme.dwHoverTime = 0; if (TrackMouseEvent(&tme)) w_tracking_leave = true; }
         if (!W.cap_on) arc__input_mouse((float)(short)LOWORD(lp), (float)(short)HIWORD(lp));
         else if (!W.raw_seen) {   /* no raw input (some drivers, remote desktops, Wine): movement from the centre, then back */
             RECT r; GetClientRect(h, &r); int cx = (r.right - r.left) / 2, cy = (r.bottom - r.top) / 2;

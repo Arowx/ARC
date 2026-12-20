@@ -1,10 +1,12 @@
-/* ARC sample (0.10.34, 0.10.35): the start of an RTS. Thousands of units on a flat 128 x 128 field.
+/* ARC sample (0.10.34 - 0.10.36): the start of an RTS. Thousands of units on a flat 128 x 128 field.
    0.10.34 (#35): an arc_spatial keeps them apart. 0.10.35 (#36): arc_flow fields and arc_crowd_update move groups:
    one field per order, however many units follow it; walls block cells and the fields rebuild round them.
-   Mouse: left-drag selects, right-click orders the selection there (SHIFT: in formation). F shows the last field.
-   Agent commands: `spawn N random|cluster X Z [TEAM]`, `clear`, `select all|none|team T|box X0 Z0 X1 Z1`,
-   `order X Z [form]`, `stop`, `build wall X0 Z0 X1 Z1`, `unbuild X0 Z0 X1 Z1`, `spatial_test N`, `bench`.
-   Later releases add the RTS camera, selection boxes, health bars and the minimap (#37). */
+   0.10.36 (#37): the ARC_RIG_RTS camera (WASD / arrows / screen edge pan, wheel zoom, Q / E or middle-drag turn),
+   box and click selection, bars over units and a minimap (click it to look there, right-click to order there).
+   Mouse: left-drag selects, a click picks one, right-click orders the selection there (SHIFT: in formation).
+   F shows the last field. Agent commands: `spawn N random|cluster X Z [TEAM]`, `clear`, `look_at X Z`,
+   `select all|none|team T|box X0 Z0 X1 Z1`, `order X Z [form]`, `stop`, `build wall X0 Z0 X1 Z1`,
+   `unbuild wall X0 Z0 X1 Z1`, `minimap_click U V` (0..1 across the minimap), `spatial_test N`, `bench`. */
 #include "../../include/arc.h"
 #include <string.h>
 #include <stdlib.h>
@@ -24,6 +26,8 @@ typedef struct {
     int tests_last;
     bool show_flow;
     struct { int queries, mismatches, nearest_mismatches, rect_mismatches, pairs_mismatches; } st;
+    arc_cam_rig rig;
+    bool drag; arc_v2 drag_from;
 } Game;
 static Game G;
 static arc_spatial S;
@@ -32,7 +36,6 @@ static arc_mesh m_unit[2], m_ground, m_wall;
 static int (*g_pairs)[2];
 static int g_pairs_cap;
 static double g_bench_ms = -1, g_crowd_ms = -1, g_field_ms = -1;
-static bool g_drag; static arc_v2 g_drag_from;
 static const arc_crowd_desc CROWD = { .passes = 6 };
 
 static void init(void) {
@@ -45,6 +48,8 @@ static void init(void) {
     m_ground = arc_mesh_plane(0x3A4A38, 32, 0x344232); arc_mesh_set_name(m_ground, "ground");
     m_wall = arc_mesh_cube(0x9C9488); arc_mesh_set_name(m_wall, "wall");
     G.last_field = -1;
+    G.rig = (arc_cam_rig){ .kind = ARC_RIG_RTS, .target = { 64, 0, 64 }, .yaw = 3.14159265f, .follow_lag = 0.12f,
+                           .bounds = { 0, 0, (float)WORLD, (float)WORLD }, .has_bounds = true, .zfar = 600 };
 }
 
 static float clampw(float v, float r) { return v < r ? r : v > (float)WORLD - r ? (float)WORLD - r : v; }
@@ -53,9 +58,18 @@ static void fill(void) {
     for (int i = 0; i < G.n; i++) arc_spatial_insert(&S, i, G.u[i].pos.x, G.u[i].pos.z, G.u[i].radius, 1u << G.team[i]);
 }
 
-static arc_camera camera(void) {
-    return (arc_camera){ { (float)WORLD * 0.5f, 120, (float)WORLD * 0.5f + 70 }, { (float)WORLD * 0.5f, 0, (float)WORLD * 0.5f }, { 0, 1, 0 }, 0.9f, 0, 1, 400 };
+static arc_camera camera(void) { return arc_cam_rig_camera(&G.rig); }
+/* the minimap: bottom left, 200 x 200 pixels over the whole field */
+static void minimap_rect(float *x, float *y, float *w, float *h) { *w = 200; *h = 200; *x = 12; *y = (float)arc_height() - 212; }
+static arc_minimap minimap(arc_v3 *dots, uint32_t *rgb, int n) {
+    return (arc_minimap){ .x0 = 0, .z0 = 0, .x1 = (float)WORLD, .z1 = (float)WORLD, .dots = dots, .dot_rgb = rgb, .ndots = n, .dot_px = 2, .rig = &G.rig };
 }
+static bool minimap_at(arc_v2 px, arc_v3 *w) {
+    float x, y, mw, mh; minimap_rect(&x, &y, &mw, &mh);
+    arc_minimap m = minimap(NULL, NULL, 0);
+    return arc_minimap_to_world(&m, x, y, mw, mh, px, w);
+}
+static void look_at(float x, float z) { G.rig.target.x = x; G.rig.target.z = z; }
 static bool ground_at(arc_v2 px, arc_v3 *p) {
     arc_camera cam = camera(); arc_v3 o, d;
     arc_camera_ray(&cam, (float)arc_width(), (float)arc_height(), px, &o, &d);
@@ -63,6 +77,7 @@ static bool ground_at(arc_v2 px, arc_v3 *p) {
     float t = -o.y / d.y; *p = arc_v3_add(o, arc_v3_scale(d, t)); return true;
 }
 
+static int selected_count(void) { int k = 0; for (int i = 0; i < G.n; i++) k += G.sel[i]; return k; }
 static int selected_ids(int *ids) { int k = 0; for (int i = 0; i < G.n; i++) if (G.sel[i]) ids[k++] = i; return k; }
 static void order(float x, float z, bool form) {
     int *ids = (int *)arc_arena_alloc(arc_frame(), sizeof(int) * MAXU, 4), n = ids ? selected_ids(ids) : 0;
@@ -84,20 +99,38 @@ static void order(float x, float z, bool form) {
 
 static void tick(void) {
     if (arc_key_pressed(ARC_KEY_F)) G.show_flow = !G.show_flow;
-    /* left-drag selects (a click alone: the units under it), right-click orders */
-    if (arc_key_pressed(ARC_MOUSE_LEFT)) { g_drag = true; g_drag_from = arc_mouse(); }
-    if (g_drag && arc_key_released(ARC_MOUSE_LEFT)) {
-        g_drag = false;
-        arc_v3 a, b;
-        if (ground_at(g_drag_from, &a) && ground_at(arc_mouse(), &b)) {
-            fill();
-            int *ids = (int *)arc_arena_alloc(arc_frame(), sizeof(int) * MAXU, 4);
-            int k = ids ? arc_spatial_query_rect(&S, a.x, a.z, b.x, b.z, 1, ids, MAXU) : 0;   /* (blue: the player's) */
+    arc_v3 mw;
+    /* left on the minimap looks there; else left-drag selects (a click: the unit under it, or nobody) */
+    if (arc_key_pressed(ARC_MOUSE_LEFT)) {
+        if (minimap_at(arc_mouse(), &mw)) look_at(mw.x, mw.z);
+        else { G.drag = true; G.drag_from = arc_mouse(); }
+    }
+    if (G.drag && arc_key_released(ARC_MOUSE_LEFT)) {
+        G.drag = false;
+        arc_v2 a = G.drag_from, b = arc_mouse();
+        arc_camera cam = camera();
+        arc_v3 *pos = (arc_v3 *)arc_arena_alloc(arc_frame(), sizeof(arc_v3) * MAXU, 4);
+        float *rad = (float *)arc_arena_alloc(arc_frame(), sizeof(float) * MAXU, 4);
+        int *ids = (int *)arc_arena_alloc(arc_frame(), sizeof(int) * MAXU, 4);
+        if (pos && rad && ids) {
+            for (int i = 0; i < G.n; i++) { pos[i] = G.u[i].pos; pos[i].y += 0.4f; rad[i] = G.u[i].radius; }
             memset(G.sel, 0, sizeof G.sel);
-            for (int q = 0; q < k && q < MAXU; q++) G.sel[ids[q]] = 1;
+            float dx = b.x - a.x, dy = b.y - a.y;
+            if (dx * dx + dy * dy < 16) {
+                int k = arc_select_pick_ex(&cam, (float)arc_width(), (float)arc_height(), b, pos, rad, G.n);
+                if (k >= 0) G.sel[k] = 1;
+            } else {
+                int k = arc_select_box_ex(&cam, (float)arc_width(), (float)arc_height(), a, b, pos, rad, G.n, ids, MAXU);
+                for (int q = 0; q < k && q < MAXU; q++) G.sel[ids[q]] = 1;
+            }
         }
     }
-    if (arc_key_pressed(ARC_MOUSE_RIGHT)) { arc_v3 p; if (ground_at(arc_mouse(), &p)) order(p.x, p.z, arc_key_down(ARC_KEY_SHIFT)); }
+    if (arc_key_pressed(ARC_MOUSE_RIGHT)) {
+        arc_v3 p;
+        if (minimap_at(arc_mouse(), &p) || ground_at(arc_mouse(), &p)) order(p.x, p.z, arc_key_down(ARC_KEY_SHIFT));
+    }
+    arc_cam_rig_rts_input(&G.rig, arc_dt());
+    arc_cam_rig_update(&G.rig, arc_dt());
     if (G.n) {
         arc_crowd_update(G.u, G.n, F, &S, &CROWD, arc_dt());
         G.tests_last = (int)S.tests[0];
@@ -263,8 +296,26 @@ static void draw(float alpha) {
         }
         if (k) arc_draw_mesh_instances(m_unit[t], models, tints, k);
     }
+    /* bars over every unit (health: made up from the index, the sample has no combat yet), the drag box, the minimap */
+    arc_bar *bars = (arc_bar *)arc_arena_alloc(arc_frame(), sizeof(arc_bar) * (size_t)(G.n ? G.n : 1), 4);
+    arc_v3 *dots = (arc_v3 *)arc_arena_alloc(arc_frame(), sizeof(arc_v3) * (size_t)(G.n ? G.n : 1), 4);
+    uint32_t *dotc = (uint32_t *)arc_arena_alloc(arc_frame(), sizeof(uint32_t) * (size_t)(G.n ? G.n : 1), 4);
+    if (bars && dots && dotc) {
+        for (int i = 0; i < G.n; i++) {
+            float hp = 0.35f + 0.65f * (float)((i * 37) % 100) / 99.0f;
+            bars[i] = (arc_bar){ G.u[i].pos, hp, hp > 0.6f ? 0x40E040u : hp > 0.3f ? 0xE0C040u : 0xE04040u };
+            dots[i] = G.u[i].pos;
+            dotc[i] = G.sel[i] ? 0xFFFFA0u : G.team[i] ? 0xFF6050u : 0x40A0FFu;
+        }
+        arc_draw_bars(bars, G.n, 18, 3, 1.3f);
+        float mx, my, mw, mh; minimap_rect(&mx, &my, &mw, &mh);
+        arc_minimap m = minimap(dots, dotc, G.n);
+        arc_draw_minimap(&m, mx, my, mw, mh);
+    }
+    if (G.drag) arc_draw_select_box(G.drag_from, arc_mouse(), 0x60FF60);
     int moving = 0; for (int i = 0; i < G.n; i++) moving += G.u[i].field >= 0 && !G.u[i].arrived;
-    arc_draw_textf(10, 10, 1.5f, 0xFFFFFF, "%d units, %d moving   drag: select   right-click: order (SHIFT: formation)   F: flow arrows", G.n, moving);
+    arc_draw_textf(10, 10, 1.5f, 0xFFFFFF, "%d units, %d moving, %d selected", G.n, moving, selected_count());
+    arc_draw_text(10, 26, 1.5f, 0xB0B8C8, "drag: select   right-click: order (SHIFT: formation)   WASD / edge: pan   wheel: zoom   Q E: turn   F: flow");
 }
 
 static void dump(arc_json *j) {
@@ -287,6 +338,10 @@ static void dump(arc_json *j) {
     arc_json_int_k(j, "flow_fields", fs.fields);
     arc_json_int_k(j, "flow_blocked_cells", fs.blocked_cells);
     arc_json_int_k(j, "walls", G.nwall);
+    arc_json_obj_k(j, "cam");
+    arc_json_num_k(j, "x", G.rig.target_now.x); arc_json_num_k(j, "z", G.rig.target_now.z);
+    arc_json_num_k(j, "zoom", G.rig.zoom_now); arc_json_num_k(j, "pitch", G.rig.pitch_now); arc_json_num_k(j, "yaw", G.rig.yaw_now);
+    arc_json_end(j);
     arc_json_obj_k(j, "spatial_test");
     arc_json_int_k(j, "queries", G.st.queries); arc_json_int_k(j, "mismatches", G.st.mismatches);
     arc_json_int_k(j, "nearest_mismatches", G.st.nearest_mismatches); arc_json_int_k(j, "rect_mismatches", G.st.rect_mismatches);
@@ -312,6 +367,12 @@ static bool command(const char *name, int argc, const char **argv) {
         return true;
     }
     if (!strcmp(name, "clear")) { G.n = 0; return true; }
+    if (!strcmp(name, "look_at") && argc >= 2) { look_at((float)atof(argv[0]), (float)atof(argv[1])); arc_cam_rig_snap(&G.rig); return true; }
+    if (!strcmp(name, "minimap_click") && argc >= 2) {
+        float x, y, w, h; minimap_rect(&x, &y, &w, &h); arc_v3 p;
+        if (minimap_at(arc_v2_make(x + (float)atof(argv[0]) * w, y + (float)atof(argv[1]) * h), &p)) look_at(p.x, p.z);
+        return true;
+    }
     if (!strcmp(name, "select") && argc >= 1) {
         if (!strcmp(argv[0], "all")) { for (int i = 0; i < G.n; i++) G.sel[i] = 1; return true; }
         if (!strcmp(argv[0], "none")) { memset(G.sel, 0, sizeof G.sel); return true; }

@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.35"
-#define ARC_VERSION_NUM 1035  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.36"
+#define ARC_VERSION_NUM 1036  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -118,6 +118,7 @@ extern "C" {
 #define ARC_HAS_UI_SCROLL      1017  /* arc_ui_begin_scroll / arc_ui_content_height: panels with a height limit, scrolled by drag and wheel */
 #define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_MESHOPT        1023  /* .arcm version 5: geometry through meshoptimizer's codecs (mesh2arcm.py / arc_import.py --meshopt) */
+#define ARC_HAS_RTS_UI         1036  /* ARC_RIG_RTS, arc_select_*, arc_draw_bars, arc_draw_minimap */
 #define ARC_HAS_FLOW           1035  /* arc_flow (cost grid, flow fields), arc_crowd_* */
 #define ARC_HAS_SPATIAL        1034  /* arc_spatial (grid spatial hash), arc_nav_agents_separate_ex */
 #define ARC_HAS_NET_CARDS      1033  /* arc_net_deal_ex (fellow holders), arc_net_command_as_card, ARC_NET_FROM_CARD */
@@ -2679,7 +2680,13 @@ ARC_API bool arc_shots_load(const void *buf, int size);
    arc_m4_trs_y(pos, yaw, ...) whose front is +z; pitch > 0 looks up (FIRST) or raises the eye (ORBIT).
    Commands: `cam` (the rig's state), `cam rig topdown|follow|orbit|first|off`, `cam shake N`. `frame` shows the
    rig in "camera". */
-typedef enum { ARC_RIG_TOPDOWN = 0, ARC_RIG_FOLLOW, ARC_RIG_ORBIT, ARC_RIG_FIRST, ARC_RIG_FIXED } arc_rig_kind;
+/* 0.10.36 ARC_RIG_RTS: a perspective strategy camera over `target` (on the ground), `distance`-free: `zoom` is the
+   eye's distance, the pitch eases from pitch_near (zoomed in) to pitch_far (zoomed out), yaw turns it. `bounds`
+   keep the target inside the map, arc_cam_rig_set_terrain puts it on the ground, follow_lag smooths pans and zoom.
+   arc_cam_rig_rts_input(r, dt) in tick reads WASD / arrows (by position with arc_app.physical_keys), the screen
+   edge, the wheel, Q / E and a middle-button drag. Its screen right is (-cos yaw, 0, sin yaw): yaw = pi looks
+   toward -z with +x to the right. */
+typedef enum { ARC_RIG_TOPDOWN = 0, ARC_RIG_FOLLOW, ARC_RIG_ORBIT, ARC_RIG_FIRST, ARC_RIG_FIXED, ARC_RIG_RTS } arc_rig_kind;
 typedef struct arc_cam_rig {
     arc_rig_kind kind;
     arc_v3 target;            /* what it follows / looks at (FIRST: the eye) */
@@ -2698,8 +2705,16 @@ typedef struct arc_cam_rig {
     float look_pending;       /* 0.10.27 FIRST: radians per pixel of arc_mouse_pending() added to yaw and pitch when the
                                  camera is made (in draw), so the view turns every frame; use the game's sensitivity,
                                  with yaw -= dx * s and pitch -= dy * s as the game turns in tick. 0 = off */
+    /* 0.10.36 RTS (0 = the default in brackets) */
+    float zoom, zoom_min, zoom_max;   /* eye distance from the target; the wheel steps between min and max (12, 6, 60) */
+    float pitch_near, pitch_far;      /* radians above the horizon at zoom_min / zoom_max (0.9, 1.25) */
+    float pan_speed;                  /* world units a second at zoom 20, scaled with zoom (25) */
+    int   edge_pan;                   /* pixels from the window's edge that pan (12; < 0 = off); never while the mouse is
+                                         captured or outside the window */
+    float rotate_speed;               /* Q / E radians a second (1.5) */
     /* runtime (ARC fills these) */
     arc_v3 eye_now, target_now; float yaw_now, dist_now, shake, shake_time;
+    float zoom_now, pitch_now; arc_v2 drag_last; bool dragging, mouse_seen;   /* 0.10.36 RTS */
     bool started;
     float blend_left, blend_len; arc_camera blend_from;
 } arc_cam_rig;
@@ -2710,6 +2725,9 @@ ARC_API void arc_cam_rig_blend(arc_cam_rig *from, const arc_cam_rig *to, float s
 ARC_API bool arc_cam_rig_blending(const arc_cam_rig *r);
 ARC_API void arc_cam_rig_shake(arc_cam_rig *r, float amount);          /* trauma 0..1 added; decays by itself */
 ARC_API void arc_cam_rig_snap(arc_cam_rig *r);                         /* no lag this update (after a teleport) */
+/* 0.10.36 RTS: move target / yaw / zoom from the player's input (before arc_cam_rig_update); the mouse wheel
+   belongs to the camera then. arc_cam_rig_set_terrain (under Terrain) puts its target on the ground. */
+ARC_API void arc_cam_rig_rts_input(arc_cam_rig *r, float dt);
 
 /* ======================================================================== */
 /* Terrain (0.9.6): height grids, splatted ground, scattered props          */
@@ -2745,6 +2763,7 @@ typedef struct {
 } arc_terrain_desc;
 ARC_API arc_terrain arc_terrain_create(const arc_terrain_desc *d);   /* {0} on bad input (logged) */
 ARC_API void   arc_terrain_destroy(arc_terrain t);
+ARC_API void   arc_cam_rig_set_terrain(arc_terrain t);   /* 0.10.36: ARC_RIG_RTS targets stand on this terrain ({0} = none) */
 ARC_API void   arc_terrain_draw(arc_terrain t, uint32_t tint);         /* from draw(); chunks cast and take shadows */
 /* 0.9.7: chunks out of view are skipped. With sun shadows on, chunks whose shadow can reach the view still draw; with a
    reflection plane on, all do (the mirror sees elsewhere). Chunks out of view cast no point/spot light shadows. */
@@ -2919,6 +2938,40 @@ ARC_API void arc_crowd_update(arc_crowd_unit *u, int n, arc_flow f, arc_spatial 
 /* formation slots around goal, rows facing the way the group travels, front units to the front row: slots[k] is for
    ids[k] (or unit k). Set u.slot = slots[k] and u.slotted = true after arc_crowd_order to use them. */
 ARC_API void arc_crowd_formation(const arc_crowd_unit *u, const int *ids, int n, arc_v3 goal, float spacing, arc_v3 *slots);
+
+/* ======================================================================== */
+/* RTS screens (0.10.36): box selection, bars over units, the minimap       */
+/* ======================================================================== */
+/* The camera is ARC_RIG_RTS (camera rigs). Selection is local UI that turns into the game's commands: arc_select_box
+   and arc_select_pick use the camera last drawn with (inside draw: the current view; in tick: last frame's viewport
+   under the point); the _ex forms take a camera and view size, so a tick picks the same units in a replay and in a
+   headless run that never drew. A point counts when its circle (radius world units, NULL = 0) touches the box on
+   screen; a pick is the nearest point whose sphere the ray through px passes (radius NULL = 0.5).
+     // tick: on release of a drag from G.drag_from (in pixels)
+     arc_camera c = arc_cam_rig_camera(&G.rig);
+     int n = arc_select_box_ex(&c, (float)arc_width(), (float)arc_height(), G.drag_from, arc_mouse(), pos, rad, G.n, ids, MAX);
+     // draw: arc_draw_select_box(G.drag_from, arc_mouse(), 0x60FF60); arc_draw_bars(bars, nb, 24, 4, 1.2f);
+   Bars and the minimap are 2D: drawn over the 3D, hidden by `hud off`, batched (white quads share a draw call). In
+   frame: rects of kind "select", `bars` {count, on_screen}, `minimap` {rect, dots, view: the camera's ground
+   trapezoid in pixels}. */
+ARC_API int  arc_select_box(arc_v2 a, arc_v2 b, const arc_v3 *pos, const float *radius, int n, int *out, int max);   /* returns the count (out: the first max) */
+ARC_API int  arc_select_box_ex(const arc_camera *c, float view_w, float view_h, arc_v2 a, arc_v2 b, const arc_v3 *pos, const float *radius, int n, int *out, int max);
+ARC_API int  arc_select_pick(arc_v2 px, const arc_v3 *pos, const float *radius, int n);    /* -1 = none */
+ARC_API int  arc_select_pick_ex(const arc_camera *c, float view_w, float view_h, arc_v2 px, const arc_v3 *pos, const float *radius, int n);
+ARC_API void arc_draw_select_box(arc_v2 a, arc_v2 b, uint32_t rgb);   /* the drag rectangle: outline and a faint fill */
+typedef struct { arc_v3 pos; float fill; uint32_t rgb; } arc_bar;    /* fill 0..1 */
+/* bars of width x height pixels at any zoom, lift world units above pos; off-screen ones are skipped (0 = 24 x 4) */
+ARC_API void arc_draw_bars(const arc_bar *bars, int n, float width_px, float height_px, float lift);
+typedef struct {
+    arc_texture ground;                  /* e.g. arc_terrain_splat_map or a baked colour map ({0}: plain dark) */
+    float x0, z0, x1, z1;                /* the world it covers: x0, z0 at the top left */
+    const arc_v3 *dots; const uint32_t *dot_rgb; int ndots; float dot_px;   /* dot_rgb NULL = white; dot_px 0 = 3 */
+    arc_texture fog;                     /* optional: multiplied over the map (white = seen; same value in r, g, b) */
+    const arc_cam_rig *rig;              /* optional: the camera's view on the ground, as a trapezoid */
+} arc_minimap;
+ARC_API void arc_draw_minimap(const arc_minimap *m, float x, float y, float w, float h);   /* screen rect, from draw */
+/* a pixel inside the drawn minimap -> the world point (y 0); false outside it */
+ARC_API bool arc_minimap_to_world(const arc_minimap *m, float x, float y, float w, float h, arc_v2 px, arc_v3 *out);
 
 /* ======================================================================== */
 /* Profiling                                                                */

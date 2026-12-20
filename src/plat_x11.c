@@ -165,7 +165,7 @@ static bool x_init(const arc_app *app, int w, int h) {
     Window root = RootWindow(X.dpy, vi->screen);
     XSetWindowAttributes swa; memset(&swa, 0, sizeof swa);
     swa.colormap = XCreateColormap(X.dpy, root, vi->visual, AllocNone);
-    swa.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | StructureNotifyMask | FocusChangeMask;
+    swa.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | StructureNotifyMask | FocusChangeMask | LeaveWindowMask;
     X.win = XCreateWindow(X.dpy, root, 0, 0, (unsigned)w, (unsigned)h, 0, vi->depth, InputOutput, vi->visual, CWColormap | CWEventMask, &swa);
     XFree(vi);
     XStoreName(X.dpy, X.win, app->title);
@@ -236,6 +236,9 @@ static void x_poll(void) {
                 int dx = e.xmotion.x - X.w / 2, dy = e.xmotion.y - X.h / 2;
                 if (dx || dy) { arc__input_mouse_rel((float)dx, (float)dy); XWarpPointer(X.dpy, None, X.win, 0, 0, 0, 0, X.w / 2, X.h / 2); }
             } else arc__input_mouse((float)e.xmotion.x, (float)e.xmotion.y);
+            break;
+        case LeaveNotify:   /* 0.10.36: out of the window with no button held: (-1, -1), so edge panning stops */
+            if (!X.cap_on && e.xcrossing.mode == NotifyNormal && !(e.xcrossing.state & (Button1Mask | Button2Mask | Button3Mask))) arc__input_mouse(-1, -1);
             break;
         case ConfigureNotify: X.w = e.xconfigure.width; X.h = e.xconfigure.height; arc__set_size(X.w, X.h); break;
         case FocusOut: arc__input_clear(); if (X.ic) XUnsetICFocus(X.ic); X.focused = false; x_apply_capture(); x_mode_focus(false); break;

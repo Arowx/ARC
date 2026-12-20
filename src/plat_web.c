@@ -118,6 +118,12 @@ static void web_mouse_capture(bool on) {
 }
 static bool web_mouse_captured(void) { return web_locked(); }
 static bool web_mouse_raw(void) { return web_locked() && web_raw_flag(); }   /* 0.10.27 */
+/* 0.10.36: out of the canvas with no button held: (-1, -1), so edge panning stops */
+static bool on_mouse_leave(int type, const EmscriptenMouseEvent *e, void *u) {
+    (void)type; (void)u;
+    if (!web_locked() && !e->buttons) arc__input_mouse(-1, -1);
+    return false;
+}
 static bool on_mouse(int type, const EmscriptenMouseEvent *e, void *u) {
     (void)u;
     if (web_locked()) {
@@ -215,6 +221,7 @@ static bool web_init(const arc_app *app, int w, int h) {
     emscripten_set_mousedown_callback("#canvas", NULL, 1, on_mouse);
     emscripten_set_mouseup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, NULL, 1, on_mouse);
     emscripten_set_mousemove_callback("#canvas", NULL, 1, on_mouse);
+    emscripten_set_mouseleave_callback("#canvas", NULL, 1, on_mouse_leave);   /* 0.10.36 */
     emscripten_set_wheel_callback("#canvas", NULL, 1, on_wheel);
     emscripten_set_blur_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, NULL, 1, on_blur);
     emscripten_set_touchstart_callback("#canvas", NULL, 1, on_touch);
