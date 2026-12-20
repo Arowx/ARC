@@ -2,6 +2,46 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.36 — 20 Dec 2026: RTS camera, selection, bars and minimap (RTS #37)
+
+The last of the three RTS requests. Existing rig kinds and their defaults are unchanged.
+
+- **`ARC_RIG_RTS`:** a perspective strategy camera over `target`.
+  - New fields: `zoom`, `zoom_min`, `zoom_max` (12, 6, 60), `pitch_near`, `pitch_far` (0.9, 1.25 rad: the pitch eases
+    up as it zooms out), `pan_speed` (25 at zoom 20, scaled with zoom), `edge_pan` (12 px; < 0 off), `rotate_speed`
+    (1.5 rad/s). Runtime: `zoom_now`, `pitch_now`.
+  - `arc_cam_rig_rts_input(r, dt)` in tick reads WASD / arrows (by position with physical keys), the screen edge, the
+    wheel, Q / E and a middle-button drag. Edge panning is off while the mouse is captured, outside the window, or
+    not yet placed (headless runs start at 0,0).
+  - `bounds` hold the target; `follow_lag` smooths pans and zoom. `arc_cam_rig_set_terrain(t)` keeps the target on
+    the ground.
+  - `cam` prints zoom, pitch and yaw; `frame.camera.rig` has them; `cam rig rts` works.
+- **Mouse leaving the window:** on Windows (`WM_MOUSELEAVE`), X11 (`LeaveNotify`) and the web (`mouseleave` on the
+  canvas), the mouse now reads (-1, -1) once it leaves with no button held, until it comes back. Before, it stayed
+  at the last position inside.
+- **Selection:**
+  - `arc_select_box` / `arc_select_pick` use the camera last drawn with (viewport-aware).
+  - `arc_select_box_ex` / `arc_select_pick_ex` take a camera and view size, for tick code, headless runs and replays.
+  - A point counts when its circle touches the box on screen; a pick is the nearest sphere along the ray.
+  - `arc_draw_select_box` draws the drag rectangle (outline and faint fill), listed in `frame.rects` with `"kind":
+    "select"`.
+- **Bars:** `arc_bar`, `arc_draw_bars(bars, n, width_px, height_px, lift)`.
+  - A fixed pixel size at any zoom, drawn over the 3D, culled off screen, hidden by `hud off`, batched into the 2D
+    draw call.
+  - `frame.bars` {count, on_screen}.
+- **Minimap:** `arc_minimap`, `arc_draw_minimap`, `arc_minimap_to_world`.
+  - Draws the ground texture (or plain dark), the fog multiplied over it, dots, the rig's view trapezoid on the
+    ground and a border.
+  - `frame.minimap` {rect, dots, view}.
+- `ARC_HAS_RTS_UI` 1036.
+- **`samples/rts`:**
+  - The RTS rig, drag and click selection (all teams), right-click orders (on the minimap too), left-click on the
+    minimap looks there, and bars and the minimap.
+  - Commands: `look_at X Z`, `minimap_click U V`.
+  - The dump gains `cam` {x, z, zoom, pitch, yaw}.
+- `tests/rts_check.md` gains the issue's three blocks (10 blocks, 33 checks). Self-test `tests/test_v1036.c`: rig
+  defaults, zoom limits, bounds, pitch easing, other rigs unchanged, box / pick through a camera, minimap mapping.
+
 ## 0.10.35 — 20 Dec 2026: flow fields and crowds (RTS #36)
 
 The second RTS request: one flow field per order, and crowds that follow them. Navmeshes and `arc_nav_agent` are

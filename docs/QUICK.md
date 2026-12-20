@@ -59,9 +59,10 @@ arc_app arc_main(int argc, char **argv) {
 - [Physics (0.9.4): deterministic rigid bodies](api/physics.md) - 53 names
 - [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md) - 10 names
 - [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md) - 29 names
-- [Action (0.10.0): AI brains, senses, shots, camera rigs](api/action.md) - 80 names
-- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 36 names
+- [Action (0.10.0): AI brains, senses, shots, camera rigs](api/action.md) - 81 names
+- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 37 names
 - [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md) - 23 names
+- [RTS screens (0.10.36): box selection, bars over units, the minimap](api/rts-screens.md) - 10 names
 - [Profiling](api/profiling.md) - 3 names
 - [Files](api/files.md) - 5 names
 - [Loading in the background (0.7.1)](api/loading-in-the-background.md) - 21 names
@@ -1070,6 +1071,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_cam_rig_blending`
 - `arc_cam_rig_shake` - trauma 0..1 added; decays by itself
 - `arc_cam_rig_snap` - no lag this update (after a teleport)
+- `arc_cam_rig_rts_input` - 0.10.36 RTS: move target / yaw / zoom from the player's input (before arc_cam_rig_update)…
 
 ## [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md)
 
@@ -1077,6 +1079,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_terrain_desc` _(type)_
 - `arc_terrain_create` - {0} on bad input (logged)
 - `arc_terrain_destroy`
+- `arc_cam_rig_set_terrain` - 0.10.36: ARC_RIG_RTS targets stand on this terrain ({0} = none)
 - `arc_terrain_draw` - from draw(); chunks cast and take shadows
 - `arc_terrain_drawn` - chunks the last arc_terrain_draw drew
 - `arc_terrain_chunk_count`
@@ -1134,6 +1137,19 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_crowd_order` - give units (ids[0..n-1], or the first n when ids is NULL) a field (-1 = hold where they a…
 - `arc_crowd_update` - every tick: each unit follows its field, steers round slower units ahead, is pushed apart…
 - `arc_crowd_formation` - formation slots around goal, rows facing the way the group travels, front units to the fr…
+
+## [RTS screens (0.10.36): box selection, bars over units, the minimap](api/rts-screens.md)
+
+- `arc_select_box` - returns the count (out: the first max)
+- `arc_select_box_ex`
+- `arc_select_pick` - -1 = none
+- `arc_select_pick_ex`
+- `arc_draw_select_box` - the drag rectangle: outline and a faint fill
+- `arc_bar` _(type)_ - fill 0..1
+- `arc_draw_bars` - bars of width x height pixels at any zoom, lift world units above pos; off-screen ones ar…
+- `arc_minimap` _(type)_
+- `arc_draw_minimap` - screen rect, from draw
+- `arc_minimap_to_world` - a pixel inside the drawn minimap -> the world point (y 0); false outside it
 
 ## [Profiling](api/profiling.md)
 

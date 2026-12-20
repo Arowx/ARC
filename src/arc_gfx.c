@@ -2546,7 +2546,10 @@ void arc_draw_texture_ex(arc_texture t, float sx, float sy, float sw, float sh, 
 
 /* ---- 0.9.0 frame description: 2D recorded while on (the `frame` command turns it on for one render) ---- */
 typedef struct { float x, y, w, h; uint32_t rgb; int off; uint32_t tgt; float scale; } frec_text;
-typedef struct { float x, y, w, h; uint32_t rgb, tex, tgt; } frec_quad;
+typedef struct { float x, y, w, h; uint32_t rgb, tex, tgt; uint8_t kind; } frec_quad;   /* kind 1: arc_draw_select_box (0.10.36) */
+static uint8_t g_fr_kind;
+void arc__rts_frame_reset(void);
+void arc__rts_json(arc_json *j);
 /* 0.10.7 (Moonbase Raid): a render target drawn somewhere (the screen or another target): its source rectangle in the
    target's pixels and where that lands, so things drawn into the target can be placed on the screen */
 typedef struct { uint32_t tex, into; float sx, sy, sw, sh, x0, y0, x1, y1; } frec_blit;
@@ -2576,7 +2579,7 @@ static uint32_t fr_map(uint32_t tgt, float b[4]) {
     return tgt;
 }
 void arc__frame_target_name(uint32_t id, char *out, size_t n) { if (id < ARC__MAX_TEXTURES && g_tname[id][0]) snprintf(out, n, "%s", g_tname[id]); else snprintf(out, n, "#%u", (unsigned)id); }
-void arc__frame_record(bool on) { g_fr.on = on; g_fr.depth = 0; g_fr.nt = g_fr.ns = g_fr.nr = g_fr.nchars = g_fr.nb = 0; }
+void arc__frame_record(bool on) { arc__rts_frame_reset(); g_fr.on = on; g_fr.depth = 0; g_fr.nt = g_fr.ns = g_fr.nr = g_fr.nchars = g_fr.nb = 0; }
 /* 0.10.9 (Moonbase Raid) immediate mode: every tick's frame is recorded while it is drawn (arc__frame_record(true)
    before the tick), then kept, recording off (this), so `frame` describes the frame it shows without drawing again */
 void arc__frame_keep(void) { g_fr.on = false; g_fr.depth = 0; }
@@ -2595,7 +2598,7 @@ static void fr_quad(bool sprite, float x, float y, float w, float h, uint32_t rg
     frec_quad *q = sprite ? (g_fr.ns < 256 ? &g_fr.sp[g_fr.ns++] : NULL) : (g_fr.nr < 256 ? &g_fr.rc[g_fr.nr++] : NULL);
     if (q && R.vp_cur >= 0 && R.target_depth == 1) { x += (float)R.vps[R.vp_cur].x; y += (float)R.vps[R.vp_cur].y; }
     x += g_off_x; y += g_off_y;   /* 0.10.13 */
-    if (q) { q->x = x; q->y = y; q->w = w; q->h = h; q->rgb = rgb; q->tex = tex; q->tgt = arc__frame_target(); }
+    if (q) { q->x = x; q->y = y; q->w = w; q->h = h; q->rgb = rgb; q->tex = tex; q->tgt = arc__frame_target(); q->kind = g_fr_kind; }
 }
 /* 0.10.7: arc_draw_texture_ex is listed in frame.sprites; a render target's placement is kept (fr_blit) */
 static void fr_texture_ex(uint32_t tex, float sx, float sy, float sw, float sh, const float *X, const float *Y, float radians, uint32_t tint) {
@@ -3747,6 +3750,7 @@ void arc__frame_json(arc_json *j) {
         arc_json_end(j);
     }
     arc__markers_json(j);   /* 0.9.9 ground markers */
+    arc__rts_json(j);       /* 0.10.36 bars, minimap */
     /* 2D, as drawn (only while recording) */
     arc_json_arr_k(j, "texts");
     for (int i = 0; i < g_fr.nt; i++) {
@@ -3771,6 +3775,7 @@ void arc__frame_json(arc_json *j) {
             arc_json_arr_k(j, "box"); arc_json_num(j, (int)bx[0]); arc_json_num(j, (int)bx[1]); arc_json_num(j, (int)(bx[2] + 0.5f)); arc_json_num(j, (int)(bx[3] + 0.5f)); arc_json_end(j);
             if (q->tgt) fr_json_target(j, -1, q->tgt, to, tb);
             arc_json_str_k(j, "rgb", hx);
+            if (q->kind == 1) arc_json_str_k(j, "kind", "select");
             if ((q->rgb >> 24) && (q->rgb >> 24) != 255) arc_json_num_k(j, "alpha", (double)(q->rgb >> 24) / 255.0);
             arc_json_end(j);
         }

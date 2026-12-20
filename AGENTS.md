@@ -377,6 +377,22 @@ cost changes by themselves; `arc_flow_get_stats(flow).builds` counts builds for 
 `arc_flow_blocked_at(pos)` counts. `samples/rts` shows it (`select all; order 110 110; build wall 40 0 44 100`,
 `bench`).
 
+## RTS controls: camera, selection, bars, minimap (0.10.36)
+
+- **Camera:** an `arc_cam_rig` with `.kind = ARC_RIG_RTS` (`target` on the ground, `yaw`; `bounds` + `has_bounds` for the
+  map; `follow_lag` about 0.12). In tick: `arc_cam_rig_rts_input(&G.rig, dt)` (WASD / arrows by position, screen edge,
+  wheel zoom with the pitch easing up, Q / E and middle-drag turn), then `arc_cam_rig_update`. `yaw = pi` looks toward
+  -z with +x to the right. Put `target_now`, `zoom_now`, `pitch_now` in `dump()`; `frame.camera.rig` has them too.
+  `arc_cam_rig_set_terrain(t)` keeps the target on the ground. The mouse reports (-1, -1) once it leaves the window
+  with no button held, which stops edge panning.
+- **Selection in tick:** `arc_select_box_ex(&cam, w, h, drag_from, arc_mouse(), pos, radius, n, ids, max)` and
+  `arc_select_pick_ex` with `cam = arc_cam_rig_camera(&G.rig)`: the _ex forms work in headless runs and replays.
+  In draw, `arc_draw_select_box(drag_from, arc_mouse(), rgb)` (`frame.rects[kind=select]`).
+- **Bars:** `arc_draw_bars(bars, n, 24, 4, lift)` in draw (`frame.bars.count` / `.on_screen`).
+- **Minimap:** fill an `arc_minimap` (world rect, dots, optional ground texture, fog, `rig` for the view trapezoid),
+  `arc_draw_minimap(&m, x, y, w, h)` in draw and `arc_minimap_to_world` on clicks (`frame.minimap.dots`, `.view`).
+- `samples/rts` has all of it: `look_at X Z`, `minimap_click U V`, mouse drags, `wheel N`.
+
 ## Up to 16 players (0.10.31)
 
 Turn-based sessions (LAN and relay) take up to `ARC_NET_MAX_PLAYERS` = 16 players (`d.max_players` 2..16, 0 = 16);
