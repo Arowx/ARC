@@ -2,6 +2,29 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.38 — 20 Dec 2026: an RTS template (Toy Box Battalion)
+
+Allan asked for a template RTS with Ludo art (toy soldiers, a skirmish against the AI). No engine changes; it uses
+the three RTS releases (spatial hash, flow fields and crowds, the RTS camera / selection / bars / minimap).
+
+- **`new_game.py MyGame --template rts`** makes Toy Box Battalion: green plastic army men against tan ones on a play
+  rug among giant crayons, alphabet blocks and toy trees.
+  - **Economy:** workers dig 10 toy bricks at a time from heaps and carry them to the HQ; bricks buy workers, a
+    Barracks (riflemen) and a Factory (tanks). Buildings rise while workers build them.
+  - **Fighting:** riflemen fire tracers; tanks lob shells that splash; attack-move (CTRL + right-click) fights on the
+    way; units defend themselves and come to help when workers are hit.
+  - **The AI:** gathers, builds, keeps an army, defends its base and attacks in growing waves from 3:30. Blow up its
+    HQ to win.
+  - **Controls:** an RTS camera (WASD, the edge, wheel, Q / E), drag and click selection, right-click orders, a
+    command panel with hotkeys, rally points, a minimap, health bars, selection rings, a building ghost.
+- **Art** (Ludo, about 70 credits): rigged worker and rifleman with idle, walk, dig, build, shoot and death clips; a
+  rifle held in the hand; tank, HQ, Barracks, Factory, brick heaps, blocks, trees, crayons; the rug tile; 10 sound
+  effects, 6 voice lines and a toy-march music loop. One green model draws both armies (`recolour`).
+- `tests/acceptance.md`: 9 blocks, 63 checks (gathering, building, combat, the AI's waves, winning and losing, the
+  mouse, save / load / rewind). A scripted good opening beats the AI in about six minutes; doing nothing loses in
+  about six.
+- `build.bat test` makes and checks 8 templates (`build.sh` finds them by itself).
+
 ## 0.10.37 — 20 Dec 2026: stylised water (Tidepunk)
 
 Nothing changes for games that don't call `arc_draw_water`: no new pass, no new frame JSON.

@@ -160,13 +160,13 @@ echo ARC ok import
 python tools\arc_release.py --game tests\doctor_fixture --dry-run > build\release.txt
 findstr /c:"doctor  FAIL" build\release.txt >nul || (type build\release.txt & echo ARC error release dry run & exit /b 1)
 echo ARC ok release dry run
-for %%T in (tactics shooter platformer racer cards deck fps) do (
+for %%T in (tactics shooter platformer racer cards deck fps rts) do (
   if exist build\tpl_%%T rmdir /s /q build\tpl_%%T
   python tools\new_game.py build\tpl_%%T --template %%T --title "Template %%T" >nul || (echo ARC error template %%T & exit /b 1)
   python tools\arc_check.py build\tpl_%%T\tests\acceptance.md > build\tpl_%%T.txt 2>&1 || (type build\tpl_%%T.txt & echo ARC error template %%T & exit /b 1)
   echo template %%T passed
 )
-echo ARC ok templates 7
+echo ARC ok templates 8
 rem 0.9.8: every program ARC ships compiled with /W3 /WX: any MSVC warning fails the test (file and line printed)
 python tools\warn_check.py --msvc
 rem 0.9.8: --draw-last, --shot-at, --no-assets, reset, arc_batch, arc_import --fit
