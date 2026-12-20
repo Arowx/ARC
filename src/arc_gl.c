@@ -434,6 +434,63 @@ static const char *SKY_FS =   /* the same gradient as the soft renderer's sky_fi
     "  vec3 d = b.xyz / b.w - a.xyz / a.w; float t = d.y / length(d);\n"
     "  o_col = vec4(mix(u_hor.rgb, t >= 0.0 ? u_top.rgb : u_bot.rgb, min(abs(t), 1.0)), 1.0);\n"
     "}\n";
+/* 0.10.37 water (arc_draw_water): the soft renderer's water_px line for line; the depth drawn so far on unit 6, the
+   mirror pass on 9, the game's normal map on 7. u_vs: width, height, flip, reversed-Z; u_rp: mirror on, -, 1/w, 1/h */
+static const char *WATER_FS =
+    "uniform highp sampler2D u_depth; uniform sampler2D u_rtex, u_ntex; uniform mat4 u_ivp; uniform vec4 u_w[7];\n"
+    "uniform vec4 u_eye, u_ld, u_lc, u_amb, u_fc, u_fog, u_et, u_eh, u_vs, u_rp; uniform float u_time, u_hasd; out vec4 o_col;\n"
+    "float wh(int x, int y) { highp uint h = uint(x) * 73856093u ^ uint(y) * 19349663u; h = (h ^ (h >> 13u)) * 1274126177u; h ^= h >> 16u; return float(h & 0xFFFFu) / 65535.0; }\n"
+    "float wn(vec2 p) { vec2 f = floor(p), a = p - f; ivec2 i = ivec2(f); a = a * a * (3.0 - 2.0 * a);\n"
+    "  float p0 = wh(i.x, i.y), p1 = wh(i.x + 1, i.y), p2 = wh(i.x, i.y + 1), p3 = wh(i.x + 1, i.y + 1);\n"
+    "  float r0 = p0 + (p1 - p0) * a.x; return r0 + ((p2 + (p3 - p2) * a.x) - r0) * a.y; }\n"
+    "float wht(vec2 q, float t, float sp) { return wn(q + vec2(t * sp * 0.7, t * sp * 0.4)) * 0.6 + wn(q * 2.3 + vec2(-t * sp * 0.5, t * sp * 0.8)) * 0.4; }\n"
+    "vec3 unp(vec2 n, float z) { vec4 v = u_ivp * vec4(n, z, 1.0); return v.xyz / (abs(v.w) < 1e-12 ? 1e-12 : v.w); }\n"
+    "void main() {\n"
+    "  float L = u_w[0].x; vec2 nd = gl_FragCoord.xy / u_vs.xy * 2.0 - 1.0; nd.y *= u_vs.z;\n"
+    "  vec3 O = unp(nd, u_vs.w > 0.5 ? 1.0 : -1.0), D = unp(nd, 0.0) - O; if (length(D) < 1e-12) discard; D = normalize(D);\n"
+    "  if (O.y <= L || D.y > -1e-5) discard;\n"
+    "  float tp = (L - O.y) / D.y; vec3 H = vec3(O.x + D.x * tp, L, O.z + D.z * tp);\n"
+    "  if (u_w[0].w > 0.0 && (H.x < u_w[1].x || H.x > u_w[1].z || H.z < u_w[1].y || H.z > u_w[1].w)) discard;\n"
+    "  float dep = u_hasd > 0.5 ? texelFetch(u_depth, ivec2(gl_FragCoord.xy), 0).r : (u_vs.w > 0.5 ? 0.0 : 1.0);\n"
+    "  bool scene = u_vs.w > 0.5 ? dep > 0.0 : dep < 1.0; float ts = 1e30, dv = 1e30; vec3 Sp = vec3(0.0);\n"
+    "  if (scene) { Sp = unp(nd, dep * 2.0 - 1.0); ts = dot(Sp - O, D); if (ts <= tp) discard; dv = L - Sp.y; }\n"
+    "  float dr = ts - tp, t = u_time, s = u_w[5].x, sp = u_w[5].y, k = u_w[5].z; vec3 n;\n"
+    "  if (u_w[6].x > 0.0) {\n"
+    "    vec2 a = textureLod(u_ntex, fract(H.xz * s * 0.5 + vec2(t * sp * 0.05, t * sp * 0.03)), 0.0).rg;\n"
+    "    vec2 b = textureLod(u_ntex, fract(H.xz * s * 0.37 - vec2(t * sp * 0.02, t * sp * 0.04)), 0.0).rg;\n"
+    "    n = vec3((a.x + b.x - 1.0) * k * 2.0, 1.0, (a.y + b.y - 1.0) * k * 2.0);\n"
+    "  } else {\n"
+    "    vec2 q = H.xz * s; float e = 0.15;\n"
+    "    float hx = (wht(q + vec2(e, 0.0), t, sp) - wht(q - vec2(e, 0.0), t, sp)) / (2.0 * e);\n"
+    "    float hz = (wht(q + vec2(0.0, e), t, sp) - wht(q - vec2(0.0, e), t, sp)) / (2.0 * e);\n"
+    "    n = vec3(-hx * k, 1.0, -hz * k);\n"
+    "  }\n"
+    "  n = normalize(n); vec3 V = -D;\n"
+    "  float kd = clamp(dv / u_w[0].y, 0.0, 1.0), ndl = max(dot(n, u_ld.xyz), 0.0);\n"
+    "  vec3 col = mix(u_w[2].rgb, u_w[3].rgb, kd) * (u_amb.rgb + u_lc.rgb * ndl);\n"
+    "  float ndv = max(dot(n, V), 0.0), om = 1.0 - ndv, fr = 0.02 + 0.98 * om * om * om * om * om; vec3 rc;\n"
+    "  float ry = D.y - 2.0 * dot(D, n) * n.y;\n"
+    "  if (u_w[6].y > 0.0 && u_rp.x > 0.0) rc = textureLod(u_rtex, gl_FragCoord.xy * u_rp.zw + 0.03 * vec2(n.x, -n.z), 0.0).rgb;\n"
+    "  else rc = mix(u_eh.rgb, u_et.rgb, clamp(ry, 0.0, 1.0)) * u_et.w;\n"
+    "  col = mix(col, rc, clamp(u_w[4].w * (0.25 + 0.75 * fr), 0.0, 1.0));\n"
+    "  vec3 hv = u_ld.xyz + V; float hl = length(hv);\n"
+    "  col += u_lc.rgb * (hl > 1e-6 ? pow(max(dot(n, hv) / hl, 0.0), 240.0) * 0.9 : 0.0);\n"
+    "  float a = scene ? 1.0 - u_w[0].z * (1.0 - kd) : 1.0, caust = 0.0;\n"
+    "  if (scene && u_w[5].w > 0.0) {\n"
+    "    vec2 c = Sp.xz * 1.3 + n.xz * 0.6;\n"
+    "    float cv = 1.0 - abs(wn(c + vec2(t * 0.25, -t * 0.2)) + wn(c * 1.4 + vec2(-t * 0.2, t * 0.17)) - 1.0);\n"
+    "    cv *= cv; cv *= cv; cv *= cv; caust = u_w[5].w * cv * (1.0 - kd) * (1.0 - a) * 0.9;\n"
+    "  }\n"
+    "  float dfo = min(dv, dr * 0.7), edge = 1.0 - clamp(dfo / u_w[2].w, 0.0, 1.0);\n"
+    "  float fn = wn(H.xz * 1.7 + vec2(t * 0.12, t * 0.07) + n.xz * 0.8) * 0.65 + wn(H.xz * 4.3 + vec2(-t * 0.15, t * 0.11)) * 0.35;\n"
+    "  float foam = clamp((edge * edge * 1.3 + (fn - 0.5) - 0.45) * 5.0, 0.0, 1.0);\n"
+    "  foam = max(foam, smoothstep(0.85, 1.0, edge)) * u_w[3].w;\n"
+    "  col = mix(col, u_w[4].rgb * (u_amb.rgb + u_lc.rgb * 0.8), foam); a = max(a, foam);\n"
+    "  float fog = 0.0, dist = length(H - u_eye.xyz);\n"
+    "  if (u_fog.z > 0.0) { if (u_fog.w > 0.0) { float kk = u_fog.w * dist; fog = 1.0 - exp(-kk * kk); } else fog = clamp((dist - u_fog.x) * u_fog.y, 0.0, 1.0); }\n"
+    "  col = mix(col, u_fc.rgb, fog);\n"
+    "  o_col = vec4(col * a + caust * u_lc.rgb * (1.0 - fog), a);\n"
+    "}\n";
 static const char *DOWN_FS =
     "in vec2 v_uv; uniform sampler2D u_src; uniform vec2 u_texel; uniform float u_threshold; out vec4 o_col;\n"
     "bool badf(float x) { highp uint u = floatBitsToUint(x); return (u & 0x7F800000u) == 0x7F800000u; }\n"   /* 0.10.12: NaN or Inf (bit test: no compiler folds it) */
@@ -600,7 +657,7 @@ static struct {
     GLuint shadow_prog, shadow_tex, shadow_fbo, shadow_dummy; int shadow_res;
     GLint u_svp, u_sh, u_shadow, us_vp, us_flip, us_bones, us_tex, u_cvp, u_cp, u_shc;
     /* post-processing: the screen's 3D in HDR (optionally multisampled, resolved), bloom levels */
-    GLuint down_prog, up_prog, comp_prog, post_vao, sky_prog;
+    GLuint down_prog, up_prog, comp_prog, post_vao, sky_prog, water_prog; GLint uw[20];   /* uw: 0.10.37 water uniforms */
     GLint uk_ivp, uk_top, uk_hor, uk_bot;
     GLint ud_src, ud_texel, ud_thr, uu_src, uu_down, uu_texel, uc_scene, uc_bloom, uc_p0, uc_p1, uc_p2, uc_tilt, uc_ao, uc_lut, uc_p3, uc_p4, uc_res, uc_nan;
     GLuint ssao_prog; GLint ua_depth, ua_ivp, ua_vp, ua_ss;
@@ -870,6 +927,11 @@ static bool gl_init(void) {
         }
     }
     glGenVertexArrays(1, &GL.post_vao);
+    GL.water_prog = gl_program(POST_VS, WATER_FS);   /* 0.10.37 */
+    if (GL.water_prog) {
+        static const char *UN[19] = { "u_depth", "u_rtex", "u_ntex", "u_ivp", "u_w", "u_eye", "u_ld", "u_lc", "u_amb", "u_fc", "u_fog", "u_et", "u_eh", "u_vs", "u_rp", "u_time", "u_hasd", NULL, NULL };
+        for (int i = 0; i < 17; i++) GL.uw[i] = glGetUniformLocation(GL.water_prog, UN[i]);
+    }
     GL.sky_prog = gl_program(POST_VS, SKY_FS);
     if (GL.sky_prog) {
         GL.uk_ivp = glGetUniformLocation(GL.sky_prog, "u_ivp"); GL.uk_top = glGetUniformLocation(GL.sky_prog, "u_top");
@@ -1458,9 +1520,8 @@ static bool gl_soft_blit(GLuint from, int pw, int ph, GLenum fmt) {
 /* 0.7 soft particles: copy the depth drawn so far (the bound framebuffer's) into a texture the mesh shader reads.
    A blit needs the same depth format on both sides: the framebuffers ARC makes are DEPTH_COMPONENT24; for the
    window's own the formats are tried in turn once and the one that works is kept. false: particles stay hard */
-static bool gl_soft_depth(const arc__pass *P, int pw, int ph) {
+static bool gl_depth_copy(int pw, int ph) {   /* (0.10.37 split out: water reads it too) */
     static const GLenum FMTS[5] = { GL_DEPTH_COMPONENT24, GL_DEPTH24_STENCIL8, GL_DEPTH_COMPONENT16, GL_DEPTH_COMPONENT32F, GL_DEPTH32F_STENCIL8 };
-    if (GL.u_soft < 0) return false;
     GLint cur = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &cur);
     bool ok = false;
     if (cur != 0) ok = gl_soft_blit((GLuint)cur, pw, ph, GL.dfmt);
@@ -1470,11 +1531,39 @@ static bool gl_soft_depth(const arc__pass *P, int pw, int ph) {
         if (!ok) { GL.soft_win = -1; fprintf(stderr, "ARC log soft particles: the window's depth can't be copied here: drawn hard (post-processing on makes them work)\n"); }
     }
     while (glGetError() != GL_NO_ERROR) {}
-    if (!ok) return false;
+    return ok;
+}
+static bool gl_soft_depth(const arc__pass *P, int pw, int ph) {
+    if (GL.u_soft < 0 || !gl_depth_copy(pw, ph)) return false;
     float sw[4] = { (float)pw, (float)ph, 1, 0 };
     glUniform4fv(GL.u_soft, 1, sw); glUniformMatrix4fv(GL.u_ivp, 1, GL_FALSE, P->ivp);
     glActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_2D, GL.soft_tex); glActiveTexture(GL_TEXTURE0);
     return true;
+}
+/* 0.10.37 arc_draw_water: a full-screen pass over what is drawn so far, premultiplied, no depth test or write */
+static void gl_water(const arc__pass *P, int pw, int ph, float flip) {
+    if (!GL.water_prog) return;
+    bool hasd = gl_depth_copy(pw, ph);
+    glUseProgram(GL.water_prog);
+    glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    uint32_t rt = P->refl_tex && GL.tex[P->refl_tex] ? P->refl_tex : 0;
+    bool nm = P->wtr[24] > 0 && P->water_nmap && GL.tex[P->water_nmap];
+    float w[28]; memcpy(w, P->wtr, sizeof w); w[24] = nm ? 1.0f : 0.0f; w[25] = rt ? w[25] : 0.0f;
+    float eye[4] = { P->eye.x, P->eye.y, P->eye.z, 0 }, vs[4] = { (float)pw, (float)ph, flip, P->zrev ? 1.0f : 0.0f };
+    float rp[4] = { rt ? 1.0f : 0.0f, 0, 1.0f / (float)pw, 1.0f / (float)ph };
+    glUniform1i(GL.uw[0], 6); glUniform1i(GL.uw[1], 9); glUniform1i(GL.uw[2], 7);
+    glUniformMatrix4fv(GL.uw[3], 1, GL_FALSE, P->ivp); glUniform4fv(GL.uw[4], 7, w);
+    glUniform4fv(GL.uw[5], 1, eye); glUniform4fv(GL.uw[6], 1, P->light_dir); glUniform4fv(GL.uw[7], 1, P->light_col);
+    glUniform4fv(GL.uw[8], 1, P->ambient); glUniform4fv(GL.uw[9], 1, P->fog_col); glUniform4fv(GL.uw[10], 1, P->fog);
+    glUniform4fv(GL.uw[11], 1, P->env); glUniform4fv(GL.uw[12], 1, P->env + 4); glUniform4fv(GL.uw[13], 1, vs); glUniform4fv(GL.uw[14], 1, rp);
+    glUniform1f(GL.uw[15], P->time); glUniform1f(GL.uw[16], hasd ? 1.0f : 0.0f);
+    glActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_2D, hasd ? GL.soft_tex : GL.tex[1]);
+    glActiveTexture(GL_TEXTURE9); glBindTexture(GL_TEXTURE_2D, GL.tex[rt ? rt : 1]);
+    glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, GL.tex[nm ? P->water_nmap : 1]);
+    glActiveTexture(GL_TEXTURE0);
+    gl_fullscreen();
+    glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST); glDepthFunc(GL.zless); glEnable(GL_CULL_FACE); glDisable(GL_BLEND);
 }
 static void gl_draw_2d(const arc__frame_data *f, const arc__pass *P, int pw, int ph, float flip);
 /* 0.8.2: after a target's last pass of the frame with its own post: post from its scene buffer into the target (ssao
@@ -1569,6 +1658,7 @@ static void gl_render(const arc__frame_data *f) {
             glDrawArrays(GL_TRIANGLES, P->ltri_first, P->ltri_count);
             glDepthMask(GL_TRUE); glDisable(GL_BLEND); glEnable(GL_CULL_FACE);
         }
+        if (P->water) gl_water(P, pw, ph, flip);   /* 0.10.37 */
         if (P->tb_count) {                      /* see-through and additive meshes, already sorted back to front */
             gl_mesh_uniforms(P, flip, false);
             if (P->soft) gl_soft_depth(P, pw, ph);

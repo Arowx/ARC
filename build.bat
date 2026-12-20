@@ -99,6 +99,9 @@ python tools\arc_check.py tests\action_check.md --exe build\action_headless.exe 
 rem 0.10.34: the spatial hash (samples\rts, RTS #35)
 cl %CFLAGS% /DARC_HEADLESS_ONLY samples\rts\rts.c src\arc.c /Fo:build\ /Fe:build\rts_headless.exe || exit /b 1
 python tools\arc_check.py tests\rts_check.md --exe build\rts_headless.exe || exit /b 1
+rem 0.10.37: water (samples\water, Tidepunk)
+cl %CFLAGS% /DARC_HEADLESS_ONLY samples\water\water.c src\arc.c /Fo:build\ /Fe:build\water_headless.exe || exit /b 1
+python tools\arc_check.py tests\water_island_check.md --exe build\water_headless.exe || exit /b 1
 rem 0.10.1: review sheets and UI layout (tests\review_game.c)
 cl %CFLAGS% /DARC_HEADLESS_ONLY tests\review_game.c src\arc.c /Fo:build\ /Fe:build\review_headless.exe || exit /b 1
 python tools\arc_check.py tests\review_check.md --exe build\review_headless.exe || exit /b 1
@@ -127,6 +130,7 @@ python tools\arc_check.py tests\lines2d_check.md --exe build\demo_headless.exe |
 python tools\arc_check.py tests\music_loop_check.md --exe build\demo_headless.exe || exit /b 1
 python tools\arc_check.py tests\scroll_panel_check.md --exe build\demo_headless.exe || exit /b 1
 python tools\arc_check.py tests\demo_check.md --exe build\demo_headless.exe || exit /b 1
+python tools\arc_check.py tests\water_check.md --exe build\demo_headless.exe || exit /b 1
 python tools\arc_request.py tests\offset2d_check.md --game test --dry-run > NUL || exit /b 1
 python tests\launch_prompt_test.py || exit /b 1
 python tools\arc_check.py tools\tests\two_blocks.md > build\two_blocks.txt

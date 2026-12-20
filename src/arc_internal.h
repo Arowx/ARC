@@ -171,6 +171,18 @@ typedef struct {
        that clears draws the sky (screen rules), the game's post effects run on it (the target post path), and
        cascades follow its camera. The viewport is copied onto the screen afterwards by a 2D quad (no blend). */
     int vport;
+    /* 0.10.37 water (arc_draw_water): water 1 = draw a water surface after the pass's solid meshes, immediate triangles,
+       lines and thick lines, before its see-through meshes: a full-screen pass that reads the depth drawn so far
+       (as soft particles do) and blends premultiplied (ONE, ONE_MINUS_SRC_ALPHA) without testing or writing depth.
+       wtr, 7 x vec4: { level, deep, clarity, area on }, { x0, z0, x1, z1 }, { shallow rgb, foam width },
+       { deep rgb, foam amount }, { foam rgb, reflect }, { wave scale, wave speed, wave strength, caustics },
+       { normal map on, reflection on, 0, 0 }. water_nmap: the normal map texture (0 = none). Shading (all backends,
+       see water_px in arc_soft.c, which is the reference): E = eye, D = the pixel's ray; nothing when E.y <= level or
+       D.y >= -1e-5; tp = (level - E.y) / D.y, H = E + D tp; nothing outside the area; the scene point S from the depth
+       (none where the depth is the clear value); nothing when S is nearer than tp. Then waves, depth colour,
+       lighting, reflection (the pass's env gradient, or its refl_tex at the pixel when reflection is on), specular,
+       clarity, caustics, foam and fog as written there. */
+    int water; float wtr[28]; uint32_t water_nmap;
 } arc__pass;
 
 /* post[]: on, bloom strength, bloom threshold, bloom radius, exposure, tonemap, desaturate, contrast, vignette

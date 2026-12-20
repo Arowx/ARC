@@ -1030,6 +1030,115 @@ static void draw_ltris(const arc__frame_data *f, const arc__pass *P) {
         for (int k = 1; k + 1 < n; k++) { ltv t3[3] = { poly[0], poly[k], poly[k + 1] }; if (t3[0].w > 0 && t3[1].w > 0 && t3[2].w > 0) ltri_fill(P, t3); }
     }
 }
+/* 0.10.37 water (see arc__pass.water): the reference for the GPU shaders, which follow it line for line */
+static float wn_hash(int x, int y) {   /* integer hash -> 0..1 (the same bits in GLSL and HLSL) */
+    uint32_t h = (uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u;
+    h = (h ^ (h >> 13)) * 1274126177u; h ^= h >> 16;
+    return (float)(h & 0xFFFFu) / 65535.0f;
+}
+static float wn_noise(float x, float y) {   /* smooth value noise, 0..1 */
+    float fx = floorf(x), fy = floorf(y), ax = x - fx, ay = y - fy; int ix = (int)fx, iy = (int)fy;
+    ax = ax * ax * (3.0f - 2.0f * ax); ay = ay * ay * (3.0f - 2.0f * ay);
+    float a = wn_hash(ix, iy), b = wn_hash(ix + 1, iy), c = wn_hash(ix, iy + 1), d = wn_hash(ix + 1, iy + 1);
+    return (a + (b - a) * ax) + ((c + (d - c) * ax) - (a + (b - a) * ax)) * ay;
+}
+static float wn_height(float x, float z, float t, float sp) {   /* two scrolling layers */
+    return wn_noise(x + t * sp * 0.7f, z + t * sp * 0.4f) * 0.6f + wn_noise(x * 2.3f - t * sp * 0.5f, z * 2.3f + t * sp * 0.8f) * 0.4f;
+}
+static void wn_unproject(const arc__pass *P, float nx, float ny, float nz, float out[3]) {
+    const float *m = P->ivp; float w = m[3] * nx + m[7] * ny + m[11] * nz + m[15]; if (fabsf(w) < 1e-12f) w = 1e-12f;
+    out[0] = (m[0] * nx + m[4] * ny + m[8] * nz + m[12]) / w; out[1] = (m[1] * nx + m[5] * ny + m[9] * nz + m[13]) / w; out[2] = (m[2] * nx + m[6] * ny + m[10] * nz + m[14]) / w;
+}
+static float wsmooth(float a, float b, float x) { float t = arc_clampf((x - a) / (b - a), 0, 1); return t * t * (3.0f - 2.0f * t); }
+/* one pixel: false where there is no water; else premultiplied rgb and alpha */
+static bool water_px(const arc__pass *P, int x, int y, float depth, float out[4]) {
+    const float *w = P->wtr;
+    float L = w[0], nx = ((float)x + 0.5f) / (float)S.cw * 2.0f - 1.0f, ny = 1.0f - ((float)y + 0.5f) / (float)S.ch * 2.0f;
+    float O[3], M[3], Sp[3];
+    wn_unproject(P, nx, ny, P->zrev ? 1.0f : -1.0f, O);   /* the near plane (ivp takes depth * 2 - 1 in both depth modes; reversed: depth 1) */
+    wn_unproject(P, nx, ny, 0.0f, M);
+    float D[3] = { M[0] - O[0], M[1] - O[1], M[2] - O[2] }, dl = sqrtf(D[0] * D[0] + D[1] * D[1] + D[2] * D[2]);
+    if (dl < 1e-12f) return false;
+    D[0] /= dl; D[1] /= dl; D[2] /= dl;
+    if (O[1] <= L || D[1] > -1e-5f) return false;
+    float tp = (L - O[1]) / D[1], H[3] = { O[0] + D[0] * tp, L, O[2] + D[2] * tp };
+    if (w[3] > 0 && (H[0] < w[4] || H[0] > w[6] || H[2] < w[5] || H[2] > w[7])) return false;
+    bool scene = P->zrev ? depth > 0.0f : depth < 1.0f;
+    float ts = 1e30f, dv = 1e30f;
+    if (scene) {
+        wn_unproject(P, nx, ny, P->zrev ? depth * 2.0f - 1.0f : depth, Sp);
+        ts = (Sp[0] - O[0]) * D[0] + (Sp[1] - O[1]) * D[1] + (Sp[2] - O[2]) * D[2];
+        if (ts <= tp) return false;
+        dv = L - Sp[1];
+    }
+    float dr = ts - tp, t = P->time;
+    /* waves: normals from the noise's slope (or the game's normal map) */
+    float s = w[20], sp = w[21], k = w[22], n[3];
+    if (w[24] > 0 && P->water_nmap) {
+        const arc__tex_rec *nt = &arc__textures[P->water_nmap]; float a[4], b[4];
+        float u1 = H[0] * s * 0.5f + t * sp * 0.05f, v1 = H[2] * s * 0.5f + t * sp * 0.03f, u2 = H[0] * s * 0.37f - t * sp * 0.02f, v2 = H[2] * s * 0.37f - t * sp * 0.04f;
+        sample_lod(nt, 0, u1 - floorf(u1), v1 - floorf(v1), a); sample_lod(nt, 0, u2 - floorf(u2), v2 - floorf(v2), b);
+        n[0] = (a[0] + b[0] - 1.0f) * k * 2.0f; n[1] = 1.0f; n[2] = (a[1] + b[1] - 1.0f) * k * 2.0f;
+    } else {
+        float qx = H[0] * s, qz = H[2] * s, e = 0.15f;
+        float hx = (wn_height(qx + e, qz, t, sp) - wn_height(qx - e, qz, t, sp)) / (2.0f * e);
+        float hz = (wn_height(qx, qz + e, t, sp) - wn_height(qx, qz - e, t, sp)) / (2.0f * e);
+        n[0] = -hx * k; n[1] = 1.0f; n[2] = -hz * k;
+    }
+    float nl = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]); n[0] /= nl; n[1] /= nl; n[2] /= nl;
+    float V[3] = { -D[0], -D[1], -D[2] };
+    /* depth colour, lit */
+    float kd = arc_clampf(dv / w[1], 0, 1), ndl = arc_maxf(n[0] * P->light_dir[0] + n[1] * P->light_dir[1] + n[2] * P->light_dir[2], 0.0f), col[3], fc[3];
+    for (int c = 0; c < 3; c++) col[c] = (w[8 + c] + (w[12 + c] - w[8 + c]) * kd) * (P->ambient[c] + P->light_col[c] * ndl);
+    /* reflection: the mirror pass at this pixel, or the environment gradient along the reflected ray */
+    float ndv = arc_maxf(n[0] * V[0] + n[1] * V[1] + n[2] * V[2], 0.0f), fr = 0.02f + 0.98f * pow5(1.0f - ndv), rc[4];
+    float ry = D[1] - 2.0f * (D[0] * n[0] + D[1] * n[1] + D[2] * n[2]) * n[1];
+    if (w[25] > 0 && P->refl_tex && arc__textures[P->refl_tex].used) {
+        sample_lod(&arc__textures[P->refl_tex], 0, ((float)x + 0.5f) * P->refl[2] + 0.03f * n[0], ((float)y + 0.5f) * P->refl[3] + 0.03f * n[2], rc);
+    } else {
+        float tt = arc_clampf(ry, 0, 1);
+        for (int c = 0; c < 3; c++) rc[c] = (P->env[4 + c] + (P->env[c] - P->env[4 + c]) * tt) * P->env[3];
+    }
+    float rw = arc_clampf(w[19] * (0.25f + 0.75f * fr), 0, 1);
+    for (int c = 0; c < 3; c++) col[c] += (rc[c] - col[c]) * rw;
+    /* sun glint */
+    float hv[3] = { P->light_dir[0] + V[0], P->light_dir[1] + V[1], P->light_dir[2] + V[2] }, hl = sqrtf(hv[0] * hv[0] + hv[1] * hv[1] + hv[2] * hv[2]);
+    float spec = hl > 1e-6f ? powf(arc_maxf((n[0] * hv[0] + n[1] * hv[1] + n[2] * hv[2]) / hl, 0.0f), 240.0f) * 0.9f : 0.0f;
+    for (int c = 0; c < 3; c++) col[c] += P->light_col[c] * spec;
+    /* how much of the floor shows through, and the caustics on it */
+    float a = scene ? 1.0f - w[2] * (1.0f - kd) : 1.0f, caust = 0;
+    if (scene && w[23] > 0) {
+        float cx = Sp[0] * 1.3f + n[0] * 0.6f, cz = Sp[2] * 1.3f + n[2] * 0.6f;
+        float cv = 1.0f - fabsf(wn_noise(cx + t * 0.25f, cz - t * 0.2f) + wn_noise(cx * 1.4f - t * 0.2f, cz * 1.4f + t * 0.17f) - 1.0f);
+        cv *= cv; cv *= cv; cv *= cv;   /* ^8: thin bright lines */
+        caust = w[23] * cv * (1.0f - kd) * (1.0f - a) * 0.9f;
+    }
+    /* foam where the surface meets things: ribbons broken by drifting noise, a crisp line at the contact */
+    float dfo = arc_minf(dv, dr * 0.7f), edge = 1.0f - arc_clampf(dfo / w[11], 0, 1);
+    float fn = wn_noise(H[0] * 1.7f + t * 0.12f + n[0] * 0.8f, H[2] * 1.7f + t * 0.07f + n[2] * 0.8f) * 0.65f + wn_noise(H[0] * 4.3f - t * 0.15f, H[2] * 4.3f + t * 0.11f) * 0.35f;
+    float foam = arc_clampf((edge * edge * 1.3f + (fn - 0.5f) * 1.0f - 0.45f) * 5.0f, 0, 1);
+    foam = arc_maxf(foam, wsmooth(0.85f, 1.0f, edge)) * w[15];
+    for (int c = 0; c < 3; c++) fc[c] = w[16 + c] * (P->ambient[c] + P->light_col[c] * 0.8f);
+    for (int c = 0; c < 3; c++) col[c] += (fc[c] - col[c]) * foam;
+    a = arc_maxf(a, foam);
+    /* fog by the distance from the eye */
+    float fog = 0;
+    if (P->fog[2] > 0) {
+        float ex = H[0] - P->eye.x, ey = H[1] - P->eye.y, ez = H[2] - P->eye.z, dist = sqrtf(ex * ex + ey * ey + ez * ez);
+        if (P->fog[3] > 0) { float kk = P->fog[3] * dist; fog = 1.0f - expf(-kk * kk); } else fog = arc_clampf((dist - P->fog[0]) * P->fog[1], 0, 1);
+    }
+    for (int c = 0; c < 3; c++) { col[c] += (P->fog_col[c] - col[c]) * fog; out[c] = col[c] * a + caust * P->light_col[c] * (1.0f - fog); }
+    out[3] = a;
+    return true;
+}
+static void water_pass(const arc__pass *P) {
+    for (int y = 0; y < S.ch; y++) for (int x = 0; x < S.cw; x++) {
+        size_t i = (size_t)y * S.cw + x; float c[4];
+        if (!water_px(P, x, y, S.depth[i], c)) continue;
+        if (S.fcolor) { float *o = S.fcolor + i * 4; for (int ch = 0; ch < 3; ch++) o[ch] = c[ch] + o[ch] * (1.0f - c[3]); o[3] = c[3] + o[3] * (1.0f - c[3]); }
+        else { uint8_t *o = S.color + i * 4; for (int ch = 0; ch < 3; ch++) o[ch] = to8(c[ch] + o[ch] / 255.0f * (1.0f - c[3])); o[3] = to8(c[3] + o[3] / 255.0f * (1.0f - c[3])); }
+    }
+}
 /* order inside a pass: background and solid meshes, immediate triangles, lines, then see-through/additive meshes
    (back to front) and the overlay layer; each batch brings its own blend and depth state */
 static void draw_3d(const arc__frame_data *f, const arc__pass *P) {
@@ -1037,6 +1146,7 @@ static void draw_3d(const arc__frame_data *f, const arc__pass *P) {
     if (P->imm_count) draw_batch(f, P, NULL, ARC__MB_OPAQUE);
     draw_lines(f, P);
     if (P->ltri_count) draw_ltris(f, P);   /* 0.10.11 */
+    if (P->water) water_pass(P);           /* 0.10.37 */
     for (int b = P->mb_first + P->mb_count; b < P->mb_first + P->mb_count + P->tb_count; b++) draw_batch(f, P, &f->mesh_batches[b], f->mesh_batches[b].blend);
 }
 

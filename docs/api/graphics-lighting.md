@@ -124,6 +124,24 @@ ARC_API void arc_mesh_set_reflective(arc_mesh m, float amount);    // 0..1 (0 = 
 ARC_API void arc_mesh_set_reflected(arc_mesh m, bool on);    // false: left out of the mirror pass (default true)
 ```
 
+0.10.37 water: a lake, sea or river surface at `level`, shaded per pixel from the depth already drawn, so its
+   colour follows the real depth of whatever is under it (terrain, rocks, units standing in it), and foam rings
+   everything that meets the surface. Waves are animated normals only (no geometry): the game's tide and walkability
+   stay its own. Call arc_draw_water in draw() after the solid scene (anywhere in draw: it is drawn after the pass's
+   solid meshes and lines, before its see-through meshes and particles). One surface a pass (the last call wins).
+     arc_water w = arc_water_default(); w.level = G.tide; w.x0 = -64; w.z0 = -64; w.x1 = 192; w.z1 = 192;
+     arc_draw_water(&w);
+   It works with the light, fog, post (bright foam and highlights bloom) and arc_reflection_plane: with a plane within
+   0.05 of the level, the surface reflects the mirror pass instead of the sky gradient. Nothing is drawn while the
+   camera is below the level. All four renderers; `frame.water` = { level, on_screen, drawn }. Zero in a field means
+   its default (as arc_water_default); a negative clarity, foam_amount, wave_strength, reflect or caustics turns it off.
+
+```c
+typedef struct { float level; float x0, z0, x1, z1; uint32_t shallow_rgb, deep_rgb; float deep; float clarity; uint32_t foam_rgb; float foam_width, foam_amount; float wave_scale, wave_speed, wave_strength; arc_texture normal_map; float reflect; float caustics; } arc_water;
+ARC_API arc_water arc_water_default(void);
+ARC_API void arc_draw_water(const arc_water *w);
+```
+
 Post-processing of the 3D picture (2D drawing stays untouched on top). Zero means "off/default" everywhere:
    bloom makes bright parts glow (emissive, glowing particles, light above bloom_threshold); tonemap rolls bright
    colours off smoothly instead of clipping them. NULL turns it all off. Kept until changed.

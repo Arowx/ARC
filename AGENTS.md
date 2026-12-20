@@ -393,6 +393,15 @@ cost changes by themselves; `arc_flow_get_stats(flow).builds` counts builds for 
   `arc_draw_minimap(&m, x, y, w, h)` in draw and `arc_minimap_to_world` on clicks (`frame.minimap.dots`, `.view`).
 - `samples/rts` has all of it: `look_at X Z`, `minimap_click U V`, mouse drags, `wheel N`.
 
+## Water (0.10.37)
+
+For seas, lakes, floods and tides, don't make a water mesh. In draw: `arc_water w = arc_water_default(); w.level =
+0.2f; arc_draw_water(&w);` after the camera. The floor shows through the shallows and darkens with depth, foam
+appears wherever the surface meets the ground or anything standing in it, and it moves, reflects and catches the sun
+by itself. Change `level` each frame for a tide. For mirror reflections, call `arc_reflection_plane(level, ...)` at
+the same height. Set `x0, z0, x1, z1` for a pool. Check it with `expect frame.water.on_screen == true` and
+`frame.water.level`; look at a `shot` for the look. `samples/water` shows it (`tide 0.3`, `reflect 1`, `view 40 55 22`).
+
 ## Up to 16 players (0.10.31)
 
 Turn-based sessions (LAN and relay) take up to `ARC_NET_MAX_PLAYERS` = 16 players (`d.max_players` 2..16, 0 = 16);
