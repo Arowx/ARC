@@ -61,6 +61,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md) - 29 names
 - [Action (0.10.0): AI brains, senses, shots, camera rigs](api/action.md) - 80 names
 - [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 36 names
+- [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md) - 23 names
 - [Profiling](api/profiling.md) - 3 names
 - [Files](api/files.md) - 5 names
 - [Loading in the background (0.7.1)](api/loading-in-the-background.md) - 21 names
@@ -1107,6 +1108,32 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_scatter_count` - copies placed (drawn or not)
 - `arc_scatter_matrix` - copy i's model matrix (0 ..
 - `arc_scatter_drawn` - copies the last arc_scatter_draw drew
+
+## [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md)
+
+- `arc_flow` _(type)_ - For RTS groups: a cost grid on the x/z plane (0 = blocked, 1 normal, up to 254 slow; buil…
+- `arc_flow_stats` _(type)_
+- `arc_flow_create` - max_fields 0 = 32; all cost 1
+- `arc_flow_destroy`
+- `arc_flow_set_cost` - 0 = blocked, 1 normal, up to 254 slow
+- `arc_flow_set_costs` - from a tile grid: cost(id) per cell (NULL: id 0 = open, anything else blocked)
+- `arc_flow_set_costs_terrain` - from a terrain: steeper than max_slope (radians) blocked, slopes cost 1..5; also gives un…
+- `arc_flow_block_box` - buildings: blocks every cell the box overlaps (true), or takes one block away (false); bl…
+- `arc_flow_cost` - with blocks; 0 outside
+- `arc_flow_blocked_at`
+- `arc_flow_field` - a field toward goal (open cells whose centre is within goal_radius of the goal cell's cen…
+- `arc_flow_dir` - unit direction (x, z), blended between cells; 0,0 at the goal
+- `arc_flow_distance` - cost-weighted distance to go (world units); < 0 = unreachable
+- `arc_flow_line_clear` - straight line over open cells (corners: both sides open)
+- `arc_flow_draw` - an arrow per cell, from draw
+- `arc_flow_get_stats`
+- `arc_flow_save` - returns the size needed (writes when cap is enough)
+- `arc_flow_load`
+- `arc_crowd_unit` _(type)_ - A unit of a crowd.
+- `arc_crowd_desc` _(type)_
+- `arc_crowd_order` - give units (ids[0..n-1], or the first n when ids is NULL) a field (-1 = hold where they a…
+- `arc_crowd_update` - every tick: each unit follows its field, steers round slower units ahead, is pushed apart…
+- `arc_crowd_formation` - formation slots around goal, rows facing the way the group travels, front units to the fr…
 
 ## [Profiling](api/profiling.md)
 

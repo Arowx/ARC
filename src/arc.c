@@ -33,6 +33,7 @@
 #include "arc_nav.c"
 #include "arc_phys.c"
 #include "arc_terrain.c"
+#include "arc_flow.c"   /* 0.10.35 */
 #include "arc_ui.c"
 #include "arc_ux.c"
 #include "arc_level.c"   /* 0.10.8 */
