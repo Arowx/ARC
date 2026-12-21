@@ -2,6 +2,29 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.39 — 21 Dec 2026: flow goals next to buildings; `ui` / `frame` up to date
+
+Two engine quirks found while making the RTS template, fixed (Allan: "can you fix the two issues").
+
+- **Flow fields: a goal inside a blocked area means "next to it".** `arc_flow_field` aimed at a building's centre
+  (or anything blocked) used to swap the goal for the one open cell nearest it and draw `goal_radius` round that,
+  which could be on the far side, so units stopped a few metres short of the wall they walked up to. Now the goal
+  cells are the open cells within `goal_radius` of the blocked area itself, and always those touching it: units
+  arrive at whichever side they reach. Aim at a building's centre with a small radius (0.5). Goals on open ground
+  are unchanged. `ARC_HAS_FLOW_NEXT_TO`. (Areas over 4096 cells fall back to the old nearest open cell.)
+- **`ui`, `ui_click` and `frame.ui` between ticks show the tick just played.** They read the tick before it, so a
+  panel opened by the last tick (`tap H; step 2`) was missing from `frame.ui` and couldn't be clicked by label until
+  a tick later. Clicks inside a tick still aim at the previous tick's layout, as before.
+- **RTS template:**
+  - Workers and attackers walk to buildings by their centre now, and the template's own workaround (`go_to_box`) is
+    gone.
+  - Two of its own bugs are fixed:
+    - Tank shells now name the tank, so units hit by them fight back.
+    - A unit being hit now really calls idle armed units within 12 units to help (it only sounded the alarm before).
+      Before this, three tanks could shell 24 waiting riflemen to death from outside their sight.
+  - Acceptance: 10 blocks, 69 checks (the UI labels and a "units help each other" block).
+- Self-test `tests/test_v1039.c`.
+
 ## 0.10.38 — 20 Dec 2026: an RTS template (Toy Box Battalion)
 
 Allan asked for a template RTS with Ludo art (toy soldiers, a skirmish against the AI). No engine changes; it uses

@@ -10,9 +10,8 @@
   flow grid (`arc_flow_save`), so rewind, seek and the timeline work. Keep `G` pointer-free.
 - **Orders:** everything goes through `order_move` / `order_attack` / `order_gather` / `order_build` (the mouse in
   `command_at`, the agent commands and the AI). A group's move shares one flow field (`arc_flow_field(goal, 0.6 *
-  sqrt(n))`). Walking to a building or a heap goes to a cell just outside its blocked box (`go_to_box`): a goal
-  inside a blocked footprint is moved to some open cell by the flow grid, and the arrival ring round that can stop
-  workers short. Workers take spots round a heap by id (`go_to_pile`) so a queue of them doesn't share one goal and
+  sqrt(n))`). Walking to a building aims at its centre: a flow goal inside a blocked footprint means "next to it" (ARC
+  0.10.39), so units stop at whichever wall they reach first. Workers take spots round a heap by id (`go_to_pile`) so a queue of them doesn't share one goal and
   all stop when the first arrives (the crowd's group arrival); one that stops short tries another spot.
 - **Units** (`UK[]`: cost, hit points, speed, radius, range, sight, damage, cooldown, train time, splash):
   - workers dig 110 ticks for 10 bricks and carry them to the HQ, then go back; empty heaps send them to the nearest
@@ -20,8 +19,9 @@
   - riflemen shoot hitscan tracers (7 a shot; half against tanks), tanks lob shells that splash (30, falling off to a
     quarter at 1.6 units; kills by splash count for the team).
   - idle armed units pick fights in sight (`acquire`, via `arc_spatial_nearest`); attack-moves (CTRL + right-click,
-    `amove`) fight on the way and carry on after; hit units turn on their attacker, and workers being hit call the
-    army (`alert`).
+    `amove`) fight on the way and carry on after. When a unit is hit, idle armed units of its side within 12 units
+    turn on the attacker (`call_help`, both sides; shells remember the tank that fired them), and for green `alert`
+    sounds the alarm and pings the minimap.
 - **Buildings** (`BK[]`): HQ (trains workers; losing it loses the game), Barracks (riflemen), Factory (tanks; needs
   a finished Barracks). Each trains a queue of 5; right-click with a building selected sets its rally point (a heap
   for workers). Buildings rise from the rug while built and char when badly hurt.
@@ -63,6 +63,6 @@
 - **Grow it:** a row in `UK[]` for a new unit (and its model), a row in `BK[]` for a building, fog of war from what
   each side sees (`arc_set_world_mask`), a second resource, upgrades, online play (every order is already one
   function call: send them with `arc_net_command`).
-- **Tests:** `tests/acceptance.md` has nine blocks: the start, gathering, training and building, placement rules,
-  combat and splash, the AI's waves, winning / losing / playing again, the mouse, panel and minimap, and save, load
+- **Tests:** `tests/acceptance.md` has ten blocks: the start, gathering, training and building, placement rules,
+  combat and splash, units helping each other, the AI's waves, winning / losing / playing again, the mouse, panel and minimap, and save, load
   and rewind.

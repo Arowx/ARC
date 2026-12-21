@@ -2975,8 +2975,11 @@ ARC_API uint8_t arc_flow_cost(arc_flow f, int x, int y);    // with blocks; 0 ou
 ARC_API bool arc_flow_blocked_at(arc_flow f, arc_v3 pos);
 ```
 
-a field toward goal (open cells whose centre is within goal_radius of the goal cell's centre are the goal); returns
-   its index 0 .. max_fields - 1, or -1
+a field toward goal; returns its index 0 .. max_fields - 1, or -1. The goal cells: open cells whose centre is within
+   goal_radius of the goal cell's centre. 0.10.39: a goal inside a blocked area (a building's centre, a rock) means
+   "next to it": the open cells within goal_radius of that area's cells, and always those touching it, so units arrive
+   at whichever side they reach (aim at a building's centre with a small radius, 0.5). Areas over 4096 cells (a long
+   wall joined to the map's edge) fall back to the open cell nearest the goal.
 
 ```c
 ARC_API int arc_flow_field(arc_flow f, arc_v3 goal, float goal_radius);

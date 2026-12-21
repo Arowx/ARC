@@ -16,6 +16,8 @@
 #define FLOW_NBUCKET 4096   /* > 14 * 254: Dial's buckets wrap safely */
 #define FLOW_DIR_NONE 8
 #define FLOW_DIR_GOAL 9
+#define FLOW_DIR_MARK 10      /* (while building: a cell of the blocked area round a goal) */
+#define FLOW_COMP_MAX 4096    /* 0.10.39: the largest blocked area a goal inside one is taken to be "next to" */
 
 typedef struct { int gx, gy; float radius; uint32_t lru, gen; bool used, dirty, stale; } flow_slot;
 typedef struct {
@@ -27,6 +29,7 @@ typedef struct {
     uint32_t *dist;               /* nf * cells */
     uint8_t *dir;                 /* nf * cells: neighbour 0..7, FLOW_DIR_NONE, FLOW_DIR_GOAL */
     int *bhead, *pnext, *pcell;   /* the bucket queue: heads, then a pool of entries */
+    int *comp;                    /* 0.10.39: the blocked area round a blocked goal (FLOW_COMP_MAX cells) */
     uint32_t *pdist;
     int pool;
     uint32_t clock, builds, evictions;
@@ -64,8 +67,9 @@ arc_flow arc_flow_create(int w, int h, arc_v3 origin, float cell, int max_fields
         g->bhead = (int *)malloc(sizeof(int) * FLOW_NBUCKET);
         g->pnext = (int *)malloc(sizeof(int) * (size_t)g->pool); g->pcell = (int *)malloc(sizeof(int) * (size_t)g->pool);
         g->pdist = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)g->pool);
-        if (!g->base || !g->blk || !g->slot || !g->dist || !g->dir || !g->bhead || !g->pnext || !g->pcell || !g->pdist) {
-            free(g->base); free(g->blk); free(g->slot); free(g->dist); free(g->dir); free(g->bhead); free(g->pnext); free(g->pcell); free(g->pdist);
+        g->comp = (int *)malloc(sizeof(int) * FLOW_COMP_MAX);
+        if (!g->comp || !g->base || !g->blk || !g->slot || !g->dist || !g->dir || !g->bhead || !g->pnext || !g->pcell || !g->pdist) {
+            free(g->base); free(g->blk); free(g->slot); free(g->dist); free(g->dir); free(g->bhead); free(g->pnext); free(g->pcell); free(g->pdist); free(g->comp);
             memset(g, 0, sizeof *g);
             printf("ARC error arc_flow_create: out of memory for %dx%d with %d fields\n", w, h, max_fields);
             return (arc_flow){ 0 };
@@ -79,7 +83,7 @@ arc_flow arc_flow_create(int w, int h, arc_v3 origin, float cell, int max_fields
 }
 void arc_flow_destroy(arc_flow f) {
     flow_grid *g = flow_get(f); if (!g) return;
-    free(g->base); free(g->blk); free(g->slot); free(g->dist); free(g->dir); free(g->bhead); free(g->pnext); free(g->pcell); free(g->pdist);
+    free(g->base); free(g->blk); free(g->slot); free(g->dist); free(g->dir); free(g->bhead); free(g->pnext); free(g->pcell); free(g->pdist); free(g->comp);
     memset(g, 0, sizeof *g);
 }
 void arc_flow_set_cost(arc_flow f, int x, int y, uint8_t cost) {
@@ -164,6 +168,26 @@ static bool flow_nearest_open(const flow_grid *g, int gx, int gy, int *ox, int *
     }
     return false;
 }
+/* 0.10.39: the blocked cells joined (4-way) to the blocked cell (gx, gy), into g->comp, marked FLOW_DIR_MARK in dir
+   (the caller clears the marks). 0 when (gx, gy) is off the grid or the area is bigger than FLOW_COMP_MAX: then the
+   goal falls back to the nearest open cell. Order: a fixed flood, so every machine gets the same list. */
+static int flow_blocked_area(flow_grid *g, int gx, int gy, uint8_t *dir) {
+    if (gx < 0 || gy < 0 || gx >= g->w || gy >= g->h) return 0;
+    int n = 0, head = 0;
+    g->comp[n++] = gy * g->w + gx; dir[gy * g->w + gx] = FLOW_DIR_MARK;
+    while (head < n) {
+        int i = g->comp[head++], x = i % g->w, y = i / g->w;
+        for (int k = 0; k < 4; k++) {
+            int nx = x + FLOW_DX[k], ny = y + FLOW_DY[k];
+            if (nx < 0 || ny < 0 || nx >= g->w || ny >= g->h || flow_cost(g, nx, ny)) continue;
+            int ni = ny * g->w + nx;
+            if (dir[ni] == FLOW_DIR_MARK) continue;
+            if (n >= FLOW_COMP_MAX) { for (int c = 0; c < n; c++) dir[g->comp[c]] = FLOW_DIR_NONE; return 0; }
+            dir[ni] = FLOW_DIR_MARK; g->comp[n++] = ni;
+        }
+    }
+    return n;
+}
 static bool flow_diag_ok(const flow_grid *g, int x, int y, int k) {
     return k < 4 || (flow_cost(g, x + FLOW_DX[k], y) && flow_cost(g, x, y + FLOW_DY[k]));
 }
@@ -176,7 +200,28 @@ static void flow_build(flow_grid *g, int k) {
     for (int b = 0; b < FLOW_NBUCKET; b++) g->bhead[b] = -1;
     int used = 0, queued = 0;
     int gx, gy;
-    if (flow_nearest_open(g, sl->gx, sl->gy, &gx, &gy)) {
+    int nc = flow_cost(g, sl->gx, sl->gy) ? 0 : flow_blocked_area(g, sl->gx, sl->gy, dir);
+    if (nc > 0) {
+        /* 0.10.39: the goal is inside a blocked area (a building, a rock): the goal cells are the open cells within
+           radius of that area, measured between cell centres, and always the cells touching it. Units arrive on
+           whichever side they reach. (Before, the radius was drawn round the one open cell nearest the goal, which
+           could be on the far side and stop units short of the walls.) */
+        int rc = (int)(sl->radius * g->inv) + 2;
+        float r = sl->radius > g->cell * 1.5f ? sl->radius : g->cell * 1.5f, r2 = r * r;
+        for (int c = 0; c < nc; c++) {
+            int cx = g->comp[c] % g->w, cy = g->comp[c] / g->w;
+            for (int y = cy - rc; y <= cy + rc; y++) for (int x = cx - rc; x <= cx + rc; x++) {
+                if (!flow_cost(g, x, y)) continue;
+                int i = y * g->w + x;
+                if (dist[i] == 0) continue;
+                float dx = (float)(x - cx) * g->cell, dz = (float)(y - cy) * g->cell;
+                if (dx * dx + dz * dz > r2) continue;
+                dist[i] = 0; dir[i] = FLOW_DIR_GOAL;
+                g->pcell[used] = i; g->pdist[used] = 0; g->pnext[used] = g->bhead[0]; g->bhead[0] = used; used++; queued++;
+            }
+        }
+        for (int c = 0; c < nc; c++) dir[g->comp[c]] = FLOW_DIR_NONE;
+    } else if (flow_nearest_open(g, sl->gx, sl->gy, &gx, &gy)) {
         /* goal cells: open cells whose centre is within radius of the goal cell's centre (the goal cell always) */
         int rc = (int)(sl->radius * g->inv) + 1;
         float r2 = sl->radius * sl->radius;

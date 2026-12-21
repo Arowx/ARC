@@ -1127,7 +1127,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_flow_block_box` - buildings: blocks every cell the box overlaps (true), or takes one block away (false); bl…
 - `arc_flow_cost` - with blocks; 0 outside
 - `arc_flow_blocked_at`
-- `arc_flow_field` - a field toward goal (open cells whose centre is within goal_radius of the goal cell's cen…
+- `arc_flow_field` - a field toward goal; returns its index 0 ..
 - `arc_flow_dir` - unit direction (x, z), blended between cells; 0,0 at the goal
 - `arc_flow_distance` - cost-weighted distance to go (world units); < 0 = unreachable
 - `arc_flow_line_clear` - straight line over open cells (corners: both sides open)

@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.38"
-#define ARC_VERSION_NUM 1038  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.39"
+#define ARC_VERSION_NUM 1039  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -119,6 +119,7 @@ extern "C" {
 #define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_MESHOPT        1023  /* .arcm version 5: geometry through meshoptimizer's codecs (mesh2arcm.py / arc_import.py --meshopt) */
 #define ARC_HAS_WATER          1037  /* arc_water, arc_draw_water */
+#define ARC_HAS_FLOW_NEXT_TO   1039  /* arc_flow_field: a goal inside a blocked area means "next to it", on every side */
 #define ARC_HAS_RTS_UI         1036  /* ARC_RIG_RTS, arc_select_*, arc_draw_bars, arc_draw_minimap */
 #define ARC_HAS_FLOW           1035  /* arc_flow (cost grid, flow fields), arc_crowd_* */
 #define ARC_HAS_SPATIAL        1034  /* arc_spatial (grid spatial hash), arc_nav_agents_separate_ex */
@@ -2922,8 +2923,11 @@ ARC_API void     arc_flow_set_costs_terrain(arc_flow f, arc_terrain t, float max
 ARC_API void     arc_flow_block_box(arc_flow f, float x0, float z0, float x1, float z1, bool blocked);
 ARC_API uint8_t  arc_flow_cost(arc_flow f, int x, int y);                     /* with blocks; 0 outside */
 ARC_API bool     arc_flow_blocked_at(arc_flow f, arc_v3 pos);
-/* a field toward goal (open cells whose centre is within goal_radius of the goal cell's centre are the goal); returns
-   its index 0 .. max_fields - 1, or -1 */
+/* a field toward goal; returns its index 0 .. max_fields - 1, or -1. The goal cells: open cells whose centre is within
+   goal_radius of the goal cell's centre. 0.10.39: a goal inside a blocked area (a building's centre, a rock) means
+   "next to it": the open cells within goal_radius of that area's cells, and always those touching it, so units arrive
+   at whichever side they reach (aim at a building's centre with a small radius, 0.5). Areas over 4096 cells (a long
+   wall joined to the map's edge) fall back to the open cell nearest the goal. */
 ARC_API int      arc_flow_field(arc_flow f, arc_v3 goal, float goal_radius);
 ARC_API arc_v2   arc_flow_dir(arc_flow f, int field, arc_v3 pos);       /* unit direction (x, z), blended between cells; 0,0 at the goal */
 ARC_API float    arc_flow_distance(arc_flow f, int field, arc_v3 pos);  /* cost-weighted distance to go (world units); < 0 = unreachable */
