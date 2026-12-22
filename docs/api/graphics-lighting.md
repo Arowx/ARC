@@ -128,16 +128,23 @@ ARC_API void arc_mesh_set_reflected(arc_mesh m, bool on);    // false: left out 
    colour follows the real depth of whatever is under it (terrain, rocks, units standing in it), and foam rings
    everything that meets the surface. Waves are animated normals only (no geometry): the game's tide and walkability
    stay its own. Call arc_draw_water in draw() after the solid scene (anywhere in draw: it is drawn after the pass's
-   solid meshes and lines, before its see-through meshes and particles). One surface a pass (the last call wins).
+   solid meshes and lines, before its see-through meshes and particles).
      arc_water w = arc_water_default(); w.level = G.tide; w.x0 = -64; w.z0 = -64; w.x1 = 192; w.z1 = 192;
      arc_draw_water(&w);
    It works with the light, fog, post (bright foam and highlights bloom) and arc_reflection_plane: with a plane within
    0.05 of the level, the surface reflects the mirror pass instead of the sky gradient. Nothing is drawn while the
-   camera is below the level. All four renderers; `frame.water` = { level, on_screen, drawn }. Zero in a field means
+   camera is below the level. All four renderers; `frame.water` = { level, on_screen, drawn, world_mask }. Zero in a field means
    its default (as arc_water_default); a negative clarity, foam_amount, wave_strength, reflect or caustics turns it off.
+   0.10.40: up to ARC_MAX_WATERS surfaces a pass, one per call, each with its own level, area and look: lakes at
+   different heights, a moat, a raised circle of sea (`cx, cz, radius`). Where two lie behind each other a pixel shows
+   the nearest only (the higher one; at the same level the later call), so a raised circle replaces the sea under it.
+   Calls past the limit are ignored (one log line). `frame.waters` lists them all in call order (each also has `area`
+   or `circle`); `frame.water` is the first. Water is darkened by arc_set_world_mask like every 3D draw (fog of war);
+   `no_world_mask` opts a surface out.
 
 ```c
-typedef struct { float level; float x0, z0, x1, z1; uint32_t shallow_rgb, deep_rgb; float deep; float clarity; uint32_t foam_rgb; float foam_width, foam_amount; float wave_scale, wave_speed, wave_strength; arc_texture normal_map; float reflect; float caustics; } arc_water;
+#define ARC_MAX_WATERS 4
+typedef struct { float level; float x0, z0, x1, z1; uint32_t shallow_rgb, deep_rgb; float deep; float clarity; uint32_t foam_rgb; float foam_width, foam_amount; float wave_scale, wave_speed, wave_strength; arc_texture normal_map; float reflect; float caustics; float cx, cz, radius; bool no_world_mask; } arc_water;
 ARC_API arc_water arc_water_default(void);
 ARC_API void arc_draw_water(const arc_water *w);
 ```

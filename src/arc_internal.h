@@ -90,6 +90,7 @@ enum { ARC__POST_ON, ARC__POST_BLOOM, ARC__POST_THRESHOLD, ARC__POST_RADIUS, ARC
        ARC__POST_DESAT, ARC__POST_CONTRAST, ARC__POST_VIGNETTE, ARC__POST_TILT, ARC__POST_TILT_FOCUS, ARC__POST_TILT_WIDTH,
        ARC__POST_SSAO, ARC__POST_SSAO_RADIUS, ARC__POST_FXAA, ARC__POST_LUT, ARC__POST_LUT_N, ARC__POST_LUT_STRENGTH,
        ARC__POST_SCANLINES, ARC__POST_CRT, ARC__POST_PIXELATE, ARC__POST_ABERRATION, ARC__POST_COUNT };
+typedef struct { float w[28]; uint32_t nmap; } arc__water_surf;   /* 0.10.40 one water surface (see arc__pass.water) */
 typedef struct {
     uint32_t target; int width, height;
     bool clear; float clear_col[4];
@@ -171,19 +172,33 @@ typedef struct {
        that clears draws the sky (screen rules), the game's post effects run on it (the target post path), and
        cascades follow its camera. The viewport is copied onto the screen afterwards by a 2D quad (no blend). */
     int vport;
-    /* 0.10.37 water (arc_draw_water): water 1 = draw a water surface after the pass's solid meshes, immediate triangles,
+    /* 0.10.37 water (arc_draw_water): water > 0 = draw that many water surfaces after the pass's solid meshes, immediate triangles,
        lines and thick lines, before its see-through meshes: a full-screen pass that reads the depth drawn so far
        (as soft particles do) and blends premultiplied (ONE, ONE_MINUS_SRC_ALPHA) without testing or writing depth.
-       wtr, 7 x vec4: { level, deep, clarity, area on }, { x0, z0, x1, z1 }, { shallow rgb, foam width },
+       Each surface's w, 7 x vec4: { level, deep, clarity, area: 0 none, 1 rectangle, 2 circle }, { x0, z0, x1, z1 }
+       or { centre x, z, radius, 0 }, { shallow rgb, foam width },
        { deep rgb, foam amount }, { foam rgb, reflect }, { wave scale, wave speed, wave strength, caustics },
-       { normal map on, reflection on, 0, 0 }. water_nmap: the normal map texture (0 = none). Shading (all backends,
+       { normal map on, reflection on, world mask followed, 0 }. nmap: the normal map texture (0 = none). Nothing is
+       drawn where another surface of the pass covers this one: the ray crosses that one inside its area and it is
+       higher (or as high and later in the list). The world mask: colour = mix(dark, colour, m at H) and the caustics
+       x m, before the fog. Shading (all backends,
        see water_px in arc_soft.c, which is the reference): E = eye, D = the pixel's ray; nothing when E.y <= level or
        D.y >= -1e-5; tp = (level - E.y) / D.y, H = E + D tp; nothing outside the area; the scene point S from the depth
        (none where the depth is the clear value); nothing when S is nearer than tp. Then waves, depth colour,
        lighting, reflection (the pass's env gradient, or its refl_tex at the pixel when reflection is on), specular,
        clarity, caustics, foam and fog as written there. */
-    int water; float wtr[28]; uint32_t water_nmap;
+    int water; arc__water_surf wsurf[4];   /* water: how many surfaces (0.10.40; ARC_MAX_WATERS) */
 } arc__pass;
+/* 0.10.40: the surfaces that can cover surface si (higher, or as high and later), for the GPU water shaders: 2 vec4
+   each, its area and { level, area kind, 0, 0 }; returns how many (0..3) */
+static inline int arc__water_covers(const arc__pass *P, int si, float out[24]) {
+    int n = 0; memset(out, 0, sizeof(float) * 24);
+    for (int k = 0; k < P->water && n < 3; k++) {
+        const float *q = P->wsurf[k].w; if (k == si || !(q[0] > P->wsurf[si].w[0] || (q[0] == P->wsurf[si].w[0] && k > si))) continue;
+        memcpy(out + n * 8, q + 4, 4 * sizeof(float)); out[n * 8 + 4] = q[0]; out[n * 8 + 5] = q[3]; n++;
+    }
+    return n;
+}
 
 /* post[]: on, bloom strength, bloom threshold, bloom radius, exposure, tonemap, desaturate, contrast, vignette
    Composite (all renderers): c = scene * exposure + bloom * strength; tonemap (ACES fit); desaturate; contrast;

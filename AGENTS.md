@@ -277,6 +277,8 @@ It prints PASS/FAIL per line and exits 1 on any failure or `ARC error`. Finish a
 0.10.12: every block in a file runs (one fresh game each, named by its `##` heading; `continue` carries on in the
 previous block's game; `--block N`, `--name TEXT`, `--fail-fast`), and relative paths in `args` (`--save-dir`,
 `--record`, `--replay`, `--editor`...) are read from the check file's folder.
+0.10.39: `frame.ui`, `ui` and `ui_click` see the widgets of the tick just played, so `tap H; step 2` then
+`expect frame.ui[*].label contains "Train"` works (it used to lag one tick).
 
 ## Doctor: `tools/arc_doctor.py` (0.9.0)
 
@@ -380,6 +382,9 @@ cost changes by themselves; `arc_flow_get_stats(flow).builds` counts builds for 
 `arc_crowd_formation` gives slots: set `slot` and `slotted` after the order. Dump `arrived`, `stuck` and
 `arc_flow_blocked_at(pos)` counts. `samples/rts` shows it (`select all; order 110 110; build wall 40 0 44 100`,
 `bench`).
+0.10.39: aim at a building's centre (or anything blocked) with a small radius, `arc_flow_field(flow, centre, 0.5f)`:
+a goal inside a blocked area means "next to it", so units stop at whichever wall they reach. Don't compute a point
+outside the footprint yourself.
 
 ## RTS controls: camera, selection, bars, minimap (0.10.36)
 
@@ -405,6 +410,9 @@ appears wherever the surface meets the ground or anything standing in it, and it
 by itself. Change `level` each frame for a tide. For mirror reflections, call `arc_reflection_plane(level, ...)` at
 the same height. Set `x0, z0, x1, z1` for a pool. Check it with `expect frame.water.on_screen == true` and
 `frame.water.level`; look at a `shot` for the look. `samples/water` shows it (`tide 0.3`, `reflect 1`, `view 40 55 22`).
+0.10.40: call it up to 4 times a frame for lakes at other heights, a moat or a raised circle of sea (`w.cx, w.cz,
+w.radius`); the nearest surface wins where they overlap. Check them with `count(frame.waters[*])` and
+`frame.waters[1].level`. Water follows `arc_set_world_mask` (fog of war); `w.no_world_mask = true` opts out.
 
 ## Up to 16 players (0.10.31)
 

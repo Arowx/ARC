@@ -31,7 +31,7 @@ static void v1035_init(void) {
     CHECK(!arc_flow_line_clear(g, arc_v3_make(3.5f, 0, 3.5f), arc_v3_make(4.5f, 0, 4.5f)));
     CHECK(arc_flow_line_clear(g, arc_v3_make(0.5f, 0, 0.5f), arc_v3_make(7.5f, 0, 0.5f)));
     CHECK(!arc_flow_line_clear(g, arc_v3_make(0.5f, 0, 4.5f), arc_v3_make(7.5f, 0, 4.5f)));
-    /* a goal in a blocked area moves to the nearest open cell; an enclosed area is unreachable */
+    /* a goal in a blocked area: next to it (0.10.39: every side, test_v1039.c); an enclosed area is unreachable */
     arc_flow_block_box(g, 5, 5, 8, 8, true);
     CHECK(arc_flow_cost(g, 6, 6) == 0 && arc_flow_cost(g, 4, 6) == 1 && arc_flow_get_stats(g).blocked_cells == 11);
     int kb = arc_flow_field(g, arc_v3_make(7.5f, 0, 7.5f), 0);

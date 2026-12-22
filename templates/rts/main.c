@@ -112,7 +112,7 @@ typedef struct {
     int flash, builders;
 } Building;
 typedef struct { int bricks; } Pile;
-typedef struct { bool on; arc_v3 from, to; int t, dur, team, damage; float splash; } Shell;
+typedef struct { bool on; arc_v3 from, to; int t, dur, team, damage; float splash; int by; } Shell;   /* by: the tank that fired (hit units turn on it) */
 typedef struct { arc_v3 a, b; int t; } Trace;
 typedef struct {
     int phase, tick, banner;
@@ -229,31 +229,15 @@ static void go_to(int i, arc_v3 p, float radius) {
     int f = arc_flow_field(F, p, radius);
     arc_crowd_order(G.cu, &i, 1, f); G.u[i].field = f;
 }
-/* walking to a building or a brick heap: the goal is the nearest cell just outside its blocked box. (A goal inside a
-   blocked box is moved to some open cell and the arrival ring drawn round that, which can stop units short of it.) */
-static void go_to_box(int i, float x0, float z0, float x1, float z1) {
-    x0 -= 0.6f; z0 -= 0.6f; x1 += 0.6f; z1 += 0.6f;
-    arc_v3 p = G.cu[i].pos, g = arc_v3_make(clampf(p.x, x0, x1), 0, clampf(p.z, z0, z1));
-    if (g.x > x0 && g.x < x1 && g.z > z0 && g.z < z1) {   /* (inside: out by the nearest side) */
-        float dl = g.x - x0, dr = x1 - g.x, dn = g.z - z0, df = z1 - g.z, m = dl;
-        if (dr < m) m = dr;
-        if (dn < m) m = dn;
-        if (df < m) m = df;
-        if (m == dl) g.x = x0; else if (m == dr) g.x = x1; else if (m == dn) g.z = z0; else g.z = z1;
-    }
-    g.x = arc_floorf(g.x) + 0.5f; g.z = arc_floorf(g.z) + 0.5f;   /* (cell centres: units coming from one side share a field) */
-    go_to(i, g, 1.0f);
-}
-static void go_to_building(int i, const Building *b) {
-    float s = (float)BK[b->kind].size;
-    go_to_box(i, (float)b->x, (float)b->z, (float)b->x + s, (float)b->z + s);
-}
+/* walking to a building: a flow goal inside a blocked footprint means "next to it" (0.10.39), so units arrive at
+   whichever wall they reach first */
+static void go_to_building(int i, const Building *b) { go_to(i, bcentre(b), 0.5f); }
 /* workers spread round a heap: each takes its own spot on a ring (by id and the tries so far), so a queue of them
    doesn't share one goal and stop when the first arrives (group arrival) */
 static void go_to_pile(int i, int p) {
     float a = (float)(i * 7 + G.u[i].tries * 3) * 0.7853982f, r = 1.9f;
     arc_v3 g = arc_v3_make(PILES[p].x + arc_cosf(a) * r, 0, PILES[p].z + arc_sinf(a) * r);
-    if (arc_flow_blocked_at(F, g)) { go_to_box(i, PILES[p].x - 1.0f, PILES[p].z - 1.0f, PILES[p].x + 1.0f, PILES[p].z + 1.0f); return; }
+    if (arc_flow_blocked_at(F, g)) { go_to(i, pile_pos(p), 0.5f); return; }   /* (a prop there: next to the heap) */
     go_to(i, g, 0.6f);
 }
 static void stop_unit(int i) { arc_crowd_order(G.cu, &i, 1, -1); G.u[i].field = -1; }
@@ -359,16 +343,23 @@ static void alert(int team, arc_v3 at) {
     G.alert_cool = 600; arc_play(s_alarm, 0.6f, 0); voice(v_attack);
     G.ping = at; G.ping_t = 90; G.ping_rgb = 0xFF4030;
 }
+/* someone of `victim`'s side was hit by `attacker`: idle armed units nearby turn on it (both sides) */
+static void call_help(int victim, int attacker) {
+    int ids[64], n = arc_spatial_query_radius(&S, G.cu[victim].pos.x, G.cu[victim].pos.z, 12.0f, 1u << G.u[victim].team, ids, 64);
+    for (int q = 0; q < n && q < 64; q++) {
+        int j = ids[q]; Unit *h = &G.u[j];
+        if (!unit_alive(j) || h->kind == K_WORKER || !(h->order == O_IDLE || (h->order == O_MOVE && G.cu[j].arrived))) continue;
+        h->order = O_ATTACK; h->target = attacker; h->tb = -1; h->autoatk = true; h->resume = 0;
+    }
+}
 /* attacker: the unit that hit (or -1); team: whose kill it is (splash has no single attacker) */
 static void hurt_unit_ex(int i, int dmg, int attacker, int team) {
     Unit *u = &G.u[i]; if (!unit_alive(i)) return;
-    if (u->kind == K_TANK && attacker >= 0 && G.u[attacker].kind == K_RIFLE) dmg = dmg / 2;   /* rifles barely scratch tanks */
+    if (u->kind == K_TANK && attacker >= 0 && G.u[attacker].kind == K_RIFLE) dmg = dmg / 2;   /* rifles do half to tanks */
     u->hp -= dmg; u->flash = 6;
+    bool calm = u->kind == K_WORKER || u->order == O_IDLE || (u->order == O_MOVE && G.cu[i].arrived);
+    if (attacker >= 0 && unit_alive(attacker)) { if (calm) alert(u->team, G.cu[i].pos); call_help(i, attacker); }
     if (u->hp <= 0) { kill_unit(i, team); return; }
-    if (attacker >= 0 && unit_alive(attacker) && u->kind != K_WORKER && (u->order == O_IDLE || (u->order == O_MOVE && G.cu[i].arrived))) {
-        u->order = O_ATTACK; u->target = attacker; u->tb = -1; u->autoatk = true; u->resume = 0;
-    }
-    if (attacker >= 0 && (u->kind == K_WORKER || u->order == O_IDLE)) alert(u->team, G.cu[i].pos);
 }
 static void hurt_unit(int i, int dmg, int attacker) { hurt_unit_ex(i, dmg, attacker, attacker >= 0 ? G.u[attacker].team : -1); }
 static void hurt_building(int k, int dmg, int attacker_team) {
@@ -377,11 +368,12 @@ static void hurt_building(int k, int dmg, int attacker_team) {
     if (b->hp <= 0) { if (attacker_team >= 0) G.kills[attacker_team]++; destroy_building(k); return; }
     alert(b->team, bcentre(b));
 }
-static void splash(arc_v3 at, float r, int dmg, int team) {
+static void splash(arc_v3 at, float r, int dmg, int team, int by) {
+    if (by >= 0 && (!unit_alive(by) || G.u[by].team != team)) by = -1;   /* (the tank died, or its slot is someone else now) */
     int ids[64], n = arc_spatial_query_radius(&S, at.x, at.z, r, 1u << (1 - team), ids, 64);
     for (int q = 0; q < n && q < 64; q++) {
         float d = dist2d(at, G.cu[ids[q]].pos), f = 1.0f - 0.75f * clampf(d / r, 0, 1);
-        hurt_unit_ex(ids[q], (int)((float)dmg * f), -1, team);
+        hurt_unit_ex(ids[q], (int)((float)dmg * f), by, team);   /* (shells hurt tanks in full: no rifle halving) */
     }
     for (int k = 0; k < MAXB; k++) if (G.b[k].on && G.b[k].team != team && bdist(&G.b[k], at) < r) hurt_building(k, dmg, team);
 }
@@ -398,7 +390,7 @@ static void fire(int i, arc_v3 at, int target, int tb) {
     u->shoot_t = 0;
     if (u->kind == K_TANK) {
         for (int s = 0; s < MAXSHELL; s++) if (!G.sh[s].on) {
-            G.sh[s] = (Shell){ true, m, at, 0, 24, u->team, dmg, UK[K_TANK].splash }; break;
+            G.sh[s] = (Shell){ true, m, at, 0, 24, u->team, dmg, UK[K_TANK].splash, i }; break;
         }
         sfx(s_cannon, m, 0.8f);
         return;
@@ -551,7 +543,7 @@ static void shells_tick(void) {
         arc_fx_burst(&FX_SMOKE, arc_v3_add(h->to, arc_v3_make(0, 0.5f, 0)), arc_v3_make(0, 1, 0), 5);
         sfx(s_boom, h->to, 0.7f);
         if (dist2d(h->to, G.rig.target_now) < G.rig.zoom_now) arc_cam_rig_shake(&G.rig, 0.12f);
-        splash(h->to, h->splash, h->damage, h->team);
+        splash(h->to, h->splash, h->damage, h->team, h->by);
     }
     for (int t = 0; t < MAXTRACE; t++) if (G.tr[t].t > 0) G.tr[t].t--;
 }

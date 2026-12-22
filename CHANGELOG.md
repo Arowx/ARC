@@ -2,6 +2,48 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.40 — 22 Dec 2026: several water surfaces, fog of war on water (Tidepunk)
+
+A game with one water surface and no `arc_set_world_mask` gets the same picture as before, byte for byte.
+
+- **Several surfaces:** up to `ARC_MAX_WATERS` (4) `arc_draw_water` calls a pass, each with its own level, area and
+  look. Before, a second call replaced the first. Further calls are ignored, with one log line.
+  - **Circles:** `w.cx, w.cz, w.radius` (radius > 0) instead of the rectangle.
+  - Where surfaces lie behind each other a pixel shows only the nearest, so a circle of sea raised over the main sea
+    replaces it there (no doubled water), whatever the call order.
+  - Each surface is one more full-screen pass.
+- **Fog of war:** water is darkened by `arc_set_world_mask` like every other 3D draw, foam, glints and caustics too, so
+  the sea goes dark with the land and the shallows have no dark seams. **This changes the picture of games that use
+  both**; `w.no_world_mask = true` keeps a surface as it was.
+- **`frame.waters`** lists every surface in call order (`level`, `on_screen`, `drawn`, `world_mask`, and `area` or
+  `circle`); `frame.water` is the first one and gains `world_mask`. `on_screen` now also finds pools too small for its
+  grid of rays.
+- `samples/water`: `surge H` (a raised circle), `lake 0|1`, `fog 0|1`.
+- `ARC_HAS_WATERS`; checks in `tests/water_island_check.md`; self-test `tests/test_v1040.c`.
+
+## 0.10.39 — 21 Dec 2026: flow goals next to buildings; `ui` / `frame` up to date
+
+Two engine quirks found while making the RTS template, fixed (Allan: "can you fix the two issues").
+
+- **Flow fields: a goal inside a blocked area means "next to it".** `arc_flow_field` aimed at a building's centre
+  (or anything blocked) used to swap the goal for the one open cell nearest it and draw `goal_radius` round that,
+  which could be on the far side, so units stopped a few metres short of the wall they walked up to. Now the goal
+  cells are the open cells within `goal_radius` of the blocked area itself, and always those touching it: units
+  arrive at whichever side they reach. Aim at a building's centre with a small radius (0.5). Goals on open ground
+  are unchanged. `ARC_HAS_FLOW_NEXT_TO`. (Areas over 4096 cells fall back to the old nearest open cell.)
+- **`ui`, `ui_click` and `frame.ui` between ticks show the tick just played.** They read the tick before it, so a
+  panel opened by the last tick (`tap H; step 2`) was missing from `frame.ui` and couldn't be clicked by label until
+  a tick later. Clicks inside a tick still aim at the previous tick's layout, as before.
+- **RTS template:**
+  - Workers and attackers walk to buildings by their centre now, and the template's own workaround (`go_to_box`) is
+    gone.
+  - Two of its own bugs are fixed:
+    - Tank shells now name the tank, so units hit by them fight back.
+    - A unit being hit now really calls idle armed units within 12 units to help (it only sounded the alarm before).
+      Before this, three tanks could shell 24 waiting riflemen to death from outside their sight.
+  - Acceptance: 10 blocks, 69 checks (the UI labels and a "units help each other" block).
+- Self-test `tests/test_v1039.c`.
+
 ## 0.10.38 — 20 Dec 2026: an RTS template (Toy Box Battalion)
 
 Allan asked for a template RTS with Ludo art (toy soldiers, a skirmish against the AI). No engine changes; it uses

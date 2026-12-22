@@ -104,6 +104,20 @@ expect game.tan.rifle == 0
 expect game.kills[0] >= 9
 ```
 
+## Units help each other
+
+A tank shelling a group from outside its sight: the riflemen hit turn on it, and the idle ones near them come too.
+
+```arc-check
+game .
+do ai off; spawn rifle 12 30 60; spawn tank 1 42 60 tan; step 2; select kind tank; attack_unit 4; step 30
+expect game.tan.tank == 1
+expect count(game.units[order=attack]) >= 6
+do step 900
+expect game.tan.tank == 0
+expect game.green.rifle >= 6
+```
+
 ## The tan army attacks in waves
 
 The AI gathers, builds a Barracks and later a Factory, trains an army, and from 3:30 sends waves at your HQ (6
@@ -146,10 +160,12 @@ and builds (H selects the HQ; 1 is its first button). Clicking the minimap moves
 game .
 do ai off; mouse 300 300; press MOUSE_LEFT; step 1; mouse 1000 660; step 1; release MOUSE_LEFT; step 2
 expect game.selected >= 4
+expect frame.ui[*].label contains "1  Barracks (150)"
 do mouse 640 160; tap MOUSE_RIGHT; step 30
 expect game.green.moving >= 1
 do tap H; step 2
 expect game.selected_building == 0
+expect frame.ui[*].label contains "1  Worker (50)"
 do tap 1; step 2
 expect game.buildings[0].queue == 1
 do minimap_click 0.9 0.1; step 40

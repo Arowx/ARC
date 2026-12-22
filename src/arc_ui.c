@@ -38,6 +38,7 @@ static struct {
     arc_v2 last_mouse; bool mouse_over_ui, mouse_over_last;
     /* for agents */
     ui_widget_info info[UI_MAX_WIDGETS]; int ninfo, ninfo_last; ui_widget_info info_last[UI_MAX_WIDGETS];
+    bool ticking;   /* 0.10.39: between arc__ui_tick_begin and _end (agent commands and frame JSON run outside it) */
     ui_panel_rec panels[UI_MAX_PANELS];
     /* 0.10.12 each panel's rectangle last tick (window pixels, after the drag) and its title, by the slot in panels[] */
     struct { float x, y, w, h; uint64_t tick; char title[64]; } prect[UI_MAX_PANELS]; int pslot;
@@ -180,7 +181,7 @@ void arc__ui_tick_begin(void) {
         memcpy(U.prev_cmds, U.cmds, sizeof(ui_cmd) * (size_t)U.ncmd); U.nprev = U.ncmd;
         memcpy(U.prev_text, U.text, (size_t)U.ntext);
     }
-    U.serial++;
+    U.serial++; U.ticking = true;
     if (UL.ref_w > 0 && UL.ref_h > 0) {   /* 0.10.1 arc_ui_scale_auto: follows the window */
         float s = arc_minf((float)arc_width() / UL.ref_w, (float)arc_height() / UL.ref_h);
         s = arc_clampf(s, UL.smin, UL.smax);
@@ -711,10 +712,19 @@ void arc_ui_inspector(float x, float y) {
 }
 
 /* agents: the widgets of the last tick, and clicking one by label */
+/* 0.10.39: the widgets of the newest finished tick. Inside a tick that is last tick's list (the one its clicks were
+   aimed at); between ticks, where agent commands (`ui`, `ui_click`, `frame`) and drawing run, it is the tick that has
+   just ended. (Before 0.10.39 these read last tick's list between ticks too: one tick behind, so a panel opened by
+   the tick just played was missing.) */
+static const ui_widget_info *ui_newest(int *n) {
+    if (U.ticking) { *n = U.ninfo_last; return U.info_last; }
+    *n = U.ninfo; return U.info;
+}
 void arc__ui_json(arc_json *j, const char *key) {   /* 0.9.0: the widget list as a JSON array (for `ui` and `frame`); key NULL = unnamed */
     if (key) arc_json_arr_k(j, key); else arc_json_arr(j);
-    for (int i = 0; i < U.ninfo_last; i++) {
-        const ui_widget_info *w = &U.info_last[i];
+    int nw; const ui_widget_info *ws = ui_newest(&nw);
+    for (int i = 0; i < nw; i++) {
+        const ui_widget_info *w = &ws[i];
         arc_json_obj(j);
         arc_json_str_k(j, "label", w->label); arc_json_str_k(j, "kind", w->kind);
         arc_json_num_k(j, "x", w->x); arc_json_num_k(j, "y", w->y); arc_json_num_k(j, "w", w->w); arc_json_num_k(j, "h", w->h);
@@ -729,8 +739,9 @@ void arc__ui_json(arc_json *j, const char *key) {   /* 0.9.0: the widget list as
 void arc__ui_print(void) {
     arc_json j; memset(&j, 0, sizeof j);
     arc_json_arr(&j);
-    for (int i = 0; i < U.ninfo_last; i++) {
-        const ui_widget_info *w = &U.info_last[i];
+    int nw; const ui_widget_info *ws = ui_newest(&nw);
+    for (int i = 0; i < nw; i++) {
+        const ui_widget_info *w = &ws[i];
         arc_json_obj(&j);
         arc_json_str_k(&j, "label", w->label); arc_json_str_k(&j, "kind", w->kind);
         arc_json_num_k(&j, "x", w->x); arc_json_num_k(&j, "y", w->y); arc_json_num_k(&j, "w", w->w); arc_json_num_k(&j, "h", w->h);
@@ -748,7 +759,7 @@ static bool label_eq(const char *a, const char *b) {
     return !*a && !*b;
 }
 bool arc__ui_find(const char *label, float *cx, float *cy) {
-    const ui_widget_info *src = U.ninfo_last ? U.info_last : U.info; int n = U.ninfo_last ? U.ninfo_last : U.ninfo;
+    int n; const ui_widget_info *src = ui_newest(&n);
     for (int pass = 0; pass < 2; pass++)
         for (int i = 0; i < n; i++) {
             const ui_widget_info *w = &src[i];
@@ -776,6 +787,7 @@ bool arc__ui_used(void) { return U.used_this_tick; }
 static void ux_tick_end(void);
 void arc__ui_tick_end(void) {
     if (U.in_panel) arc_ui_end();
+    U.ticking = false;
     ux_tick_end();
     memcpy(U.focused_done, U.focused_now, sizeof U.focused_done); U.focused_now[0] = 0;
     if (!arc_key_down(ARC_MOUSE_LEFT)) { U.active = 0; U.drag_panel = 0; US.sv.drag_panel = 0; US.sv.dragging = US.sv.undecided = 0; } if (U.focus_count && U.focus_index >= U.focus_count) U.focus_index = U.focus_count - 1; }

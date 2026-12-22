@@ -1051,8 +1051,12 @@ static void wn_unproject(const arc__pass *P, float nx, float ny, float nz, float
 }
 static float wsmooth(float a, float b, float x) { float t = arc_clampf((x - a) / (b - a), 0, 1); return t * t * (3.0f - 2.0f * t); }
 /* one pixel: false where there is no water; else premultiplied rgb and alpha */
-static bool water_px(const arc__pass *P, int x, int y, float depth, float out[4]) {
-    const float *w = P->wtr;
+static bool water_in(const float *w, float x, float z) {   /* inside the surface's area */
+    if (w[3] > 1.5f) { float dx = x - w[4], dz = z - w[5]; return dx * dx + dz * dz <= w[6] * w[6]; }   /* 0.10.40 circle */
+    return w[3] < 0.5f || (x >= w[4] && x <= w[6] && z >= w[5] && z <= w[7]);
+}
+static bool water_px(const arc__pass *P, int si, int x, int y, float depth, float out[4]) {
+    const float *w = P->wsurf[si].w; const uint32_t nmap = P->wsurf[si].nmap;
     float L = w[0], nx = ((float)x + 0.5f) / (float)S.cw * 2.0f - 1.0f, ny = 1.0f - ((float)y + 0.5f) / (float)S.ch * 2.0f;
     float O[3], M[3], Sp[3];
     wn_unproject(P, nx, ny, P->zrev ? 1.0f : -1.0f, O);   /* the near plane (ivp takes depth * 2 - 1 in both depth modes; reversed: depth 1) */
@@ -1062,7 +1066,11 @@ static bool water_px(const arc__pass *P, int x, int y, float depth, float out[4]
     D[0] /= dl; D[1] /= dl; D[2] /= dl;
     if (O[1] <= L || D[1] > -1e-5f) return false;
     float tp = (L - O[1]) / D[1], H[3] = { O[0] + D[0] * tp, L, O[2] + D[2] * tp };
-    if (w[3] > 0 && (H[0] < w[4] || H[0] > w[6] || H[2] < w[5] || H[2] > w[7])) return false;
+    if (!water_in(w, H[0], H[2])) return false;
+    for (int k = 0; k < P->water; k++) {   /* 0.10.40: another surface in front covers this one */
+        const float *q = P->wsurf[k].w; if (k == si || O[1] <= q[0] || !(q[0] > L || (q[0] == L && k > si))) continue;
+        float tq = (q[0] - O[1]) / D[1]; if (water_in(q, O[0] + D[0] * tq, O[2] + D[2] * tq)) return false;
+    }
     bool scene = P->zrev ? depth > 0.0f : depth < 1.0f;
     float ts = 1e30f, dv = 1e30f;
     if (scene) {
@@ -1074,8 +1082,8 @@ static bool water_px(const arc__pass *P, int x, int y, float depth, float out[4]
     float dr = ts - tp, t = P->time;
     /* waves: normals from the noise's slope (or the game's normal map) */
     float s = w[20], sp = w[21], k = w[22], n[3];
-    if (w[24] > 0 && P->water_nmap) {
-        const arc__tex_rec *nt = &arc__textures[P->water_nmap]; float a[4], b[4];
+    if (w[24] > 0 && nmap) {
+        const arc__tex_rec *nt = &arc__textures[nmap]; float a[4], b[4];
         float u1 = H[0] * s * 0.5f + t * sp * 0.05f, v1 = H[2] * s * 0.5f + t * sp * 0.03f, u2 = H[0] * s * 0.37f - t * sp * 0.02f, v2 = H[2] * s * 0.37f - t * sp * 0.04f;
         sample_lod(nt, 0, u1 - floorf(u1), v1 - floorf(v1), a); sample_lod(nt, 0, u2 - floorf(u2), v2 - floorf(v2), b);
         n[0] = (a[0] + b[0] - 1.0f) * k * 2.0f; n[1] = 1.0f; n[2] = (a[1] + b[1] - 1.0f) * k * 2.0f;
@@ -1121,6 +1129,12 @@ static bool water_px(const arc__pass *P, int x, int y, float depth, float out[4]
     for (int c = 0; c < 3; c++) fc[c] = w[16 + c] * (P->ambient[c] + P->light_col[c] * 0.8f);
     for (int c = 0; c < 3; c++) col[c] += (fc[c] - col[c]) * foam;
     a = arc_maxf(a, foam);
+    /* 0.10.40 fog of war, as on meshes */
+    if (w[26] > 0 && P->wm[7] > 0.5f) {
+        float m = wmask_m(P, H[0], H[2]);
+        for (int c = 0; c < 3; c++) col[c] = P->wm[4 + c] + (col[c] - P->wm[4 + c]) * m;
+        caust *= m;
+    }
     /* fog by the distance from the eye */
     float fog = 0;
     if (P->fog[2] > 0) {
@@ -1132,9 +1146,9 @@ static bool water_px(const arc__pass *P, int x, int y, float depth, float out[4]
     return true;
 }
 static void water_pass(const arc__pass *P) {
-    for (int y = 0; y < S.ch; y++) for (int x = 0; x < S.cw; x++) {
+    for (int si = 0; si < P->water; si++) for (int y = 0; y < S.ch; y++) for (int x = 0; x < S.cw; x++) {
         size_t i = (size_t)y * S.cw + x; float c[4];
-        if (!water_px(P, x, y, S.depth[i], c)) continue;
+        if (!water_px(P, si, x, y, S.depth[i], c)) continue;
         if (S.fcolor) { float *o = S.fcolor + i * 4; for (int ch = 0; ch < 3; ch++) o[ch] = c[ch] + o[ch] * (1.0f - c[3]); o[3] = c[3] + o[3] * (1.0f - c[3]); }
         else { uint8_t *o = S.color + i * 4; for (int ch = 0; ch < 3; ch++) o[ch] = to8(c[ch] + o[ch] / 255.0f * (1.0f - c[3])); o[3] = to8(c[3] + o[3] / 255.0f * (1.0f - c[3])); }
     }

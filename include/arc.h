@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.38"
-#define ARC_VERSION_NUM 1038  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.40"
+#define ARC_VERSION_NUM 1040  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -119,6 +119,8 @@ extern "C" {
 #define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_MESHOPT        1023  /* .arcm version 5: geometry through meshoptimizer's codecs (mesh2arcm.py / arc_import.py --meshopt) */
 #define ARC_HAS_WATER          1037  /* arc_water, arc_draw_water */
+#define ARC_HAS_WATERS         1040  /* several arc_draw_water surfaces a pass, circles, water under arc_set_world_mask */
+#define ARC_HAS_FLOW_NEXT_TO   1039  /* arc_flow_field: a goal inside a blocked area means "next to it", on every side */
 #define ARC_HAS_RTS_UI         1036  /* ARC_RIG_RTS, arc_select_*, arc_draw_bars, arc_draw_minimap */
 #define ARC_HAS_FLOW           1035  /* arc_flow (cost grid, flow fields), arc_crowd_* */
 #define ARC_HAS_SPATIAL        1034  /* arc_spatial (grid spatial hash), arc_nav_agents_separate_ex */
@@ -961,13 +963,20 @@ ARC_API void arc_mesh_set_reflected(arc_mesh m, bool on);         /* false: left
    colour follows the real depth of whatever is under it (terrain, rocks, units standing in it), and foam rings
    everything that meets the surface. Waves are animated normals only (no geometry): the game's tide and walkability
    stay its own. Call arc_draw_water in draw() after the solid scene (anywhere in draw: it is drawn after the pass's
-   solid meshes and lines, before its see-through meshes and particles). One surface a pass (the last call wins).
+   solid meshes and lines, before its see-through meshes and particles).
      arc_water w = arc_water_default(); w.level = G.tide; w.x0 = -64; w.z0 = -64; w.x1 = 192; w.z1 = 192;
      arc_draw_water(&w);
    It works with the light, fog, post (bright foam and highlights bloom) and arc_reflection_plane: with a plane within
    0.05 of the level, the surface reflects the mirror pass instead of the sky gradient. Nothing is drawn while the
-   camera is below the level. All four renderers; `frame.water` = { level, on_screen, drawn }. Zero in a field means
-   its default (as arc_water_default); a negative clarity, foam_amount, wave_strength, reflect or caustics turns it off. */
+   camera is below the level. All four renderers; `frame.water` = { level, on_screen, drawn, world_mask }. Zero in a field means
+   its default (as arc_water_default); a negative clarity, foam_amount, wave_strength, reflect or caustics turns it off.
+   0.10.40: up to ARC_MAX_WATERS surfaces a pass, one per call, each with its own level, area and look: lakes at
+   different heights, a moat, a raised circle of sea (`cx, cz, radius`). Where two lie behind each other a pixel shows
+   the nearest only (the higher one; at the same level the later call), so a raised circle replaces the sea under it.
+   Calls past the limit are ignored (one log line). `frame.waters` lists them all in call order (each also has `area`
+   or `circle`); `frame.water` is the first. Water is darkened by arc_set_world_mask like every 3D draw (fog of war);
+   `no_world_mask` opts a surface out. */
+#define ARC_MAX_WATERS 4
 typedef struct {
     float level;                       /* world y of the surface (move it every tick for a tide) */
     float x0, z0, x1, z1;              /* the area covered (all 0 = everything the camera sees) */
@@ -980,6 +989,8 @@ typedef struct {
     arc_texture normal_map;            /* optional: a tangent-space normal map used instead of the built-in noise */
     float reflect;                     /* 0..1 sky / mirror reflection, by Fresnel (0.5) */
     float caustics;                    /* 0..1 moving caustic light on the floor under shallow water (0.6) */
+    float cx, cz, radius;              /* 0.10.40: radius > 0 = a circle around (cx, cz) instead of x0 .. z1 */
+    bool  no_world_mask;               /* 0.10.40: not darkened by arc_set_world_mask */
 } arc_water;
 ARC_API arc_water arc_water_default(void);
 ARC_API void      arc_draw_water(const arc_water *w);
@@ -2922,8 +2933,11 @@ ARC_API void     arc_flow_set_costs_terrain(arc_flow f, arc_terrain t, float max
 ARC_API void     arc_flow_block_box(arc_flow f, float x0, float z0, float x1, float z1, bool blocked);
 ARC_API uint8_t  arc_flow_cost(arc_flow f, int x, int y);                     /* with blocks; 0 outside */
 ARC_API bool     arc_flow_blocked_at(arc_flow f, arc_v3 pos);
-/* a field toward goal (open cells whose centre is within goal_radius of the goal cell's centre are the goal); returns
-   its index 0 .. max_fields - 1, or -1 */
+/* a field toward goal; returns its index 0 .. max_fields - 1, or -1. The goal cells: open cells whose centre is within
+   goal_radius of the goal cell's centre. 0.10.39: a goal inside a blocked area (a building's centre, a rock) means
+   "next to it": the open cells within goal_radius of that area's cells, and always those touching it, so units arrive
+   at whichever side they reach (aim at a building's centre with a small radius, 0.5). Areas over 4096 cells (a long
+   wall joined to the map's edge) fall back to the open cell nearest the goal. */
 ARC_API int      arc_flow_field(arc_flow f, arc_v3 goal, float goal_radius);
 ARC_API arc_v2   arc_flow_dir(arc_flow f, int field, arc_v3 pos);       /* unit direction (x, z), blended between cells; 0,0 at the goal */
 ARC_API float    arc_flow_distance(arc_flow f, int field, arc_v3 pos);  /* cost-weighted distance to go (world units); < 0 = unreachable */
