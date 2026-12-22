@@ -2,6 +2,25 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.40 — 22 Dec 2026: several water surfaces, fog of war on water (Tidepunk)
+
+A game with one water surface and no `arc_set_world_mask` gets the same picture as before, byte for byte.
+
+- **Several surfaces:** up to `ARC_MAX_WATERS` (4) `arc_draw_water` calls a pass, each with its own level, area and
+  look. Before, a second call replaced the first. Further calls are ignored, with one log line.
+  - **Circles:** `w.cx, w.cz, w.radius` (radius > 0) instead of the rectangle.
+  - Where surfaces lie behind each other a pixel shows only the nearest, so a circle of sea raised over the main sea
+    replaces it there (no doubled water), whatever the call order.
+  - Each surface is one more full-screen pass.
+- **Fog of war:** water is darkened by `arc_set_world_mask` like every other 3D draw, foam, glints and caustics too, so
+  the sea goes dark with the land and the shallows have no dark seams. **This changes the picture of games that use
+  both**; `w.no_world_mask = true` keeps a surface as it was.
+- **`frame.waters`** lists every surface in call order (`level`, `on_screen`, `drawn`, `world_mask`, and `area` or
+  `circle`); `frame.water` is the first one and gains `world_mask`. `on_screen` now also finds pools too small for its
+  grid of rays.
+- `samples/water`: `surge H` (a raised circle), `lake 0|1`, `fog 0|1`.
+- `ARC_HAS_WATERS`; checks in `tests/water_island_check.md`; self-test `tests/test_v1040.c`.
+
 ## 0.10.39 — 21 Dec 2026: flow goals next to buildings; `ui` / `frame` up to date
 
 Two engine quirks found while making the RTS template, fixed (Allan: "can you fix the two issues").

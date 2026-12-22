@@ -322,9 +322,11 @@ static const char *HLSL =
     "}\n"
     /* 0.10.37 water (arc_draw_water): the soft renderer's water_px line for line. The depth so far on t9 (the soft-particle
        copy), the mirror pass on t12, the game's normal map on t20 (s5); wt: the arc__pass.wtr vec4s; wx: has depth,
-       reversed-Z, mirror on, -; wv: width, height */
+       reversed-Z, mirror on, surfaces that can cover this one; wv: width, height; wo: those (0.10.40), 2 vec4 each:
+       its area, { level, area kind }; wy.x: under the world mask (wm0, wm1, t19) */
     "Texture2D wnt : register(t20); SamplerState smp5 : register(s5);\n"
-    "cbuffer W : register(b4) { float4 wt[7]; float4 wx; float4 wv; };\n"
+    "cbuffer W : register(b4) { float4 wt[7]; float4 wx; float4 wv; float4 wo[6]; float4 wy; };\n"
+    "bool w_in(float kind, float4 a, float2 p) { if (kind > 1.5) { float2 d = p - a.xy; return dot(d, d) <= a.z * a.z; } return kind < 0.5 || (p.x >= a.x && p.x <= a.z && p.y >= a.y && p.y <= a.w); }\n"
     "float w_h(int x, int y) { uint h = (uint)x * 73856093u ^ (uint)y * 19349663u; h = (h ^ (h >> 13u)) * 1274126177u; h ^= h >> 16u; return (float)(h & 0xFFFFu) / 65535.0; }\n"
     "float w_n(float2 p) { float2 f = floor(p), a = p - f; int2 q = int2(f); a = a * a * (3.0 - 2.0 * a);\n"
     "  float p0 = w_h(q.x, q.y), p1 = w_h(q.x + 1, q.y), p2 = w_h(q.x, q.y + 1), p3 = w_h(q.x + 1, q.y + 1);\n"
@@ -336,7 +338,9 @@ static const char *HLSL =
     "  float3 O = w_unp(nd, wx.y > 0.5 ? 1.0 : -1.0), D = w_unp(nd, 0.0) - O; if (length(D) < 1e-12) discard; D = normalize(D);\n"
     "  if (O.y <= L || D.y > -1e-5) discard;\n"
     "  float tp = (L - O.y) / D.y; float3 H = float3(O.x + D.x * tp, L, O.z + D.z * tp);\n"
-    "  if (wt[0].w > 0.0 && (H.x < wt[1].x || H.x > wt[1].z || H.z < wt[1].y || H.z > wt[1].w)) discard;\n"
+    "  if (!w_in(wt[0].w, wt[1], H.xz)) discard;\n"
+    "  [unroll] for (int j = 0; j < 3; j++) { float4 q = wo[j * 2 + 1];\n"   /* 0.10.40: another surface in front covers this one */
+    "    if ((float)j < wx.w && O.y > q.x && w_in(q.y, wo[j * 2], O.xz + D.xz * ((q.x - O.y) / D.y))) discard; }\n"
     "  float dp = wx.x > 0.5 ? sdepth.Load(int3(i.pos.xy, 0)).r : (wx.y > 0.5 ? 0.0 : 1.0);\n"
     "  bool scene = wx.y > 0.5 ? dp > 0.0 : dp < 1.0; float ts = 1e30, dv = 1e30; float3 Sp = float3(0, 0, 0);\n"
     "  if (scene) { Sp = w_unp(nd, dp * 2.0 - 1.0); ts = dot(Sp - O, D); if (ts <= tp) discard; dv = L - Sp.y; }\n"
@@ -372,6 +376,12 @@ static const char *HLSL =
     "  float foam = saturate((edge * edge * 1.3 + (fn - 0.5) - 0.45) * 5.0);\n"
     "  foam = max(foam, smoothstep(0.85, 1.0, edge)) * wt[3].w;\n"
     "  col = lerp(col, wt[4].rgb * (amb.rgb + lc.rgb * 0.8), foam); a = max(a, foam);\n"
+    "  if (wm1.w > 0.5 && wy.x > 0.5) {\n"   /* 0.10.40 fog of war, as on meshes */
+    "    uint mw, mh; wmask.GetDimensions(mw, mh); int2 sz = int2((int)mw, (int)mh); float2 g = (H.xz - wm0.xy) * wm0.z - 0.5, b0 = floor(g), f = g - b0;\n"
+    "    f = wm0.w < 0.01 ? step(float2(0.5, 0.5), f) : smoothstep(float2(0.5, 0.5) - 0.5 * wm0.w, float2(0.5, 0.5) + 0.5 * wm0.w, f);\n"
+    "    int2 i0 = clamp(int2(b0), int2(0, 0), sz - 1), i1 = clamp(int2(b0) + 1, int2(0, 0), sz - 1);\n"
+    "    float m00 = wmask.Load(int3(i0.x, i0.y, 0)).r, m10 = wmask.Load(int3(i1.x, i0.y, 0)).r, m01 = wmask.Load(int3(i0.x, i1.y, 0)).r, m11v = wmask.Load(int3(i1.x, i1.y, 0)).r;\n"
+    "    float mv = lerp(lerp(m00, m10, f.x), lerp(m01, m11v, f.x), f.y); col = lerp(wm1.rgb, col, mv); caust *= mv; }\n"
     "  float fg = 0.0, dist = length(H - eye.xyz);\n"
     "  if (fog.z > 0.0) { if (fog.w > 0.0) { float kk = fog.w * dist; fg = 1.0 - exp(-kk * kk); } else fg = saturate((dist - fog.x) * fog.y); }\n"
     "  col = lerp(col, fc.rgb, fg);\n"
@@ -783,7 +793,7 @@ static bool d3d_init(void) {
     D.cb_mat = make_buffer(832, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* (0.10.30: btm, the resident draw tint - 1) */   /* (0.9.9: m11; 0.10.1: pat, pjm; 0.10.15: glw) */
     D.cb_quad = make_buffer(16, D3D11_BIND_CONSTANT_BUFFER, 1, NULL); D.quad_sdf = -1;
     D.cb_post = make_buffer(368, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);
-    D.cb_water = make_buffer(144, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* 0.10.37: wt[7], wx, wv */
+    D.cb_water = make_buffer(256, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* 0.10.37: wt[7], wx, wv; 0.10.40: wo[6], wy */
     D3D11_RASTERIZER_DESC rd = { 0 }; rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_BACK; rd.FrontCounterClockwise = TRUE; rd.DepthClipEnable = TRUE; rd.ScissorEnable = TRUE;
     rd.MultisampleEnable = D.msaa ? TRUE : FALSE;
     ID3D11Device_CreateRasterizerState(D.dev, &rd, &D.rs_cull); rd.FrontCounterClockwise = FALSE; ID3D11Device_CreateRasterizerState(D.dev, &rd, &D.rs_cull_cw);
@@ -1378,23 +1388,26 @@ static void d3d_water(const arc__pass *P, int pw, int ph, ID3D11RenderTargetView
     if (!D.ps_water || !D.vs_post || !D.cb_water || !D.bs_premul) return;
     bool hasd = d3d_soft_depth(pw, ph, rtv, dsv, ds, ms); D.soft[2] = 0;
     uint32_t rt = P->refl_tex && D.texs[P->refl_tex].srv && P->refl_tex != P->target ? P->refl_tex : 0;
-    bool nm = P->wtr[24] > 0 && P->water_nmap && D.texs[P->water_nmap].srv;
-    float cbw[36]; memcpy(cbw, P->wtr, sizeof(float) * 28); cbw[24] = nm ? 1.0f : 0.0f;
-    cbw[28] = hasd ? 1.0f : 0.0f; cbw[29] = D.zrev ? 1.0f : 0.0f; cbw[30] = rt ? 1.0f : 0.0f; cbw[31] = 0;
-    cbw[32] = (float)pw; cbw[33] = (float)ph; cbw[34] = 1.0f / (float)pw; cbw[35] = 1.0f / (float)ph;
-    D3D11_MAPPED_SUBRESOURCE m;
-    if (FAILED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)D.cb_water, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
-    memcpy(m.pData, cbw, sizeof cbw); ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)D.cb_water, 0);
     ID3D11DeviceContext_PSSetConstantBuffers(c, 4, 1, &D.cb_water);
-    ID3D11ShaderResourceView *nul = NULL, *rs = D.texs[rt ? rt : 1].srv, *ns = D.texs[nm ? P->water_nmap : 1].srv;
+    ID3D11ShaderResourceView *nul = NULL, *rs = D.texs[rt ? rt : 1].srv;
     if (!hasd) ID3D11DeviceContext_PSSetShaderResources(c, 9, 1, &nul);
-    ID3D11DeviceContext_PSSetShaderResources(c, 12, 1, &rs); ID3D11DeviceContext_PSSetShaderResources(c, 20, 1, &ns);
+    ID3D11DeviceContext_PSSetShaderResources(c, 12, 1, &rs);
     ID3D11SamplerState *s5 = D.smp[3]; ID3D11DeviceContext_PSSetSamplers(c, 5, 1, &s5);
     ID3D11DeviceContext_IASetInputLayout(c, NULL); ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D11DeviceContext_VSSetShader(c, D.vs_post, NULL, 0); ID3D11DeviceContext_PSSetShader(c, D.ps_water, NULL, 0);
     ID3D11DeviceContext_RSSetState(c, D.rs_none); ID3D11DeviceContext_OMSetDepthStencilState(c, D.ds_off, 0);
     ID3D11DeviceContext_OMSetBlendState(c, D.bs_premul, bf, 0xFFFFFFFF);
-    ID3D11DeviceContext_Draw(c, 3, 0);
+    for (int si = 0; si < P->water; si++) {   /* 0.10.40 */
+        const arc__water_surf *ws = &P->wsurf[si]; bool nm = ws->w[24] > 0 && ws->nmap && D.texs[ws->nmap].srv;
+        float cbw[64]; memset(cbw, 0, sizeof cbw); memcpy(cbw, ws->w, sizeof(float) * 28); cbw[24] = nm ? 1.0f : 0.0f;
+        cbw[28] = hasd ? 1.0f : 0.0f; cbw[29] = D.zrev ? 1.0f : 0.0f; cbw[30] = rt ? 1.0f : 0.0f; cbw[31] = (float)arc__water_covers(P, si, cbw + 36);
+        cbw[32] = (float)pw; cbw[33] = (float)ph; cbw[34] = 1.0f / (float)pw; cbw[35] = 1.0f / (float)ph; cbw[60] = ws->w[26];
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (FAILED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)D.cb_water, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) break;
+        memcpy(m.pData, cbw, sizeof cbw); ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)D.cb_water, 0);
+        ID3D11ShaderResourceView *ns = D.texs[nm ? ws->nmap : 1].srv; ID3D11DeviceContext_PSSetShaderResources(c, 20, 1, &ns);
+        ID3D11DeviceContext_Draw(c, 3, 0);
+    }
     ID3D11DeviceContext_PSSetShaderResources(c, 9, 1, &nul); ID3D11DeviceContext_PSSetShaderResources(c, 20, 1, &nul);
     {   /* the pass's own reflection back on t12 (as at the pass's start) */
         uint32_t pr = P->refl_tex && P->refl[0] > 0 && D.texs[P->refl_tex].srv && P->refl_tex != P->target ? P->refl_tex : 1;

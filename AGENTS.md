@@ -410,6 +410,9 @@ appears wherever the surface meets the ground or anything standing in it, and it
 by itself. Change `level` each frame for a tide. For mirror reflections, call `arc_reflection_plane(level, ...)` at
 the same height. Set `x0, z0, x1, z1` for a pool. Check it with `expect frame.water.on_screen == true` and
 `frame.water.level`; look at a `shot` for the look. `samples/water` shows it (`tide 0.3`, `reflect 1`, `view 40 55 22`).
+0.10.40: call it up to 4 times a frame for lakes at other heights, a moat or a raised circle of sea (`w.cx, w.cz,
+w.radius`); the nearest surface wins where they overlap. Check them with `count(frame.waters[*])` and
+`frame.waters[1].level`. Water follows `arc_set_world_mask` (fog of war); `w.no_world_mask = true` opts out.
 
 ## Up to 16 players (0.10.31)
 

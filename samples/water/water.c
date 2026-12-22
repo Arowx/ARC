@@ -2,6 +2,7 @@
    with arc_draw_water: clear shallows over sand, deep teal further out, foam along every shore and round the rocks
    and the boats crossing it, moving waves and caustics. T stops / starts the tide, R turns the mirror reflection
    on and off, the mouse wheel zooms. Agent commands: `tide LEVEL` (and stop it), `tide on`, `reflect 0|1`,
+   `surge H` (a circle of sea raised H units), `lake 0|1` (a second pool up high), `fog 0|1` (fog of war),
    `water 0|1`, `fx 0|1` (post: bloom, ssao, vignette), `view YAW PITCH DIST`. dump() reports the level and how many boats there are. */
 #include "../../include/arc.h"
 #include <string.h>
@@ -12,8 +13,10 @@
 static float heights[N * N];
 static arc_terrain ter;
 static arc_mesh m_rock, m_boat;
+static arc_texture t_fog;
 typedef struct {
-    float level, tide_t; bool tide_on, reflect, water, post;
+    float level, tide_t; bool tide_on, reflect, water, post, lake, fog;
+    float surge;   /* 0.10.40: the raised circle of sea, units above the tide */
     float yaw, pitch, dist;
     arc_v3 boat[NBOATS]; float boat_a[NBOATS];
 } Game;
@@ -45,6 +48,12 @@ static void init(void) {
                                                      { .layer = 2, .slope_min = 32, .slope_max = 90, .blend = 8 } }, 2);
     m_rock = arc_mesh_sphere(0x8C8478, 8); arc_mesh_set_name(m_rock, "rock");
     m_boat = arc_mesh_cube(0xC85A3A); arc_mesh_set_name(m_boat, "boat");
+    static uint8_t fog[16 * 16 * 4];
+    for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) {
+        int dx = x * 2 - 15, dy = y * 2 - 15, d = dx * dx + dy * dy;
+        fog[(y * 16 + x) * 4] = d < 90 ? 255 : d < 160 ? 90 : 0; fog[(y * 16 + x) * 4 + 3] = 255;
+    }
+    t_fog = arc_texture_create(16, 16, fog, false);
     G.level = 0; G.tide_on = true; G.water = true; G.yaw = 0.6f; G.pitch = 0.75f; G.dist = 46;
     for (int b = 0; b < NBOATS; b++) { G.boat_a[b] = (float)b * 1.047f; G.boat[b] = arc_v3_make(0, 0, 0); }
 }
@@ -67,6 +76,8 @@ static void draw(float alpha) {
     arc_set_sky_ex(0x6A80C8, 0xF0B8B0, 0x203040);
     arc_set_light(arc_v3_make(-0.5f, 0.6f, -0.4f), 0xFFE8D8, 0x506078);
     arc_set_fog(0xE8B8B0, 70, 180);
+    if (G.fog) arc_set_world_mask(t_fog, arc_v3_make(-48, 0, -48), 6, 0x0A0E18, 1);   /* fog of war: seen round the middle */
+    else arc_set_world_mask((arc_texture){ 0 }, arc_v3_make(0, 0, 0), 0, 0, 0);
     arc_reflection_plane(G.level, G.reflect ? 0.8f : 0.0f, 0.5f);
     arc_set_post(G.post ? &(arc_post){ .bloom = 0.6f, .ssao = 0.5f, .vignette = 0.3f } : NULL);
     arc_terrain_draw(ter, 0xFFFFFF);
@@ -77,6 +88,14 @@ static void draw(float alpha) {
         arc_water w = arc_water_default();
         w.level = G.level; w.x0 = -200; w.z0 = -200; w.x1 = 200; w.z1 = 200;
         arc_draw_water(&w);
+        if (G.surge > 0) {   /* a circle of sea raised above the rest (the same look, its own level) */
+            arc_water s = w; s.level = G.level + G.surge; s.cx = 14; s.cz = 10; s.radius = 12;
+            arc_draw_water(&s);
+        }
+        if (G.lake) {        /* a pool high up, in its own rectangle and colours */
+            arc_water k = arc_water_default(); k.level = 3.0f; k.x0 = -34; k.z0 = -30; k.x1 = -22; k.z1 = -20;
+            k.shallow_rgb = 0x9AD86C; k.deep_rgb = 0x2E6B3A; arc_draw_water(&k);
+        }
     }
     arc_draw_textf(10, 10, 2, 0xFFFFFF, "tide %+.2f  T: tide %s   R: reflection %s   wheel: zoom", G.level, G.tide_on ? "on" : "off", G.reflect ? "on" : "off");
 }
@@ -89,6 +108,9 @@ static bool command(const char *name, int argc, const char **argv) {
     if (!strcmp(name, "tide") && argc >= 1) { if (!strcmp(argv[0], "on")) G.tide_on = true; else { G.tide_on = false; G.level = (float)atof(argv[0]); } return true; }
     if (!strcmp(name, "reflect") && argc >= 1) { G.reflect = atoi(argv[0]) != 0; return true; }
     if (!strcmp(name, "fx") && argc >= 1) { G.post = atoi(argv[0]) != 0; return true; }
+    if (!strcmp(name, "surge") && argc >= 1) { G.surge = (float)atof(argv[0]); return true; }
+    if (!strcmp(name, "lake") && argc >= 1) { G.lake = atoi(argv[0]) != 0; return true; }
+    if (!strcmp(name, "fog") && argc >= 1) { G.fog = atoi(argv[0]) != 0; return true; }
     if (!strcmp(name, "water") && argc >= 1) { G.water = atoi(argv[0]) != 0; return true; }
     if (!strcmp(name, "view") && argc >= 3) { G.yaw = (float)atof(argv[0]) * 0.0174533f; G.pitch = (float)atof(argv[1]) * 0.0174533f; G.dist = (float)atof(argv[2]); return true; }
     return false;

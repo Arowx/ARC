@@ -1454,8 +1454,11 @@ void arc_reflection_plane(float y, float strength, float scale) {   /* 0.8.7 */
     R.refl_y = y; R.refl_strength = arc_clampf(strength, 0, 1); R.refl_scale = scale > 0 ? arc_clampf(scale, 0.1f, 1) : 0.5f;
 }
 /* 0.10.37 water */
-static struct { bool drawn, on_screen; float level; } g_water_fr;
-void arc__water_frame_reset(void) { memset(&g_water_fr, 0, sizeof g_water_fr); }
+#define WATER_FR_MAX 16   /* surfaces listed in the frame JSON (all passes) */
+typedef struct { bool on_screen, follow, wmask; int kind, pass; float level, a[4]; } water_fr;
+static struct { int n; water_fr w[WATER_FR_MAX]; } g_water_fr;
+static bool to_screen_vp(arc_m4 vp, float vw, float vh, arc_v3 p, arc_v2 *out);
+void arc__water_frame_reset(void) { g_water_fr.n = 0; }
 arc_water arc_water_default(void) {
     arc_water w; memset(&w, 0, sizeof w);
     w.shallow_rgb = 0x6CD9C4; w.deep_rgb = 0x1F6E85; w.deep = 2.0f; w.clarity = 0.8f;
@@ -1464,38 +1467,77 @@ arc_water arc_water_default(void) {
     return w;
 }
 static float water_f(float v, float def) { return v < 0 ? 0.0f : v > 0 ? v : def; }
+static bool water_in_area(const float *o, float x, float z) {   /* o: arc__water_surf.w */
+    if (o[3] > 1.5f) { float dx = x - o[4], dz = z - o[5]; return dx * dx + dz * dz <= o[6] * o[6]; }
+    return o[3] < 0.5f || (x >= o[4] && x <= o[6] && z >= o[5] && z <= o[7]);
+}
+/* frame.water(s).on_screen: does any of the surface fall in the view? Rays through a grid of the view's pixels, then
+   points of its area (a small pool can lie between the rays) */
+static bool water_on_screen(const arc__pass *p, const float *o) {
+    float tw = (float)arc_target_width(), th = (float)arc_target_height();
+    for (int gy = 0; gy <= 8; gy++) for (int gx = 0; gx <= 8; gx++) {
+        arc_v3 ro, rd; arc_screen_ray(arc_v2_make((float)gx / 8.0f * tw, (float)gy / 8.0f * th), &ro, &rd);
+        if (ro.y <= o[0] || rd.y > -1e-5f) continue;
+        arc_v3 h = arc_v3_add(ro, arc_v3_scale(rd, (o[0] - ro.y) / rd.y));
+        if (water_in_area(o, h.x, h.z)) return true;
+    }
+    if (o[3] < 0.5f || p->eye.y <= o[0]) return false;
+    bool circle = o[3] > 1.5f;
+    float x0 = circle ? o[4] - o[6] : o[4], x1 = circle ? o[4] + o[6] : o[6], z0 = circle ? o[5] - o[6] : o[5], z1 = circle ? o[5] + o[6] : o[7];
+    for (int k = 0; k <= 8; k++) for (int i = 0; i <= 8; i++) {
+        arc_v3 q = arc_v3_make(x0 + (x1 - x0) * (float)i / 8.0f, o[0], z0 + (z1 - z0) * (float)k / 8.0f); arc_v2 at;
+        if (water_in_area(o, q.x, q.z) && to_screen_vp(p->view_proj, tw, th, q, &at) && at.x >= 0 && at.y >= 0 && at.x < tw && at.y < th) return true;
+    }
+    return false;
+}
 void arc_draw_water(const arc_water *w) {
     if (!w || !R.in_frame || !R.pass_count) return;
     arc__pass *p = cur_pass();
+    if (p->water >= ARC_MAX_WATERS) {
+        static bool told; if (!told) { told = true; arc_log("arc_draw_water: more than %d surfaces in a pass, the rest are not drawn", ARC_MAX_WATERS); }
+        return;
+    }
     arc_water d = arc_water_default();
-    float *o = p->wtr;
-    bool area = !(w->x0 == 0 && w->z0 == 0 && w->x1 == 0 && w->z1 == 0);
-    o[0] = w->level; o[1] = w->deep > 0 ? w->deep : d.deep; o[2] = arc_clampf(water_f(w->clarity, d.clarity), 0, 1); o[3] = area ? 1.0f : 0.0f;
-    o[4] = arc_minf(w->x0, w->x1); o[5] = arc_minf(w->z0, w->z1); o[6] = arc_maxf(w->x0, w->x1); o[7] = arc_maxf(w->z0, w->z1);
+    arc__water_surf *ws = &p->wsurf[p->water++]; float *o = ws->w;
+    bool circle = w->radius > 0, area = !(w->x0 == 0 && w->z0 == 0 && w->x1 == 0 && w->z1 == 0);
+    o[0] = w->level; o[1] = w->deep > 0 ? w->deep : d.deep; o[2] = arc_clampf(water_f(w->clarity, d.clarity), 0, 1); o[3] = circle ? 2.0f : area ? 1.0f : 0.0f;
+    if (circle) { o[4] = w->cx; o[5] = w->cz; o[6] = w->radius; o[7] = 0; }
+    else { o[4] = arc_minf(w->x0, w->x1); o[5] = arc_minf(w->z0, w->z1); o[6] = arc_maxf(w->x0, w->x1); o[7] = arc_maxf(w->z0, w->z1); }
     arc__unpack_rgb(w->shallow_rgb ? w->shallow_rgb : d.shallow_rgb, o + 8); o[11] = w->foam_width > 0 ? w->foam_width : d.foam_width;
     arc__unpack_rgb(w->deep_rgb ? w->deep_rgb : d.deep_rgb, o + 12); o[15] = water_f(w->foam_amount, d.foam_amount);
     arc__unpack_rgb(w->foam_rgb ? w->foam_rgb : d.foam_rgb, o + 16); o[19] = arc_clampf(water_f(w->reflect, d.reflect), 0, 1);
     o[20] = w->wave_scale > 0 ? w->wave_scale : d.wave_scale; o[21] = w->wave_speed > 0 ? w->wave_speed : d.wave_speed;
     o[22] = water_f(w->wave_strength, d.wave_strength); o[23] = arc_clampf(water_f(w->caustics, d.caustics), 0, 1);
-    uint32_t nm = w->normal_map.id && w->normal_map.id < ARC__MAX_TEXTURES && arc__textures[w->normal_map.id].used ? w->normal_map.id : 0;
-    o[24] = nm ? 1.0f : 0.0f;
+    ws->nmap = w->normal_map.id && w->normal_map.id < ARC__MAX_TEXTURES && arc__textures[w->normal_map.id].used ? w->normal_map.id : 0;
+    o[24] = ws->nmap ? 1.0f : 0.0f;
     o[25] = R.refl_strength > 0 && fabsf(R.refl_y - w->level) < 0.05f ? 1.0f : 0.0f;
-    o[26] = o[27] = 0;
-    p->water = 1; p->water_nmap = nm;
-    /* frame.water: does any of the surface fall in the view? (rays through a grid of the view's pixels) */
-    g_water_fr.drawn = true; g_water_fr.level = w->level;
-    for (int gy = 0; gy <= 8 && !g_water_fr.on_screen; gy++) for (int gx = 0; gx <= 8; gx++) {
-        arc_v3 ro, rd; arc_screen_ray(arc_v2_make((float)gx / 8.0f * (float)arc_target_width(), (float)gy / 8.0f * (float)arc_target_height()), &ro, &rd);
-        if (ro.y <= w->level || rd.y > -1e-5f) continue;
-        float t = (w->level - ro.y) / rd.y; arc_v3 h = arc_v3_add(ro, arc_v3_scale(rd, t));
-        if (area && (h.x < o[4] || h.x > o[6] || h.z < o[5] || h.z > o[7])) continue;
-        g_water_fr.on_screen = true; break;
+    o[26] = w->no_world_mask ? 0.0f : 1.0f; o[27] = 0;
+    if (g_water_fr.n < WATER_FR_MAX) {
+        water_fr *f = &g_water_fr.w[g_water_fr.n++];
+        f->on_screen = water_on_screen(p, o); f->follow = !w->no_world_mask; f->wmask = f->follow && p->wm[7] > 0.5f;
+        f->kind = (int)o[3]; f->pass = R.pass_count; f->level = w->level; memcpy(f->a, o + 4, sizeof f->a);
     }
 }
+/* the world mask changed while drawing: it goes for the whole pass, waters already drawn into it too */
+static void water_mask_changed(void) {
+    for (int i = 0; i < g_water_fr.n; i++) if (g_water_fr.w[i].pass == R.pass_count) g_water_fr.w[i].wmask = g_water_fr.w[i].follow && cur_pass()->wm[7] > 0.5f;
+}
+static void water_json_one(arc_json *j, const water_fr *f, bool list) {
+    arc_json_num_k(j, "level", f->level); arc_json_bool_k(j, "on_screen", f->on_screen);
+    arc_json_bool_k(j, "drawn", true); arc_json_bool_k(j, "world_mask", f->wmask);
+    if (list && f->kind) {
+        arc_json_arr_k(j, f->kind == 2 ? "circle" : "area");
+        for (int c = 0; c < (f->kind == 2 ? 3 : 4); c++) arc_json_num(j, f->a[c]);
+        arc_json_end(j);
+    }
+    arc_json_end(j);
+}
 static void water_json(arc_json *j) {
-    if (!g_water_fr.drawn) return;
-    arc_json_obj_k(j, "water"); arc_json_num_k(j, "level", g_water_fr.level); arc_json_bool_k(j, "on_screen", g_water_fr.on_screen);
-    arc_json_bool_k(j, "drawn", true); arc_json_end(j);
+    if (!g_water_fr.n) return;
+    arc_json_obj_k(j, "water"); water_json_one(j, &g_water_fr.w[0], false);
+    arc_json_arr_k(j, "waters");
+    for (int i = 0; i < g_water_fr.n; i++) { arc_json_obj(j); water_json_one(j, &g_water_fr.w[i], true); }
+    arc_json_end(j);
 }
 void arc_mesh_set_cast_shadow(arc_mesh m, bool on) { if (m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used) { arc__meshes[m.id].no_shadow = !on; if (arc__meshes[m.id].pending) arc__meshes[m.id].pend_set |= 8; } }
 static void post_pack(const arc_post *q, float *out) {
@@ -1825,7 +1867,7 @@ void arc_set_world_mask(arc_texture mask, arc_v3 origin, float cell, uint32_t da
     R.wmask = tex_ok(mask) && cell > 0 && !arc__textures[mask.id].layers ? mask.id : 0;
     R.wm[0] = origin.x; R.wm[1] = origin.z; R.wm[2] = cell > 0 ? 1.0f / cell : 1; R.wm[3] = arc_clampf(softness, 0, 1);
     arc__unpack_rgb(dark_rgb, R.wm + 4); R.wm[7] = R.wmask ? 1.0f : 0.0f;
-    if (R.in_frame && R.pass_count) pass_copy_view(cur_pass());
+    if (R.in_frame && R.pass_count) { pass_copy_view(cur_pass()); water_mask_changed(); }
 }
 static uint32_t g_cut_cap;   /* 0.10.27: 0 = the default grey */
 #define ARC__CUT_CAP_DEFAULT 0x292929u   /* (0.16 grey, as before) */
@@ -3050,7 +3092,8 @@ static int refl_pass_one(int nb, int vport) {
     int at = -1;
     for (int pi = 0; pi < R.pass_count && at < 0; pi++) {
         const arc__pass *p = &R.passes[pi]; if (vport ? p->vport != vport : p->target != 0) continue;
-        if (p->water && p->wtr[25] > 0) { at = pi; break; }   /* 0.10.37 water at the plane's height */
+        for (int k = 0; k < p->water && at < 0; k++) if (p->wsurf[k].w[25] > 0) at = pi;   /* 0.10.37 water at the plane's height */
+        if (at >= 0) break;
         for (int b = p->mb_first; b < p->mb_first + p->mb_count + p->tb_count; b++) if (arc__meshes[R.mesh_batches[b].mesh].reflect > 0) { at = pi; break; }
     }
     if (at < 0 || R.pass_count >= ARC__MAX_PASSES) return nb;
