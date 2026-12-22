@@ -3,19 +3,24 @@
    and the boats crossing it, moving waves and caustics. T stops / starts the tide, R turns the mirror reflection
    on and off, the mouse wheel zooms. Agent commands: `tide LEVEL` (and stop it), `tide on`, `reflect 0|1`,
    `surge H` (a circle of sea raised H units), `lake 0|1` (a second pool up high), `fog 0|1` (fog of war),
-   `water 0|1`, `fx 0|1` (post: bloom, ssao, vignette), `view YAW PITCH DIST`. dump() reports the level and how many boats there are. */
+   `water 0|1`, `fx 0|1` (post: bloom, ssao, vignette),
+   `wset FIELD VALUE` (0.10.41: any number or colour of arc_water, 0 = its default; `wset foam_map 1` uses a pattern made
+   here, `wset foam_lines 3` bakes the shore field), `toon 0|1` (all of the stylised look together), `view YAW PITCH DIST`. dump() reports the level and how many boats there are. */
 #include "../../include/arc.h"
 #include <string.h>
 #include <stdlib.h>
+#include <stddef.h>
 
 #define N 129
 #define NBOATS 6
 static float heights[N * N];
 static arc_terrain ter;
 static arc_mesh m_rock, m_boat;
-static arc_texture t_fog;
+static arc_texture t_fog, t_foam, t_shore;
+static float shore_level = 1e9f;   /* the tide the shore field was baked at (looks only: not game state) */
 typedef struct {
     float level, tide_t; bool tide_on, reflect, water, post, lake, fog;
+    arc_water w; bool foam_map;   /* 0.10.41: the look, set with wset */
     float surge;   /* 0.10.40: the raised circle of sea, units above the tide */
     float yaw, pitch, dist;
     arc_v3 boat[NBOATS]; float boat_a[NBOATS];
@@ -32,6 +37,46 @@ static arc_texture make_layer(int kind) {   /* sand, grass, rock: 64 x 64 noise 
         o[3] = (uint8_t)(n * 255.0f);
     }
     return arc_texture_create_ex(64, 64, px, ARC_TEX_MESH);
+}
+/* a tiling foam pattern: white lace with round holes (the walls between scattered points' cells) */
+static arc_texture make_foam(void) {
+    enum { S = 256, P = 48 }; static uint8_t px[S * S * 4]; static float pt[P][2];
+    arc_rng g; arc_rng_seed(&g, 5, 1);
+    for (int i = 0; i < P; i++) { pt[i][0] = arc_rng_float(&g) * S; pt[i][1] = arc_rng_float(&g) * S; }
+    for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) {
+        float d1 = 1e9f, d2 = 1e9f;
+        for (int i = 0; i < P; i++) {
+            float dx = fabsf((float)x - pt[i][0]), dy = fabsf((float)y - pt[i][1]); if (dx > S / 2) dx = S - dx; if (dy > S / 2) dy = S - dy;
+            float d = sqrtf(dx * dx + dy * dy); if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+        }
+        uint8_t v = (uint8_t)(255.0f * arc_clampf(1.0f - (d2 - d1) / 22.0f, 0, 1)), *o = px + (y * S + x) * 4; o[0] = o[1] = o[2] = v; o[3] = 255;
+    }
+    return arc_texture_create_ex(S, S, px, ARC_TEX_MESH);
+}
+static const struct { const char *name; size_t at; int kind; } FIELDS[] = {   /* kind: 0 float, 1 int, 2 colour */
+#define F(n, k) { #n, offsetof(arc_water, n), k }
+    F(shallow_rgb, 2), F(deep_rgb, 2), F(deep, 0), F(clarity, 0), F(foam_rgb, 2), F(foam_width, 0), F(foam_amount, 0), F(wave_scale, 0), F(wave_speed, 0),
+    F(wave_strength, 0), F(reflect, 0), F(caustics, 0), F(mid_rgb, 2), F(mid_depth, 0), F(bands, 1), F(band_soft, 0), F(glint_size, 0), F(glint_rgb, 2),
+    F(glint_amount, 0), F(glint_steps, 1), F(sparkle, 0), F(wave_dir_x, 0), F(wave_dir_z, 0), F(foam_map_scale, 0), F(foam_threshold, 0), F(shore_reach, 0),
+    F(foam_lines, 1), F(foam_line_spacing, 0), F(foam_line_speed, 0), F(foam_line_width, 0),
+#undef F
+};
+static bool wset(const char *name, const char *v) {
+    if (!strcmp(name, "foam_map")) { G.foam_map = atoi(v) != 0; return true; }
+    for (int i = 0; i < (int)(sizeof FIELDS / sizeof FIELDS[0]); i++) if (!strcmp(name, FIELDS[i].name)) {
+        char *at = (char *)&G.w + FIELDS[i].at;
+        if (FIELDS[i].kind == 2) { uint32_t c = (uint32_t)strtoul(v, NULL, 0); memcpy(at, &c, sizeof c); }
+        else if (FIELDS[i].kind == 1) { int n = atoi(v); memcpy(at, &n, sizeof n); }
+        else { float f = (float)atof(v); memcpy(at, &f, sizeof f); }
+        return true;
+    }
+    arc_log("wset: arc_water has no number or colour called %s", name); return true;
+}
+static void toon(bool on) {   /* Tidepunk's sea: three flat tones, sunset streaks, lacy foam, lines rolling in, a wind */
+    G.w = arc_water_default(); G.foam_map = on; if (!on) return;
+    G.w.shallow_rgb = 0x5FE3D0; G.w.mid_rgb = 0x1F8A8A; G.w.deep_rgb = 0x0F3A3A; G.w.bands = 3; G.w.caustics = 0.3f;
+    G.w.glint_size = 0.6f; G.w.glint_rgb = 0xFF9A5A; G.w.glint_steps = 2; G.w.sparkle = 0.5f;
+    G.w.wave_dir_x = 1; G.w.wave_dir_z = 0.5f; G.w.foam_lines = 3; G.w.foam_line_spacing = 1.6f;
 }
 static void init(void) {
     for (int j = 0; j < N; j++) for (int i = 0; i < N; i++) {
@@ -54,6 +99,7 @@ static void init(void) {
         fog[(y * 16 + x) * 4] = d < 90 ? 255 : d < 160 ? 90 : 0; fog[(y * 16 + x) * 4 + 3] = 255;
     }
     t_fog = arc_texture_create(16, 16, fog, false);
+    t_foam = make_foam(); G.w = arc_water_default();
     G.level = 0; G.tide_on = true; G.water = true; G.yaw = 0.6f; G.pitch = 0.75f; G.dist = 46;
     for (int b = 0; b < NBOATS; b++) { G.boat_a[b] = (float)b * 1.047f; G.boat[b] = arc_v3_make(0, 0, 0); }
 }
@@ -85,11 +131,17 @@ static void draw(float alpha) {
     for (int r = 0; r < 6; r++) arc_draw_mesh(m_rock, arc_m4_trs_y(arc_v3_make(ROCKS[r][0], -0.4f, ROCKS[r][1]), 0, arc_v3_make(ROCKS[r][2] * 2, ROCKS[r][2] * 2.2f, ROCKS[r][2] * 2)), 0xFFFFFF);
     for (int b = 0; b < NBOATS; b++) arc_draw_mesh(m_boat, arc_m4_trs_y(G.boat[b], -G.boat_a[b], arc_v3_make(0.9f, 0.6f, 2.4f)), 0xFFFFFF);
     if (G.water) {
-        arc_water w = arc_water_default();
+        arc_water w = G.w;
+        if (G.foam_map) w.foam_map = t_foam;
+        if (w.foam_lines > 0) {   /* the shore field, baked again whenever the tide has moved a step */
+            w.shore_reach = 8;
+            if (fabsf(G.level - shore_level) > 0.05f) { shore_level = G.level; t_shore = arc_water_shore_bake(heights, N, N, -48, -48, 48, 48, G.level, w.shore_reach, t_shore); }
+            w.shore_sdf = t_shore; w.shore_x0 = w.shore_z0 = -48; w.shore_x1 = w.shore_z1 = 48;
+        }
         w.level = G.level; w.x0 = -200; w.z0 = -200; w.x1 = 200; w.z1 = 200;
         arc_draw_water(&w);
         if (G.surge > 0) {   /* a circle of sea raised above the rest (the same look, its own level) */
-            arc_water s = w; s.level = G.level + G.surge; s.cx = 14; s.cz = 10; s.radius = 12;
+            arc_water s = w; s.level = G.level + G.surge; s.foam_lines = 0; s.cx = 14; s.cz = 10; s.radius = 12;
             arc_draw_water(&s);
         }
         if (G.lake) {        /* a pool high up, in its own rectangle and colours */
@@ -108,6 +160,8 @@ static bool command(const char *name, int argc, const char **argv) {
     if (!strcmp(name, "tide") && argc >= 1) { if (!strcmp(argv[0], "on")) G.tide_on = true; else { G.tide_on = false; G.level = (float)atof(argv[0]); } return true; }
     if (!strcmp(name, "reflect") && argc >= 1) { G.reflect = atoi(argv[0]) != 0; return true; }
     if (!strcmp(name, "fx") && argc >= 1) { G.post = atoi(argv[0]) != 0; return true; }
+    if (!strcmp(name, "wset") && argc >= 2) return wset(argv[0], argv[1]);
+    if (!strcmp(name, "toon") && argc >= 1) { toon(atoi(argv[0]) != 0); return true; }
     if (!strcmp(name, "surge") && argc >= 1) { G.surge = (float)atof(argv[0]); return true; }
     if (!strcmp(name, "lake") && argc >= 1) { G.lake = atoi(argv[0]) != 0; return true; }
     if (!strcmp(name, "fog") && argc >= 1) { G.fog = atoi(argv[0]) != 0; return true; }

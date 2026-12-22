@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.40"
-#define ARC_VERSION_NUM 1040  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.41"
+#define ARC_VERSION_NUM 1041  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -119,6 +119,7 @@ extern "C" {
 #define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_MESHOPT        1023  /* .arcm version 5: geometry through meshoptimizer's codecs (mesh2arcm.py / arc_import.py --meshopt) */
 #define ARC_HAS_WATER          1037  /* arc_water, arc_draw_water */
+#define ARC_HAS_WATER_STYLE    1041  /* arc_water: mid colour and bands, glint shape, wind, foam map, shore foam lines (arc_water_shore_bake) */
 #define ARC_HAS_WATERS         1040  /* several arc_draw_water surfaces a pass, circles, water under arc_set_world_mask */
 #define ARC_HAS_FLOW_NEXT_TO   1039  /* arc_flow_field: a goal inside a blocked area means "next to it", on every side */
 #define ARC_HAS_RTS_UI         1036  /* ARC_RIG_RTS, arc_select_*, arc_draw_bars, arc_draw_minimap */
@@ -968,7 +969,8 @@ ARC_API void arc_mesh_set_reflected(arc_mesh m, bool on);         /* false: left
      arc_draw_water(&w);
    It works with the light, fog, post (bright foam and highlights bloom) and arc_reflection_plane: with a plane within
    0.05 of the level, the surface reflects the mirror pass instead of the sky gradient. Nothing is drawn while the
-   camera is below the level. All four renderers; `frame.water` = { level, on_screen, drawn, world_mask }. Zero in a field means
+   camera is below the level. All four renderers; `frame.water` = { level, on_screen, drawn, world_mask, bands,
+   glint_size, wave_dir, foam_map, foam_lines }. Zero in a field means
    its default (as arc_water_default); a negative clarity, foam_amount, wave_strength, reflect or caustics turns it off.
    0.10.40: up to ARC_MAX_WATERS surfaces a pass, one per call, each with its own level, area and look: lakes at
    different heights, a moat, a raised circle of sea (`cx, cz, radius`). Where two lie behind each other a pixel shows
@@ -991,9 +993,42 @@ typedef struct {
     float caustics;                    /* 0..1 moving caustic light on the floor under shallow water (0.6) */
     float cx, cz, radius;              /* 0.10.40: radius > 0 = a circle around (cx, cz) instead of x0 .. z1 */
     bool  no_world_mask;               /* 0.10.40: not darkened by arc_set_world_mask */
+    /* 0.10.41: the stylised look. Every field is off at 0 (the plain water above); a value in brackets is what 0 means
+       once the feature it belongs to is on. */
+    uint32_t mid_rgb;                  /* a third colour between shallow and deep (0 = none) */
+    float mid_depth;                   /* the depth where mid_rgb is reached (deep * 0.4) */
+    int   bands;                       /* 2..8: the depth colour in this many flat steps, like cel shading (three with
+                                          mid_rgb show exactly its three colours). Clarity and caustics stay smooth */
+    float band_soft;                   /* how wide each step's edge is, in world units of depth (0.1) */
+    float glint_size;                  /* 0..1 widens the sun's tight glint into broad streaks */
+    uint32_t glint_rgb;                /* the glint's colour, as bright as the light (0 = the light's own colour) */
+    float glint_amount;                /* its strength (0.9; negative = no glint) */
+    int   glint_steps;                 /* 1..4: hard toon steps instead of a smooth edge */
+    float sparkle;                     /* 0..1 small twinkling points on the wave tops round the glint */
+    float wave_dir_x, wave_dir_z;      /* the wind, any length: waves, normal map and foam drift along it (the layers
+                                          25 degrees either side), at wave_speed as before */
+    arc_texture foam_map;              /* a tiling greyscale foam pattern (white = foam) that cuts the foam instead of
+                                          the built-in noise; give it ARC_TEX_MIPMAPS for far views */
+    float foam_map_scale;              /* its repeats per world unit (0.5) */
+    float foam_threshold;              /* 0..1 how hard the pattern is cut: higher = thinner, lacier (0.5) */
+    arc_texture shore_sdf;             /* distance to the shore (arc_water_shore_bake): 0 at the shore, white at
+                                          shore_reach; first texel at x0, z0, last at x1, z1 */
+    float shore_x0, shore_z0, shore_x1, shore_z1;   /* the world area it covers (all 0 = the surface's own area) */
+    float shore_reach;                 /* the distance white stands for: the `reach` it was baked with (6) */
+    int   foam_lines;                  /* 1..8 foam lines that roll in towards the shore; needs shore_sdf */
+    float foam_line_spacing;           /* world units between them (1.2) */
+    float foam_line_speed;             /* world units a second (0.4) */
+    float foam_line_width;             /* 0..1 of the spacing (0.25); they thin out and fade with the distance */
 } arc_water;
 ARC_API arc_water arc_water_default(void);
 ARC_API void      arc_draw_water(const arc_water *w);
+/* 0.10.41: the field shore_sdf wants, from a height grid (w x h samples, row by row, the first at x0, z0 and the last
+   at x1, z1): how far each point under `level` is from the nearest shore. Give the last result as `reuse` and a field
+   of the same size is written into it (another size replaces it), so call it again whenever the tide has moved a step.
+   About 1 ms for 161 x 161. The terrain form samples res x res heights over the whole terrain: set shore_x0 .. z1 to
+   its area. */
+ARC_API arc_texture arc_water_shore_bake(const float *heights, int w, int h, float x0, float z0, float x1, float z1,
+                                         float level, float reach, arc_texture reuse);
 /* Post-processing of the 3D picture (2D drawing stays untouched on top). Zero means "off/default" everywhere:
    bloom makes bright parts glow (emissive, glowing particles, light above bloom_threshold); tonemap rolls bright
    colours off smoothly instead of clipping them. NULL turns it all off. Kept until changed. */
@@ -2847,6 +2882,7 @@ typedef struct {
     float label_height, label_scale;   /* world units above the ground (0 = 0.8); text scale (0 = 2) */
 } arc_marker;
 ARC_API void arc_draw_marker(const arc_marker *m);
+ARC_API arc_texture arc_water_shore_bake_terrain(arc_terrain t, float level, int res, float reach, arc_texture reuse);   /* 0.10.41 (see arc_water) */
 ARC_API float  arc_terrain_height(arc_terrain t, float x, float z);    /* on the drawn triangles; outside, the nearest edge */
 ARC_API arc_v3 arc_terrain_normal(arc_terrain t, float x, float z);    /* smooth (as lit), unit length */
 ARC_API bool   arc_terrain_inside(arc_terrain t, float x, float z);

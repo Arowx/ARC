@@ -1455,7 +1455,7 @@ void arc_reflection_plane(float y, float strength, float scale) {   /* 0.8.7 */
 }
 /* 0.10.37 water */
 #define WATER_FR_MAX 16   /* surfaces listed in the frame JSON (all passes) */
-typedef struct { bool on_screen, follow, wmask; int kind, pass; float level, a[4]; } water_fr;
+typedef struct { bool on_screen, follow, wmask, fmap; int kind, pass, bands, lines; float level, a[4], glint, dir[2]; } water_fr;
 static struct { int n; water_fr w[WATER_FR_MAX]; } g_water_fr;
 static bool to_screen_vp(arc_m4 vp, float vw, float vh, arc_v3 p, arc_v2 *out);
 void arc__water_frame_reset(void) { g_water_fr.n = 0; }
@@ -1490,6 +1490,87 @@ static bool water_on_screen(const arc__pass *p, const float *o) {
     }
     return false;
 }
+static uint32_t water_tex(arc_texture t) { return tex_ok(t) && !arc__textures[t.id].layers && !arc__textures[t.id].pending ? t.id : 0; }
+/* 0.10.41: the stylised look's part of w (see arc__pass.water) */
+void arc__water_style(const arc_water *w, arc__water_surf *ws) {
+    float *o = ws->w, deep = o[1];
+    o[27] = w->bands >= 2 ? (float)arc_mini(w->bands, 8) : 0.0f;
+    arc__unpack_rgb(w->mid_rgb, o + 28); o[31] = w->mid_rgb ? arc_clampf(w->mid_depth > 0 ? w->mid_depth : deep * 0.4f, deep * 0.02f, deep * 0.98f) : 0.0f;
+    if (w->glint_rgb) arc__unpack_rgb(w->glint_rgb, o + 32); else o[32] = o[33] = o[34] = -1.0f;
+    o[35] = water_f(w->glint_amount, 0.9f);
+    float gs = arc_clampf(w->glint_size, 0, 1);
+    o[36] = gs > 0 ? 240.0f * powf(1.0f / 30.0f, gs) : 240.0f; o[37] = (float)arc_clampi(w->glint_steps, 0, 4);
+    o[38] = arc_clampf(w->sparkle, 0, 1); o[39] = w->band_soft > 0 ? w->band_soft : 0.1f;
+    static const float FIX[12] = { 0.7f, 0.4f, -0.5f, 0.8f, 0.05f, 0.03f, -0.02f, -0.04f, 0.12f, 0.07f, -0.15f, 0.11f };
+    memcpy(o + 40, FIX, sizeof FIX);
+    float dx = w->wave_dir_x, dz = w->wave_dir_z, dl = sqrtf(dx * dx + dz * dz);
+    if (dl > 1e-6f) {   /* the same speeds, turned to 25 degrees either side of the wind (a pattern moves against its offset) */
+        for (int k = 0; k < 6; k++) {
+            float sp = sqrtf(FIX[k * 2] * FIX[k * 2] + FIX[k * 2 + 1] * FIX[k * 2 + 1]), cs = 0.9063078f, sn = k & 1 ? -0.4226183f : 0.4226183f;
+            o[40 + k * 2] = -sp * (dx * cs - dz * sn) / dl; o[41 + k * 2] = -sp * (dx * sn + dz * cs) / dl;
+        }
+    }
+    ws->fmap = water_tex(w->foam_map);
+    o[52] = ws->fmap ? (w->foam_map_scale > 0 ? w->foam_map_scale : 0.5f) : 0.0f; o[53] = w->foam_threshold > 0 ? arc_clampf(w->foam_threshold, 0, 0.98f) : 0.5f;
+    o[54] = 1;   /* mip levels: from the size (the CPU copy has them only for the software renderer) */
+    if (ws->fmap && (arc__textures[ws->fmap].flags & ARC_TEX_MIPMAPS) && arc__textures[ws->fmap].rgba)
+        for (int sz = arc_maxi(arc__textures[ws->fmap].w, arc__textures[ws->fmap].h); sz > 1; sz /= 2) o[54] += 1;
+    float x0 = w->shore_x0, z0 = w->shore_z0, x1 = w->shore_x1, z1 = w->shore_z1;
+    if (x0 == 0 && z0 == 0 && x1 == 0 && z1 == 0) {   /* the surface's own area */
+        if (o[3] > 1.5f) { x0 = o[4] - o[6]; x1 = o[4] + o[6]; z0 = o[5] - o[6]; z1 = o[5] + o[6]; }
+        else if (o[3] > 0.5f) { x0 = o[4]; z0 = o[5]; x1 = o[6]; z1 = o[7]; }
+    }
+    ws->shore = w->foam_lines > 0 && x1 > x0 && z1 > z0 ? water_tex(w->shore_sdf) : 0;
+    o[55] = ws->shore ? (float)arc_mini(w->foam_lines, 8) : 0.0f;
+    o[56] = w->foam_line_spacing > 0 ? w->foam_line_spacing : 1.2f; o[57] = w->foam_line_speed > 0 ? w->foam_line_speed : 0.4f;
+    o[58] = w->foam_line_width > 0 ? arc_minf(w->foam_line_width, 1) : 0.25f; o[59] = w->shore_reach > 0 ? w->shore_reach : 6.0f;
+    o[60] = x0; o[61] = z0; o[62] = ws->shore ? 1.0f / (x1 - x0) : 0; o[63] = ws->shore ? 1.0f / (z1 - z0) : 0;
+}
+/* 0.10.41 the shore field. Points next to the shore get the nearest place where the ground crosses the level on a grid
+   edge; two sweeps then pass each point's nearest crossing on to its neighbours (the 8-neighbour vector distance
+   transform), in world units so the grid's cells needn't be square. */
+typedef struct { float x, z, d2; } shore_pt;
+static void shore_try(shore_pt *p, float x, float z, float sx, float sz) { float dx = x - sx, dz = z - sz, d = dx * dx + dz * dz; if (d < p->d2) { p->x = sx; p->z = sz; p->d2 = d; } }
+arc_texture arc_water_shore_bake(const float *hg, int w, int h, float x0, float z0, float x1, float z1, float level, float reach, arc_texture reuse) {
+    arc_texture none = { 0 };
+    if (!hg || w < 2 || h < 2 || w > 8192 || h > 8192 || !(x1 > x0) || !(z1 > z0)) { arc_log("arc_water_shore_bake: needs at least 2 x 2 heights and x1 > x0, z1 > z0"); return none; }
+    if (!(reach > 0)) reach = 6.0f;
+    size_t n = (size_t)w * (size_t)h; float cx = (x1 - x0) / (float)(w - 1), cz = (z1 - z0) / (float)(h - 1);
+    shore_pt *pt = (shore_pt *)malloc(n * sizeof *pt); uint8_t *px = (uint8_t *)malloc(n * 4);
+    if (!pt || !px) { free(pt); free(px); return none; }
+    for (size_t i = 0; i < n; i++) pt[i].d2 = 1e30f;
+    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+        size_t a = (size_t)j * (size_t)w + (size_t)i; float ha = hg[a] - level, ax = (float)i * cx, az = (float)j * cz;
+        for (int e = 0; e < 2; e++) {   /* the edges to the right and down */
+            if (e ? j + 1 >= h : i + 1 >= w) continue;
+            size_t b = e ? a + (size_t)w : a + 1; float hb = hg[b] - level; if ((ha < 0) == (hb < 0)) continue;
+            float f = ha / (ha - hb), sx = e ? ax : ax + cx * f, sz = e ? az + cz * f : az;
+            shore_try(&pt[a], ax, az, sx, sz); shore_try(&pt[b], e ? ax : ax + cx, e ? az + cz : az, sx, sz);
+        }
+    }
+    for (int pass = 0; pass < 2; pass++) for (int jj = 0; jj < h; jj++) {
+        int j = pass ? h - 1 - jj : jj, dj = pass ? 1 : -1;
+        for (int dirn = 0; dirn < 2; dirn++) for (int ii = 0; ii < w; ii++) {   /* along the row, then back */
+            int i = (dirn ^ pass) ? w - 1 - ii : ii, back = (dirn ^ pass) ? 1 : -1; shore_pt *p = &pt[(size_t)j * (size_t)w + (size_t)i]; float ax = (float)i * cx, az = (float)j * cz;
+            if (i + back >= 0 && i + back < w && p[back].d2 < 1e29f) shore_try(p, ax, az, p[back].x, p[back].z);
+            if (dirn == 0 && j + dj >= 0 && j + dj < h) for (int k = -1; k <= 1; k++) {
+                if (i + k < 0 || i + k >= w) continue;
+                const shore_pt *q = &pt[(size_t)(j + dj) * (size_t)w + (size_t)(i + k)]; if (q->d2 < 1e29f) shore_try(p, ax, az, q->x, q->z);
+            }
+        }
+    }
+    for (size_t i = 0; i < n; i++) {   /* 16 bits: red high, green low (an 8-bit grey picture reads the same way) */
+        float d = hg[i] >= level ? 0.0f : arc_clampf(sqrtf(pt[i].d2) / reach, 0, 1); int v = (int)(d * 65535.0f + 0.5f);
+        px[i * 4] = (uint8_t)(v >> 8); px[i * 4 + 1] = (uint8_t)(v & 255); px[i * 4 + 2] = (uint8_t)(v >> 8); px[i * 4 + 3] = 255;
+    }
+    free(pt);
+    arc_texture out = none;
+    if (water_tex(reuse) && !arc__textures[reuse.id].target && arc__textures[reuse.id].rgba) {
+        if (arc__textures[reuse.id].w == w && arc__textures[reuse.id].h == h) { arc_texture_update(reuse, px); out = reuse; } else arc_texture_destroy(reuse);
+    }
+    if (!out.id) out = arc_texture_create_ex(w, h, px, 0);
+    free(px); return out;
+}
 void arc_draw_water(const arc_water *w) {
     if (!w || !R.in_frame || !R.pass_count) return;
     arc__pass *p = cur_pass();
@@ -1511,10 +1592,12 @@ void arc_draw_water(const arc_water *w) {
     ws->nmap = w->normal_map.id && w->normal_map.id < ARC__MAX_TEXTURES && arc__textures[w->normal_map.id].used ? w->normal_map.id : 0;
     o[24] = ws->nmap ? 1.0f : 0.0f;
     o[25] = R.refl_strength > 0 && fabsf(R.refl_y - w->level) < 0.05f ? 1.0f : 0.0f;
-    o[26] = w->no_world_mask ? 0.0f : 1.0f; o[27] = 0;
+    o[26] = w->no_world_mask ? 0.0f : 1.0f;
+    arc__water_style(w, ws);
     if (g_water_fr.n < WATER_FR_MAX) {
         water_fr *f = &g_water_fr.w[g_water_fr.n++];
         f->on_screen = water_on_screen(p, o); f->follow = !w->no_world_mask; f->wmask = f->follow && p->wm[7] > 0.5f;
+        f->bands = (int)o[27]; f->lines = (int)o[55]; f->fmap = o[52] > 0; f->glint = w->glint_size; f->dir[0] = w->wave_dir_x; f->dir[1] = w->wave_dir_z;
         f->kind = (int)o[3]; f->pass = R.pass_count; f->level = w->level; memcpy(f->a, o + 4, sizeof f->a);
     }
 }
@@ -1525,6 +1608,8 @@ static void water_mask_changed(void) {
 static void water_json_one(arc_json *j, const water_fr *f, bool list) {
     arc_json_num_k(j, "level", f->level); arc_json_bool_k(j, "on_screen", f->on_screen);
     arc_json_bool_k(j, "drawn", true); arc_json_bool_k(j, "world_mask", f->wmask);
+    arc_json_int_k(j, "bands", f->bands); arc_json_num_k(j, "glint_size", f->glint); arc_json_bool_k(j, "foam_map", f->fmap); arc_json_int_k(j, "foam_lines", f->lines);
+    arc_json_arr_k(j, "wave_dir"); arc_json_num(j, f->dir[0]); arc_json_num(j, f->dir[1]); arc_json_end(j);
     if (list && f->kind) {
         arc_json_arr_k(j, f->kind == 2 ? "circle" : "area");
         for (int c = 0; c < (f->kind == 2 ? 3 : 4); c++) arc_json_num(j, f->a[c]);

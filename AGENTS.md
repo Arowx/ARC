@@ -413,6 +413,12 @@ the same height. Set `x0, z0, x1, z1` for a pool. Check it with `expect frame.wa
 0.10.40: call it up to 4 times a frame for lakes at other heights, a moat or a raised circle of sea (`w.cx, w.cz,
 w.radius`); the nearest surface wins where they overlap. Check them with `count(frame.waters[*])` and
 `frame.waters[1].level`. Water follows `arc_set_world_mask` (fog of war); `w.no_world_mask = true` opts out.
+0.10.41, the painted look (each off at 0): `mid_rgb` + `bands = 3` (flat tones), `glint_size` / `glint_rgb` /
+`glint_steps` / `sparkle` (sunset streaks), `wave_dir_x, wave_dir_z` (wind), `foam_map` (your tiling foam pattern),
+`foam_lines = 3` (lines rolling in to the shore). The lines need `shore_sdf`: bake it with `arc_water_shore_bake`
+from your heights in init and again when the tide has moved about 0.1, passing the last texture as `reuse`, and set
+`shore_reach` and `shore_x0 .. z1` to what you baked. `frame.water.foam_lines == 0` means the field is missing.
+See `samples/water` (`toon 1`, `wset bands 3`).
 
 ## Up to 16 players (0.10.31)
 

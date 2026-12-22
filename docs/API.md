@@ -901,7 +901,8 @@ ARC_API void arc_mesh_set_reflected(arc_mesh m, bool on);    // false: left out 
      arc_draw_water(&w);
    It works with the light, fog, post (bright foam and highlights bloom) and arc_reflection_plane: with a plane within
    0.05 of the level, the surface reflects the mirror pass instead of the sky gradient. Nothing is drawn while the
-   camera is below the level. All four renderers; `frame.water` = { level, on_screen, drawn, world_mask }. Zero in a field means
+   camera is below the level. All four renderers; `frame.water` = { level, on_screen, drawn, world_mask, bands,
+   glint_size, wave_dir, foam_map, foam_lines }. Zero in a field means
    its default (as arc_water_default); a negative clarity, foam_amount, wave_strength, reflect or caustics turns it off.
    0.10.40: up to ARC_MAX_WATERS surfaces a pass, one per call, each with its own level, area and look: lakes at
    different heights, a moat, a raised circle of sea (`cx, cz, radius`). Where two lie behind each other a pixel shows
@@ -912,9 +913,19 @@ ARC_API void arc_mesh_set_reflected(arc_mesh m, bool on);    // false: left out 
 
 ```c
 #define ARC_MAX_WATERS 4
-typedef struct { float level; float x0, z0, x1, z1; uint32_t shallow_rgb, deep_rgb; float deep; float clarity; uint32_t foam_rgb; float foam_width, foam_amount; float wave_scale, wave_speed, wave_strength; arc_texture normal_map; float reflect; float caustics; float cx, cz, radius; bool no_world_mask; } arc_water;
+typedef struct { float level; float x0, z0, x1, z1; uint32_t shallow_rgb, deep_rgb; float deep; float clarity; uint32_t foam_rgb; float foam_width, foam_amount; float wave_scale, wave_speed, wave_strength; arc_texture normal_map; float reflect; float caustics; float cx, cz, radius; bool no_world_mask; uint32_t mid_rgb; float mid_depth; int bands; float band_soft; float glint_size; uint32_t glint_rgb; float glint_amount; int glint_steps; float sparkle; float wave_dir_x, wave_dir_z; arc_texture foam_map; float foam_map_scale; float foam_threshold; arc_texture shore_sdf; float shore_x0, shore_z0, shore_x1, shore_z1; float shore_reach; int foam_lines; float foam_line_spacing; float foam_line_speed; float foam_line_width; } arc_water;
 ARC_API arc_water arc_water_default(void);
 ARC_API void arc_draw_water(const arc_water *w);
+```
+
+0.10.41: the field shore_sdf wants, from a height grid (w x h samples, row by row, the first at x0, z0 and the last
+   at x1, z1): how far each point under `level` is from the nearest shore. Give the last result as `reuse` and a field
+   of the same size is written into it (another size replaces it), so call it again whenever the tide has moved a step.
+   About 1 ms for 161 x 161. The terrain form samples res x res heights over the whole terrain: set shore_x0 .. z1 to
+   its area.
+
+```c
+ARC_API arc_texture arc_water_shore_bake(const float *heights, int w, int h, float x0, float z0, float x1, float z1, float level, float reach, arc_texture reuse);
 ```
 
 Post-processing of the 3D picture (2D drawing stays untouched on top). Zero means "off/default" everywhere:
@@ -2881,6 +2892,7 @@ Ground markers (0.9.9): tile highlights, rings under units, drop zones, intent a
 enum { ARC_MARK_TILE = 0, ARC_MARK_RING = 1, ARC_MARK_DISC = 2, ARC_MARK_ARROW = 3, ARC_MARK_CHEVRON = 4, ARC_MARK_DIAMOND = 5 };
 typedef struct { int shape; float x, z; float size; float yaw; float x2, z2; float inner; float head; uint32_t fill_rgb; float fill_alpha; uint32_t edge_rgb; float edge_width; float edge_alpha; float pulse, pulse_amount; float dash; bool on_top; float y; arc_terrain terrain; float (*height)(void *ud, float x, float z); void *height_ud; float lift; const char *label; uint32_t label_rgb; float label_height, label_scale; } arc_marker;
 ARC_API void arc_draw_marker(const arc_marker *m);
+ARC_API arc_texture arc_water_shore_bake_terrain(arc_terrain t, float level, int res, float reach, arc_texture reuse);    // 0.10.41 (see arc_water)
 ARC_API float arc_terrain_height(arc_terrain t, float x, float z);    // on the drawn triangles; outside, the nearest edge
 ARC_API arc_v3 arc_terrain_normal(arc_terrain t, float x, float z);    // smooth (as lit), unit length
 ARC_API bool arc_terrain_inside(arc_terrain t, float x, float z);
