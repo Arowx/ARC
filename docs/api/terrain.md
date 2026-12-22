@@ -52,6 +52,7 @@ Ground markers (0.9.9): tile highlights, rings under units, drop zones, intent a
 enum { ARC_MARK_TILE = 0, ARC_MARK_RING = 1, ARC_MARK_DISC = 2, ARC_MARK_ARROW = 3, ARC_MARK_CHEVRON = 4, ARC_MARK_DIAMOND = 5 };
 typedef struct { int shape; float x, z; float size; float yaw; float x2, z2; float inner; float head; uint32_t fill_rgb; float fill_alpha; uint32_t edge_rgb; float edge_width; float edge_alpha; float pulse, pulse_amount; float dash; bool on_top; float y; arc_terrain terrain; float (*height)(void *ud, float x, float z); void *height_ud; float lift; const char *label; uint32_t label_rgb; float label_height, label_scale; } arc_marker;
 ARC_API void arc_draw_marker(const arc_marker *m);
+ARC_API arc_texture arc_water_shore_bake_terrain(arc_terrain t, float level, int res, float reach, arc_texture reuse);    // 0.10.41 (see arc_water)
 ARC_API float arc_terrain_height(arc_terrain t, float x, float z);    // on the drawn triangles; outside, the nearest edge
 ARC_API arc_v3 arc_terrain_normal(arc_terrain t, float x, float z);    // smooth (as lit), unit length
 ARC_API bool arc_terrain_inside(arc_terrain t, float x, float z);

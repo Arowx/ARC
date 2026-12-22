@@ -321,17 +321,26 @@ static const char *HLSL =
     "  return float4(lerp(shor.rgb, t >= 0.0 ? stop.rgb : sbot.rgb, min(abs(t), 1.0)), 1.0);\n"
     "}\n"
     /* 0.10.37 water (arc_draw_water): the soft renderer's water_px line for line. The depth so far on t9 (the soft-particle
-       copy), the mirror pass on t12, the game's normal map on t20 (s5); wt: the arc__pass.wtr vec4s; wx: has depth,
+       copy), the mirror pass on t12, the game's normal map on t20 (s5), 0.10.41 the foam map
+       on t21, the shore field on t22; wt: the arc__pass.wtr vec4s; wx: has depth,
        reversed-Z, mirror on, surfaces that can cover this one; wv: width, height; wo: those (0.10.40), 2 vec4 each:
        its area, { level, area kind }; wy.x: under the world mask (wm0, wm1, t19) */
-    "Texture2D wnt : register(t20); SamplerState smp5 : register(s5);\n"
-    "cbuffer W : register(b4) { float4 wt[7]; float4 wx; float4 wv; float4 wo[6]; float4 wy; };\n"
+    "Texture2D wnt : register(t20), wfm : register(t21), wsh : register(t22); SamplerState smp5 : register(s5);\n"
+    "cbuffer W : register(b4) { float4 wt[16]; float4 wx; float4 wv; float4 wo[6]; float4 wy; };\n"
     "bool w_in(float kind, float4 a, float2 p) { if (kind > 1.5) { float2 d = p - a.xy; return dot(d, d) <= a.z * a.z; } return kind < 0.5 || (p.x >= a.x && p.x <= a.z && p.y >= a.y && p.y <= a.w); }\n"
     "float w_h(int x, int y) { uint h = (uint)x * 73856093u ^ (uint)y * 19349663u; h = (h ^ (h >> 13u)) * 1274126177u; h ^= h >> 16u; return (float)(h & 0xFFFFu) / 65535.0; }\n"
     "float w_n(float2 p) { float2 f = floor(p), a = p - f; int2 q = int2(f); a = a * a * (3.0 - 2.0 * a);\n"
     "  float p0 = w_h(q.x, q.y), p1 = w_h(q.x + 1, q.y), p2 = w_h(q.x, q.y + 1), p3 = w_h(q.x + 1, q.y + 1);\n"
     "  float r0 = p0 + (p1 - p0) * a.x; return r0 + ((p2 + (p3 - p2) * a.x) - r0) * a.y; }\n"
-    "float w_ht(float2 q, float t, float sp) { return w_n(q + float2(t * sp * 0.7, t * sp * 0.4)) * 0.6 + w_n(q * 2.3 + float2(-t * sp * 0.5, t * sp * 0.8)) * 0.4; }\n"
+    "float w_ht(float2 q, float t, float sp) { return w_n(q + t * sp * wt[10].xy) * 0.6 + w_n(q * 2.3 + t * sp * wt[10].zw) * 0.4; }\n"
+    "int2 w_fs(int lv) { uint w, h, n; wfm.GetDimensions((uint)lv, w, h, n); return int2((int)w, (int)h); }\n"
+    "float w_wrap1(int x, int y, int lv) { return wfm.Load(int3(x, y, lv)).r; }\n"
+    "float w_tile(float2 uv, int lv) { int2 sz = w_fs(lv); float2 g = frac(uv) * float2(sz) - 0.5, b = floor(g), f = g - b; int2 i0 = int2(b), i1 = i0 + 1;\n"
+    "  if (i0.x < 0) i0.x += sz.x; if (i0.y < 0) i0.y += sz.y; if (i1.x >= sz.x) i1.x -= sz.x; if (i1.y >= sz.y) i1.y -= sz.y;\n"
+    "  return lerp(lerp(w_wrap1(i0.x, i0.y, lv), w_wrap1(i1.x, i0.y, lv), f.x), lerp(w_wrap1(i0.x, i1.y, lv), w_wrap1(i1.x, i1.y, lv), f.x), f.y); }\n"
+    "float w_s1(int x, int y) { float2 c = wsh.Load(int3(x, y, 0)).rg; return (c.r * 256.0 + c.g) / 257.0; }\n"
+    "float w_shore(float2 uv) { uint mw, mh; wsh.GetDimensions(mw, mh); int2 sz = int2((int)mw, (int)mh); float2 g = uv * float2(sz - 1), b = floor(g), f = g - b; int2 i0 = clamp(int2(b), int2(0, 0), sz - 1), i1 = min(i0 + 1, sz - 1);\n"
+    "  return lerp(lerp(w_s1(i0.x, i0.y), w_s1(i1.x, i0.y), f.x), lerp(w_s1(i0.x, i1.y), w_s1(i1.x, i1.y), f.x), f.y); }\n"
     "float3 w_unp(float2 n, float z) { float4 v = mul(ivp, float4(n, z, 1.0)); return v.xyz / (abs(v.w) < 1e-12 ? 1e-12 : v.w); }\n"
     "float4 ps_water(VP i) : SV_Target {\n"
     "  float L = wt[0].x; float2 nd = float2(i.pos.x / wv.x * 2.0 - 1.0, 1.0 - i.pos.y / wv.y * 2.0);\n"
@@ -346,8 +355,8 @@ static const char *HLSL =
     "  if (scene) { Sp = w_unp(nd, dp * 2.0 - 1.0); ts = dot(Sp - O, D); if (ts <= tp) discard; dv = L - Sp.y; }\n"
     "  float dr = ts - tp, t = tm.x, s = wt[5].x, sp = wt[5].y, k = wt[5].z; float3 n;\n"
     "  if (wt[6].x > 0.0) {\n"
-    "    float2 a = wnt.SampleLevel(smp5, frac(H.xz * s * 0.5 + float2(t * sp * 0.05, t * sp * 0.03)), 0.0).rg;\n"
-    "    float2 b = wnt.SampleLevel(smp5, frac(H.xz * s * 0.37 - float2(t * sp * 0.02, t * sp * 0.04)), 0.0).rg;\n"
+    "    float2 a = wnt.SampleLevel(smp5, frac(H.xz * s * 0.5 + t * sp * wt[11].xy), 0.0).rg;\n"
+    "    float2 b = wnt.SampleLevel(smp5, frac(H.xz * s * 0.37 + t * sp * wt[11].zw), 0.0).rg;\n"
     "    n = float3((a.x + b.x - 1.0) * k * 2.0, 1.0, (a.y + b.y - 1.0) * k * 2.0);\n"
     "  } else {\n"
     "    float2 q = H.xz * s; float e = 0.15;\n"
@@ -357,14 +366,27 @@ static const char *HLSL =
     "  }\n"
     "  n = normalize(n); float3 V = -D;\n"
     "  float kd = saturate(dv / wt[0].y), ndl = max(dot(n, ld.xyz), 0.0);\n"
-    "  float3 col = lerp(wt[2].rgb, wt[3].rgb, kd) * (amb.rgb + lc.rgb * ndl);\n"
+    "  float ku = kd, dkd = 1.0 / wt[0].y;\n"
+    "  if (wt[7].w > 0.0) { float mk = wt[7].w / wt[0].y; if (kd < mk) { ku = kd / mk * 0.5; dkd = 0.5 / wt[7].w; } else { ku = 0.5 + (kd - mk) / (1.0 - mk) * 0.5; dkd = 0.5 / (wt[0].y - wt[7].w); } }\n"
+    "  if (wt[6].w > 0.0) { float qq = ku * wt[6].w, qi = floor(qq), sq = clamp(wt[9].w * dkd * wt[6].w, 0.001, 1.0); ku = saturate((qi + smoothstep(1.0 - sq, 1.0, qq - qi)) / (wt[6].w - 1.0)); }\n"
+    "  float3 bc = lerp(wt[2].rgb, wt[3].rgb, ku);\n"
+    "  if (wt[7].w > 0.0) { if (ku < 0.5) bc = lerp(wt[2].rgb, wt[7].rgb, ku * 2.0); else bc = lerp(wt[7].rgb, wt[3].rgb, ku * 2.0 - 1.0); }\n"
+    "  float3 col = bc * (amb.rgb + lc.rgb * ndl);\n"
     "  float ndv = max(dot(n, V), 0.0), om = 1.0 - ndv, fr = 0.02 + 0.98 * om * om * om * om * om; float3 rc;\n"
     "  float ry = D.y - 2.0 * dot(D, n) * n.y;\n"
     "  if (wt[6].y > 0.0 && wx.z > 0.5) rc = rtex.SampleLevel(smp3, i.pos.xy * wv.zw + 0.03 * float2(n.x, n.z), 0.0).rgb;\n"
     "  else rc = lerp(envh.rgb, envt.rgb, saturate(ry)) * envt.w;\n"
     "  col = lerp(col, rc, saturate(wt[4].w * (0.25 + 0.75 * fr)));\n"
     "  float3 hv = ld.xyz + V; float hl = length(hv);\n"
-    "  col += lc.rgb * (hl > 1e-6 ? pow(max(dot(n, hv) / hl, 0.0), 240.0) * 0.9 : 0.0);\n"
+    "  float ndh = hl > 1e-6 ? max(dot(n, hv) / hl, 0.0) : 0.0, spec = pow(max(ndh, 1e-6), wt[9].x);\n"
+    "  if (wt[9].y > 0.0) { float qq = spec * wt[9].y, qi = floor(qq); spec = (qi + smoothstep(0.45, 0.55, qq - qi)) / wt[9].y; }\n"
+    "  spec *= wt[8].w;\n"
+    "  if (wt[9].z > 0.0) {\n"
+    "    float tw = w_n(H.xz * 7.0 + float2(t * 0.9, -t * 0.6)) * w_n(H.xz * 11.0 + float2(-t * 0.7, t * 1.1));\n"
+    "    spec += smoothstep(0.62, 0.72, tw) * smoothstep(0.45, 0.6, w_ht(H.xz * s, t, sp)) * pow(max(ndh, 1e-6), 6.0) * wt[9].z * 1.5;\n"
+    "  }\n"
+    "  float3 gc = lc.rgb; if (wt[8].x >= 0.0) gc = wt[8].rgb * max(lc.r, max(lc.g, lc.b));\n"
+    "  col += gc * spec;\n"
     "  float a = scene ? 1.0 - wt[0].z * (1.0 - kd) : 1.0, caust = 0.0;\n"
     "  if (scene && wt[5].w > 0.0) {\n"
     "    float2 cc = Sp.xz * 1.3 + n.xz * 0.6;\n"
@@ -372,9 +394,27 @@ static const char *HLSL =
     "    cv *= cv; cv *= cv; cv *= cv; caust = wt[5].w * cv * (1.0 - kd) * (1.0 - a) * 0.9;\n"
     "  }\n"
     "  float dfo = min(dv, dr * 0.7), edge = 1.0 - saturate(dfo / wt[2].w);\n"
-    "  float fn = w_n(H.xz * 1.7 + float2(t * 0.12, t * 0.07) + n.xz * 0.8) * 0.65 + w_n(H.xz * 4.3 + float2(-t * 0.15, t * 0.11)) * 0.35;\n"
-    "  float foam = saturate((edge * edge * 1.3 + (fn - 0.5) - 0.45) * 5.0);\n"
-    "  foam = max(foam, smoothstep(0.85, 1.0, edge)) * wt[3].w;\n"
+    "  float fn = w_n(H.xz * 1.7 + t * wt[12].xy + n.xz * 0.8) * 0.65 + w_n(H.xz * 4.3 + t * wt[12].zw) * 0.35;\n"
+    "  float pat = 0.0, cut = 1.0 - wt[13].y, foam;\n"
+    "  if (wt[13].x > 0.0) {\n"
+    "    float2 nb = nd + float2(0.0, 2.0 / wv.y); float3 O2 = w_unp(nb, (wx.y > 0.5 ? 1.0 : -1.0)), D2 = normalize(w_unp(nb, 0.0) - O2);\n"
+    "    float tx = length(O2 - O + (D2 - D) * tp) / sqrt(-D.y) * wt[13].x * (float)w_fs(0).x; int lv = int(clamp(floor(log2(max(tx, 1.0)) + 0.5), 0.0, wt[13].z - 1.0));\n"
+    "    pat = w_tile((H.xz + t * sp * wt[12].xy * 2.0) * wt[13].x, lv) * 0.6 + w_tile((H.xz * 0.73 + t * sp * wt[12].zw * 2.0) * wt[13].x + float2(0.37, 0.61), lv) * 0.4;\n"
+    "    foam = saturate((pat - 1.0 + edge * cut) * 6.0);\n"
+    "  } else foam = saturate((edge * edge * 1.3 + (fn - 0.5) - 0.45) * 5.0);\n"
+    "  foam = max(foam, smoothstep(0.85, 1.0, edge));\n"
+    "  if (wt[13].w > 0.0) {\n"
+    "    float2 su = (H.xz - wt[15].xy) * wt[15].zw;\n"
+    "    if (su.x >= 0.0 && su.x <= 1.0 && su.y >= 0.0 && su.y <= 1.0) {\n"
+    "      float d = w_shore(su) * wt[14].w, ff = 1.0 - saturate(d / min(wt[13].w * wt[14].x, wt[14].w));\n"
+    "      if (d > 0.0 && ff > 0.0) {\n"
+    "        float ph = (d + (fn - 0.5) * wt[14].x * 0.5 + t * wt[14].y) / wt[14].x, c = abs(frac(ph) - 0.5) * 2.0;\n"
+    "        float m = saturate((1.0 - c / (wt[14].z * (0.4 + 0.6 * ff))) * 2.5) * smoothstep(0.0, 0.25, ff);\n"
+    "        foam = max(foam, wt[13].x > 0.0 ? saturate((pat - 1.0 + m * min(cut * 1.5, 1.0)) * 6.0) : saturate((m * 1.4 + (fn - 0.5) * 1.2 - 0.6) * 5.0));\n"
+    "      }\n"
+    "    }\n"
+    "  }\n"
+    "  foam *= wt[3].w;\n"
     "  col = lerp(col, wt[4].rgb * (amb.rgb + lc.rgb * 0.8), foam); a = max(a, foam);\n"
     "  if (wm1.w > 0.5 && wy.x > 0.5) {\n"   /* 0.10.40 fog of war, as on meshes */
     "    uint mw, mh; wmask.GetDimensions(mw, mh); int2 sz = int2((int)mw, (int)mh); float2 g = (H.xz - wm0.xy) * wm0.z - 0.5, b0 = floor(g), f = g - b0;\n"
@@ -793,7 +833,7 @@ static bool d3d_init(void) {
     D.cb_mat = make_buffer(832, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* (0.10.30: btm, the resident draw tint - 1) */   /* (0.9.9: m11; 0.10.1: pat, pjm; 0.10.15: glw) */
     D.cb_quad = make_buffer(16, D3D11_BIND_CONSTANT_BUFFER, 1, NULL); D.quad_sdf = -1;
     D.cb_post = make_buffer(368, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);
-    D.cb_water = make_buffer(256, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* 0.10.37: wt[7], wx, wv; 0.10.40: wo[6], wy */
+    D.cb_water = make_buffer(sizeof(float) * (ARC__WATER_N + 36), D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* 0.10.37: wt[16] (0.10.41), wx, wv; 0.10.40: wo[6], wy */
     D3D11_RASTERIZER_DESC rd = { 0 }; rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_BACK; rd.FrontCounterClockwise = TRUE; rd.DepthClipEnable = TRUE; rd.ScissorEnable = TRUE;
     rd.MultisampleEnable = D.msaa ? TRUE : FALSE;
     ID3D11Device_CreateRasterizerState(D.dev, &rd, &D.rs_cull); rd.FrontCounterClockwise = FALSE; ID3D11Device_CreateRasterizerState(D.dev, &rd, &D.rs_cull_cw);
@@ -1399,16 +1439,20 @@ static void d3d_water(const arc__pass *P, int pw, int ph, ID3D11RenderTargetView
     ID3D11DeviceContext_OMSetBlendState(c, D.bs_premul, bf, 0xFFFFFFFF);
     for (int si = 0; si < P->water; si++) {   /* 0.10.40 */
         const arc__water_surf *ws = &P->wsurf[si]; bool nm = ws->w[24] > 0 && ws->nmap && D.texs[ws->nmap].srv;
-        float cbw[64]; memset(cbw, 0, sizeof cbw); memcpy(cbw, ws->w, sizeof(float) * 28); cbw[24] = nm ? 1.0f : 0.0f;
-        cbw[28] = hasd ? 1.0f : 0.0f; cbw[29] = D.zrev ? 1.0f : 0.0f; cbw[30] = rt ? 1.0f : 0.0f; cbw[31] = (float)arc__water_covers(P, si, cbw + 36);
-        cbw[32] = (float)pw; cbw[33] = (float)ph; cbw[34] = 1.0f / (float)pw; cbw[35] = 1.0f / (float)ph; cbw[60] = ws->w[26];
+        uint32_t ft = ws->fmap && D.texs[ws->fmap].srv ? ws->fmap : 0, st = ws->shore && D.texs[ws->shore].srv ? ws->shore : 0;
+        float cbw[ARC__WATER_N + 36], *x = cbw + ARC__WATER_N; memset(cbw, 0, sizeof cbw); memcpy(cbw, ws->w, sizeof ws->w); cbw[24] = nm ? 1.0f : 0.0f;
+        if (!ft) cbw[52] = 0;
+        if (!st) cbw[55] = 0;
+        x[0] = hasd ? 1.0f : 0.0f; x[1] = D.zrev ? 1.0f : 0.0f; x[2] = rt ? 1.0f : 0.0f; x[3] = (float)arc__water_covers(P, si, x + 8);
+        x[4] = (float)pw; x[5] = (float)ph; x[6] = 1.0f / (float)pw; x[7] = 1.0f / (float)ph; x[32] = ws->w[26];
         D3D11_MAPPED_SUBRESOURCE m;
         if (FAILED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)D.cb_water, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) break;
         memcpy(m.pData, cbw, sizeof cbw); ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)D.cb_water, 0);
         ID3D11ShaderResourceView *ns = D.texs[nm ? ws->nmap : 1].srv; ID3D11DeviceContext_PSSetShaderResources(c, 20, 1, &ns);
+        ID3D11ShaderResourceView *fs[2] = { D.texs[ft ? ft : 1].srv, D.texs[st ? st : 1].srv }; ID3D11DeviceContext_PSSetShaderResources(c, 21, 2, fs);
         ID3D11DeviceContext_Draw(c, 3, 0);
     }
-    ID3D11DeviceContext_PSSetShaderResources(c, 9, 1, &nul); ID3D11DeviceContext_PSSetShaderResources(c, 20, 1, &nul);
+    ID3D11DeviceContext_PSSetShaderResources(c, 9, 1, &nul); ID3D11DeviceContext_PSSetShaderResources(c, 20, 1, &nul); ID3D11DeviceContext_PSSetShaderResources(c, 21, 1, &nul); ID3D11DeviceContext_PSSetShaderResources(c, 22, 1, &nul);
     {   /* the pass's own reflection back on t12 (as at the pass's start) */
         uint32_t pr = P->refl_tex && P->refl[0] > 0 && D.texs[P->refl_tex].srv && P->refl_tex != P->target ? P->refl_tex : 1;
         ID3D11ShaderResourceView *prs = D.texs[pr].srv; ID3D11DeviceContext_PSSetShaderResources(c, 12, 1, &prs);

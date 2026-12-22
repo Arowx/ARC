@@ -1042,8 +1042,26 @@ static float wn_noise(float x, float y) {   /* smooth value noise, 0..1 */
     float a = wn_hash(ix, iy), b = wn_hash(ix + 1, iy), c = wn_hash(ix, iy + 1), d = wn_hash(ix + 1, iy + 1);
     return (a + (b - a) * ax) + ((c + (d - c) * ax) - (a + (b - a) * ax)) * ay;
 }
-static float wn_height(float x, float z, float t, float sp) {   /* two scrolling layers */
-    return wn_noise(x + t * sp * 0.7f, z + t * sp * 0.4f) * 0.6f + wn_noise(x * 2.3f - t * sp * 0.5f, z * 2.3f + t * sp * 0.8f) * 0.4f;
+static float wn_height(float x, float z, float t, float sp, const float *k) {   /* two scrolling layers; k: w + 40 */
+    return wn_noise(x + t * sp * k[0], z + t * sp * k[1]) * 0.6f + wn_noise(x * 2.3f + t * sp * k[2], z * 2.3f + t * sp * k[3]) * 0.4f;
+}
+/* 0.10.41 red of a tiling texture's mip level, bilinear by hand (the same texels on every renderer) */
+static float wn_tile(const arc__tex_rec *t, int lv, float u, float v) {
+    lv = arc_clampi(lv, 0, arc_maxi(t->levels, 1) - 1); const uint8_t *px = t->mip[lv] ? t->mip[lv] : t->rgba; int w = t->mip[lv] ? t->mw[lv] : t->w, h = t->mip[lv] ? t->mh[lv] : t->h;
+    if (!px) return 0.5f;
+    float gx = (u - floorf(u)) * (float)w - 0.5f, gy = (v - floorf(v)) * (float)h - 0.5f, bx = floorf(gx), by = floorf(gy), fx = gx - bx, fy = gy - by;
+    int x0 = ((int)bx + w) % w, y0 = ((int)by + h) % h, x1 = (x0 + 1) % w, y1 = (y0 + 1) % h;
+#define WT(x, y) ((float)px[((size_t)(y) * (size_t)w + (size_t)(x)) * 4] / 255.0f)
+    float a = WT(x0, y0) + (WT(x1, y0) - WT(x0, y0)) * fx, b = WT(x0, y1) + (WT(x1, y1) - WT(x0, y1)) * fx; return a + (b - a) * fy;
+#undef WT
+}
+static float wn_shore(const arc__tex_rec *t, float u, float v) {   /* the shore field at u, v 0..1 (texel centres at the ends) */
+    const uint8_t *px = t->rgba; if (!px) return 1;
+    float gx = u * (float)(t->w - 1), gy = v * (float)(t->h - 1), bx = floorf(gx), by = floorf(gy), fx = gx - bx, fy = gy - by;
+    int x0 = arc_clampi((int)bx, 0, t->w - 1), y0 = arc_clampi((int)by, 0, t->h - 1), x1 = arc_mini(x0 + 1, t->w - 1), y1 = arc_mini(y0 + 1, t->h - 1);
+#define WT(x, y) (((float)px[((size_t)(y) * (size_t)t->w + (size_t)(x)) * 4] * 256.0f + (float)px[((size_t)(y) * (size_t)t->w + (size_t)(x)) * 4 + 1]) / 65535.0f)
+    float a = WT(x0, y0) + (WT(x1, y0) - WT(x0, y0)) * fx, b = WT(x0, y1) + (WT(x1, y1) - WT(x0, y1)) * fx; return a + (b - a) * fy;
+#undef WT
 }
 static void wn_unproject(const arc__pass *P, float nx, float ny, float nz, float out[3]) {
     const float *m = P->ivp; float w = m[3] * nx + m[7] * ny + m[11] * nz + m[15]; if (fabsf(w) < 1e-12f) w = 1e-12f;
@@ -1084,20 +1102,26 @@ static bool water_px(const arc__pass *P, int si, int x, int y, float depth, floa
     float s = w[20], sp = w[21], k = w[22], n[3];
     if (w[24] > 0 && nmap) {
         const arc__tex_rec *nt = &arc__textures[nmap]; float a[4], b[4];
-        float u1 = H[0] * s * 0.5f + t * sp * 0.05f, v1 = H[2] * s * 0.5f + t * sp * 0.03f, u2 = H[0] * s * 0.37f - t * sp * 0.02f, v2 = H[2] * s * 0.37f - t * sp * 0.04f;
+        float u1 = H[0] * s * 0.5f + t * sp * w[44], v1 = H[2] * s * 0.5f + t * sp * w[45], u2 = H[0] * s * 0.37f + t * sp * w[46], v2 = H[2] * s * 0.37f + t * sp * w[47];
         sample_lod(nt, 0, u1 - floorf(u1), v1 - floorf(v1), a); sample_lod(nt, 0, u2 - floorf(u2), v2 - floorf(v2), b);
         n[0] = (a[0] + b[0] - 1.0f) * k * 2.0f; n[1] = 1.0f; n[2] = (a[1] + b[1] - 1.0f) * k * 2.0f;
     } else {
         float qx = H[0] * s, qz = H[2] * s, e = 0.15f;
-        float hx = (wn_height(qx + e, qz, t, sp) - wn_height(qx - e, qz, t, sp)) / (2.0f * e);
-        float hz = (wn_height(qx, qz + e, t, sp) - wn_height(qx, qz - e, t, sp)) / (2.0f * e);
+        float hx = (wn_height(qx + e, qz, t, sp, w + 40) - wn_height(qx - e, qz, t, sp, w + 40)) / (2.0f * e);
+        float hz = (wn_height(qx, qz + e, t, sp, w + 40) - wn_height(qx, qz - e, t, sp, w + 40)) / (2.0f * e);
         n[0] = -hx * k; n[1] = 1.0f; n[2] = -hz * k;
     }
     float nl = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]); n[0] /= nl; n[1] /= nl; n[2] /= nl;
     float V[3] = { -D[0], -D[1], -D[2] };
     /* depth colour, lit */
     float kd = arc_clampf(dv / w[1], 0, 1), ndl = arc_maxf(n[0] * P->light_dir[0] + n[1] * P->light_dir[1] + n[2] * P->light_dir[2], 0.0f), col[3], fc[3];
-    for (int c = 0; c < 3; c++) col[c] = (w[8 + c] + (w[12 + c] - w[8 + c]) * kd) * (P->ambient[c] + P->light_col[c] * ndl);
+    float ku = kd, dkd = 1.0f / w[1];   /* 0.10.41: ku = the place on the colour ramp (a mid colour at 0.5), dkd its slope per unit of depth */
+    if (w[31] > 0) { float mk = w[31] / w[1]; if (kd < mk) { ku = kd / mk * 0.5f; dkd = 0.5f / w[31]; } else { ku = 0.5f + (kd - mk) / (1.0f - mk) * 0.5f; dkd = 0.5f / (w[1] - w[31]); } }
+    if (w[27] > 0) { float q = ku * w[27], qi = floorf(q), sq = arc_clampf(w[39] * dkd * w[27], 0.001f, 1.0f); ku = arc_clampf((qi + wsmooth(1.0f - sq, 1.0f, q - qi)) / (w[27] - 1.0f), 0, 1); }
+    for (int c = 0; c < 3; c++) {
+        float b = w[31] > 0 ? (ku < 0.5f ? w[8 + c] + (w[28 + c] - w[8 + c]) * (ku * 2.0f) : w[28 + c] + (w[12 + c] - w[28 + c]) * (ku * 2.0f - 1.0f)) : w[8 + c] + (w[12 + c] - w[8 + c]) * ku;
+        col[c] = b * (P->ambient[c] + P->light_col[c] * ndl);
+    }
     /* reflection: the mirror pass at this pixel, or the environment gradient along the reflected ray */
     float ndv = arc_maxf(n[0] * V[0] + n[1] * V[1] + n[2] * V[2], 0.0f), fr = 0.02f + 0.98f * pow5(1.0f - ndv), rc[4];
     float ry = D[1] - 2.0f * (D[0] * n[0] + D[1] * n[1] + D[2] * n[2]) * n[1];
@@ -1111,8 +1135,15 @@ static bool water_px(const arc__pass *P, int si, int x, int y, float depth, floa
     for (int c = 0; c < 3; c++) col[c] += (rc[c] - col[c]) * rw;
     /* sun glint */
     float hv[3] = { P->light_dir[0] + V[0], P->light_dir[1] + V[1], P->light_dir[2] + V[2] }, hl = sqrtf(hv[0] * hv[0] + hv[1] * hv[1] + hv[2] * hv[2]);
-    float spec = hl > 1e-6f ? powf(arc_maxf((n[0] * hv[0] + n[1] * hv[1] + n[2] * hv[2]) / hl, 0.0f), 240.0f) * 0.9f : 0.0f;
-    for (int c = 0; c < 3; c++) col[c] += P->light_col[c] * spec;
+    float ndh = hl > 1e-6f ? arc_maxf((n[0] * hv[0] + n[1] * hv[1] + n[2] * hv[2]) / hl, 0.0f) : 0.0f, spec = powf(ndh, w[36]);
+    if (w[37] > 0) { float q = spec * w[37], qi = floorf(q); spec = (qi + wsmooth(0.45f, 0.55f, q - qi)) / w[37]; }   /* 0.10.41 toon steps */
+    spec *= w[35];
+    if (w[38] > 0) {   /* 0.10.41 sparkles: points of two fine noises, on the wave tops, in a wide ring round the glint */
+        float tw = wn_noise(H[0] * 7.0f + t * 0.9f, H[2] * 7.0f - t * 0.6f) * wn_noise(H[0] * 11.0f - t * 0.7f, H[2] * 11.0f + t * 1.1f);
+        spec += wsmooth(0.62f, 0.72f, tw) * wsmooth(0.45f, 0.6f, wn_height(H[0] * s, H[2] * s, t, sp, w + 40)) * powf(ndh, 6.0f) * w[38] * 1.5f;
+    }
+    float lmax = arc_maxf(P->light_col[0], arc_maxf(P->light_col[1], P->light_col[2]));
+    for (int c = 0; c < 3; c++) col[c] += (w[32] < 0 ? P->light_col[c] : w[32 + c] * lmax) * spec;
     /* how much of the floor shows through, and the caustics on it */
     float a = scene ? 1.0f - w[2] * (1.0f - kd) : 1.0f, caust = 0;
     if (scene && w[23] > 0) {
@@ -1123,9 +1154,31 @@ static bool water_px(const arc__pass *P, int si, int x, int y, float depth, floa
     }
     /* foam where the surface meets things: ribbons broken by drifting noise, a crisp line at the contact */
     float dfo = arc_minf(dv, dr * 0.7f), edge = 1.0f - arc_clampf(dfo / w[11], 0, 1);
-    float fn = wn_noise(H[0] * 1.7f + t * 0.12f + n[0] * 0.8f, H[2] * 1.7f + t * 0.07f + n[2] * 0.8f) * 0.65f + wn_noise(H[0] * 4.3f - t * 0.15f, H[2] * 4.3f + t * 0.11f) * 0.35f;
-    float foam = arc_clampf((edge * edge * 1.3f + (fn - 0.5f) * 1.0f - 0.45f) * 5.0f, 0, 1);
-    foam = arc_maxf(foam, wsmooth(0.85f, 1.0f, edge)) * w[15];
+    float fn = wn_noise(H[0] * 1.7f + t * w[48] + n[0] * 0.8f, H[2] * 1.7f + t * w[49] + n[2] * 0.8f) * 0.65f + wn_noise(H[0] * 4.3f + t * w[50], H[2] * 4.3f + t * w[51]) * 0.35f;
+    bool fmap = w[52] > 0 && P->wsurf[si].fmap; float pat = 0, cut = 1.0f - w[53];
+    if (fmap) {   /* 0.10.41 the game's pattern: two copies drifting apart, at the mip level of the pixel's size on the water */
+        const arc__tex_rec *ft = &arc__textures[P->wsurf[si].fmap]; float O2[3], M2[3], e2 = 0;
+        wn_unproject(P, nx, ny + 2.0f / (float)S.ch, P->zrev ? 1.0f : -1.0f, O2); wn_unproject(P, nx, ny + 2.0f / (float)S.ch, 0.0f, M2);
+        float l2 = 0; for (int c = 0; c < 3; c++) { M2[c] -= O2[c]; l2 += M2[c] * M2[c]; }
+        l2 = sqrtf(l2); for (int c = 0; c < 3; c++) { float v = O2[c] - O[c] + (M2[c] / l2 - D[c]) * tp; e2 += v * v; }
+        float tx = sqrtf(e2 / -D[1]) * w[52] * (float)ft->w; int lv = arc_clampi((int)floorf(log2f(arc_maxf(tx, 1.0f)) + 0.5f), 0, (int)w[54] - 1);
+        pat = wn_tile(ft, lv, (H[0] + t * sp * w[48] * 2.0f) * w[52], (H[2] + t * sp * w[49] * 2.0f) * w[52]) * 0.6f
+            + wn_tile(ft, lv, (H[0] * 0.73f + t * sp * w[50] * 2.0f) * w[52] + 0.37f, (H[2] * 0.73f + t * sp * w[51] * 2.0f) * w[52] + 0.61f) * 0.4f;
+    }
+    float foam = fmap ? arc_clampf((pat - 1.0f + edge * cut) * 6.0f, 0, 1) : arc_clampf((edge * edge * 1.3f + (fn - 0.5f) * 1.0f - 0.45f) * 5.0f, 0, 1);
+    foam = arc_maxf(foam, wsmooth(0.85f, 1.0f, edge));
+    if (w[55] > 0 && P->wsurf[si].shore) {   /* 0.10.41 lines rolling in: crests of the distance to the shore, thinner and fainter further out */
+        float su = (H[0] - w[60]) * w[62], sv2 = (H[2] - w[61]) * w[63];
+        if (su >= 0 && su <= 1 && sv2 >= 0 && sv2 <= 1) {
+            float d = wn_shore(&arc__textures[P->wsurf[si].shore], su, sv2) * w[59], ff = 1.0f - arc_clampf(d / arc_minf(w[55] * w[56], w[59]), 0, 1);
+            if (d > 0 && ff > 0) {
+                float ph = (d + (fn - 0.5f) * w[56] * 0.5f + t * w[57]) / w[56], c = fabsf(ph - floorf(ph) - 0.5f) * 2.0f;
+                float m = arc_clampf((1.0f - c / (w[58] * (0.4f + 0.6f * ff))) * 2.5f, 0, 1) * wsmooth(0.0f, 0.25f, ff);
+                foam = arc_maxf(foam, fmap ? arc_clampf((pat - 1.0f + m * arc_minf(cut * 1.5f, 1.0f)) * 6.0f, 0, 1) : arc_clampf((m * 1.4f + (fn - 0.5f) * 1.2f - 0.6f) * 5.0f, 0, 1));
+            }
+        }
+    }
+    foam *= w[15];
     for (int c = 0; c < 3; c++) fc[c] = w[16 + c] * (P->ambient[c] + P->light_col[c] * 0.8f);
     for (int c = 0; c < 3; c++) col[c] += (fc[c] - col[c]) * foam;
     a = arc_maxf(a, foam);

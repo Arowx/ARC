@@ -439,7 +439,8 @@ static const char *SKY_FS =   /* the same gradient as the soft renderer's sky_fi
    surfaces that can cover this one, 1/w, 1/h; u_wo: those (0.10.40), 2 vec4 each: its area, { level, area kind };
    the world mask on 16 */
 static const char *WATER_FS =
-    "uniform highp sampler2D u_depth; uniform sampler2D u_rtex, u_ntex; uniform mat4 u_ivp; uniform vec4 u_w[7];\n"
+    "uniform highp sampler2D u_depth; uniform sampler2D u_rtex, u_ntex; uniform mat4 u_ivp; uniform vec4 u_w[16];\n"
+    "uniform highp sampler2D u_ftex, u_stex;\n"   /* 0.10.41: the foam map, the shore field */
     "uniform vec4 u_eye, u_ld, u_lc, u_amb, u_fc, u_fog, u_et, u_eh, u_vs, u_rp; uniform float u_time, u_hasd; out vec4 o_col;\n"
     "uniform vec4 u_wo[6]; uniform highp sampler2D u_wmask; uniform vec4 u_wm0, u_wm1;\n"
     "bool win(float kind, vec4 a, vec2 p) { if (kind > 1.5) { vec2 d = p - a.xy; return dot(d, d) <= a.z * a.z; } return kind < 0.5 || (p.x >= a.x && p.x <= a.z && p.y >= a.y && p.y <= a.w); }\n"
@@ -447,7 +448,13 @@ static const char *WATER_FS =
     "float wn(vec2 p) { vec2 f = floor(p), a = p - f; ivec2 i = ivec2(f); a = a * a * (3.0 - 2.0 * a);\n"
     "  float p0 = wh(i.x, i.y), p1 = wh(i.x + 1, i.y), p2 = wh(i.x, i.y + 1), p3 = wh(i.x + 1, i.y + 1);\n"
     "  float r0 = p0 + (p1 - p0) * a.x; return r0 + ((p2 + (p3 - p2) * a.x) - r0) * a.y; }\n"
-    "float wht(vec2 q, float t, float sp) { return wn(q + vec2(t * sp * 0.7, t * sp * 0.4)) * 0.6 + wn(q * 2.3 + vec2(-t * sp * 0.5, t * sp * 0.8)) * 0.4; }\n"
+    "float wht(vec2 q, float t, float sp) { return wn(q + t * sp * u_w[10].xy) * 0.6 + wn(q * 2.3 + t * sp * u_w[10].zw) * 0.4; }\n"
+    "float sat(float x) { return clamp(x, 0.0, 1.0); }\n"
+    "float wtile(vec2 uv, int lv) { ivec2 sz = textureSize(u_ftex, lv); vec2 g = fract(uv) * vec2(sz) - 0.5, b = floor(g), f = g - b; ivec2 i0 = (ivec2(b) + sz) % sz, i1 = (i0 + 1) % sz;\n"
+    "  return mix(mix(texelFetch(u_ftex, i0, lv).r, texelFetch(u_ftex, ivec2(i1.x, i0.y), lv).r, f.x), mix(texelFetch(u_ftex, ivec2(i0.x, i1.y), lv).r, texelFetch(u_ftex, i1, lv).r, f.x), f.y); }\n"
+    "float ws1(int x, int y) { vec2 c = texelFetch(u_stex, ivec2(x, y), 0).rg; return (c.r * 256.0 + c.g) / 257.0; }\n"
+    "float wshore(vec2 uv) { ivec2 sz = textureSize(u_stex, 0); vec2 g = uv * vec2(sz - 1), b = floor(g), f = g - b; ivec2 i0 = clamp(ivec2(b), ivec2(0), sz - 1), i1 = min(i0 + 1, sz - 1);\n"
+    "  return mix(mix(ws1(i0.x, i0.y), ws1(i1.x, i0.y), f.x), mix(ws1(i0.x, i1.y), ws1(i1.x, i1.y), f.x), f.y); }\n"
     "vec3 unp(vec2 n, float z) { vec4 v = u_ivp * vec4(n, z, 1.0); return v.xyz / (abs(v.w) < 1e-12 ? 1e-12 : v.w); }\n"
     "void main() {\n"
     "  float L = u_w[0].x; vec2 nd = gl_FragCoord.xy / u_vs.xy * 2.0 - 1.0; nd.y *= u_vs.z;\n"
@@ -462,8 +469,8 @@ static const char *WATER_FS =
     "  if (scene) { Sp = unp(nd, dep * 2.0 - 1.0); ts = dot(Sp - O, D); if (ts <= tp) discard; dv = L - Sp.y; }\n"
     "  float dr = ts - tp, t = u_time, s = u_w[5].x, sp = u_w[5].y, k = u_w[5].z; vec3 n;\n"
     "  if (u_w[6].x > 0.0) {\n"
-    "    vec2 a = textureLod(u_ntex, fract(H.xz * s * 0.5 + vec2(t * sp * 0.05, t * sp * 0.03)), 0.0).rg;\n"
-    "    vec2 b = textureLod(u_ntex, fract(H.xz * s * 0.37 - vec2(t * sp * 0.02, t * sp * 0.04)), 0.0).rg;\n"
+    "    vec2 a = textureLod(u_ntex, fract(H.xz * s * 0.5 + t * sp * u_w[11].xy), 0.0).rg;\n"
+    "    vec2 b = textureLod(u_ntex, fract(H.xz * s * 0.37 + t * sp * u_w[11].zw), 0.0).rg;\n"
     "    n = vec3((a.x + b.x - 1.0) * k * 2.0, 1.0, (a.y + b.y - 1.0) * k * 2.0);\n"
     "  } else {\n"
     "    vec2 q = H.xz * s; float e = 0.15;\n"
@@ -473,14 +480,27 @@ static const char *WATER_FS =
     "  }\n"
     "  n = normalize(n); vec3 V = -D;\n"
     "  float kd = clamp(dv / u_w[0].y, 0.0, 1.0), ndl = max(dot(n, u_ld.xyz), 0.0);\n"
-    "  vec3 col = mix(u_w[2].rgb, u_w[3].rgb, kd) * (u_amb.rgb + u_lc.rgb * ndl);\n"
+    "  float ku = kd, dkd = 1.0 / u_w[0].y;\n"
+    "  if (u_w[7].w > 0.0) { float mk = u_w[7].w / u_w[0].y; if (kd < mk) { ku = kd / mk * 0.5; dkd = 0.5 / u_w[7].w; } else { ku = 0.5 + (kd - mk) / (1.0 - mk) * 0.5; dkd = 0.5 / (u_w[0].y - u_w[7].w); } }\n"
+    "  if (u_w[6].w > 0.0) { float qq = ku * u_w[6].w, qi = floor(qq), sq = clamp(u_w[9].w * dkd * u_w[6].w, 0.001, 1.0); ku = sat((qi + smoothstep(1.0 - sq, 1.0, qq - qi)) / (u_w[6].w - 1.0)); }\n"
+    "  vec3 bc = mix(u_w[2].rgb, u_w[3].rgb, ku);\n"
+    "  if (u_w[7].w > 0.0) { if (ku < 0.5) bc = mix(u_w[2].rgb, u_w[7].rgb, ku * 2.0); else bc = mix(u_w[7].rgb, u_w[3].rgb, ku * 2.0 - 1.0); }\n"
+    "  vec3 col = bc * (u_amb.rgb + u_lc.rgb * ndl);\n"
     "  float ndv = max(dot(n, V), 0.0), om = 1.0 - ndv, fr = 0.02 + 0.98 * om * om * om * om * om; vec3 rc;\n"
     "  float ry = D.y - 2.0 * dot(D, n) * n.y;\n"
     "  if (u_w[6].y > 0.0 && u_rp.x > 0.0) rc = textureLod(u_rtex, gl_FragCoord.xy * u_rp.zw + 0.03 * vec2(n.x, -n.z), 0.0).rgb;\n"
     "  else rc = mix(u_eh.rgb, u_et.rgb, clamp(ry, 0.0, 1.0)) * u_et.w;\n"
     "  col = mix(col, rc, clamp(u_w[4].w * (0.25 + 0.75 * fr), 0.0, 1.0));\n"
     "  vec3 hv = u_ld.xyz + V; float hl = length(hv);\n"
-    "  col += u_lc.rgb * (hl > 1e-6 ? pow(max(dot(n, hv) / hl, 0.0), 240.0) * 0.9 : 0.0);\n"
+    "  float ndh = hl > 1e-6 ? max(dot(n, hv) / hl, 0.0) : 0.0, spec = pow(max(ndh, 1e-6), u_w[9].x);\n"
+    "  if (u_w[9].y > 0.0) { float qq = spec * u_w[9].y, qi = floor(qq); spec = (qi + smoothstep(0.45, 0.55, qq - qi)) / u_w[9].y; }\n"
+    "  spec *= u_w[8].w;\n"
+    "  if (u_w[9].z > 0.0) {\n"
+    "    float tw = wn(H.xz * 7.0 + vec2(t * 0.9, -t * 0.6)) * wn(H.xz * 11.0 + vec2(-t * 0.7, t * 1.1));\n"
+    "    spec += smoothstep(0.62, 0.72, tw) * smoothstep(0.45, 0.6, wht(H.xz * s, t, sp)) * pow(max(ndh, 1e-6), 6.0) * u_w[9].z * 1.5;\n"
+    "  }\n"
+    "  vec3 gc = u_lc.rgb; if (u_w[8].x >= 0.0) gc = u_w[8].rgb * max(u_lc.r, max(u_lc.g, u_lc.b));\n"
+    "  col += gc * spec;\n"
     "  float a = scene ? 1.0 - u_w[0].z * (1.0 - kd) : 1.0, caust = 0.0;\n"
     "  if (scene && u_w[5].w > 0.0) {\n"
     "    vec2 c = Sp.xz * 1.3 + n.xz * 0.6;\n"
@@ -488,9 +508,27 @@ static const char *WATER_FS =
     "    cv *= cv; cv *= cv; cv *= cv; caust = u_w[5].w * cv * (1.0 - kd) * (1.0 - a) * 0.9;\n"
     "  }\n"
     "  float dfo = min(dv, dr * 0.7), edge = 1.0 - clamp(dfo / u_w[2].w, 0.0, 1.0);\n"
-    "  float fn = wn(H.xz * 1.7 + vec2(t * 0.12, t * 0.07) + n.xz * 0.8) * 0.65 + wn(H.xz * 4.3 + vec2(-t * 0.15, t * 0.11)) * 0.35;\n"
-    "  float foam = clamp((edge * edge * 1.3 + (fn - 0.5) - 0.45) * 5.0, 0.0, 1.0);\n"
-    "  foam = max(foam, smoothstep(0.85, 1.0, edge)) * u_w[3].w;\n"
+    "  float fn = wn(H.xz * 1.7 + t * u_w[12].xy + n.xz * 0.8) * 0.65 + wn(H.xz * 4.3 + t * u_w[12].zw) * 0.35;\n"
+    "  float pat = 0.0, cut = 1.0 - u_w[13].y, foam;\n"
+    "  if (u_w[13].x > 0.0) {\n"
+    "    vec2 nb = nd + vec2(0.0, 2.0 / u_vs.y); vec3 O2 = unp(nb, (u_vs.w > 0.5 ? 1.0 : -1.0)), D2 = normalize(unp(nb, 0.0) - O2);\n"
+    "    float tx = length(O2 - O + (D2 - D) * tp) / sqrt(-D.y) * u_w[13].x * float(textureSize(u_ftex, 0).x); int lv = int(clamp(floor(log2(max(tx, 1.0)) + 0.5), 0.0, u_w[13].z - 1.0));\n"
+    "    pat = wtile((H.xz + t * sp * u_w[12].xy * 2.0) * u_w[13].x, lv) * 0.6 + wtile((H.xz * 0.73 + t * sp * u_w[12].zw * 2.0) * u_w[13].x + vec2(0.37, 0.61), lv) * 0.4;\n"
+    "    foam = sat((pat - 1.0 + edge * cut) * 6.0);\n"
+    "  } else foam = sat((edge * edge * 1.3 + (fn - 0.5) - 0.45) * 5.0);\n"
+    "  foam = max(foam, smoothstep(0.85, 1.0, edge));\n"
+    "  if (u_w[13].w > 0.0) {\n"
+    "    vec2 su = (H.xz - u_w[15].xy) * u_w[15].zw;\n"
+    "    if (su.x >= 0.0 && su.x <= 1.0 && su.y >= 0.0 && su.y <= 1.0) {\n"
+    "      float d = wshore(su) * u_w[14].w, ff = 1.0 - sat(d / min(u_w[13].w * u_w[14].x, u_w[14].w));\n"
+    "      if (d > 0.0 && ff > 0.0) {\n"
+    "        float ph = (d + (fn - 0.5) * u_w[14].x * 0.5 + t * u_w[14].y) / u_w[14].x, c = abs(fract(ph) - 0.5) * 2.0;\n"
+    "        float m = sat((1.0 - c / (u_w[14].z * (0.4 + 0.6 * ff))) * 2.5) * smoothstep(0.0, 0.25, ff);\n"
+    "        foam = max(foam, u_w[13].x > 0.0 ? sat((pat - 1.0 + m * min(cut * 1.5, 1.0)) * 6.0) : sat((m * 1.4 + (fn - 0.5) * 1.2 - 0.6) * 5.0));\n"
+    "      }\n"
+    "    }\n"
+    "  }\n"
+    "  foam *= u_w[3].w;\n"
     "  col = mix(col, u_w[4].rgb * (u_amb.rgb + u_lc.rgb * 0.8), foam); a = max(a, foam);\n"
     "  if (u_wm1.w > 0.5) {\n"   /* 0.10.40 fog of war, as on meshes */
     "    ivec2 sz = textureSize(u_wmask, 0); vec2 g = (H.xz - u_wm0.xy) * u_wm0.z - 0.5, b0 = floor(g), f = g - b0;\n"
@@ -670,7 +708,7 @@ static struct {
     GLuint shadow_prog, shadow_tex, shadow_fbo, shadow_dummy; int shadow_res;
     GLint u_svp, u_sh, u_shadow, us_vp, us_flip, us_bones, us_tex, u_cvp, u_cp, u_shc;
     /* post-processing: the screen's 3D in HDR (optionally multisampled, resolved), bloom levels */
-    GLuint down_prog, up_prog, comp_prog, post_vao, sky_prog, water_prog; GLint uw[20], uw_wm1;   /* uw: 0.10.37 water uniforms */
+    GLuint down_prog, up_prog, comp_prog, post_vao, sky_prog, water_prog; GLint uw[20], uw_wm1, uw_ft, uw_st;   /* uw: 0.10.37 water uniforms */
     GLint uk_ivp, uk_top, uk_hor, uk_bot;
     GLint ud_src, ud_texel, ud_thr, uu_src, uu_down, uu_texel, uc_scene, uc_bloom, uc_p0, uc_p1, uc_p2, uc_tilt, uc_ao, uc_lut, uc_p3, uc_p4, uc_res, uc_nan;
     GLuint ssao_prog; GLint ua_depth, ua_ivp, ua_vp, ua_ss;
@@ -943,7 +981,7 @@ static bool gl_init(void) {
     GL.water_prog = gl_program(POST_VS, WATER_FS);   /* 0.10.37 */
     if (GL.water_prog) {
         static const char *UN[20] = { "u_depth", "u_rtex", "u_ntex", "u_ivp", "u_w", "u_eye", "u_ld", "u_lc", "u_amb", "u_fc", "u_fog", "u_et", "u_eh", "u_vs", "u_rp", "u_time", "u_hasd", "u_wo", "u_wmask", "u_wm0" };
-        GL.uw_wm1 = glGetUniformLocation(GL.water_prog, "u_wm1");
+        GL.uw_wm1 = glGetUniformLocation(GL.water_prog, "u_wm1"); GL.uw_ft = glGetUniformLocation(GL.water_prog, "u_ftex"); GL.uw_st = glGetUniformLocation(GL.water_prog, "u_stex");
         for (int i = 0; i < 20; i++) GL.uw[i] = glGetUniformLocation(GL.water_prog, UN[i]);
     }
     GL.sky_prog = gl_program(POST_VS, SKY_FS);
@@ -1572,15 +1610,17 @@ static void gl_water(const arc__pass *P, int pw, int ph, float flip) {
     glActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_2D, hasd ? GL.soft_tex : GL.tex[1]);
     glActiveTexture(GL_TEXTURE9); glBindTexture(GL_TEXTURE_2D, GL.tex[rt ? rt : 1]);
     bool wm = P->wm[7] > 0.5f && P->wmask && GL.tex[P->wmask];
-    glUniform1i(GL.uw[18], 16); glUniform4fv(GL.uw[19], 1, P->wm);
+    glUniform1i(GL.uw[18], 16); glUniform1i(GL.uw_ft, 3); glUniform1i(GL.uw_st, 4); glUniform4fv(GL.uw[19], 1, P->wm);
     glActiveTexture(GL_TEXTURE0 + 16); glBindTexture(GL_TEXTURE_2D, GL.tex[wm ? P->wmask : 1]);
     for (int si = 0; si < P->water; si++) {   /* 0.10.40 */
         const arc__water_surf *ws = &P->wsurf[si]; bool nm = ws->w[24] > 0 && ws->nmap && GL.tex[ws->nmap];
-        float w[28], wo[24]; int no = arc__water_covers(P, si, wo);
+        float w[ARC__WATER_N], wo[24]; int no = arc__water_covers(P, si, wo);
         memcpy(w, ws->w, sizeof w); w[24] = nm ? 1.0f : 0.0f; w[25] = rt ? w[25] : 0.0f;
+        uint32_t ft = ws->fmap && GL.tex[ws->fmap] ? ws->fmap : 0, st = ws->shore && GL.tex[ws->shore] ? ws->shore : 0; if (!ft) w[52] = 0; if (!st) w[55] = 0;
         float rp[4] = { rt ? 1.0f : 0.0f, (float)no, 1.0f / (float)pw, 1.0f / (float)ph }, w1[4] = { P->wm[4], P->wm[5], P->wm[6], wm && w[26] > 0 ? 1.0f : 0.0f };
-        glUniform4fv(GL.uw[4], 7, w); glUniform4fv(GL.uw[14], 1, rp); glUniform4fv(GL.uw[17], 6, wo); glUniform4fv(GL.uw_wm1, 1, w1);
+        glUniform4fv(GL.uw[4], ARC__WATER_N / 4, w); glUniform4fv(GL.uw[14], 1, rp); glUniform4fv(GL.uw[17], 6, wo); glUniform4fv(GL.uw_wm1, 1, w1);
         glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, GL.tex[nm ? ws->nmap : 1]);
+        glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, GL.tex[ft ? ft : 1]); glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, GL.tex[st ? st : 1]);
         glActiveTexture(GL_TEXTURE0);
         gl_fullscreen();
     }

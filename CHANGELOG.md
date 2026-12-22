@@ -2,6 +2,27 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.41 — 22 Dec 2026: stylised water (Tidepunk #43 to #47)
+
+New optional fields on `arc_water`. With all of them 0 the picture is the same as before, byte for byte on the
+software renderer. Same look on the software renderer, GL 3.3, WebGL2 and D3D11.
+
+- **Shore foam lines (#43):** `foam_lines` (1..8) broken lines that appear offshore, roll in and grow stronger towards
+  the beach; `foam_line_spacing`, `foam_line_speed`, `foam_line_width`. They need a distance-to-shore field:
+  - `arc_water_shore_bake(heights, w, h, x0, z0, x1, z1, level, reach, reuse)` makes it from a height grid, or
+    `arc_water_shore_bake_terrain(t, level, res, reach, reuse)` from a terrain. 0.75 ms for 161 x 161, so it can be
+    made again each time the tide moves a step. Set `shore_sdf`, `shore_reach` and `shore_x0 .. z1`.
+- **Third colour and cel bands (#44):** `mid_rgb`, `mid_depth`, `bands` (2..8), `band_soft`. Three bands with a middle
+  colour show exactly the three colours. Clarity and caustics still follow the real depth.
+- **Foam map (#45):** `foam_map`, a tiling greyscale pattern (white = foam), cuts the contact foam and the shore lines;
+  `foam_map_scale`, `foam_threshold`. Make it with `ARC_TEX_MIPMAPS` so it doesn't shimmer far away.
+- **Toon highlights (#46):** `glint_size` widens the sun's glint into streaks, `glint_rgb` tints it, `glint_steps`
+  gives it hard edges, `glint_amount`, and `sparkle` for small twinkling points.
+- **Wind (#47):** `wave_dir_x, wave_dir_z`: waves, normal map and foam drift along it.
+- `frame.water(s)` gains `bands`, `glint_size`, `foam_map`, `foam_lines` (0 when there is no shore field) and `wave_dir`.
+- `samples/water`: `wset FIELD VALUE`, and `toon 1` for all of it together.
+- `ARC_HAS_WATER_STYLE`; checks in `tests/water_style_check.md`; self-test `tests/test_v1041.c`.
+
 ## 0.10.40 — 22 Dec 2026: several water surfaces, fog of war on water (Tidepunk)
 
 A game with one water surface and no `arc_set_world_mask` gets the same picture as before, byte for byte.

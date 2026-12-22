@@ -254,6 +254,15 @@ static float ter_height(const ter_rec *T, float x, float z) {   /* on the full-d
     float h = fx >= fz ? h00 + (h10 - h00) * fx + (h11 - h10) * fz : h00 + (h11 - h01) * fx + (h01 - h00) * fz;
     return T->org.y + h;
 }
+arc_texture arc_water_shore_bake_terrain(arc_terrain t, float level, int res, float reach, arc_texture reuse) {   /* 0.10.41 */
+    arc_texture none = { 0 }; ter_rec *T = ter_get(t); if (!T) return none;
+    res = arc_clampi(res > 0 ? res : 128, 2, 2048);
+    float *hg = (float *)malloc(sizeof(float) * (size_t)res * (size_t)res); if (!hg) return none;
+    for (int j = 0; j < res; j++) for (int i = 0; i < res; i++)
+        hg[(size_t)j * (size_t)res + (size_t)i] = ter_height(T, T->org.x + T->size_x * (float)i / (float)(res - 1), T->org.z + T->size_z * (float)j / (float)(res - 1));
+    arc_texture out = arc_water_shore_bake(hg, res, res, T->org.x, T->org.z, T->org.x + T->size_x, T->org.z + T->size_z, level, reach, reuse);
+    free(hg); return out;
+}
 float arc_terrain_height(arc_terrain t, float x, float z) { ter_rec *T = ter_get(t); return T ? ter_height(T, x, z) : 0; }
 static arc_v3 ter_normal(const ter_rec *T, float x, float z) {   /* the sample normals blended bilinearly */
     float gx = arc_clampf((x - T->org.x) / T->dx, 0, (float)(T->sx - 1)), gz = arc_clampf((z - T->org.z) / T->dz, 0, (float)(T->sz - 1));
