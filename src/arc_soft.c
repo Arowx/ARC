@@ -1148,8 +1148,11 @@ static bool water_px(const arc__pass *P, int si, int x, int y, float depth, floa
     float a = scene ? 1.0f - w[2] * (1.0f - kd) : 1.0f, caust = 0;
     if (scene && w[23] > 0) {
         float cx = Sp[0] * 1.3f + n[0] * 0.6f, cz = Sp[2] * 1.3f + n[2] * 0.6f;
-        float cv = 1.0f - fabsf(wn_noise(cx + t * 0.25f, cz - t * 0.2f) + wn_noise(cx * 1.4f - t * 0.2f, cz * 1.4f + t * 0.17f) - 1.0f);
-        cv *= cv; cv *= cv; cv *= cv;   /* ^8: thin bright lines */
+        float cd = wn_noise(cx + t * 0.25f, cz - t * 0.2f) + wn_noise(cx * 1.4f - t * 0.2f, cz * 1.4f + t * 0.17f) - 1.0f, cv;
+        if (w[64] > 0) {   /* out of focus with depth: the crease rounds off, the line widens, the peak drops */
+            float bl = w[64] * arc_minf(kd * 2.0f, 1.0f), rd = 0.3f * bl;
+            cv = powf(arc_maxf(1.0f - sqrtf(cd * cd + rd * rd), 1e-4f), 8.0f - 5.0f * bl);
+        } else { cv = 1.0f - fabsf(cd); cv *= cv; cv *= cv; cv *= cv; }   /* ^8: thin bright lines */
         caust = w[23] * cv * (1.0f - kd) * (1.0f - a) * 0.9f;
     }
     /* foam where the surface meets things: ribbons broken by drifting noise, a crisp line at the contact */

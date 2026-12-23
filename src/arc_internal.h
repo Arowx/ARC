@@ -90,7 +90,7 @@ enum { ARC__POST_ON, ARC__POST_BLOOM, ARC__POST_THRESHOLD, ARC__POST_RADIUS, ARC
        ARC__POST_DESAT, ARC__POST_CONTRAST, ARC__POST_VIGNETTE, ARC__POST_TILT, ARC__POST_TILT_FOCUS, ARC__POST_TILT_WIDTH,
        ARC__POST_SSAO, ARC__POST_SSAO_RADIUS, ARC__POST_FXAA, ARC__POST_LUT, ARC__POST_LUT_N, ARC__POST_LUT_STRENGTH,
        ARC__POST_SCANLINES, ARC__POST_CRT, ARC__POST_PIXELATE, ARC__POST_ABERRATION, ARC__POST_COUNT };
-#define ARC__WATER_N 64   /* floats in arc__water_surf.w */
+#define ARC__WATER_N 68   /* floats in arc__water_surf.w */
 typedef struct { float w[ARC__WATER_N]; uint32_t nmap, fmap, shore; } arc__water_surf;   /* 0.10.40 one water surface (see arc__pass.water) */
 typedef struct {
     uint32_t target; int width, height;
@@ -176,14 +176,15 @@ typedef struct {
     /* 0.10.37 water (arc_draw_water): water > 0 = draw that many water surfaces after the pass's solid meshes, immediate triangles,
        lines and thick lines, before its see-through meshes: a full-screen pass that reads the depth drawn so far
        (as soft particles do) and blends premultiplied (ONE, ONE_MINUS_SRC_ALPHA) without testing or writing depth.
-       Each surface's w, 16 x vec4: { level, deep, clarity, area: 0 none, 1 rectangle, 2 circle }, { x0, z0, x1, z1 }
+       Each surface's w, 17 x vec4: { level, deep, clarity, area: 0 none, 1 rectangle, 2 circle }, { x0, z0, x1, z1 }
        or { centre x, z, radius, 0 }, { shallow rgb, foam width },
        { deep rgb, foam amount }, { foam rgb, reflect }, { wave scale, wave speed, wave strength, caustics },
        { normal map on, reflection on, world mask followed, colour bands }, and from 0.10.41 { mid rgb, mid depth (0 none) },
        { glint rgb (r < 0: the light's), strength }, { glint exponent, steps, sparkle, band edge (depth) },
        { wave layer 1 scroll x, z, layer 2 }, { normal map scroll 1, 2 }, { foam noise scroll 1, 2 } (world directions
        per second, before wave_speed), { foam map scale (0 off), threshold, mip levels, foam lines },
-       { line spacing, speed, width, shore reach }, { shore x0, z0, 1 / (x1 - x0), 1 / (z1 - z0) }.
+       { line spacing, speed, width, shore reach }, { shore x0, z0, 1 / (x1 - x0), 1 / (z1 - z0) },
+       { caustic blur (0.10.42), 0, 0, 0 }.
        fmap, shore: the foam map and shore field (their red; shore red + green / 256 = distance / reach). nmap: the normal map texture (0 = none). Nothing is
        drawn where another surface of the pass covers this one: the ray crosses that one inside its area and it is
        higher (or as high and later in the list). The world mask: colour = mix(dark, colour, m at H) and the caustics

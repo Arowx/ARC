@@ -134,7 +134,7 @@ ARC_API void arc_mesh_set_reflected(arc_mesh m, bool on);    // false: left out 
    It works with the light, fog, post (bright foam and highlights bloom) and arc_reflection_plane: with a plane within
    0.05 of the level, the surface reflects the mirror pass instead of the sky gradient. Nothing is drawn while the
    camera is below the level. All four renderers; `frame.water` = { level, on_screen, drawn, world_mask, bands,
-   glint_size, wave_dir, foam_map, foam_lines }. Zero in a field means
+   glint_size, wave_dir, foam_map, foam_lines, caustic_blur }. Zero in a field means
    its default (as arc_water_default); a negative clarity, foam_amount, wave_strength, reflect or caustics turns it off.
    0.10.40: up to ARC_MAX_WATERS surfaces a pass, one per call, each with its own level, area and look: lakes at
    different heights, a moat, a raised circle of sea (`cx, cz, radius`). Where two lie behind each other a pixel shows
@@ -145,7 +145,7 @@ ARC_API void arc_mesh_set_reflected(arc_mesh m, bool on);    // false: left out 
 
 ```c
 #define ARC_MAX_WATERS 4
-typedef struct { float level; float x0, z0, x1, z1; uint32_t shallow_rgb, deep_rgb; float deep; float clarity; uint32_t foam_rgb; float foam_width, foam_amount; float wave_scale, wave_speed, wave_strength; arc_texture normal_map; float reflect; float caustics; float cx, cz, radius; bool no_world_mask; uint32_t mid_rgb; float mid_depth; int bands; float band_soft; float glint_size; uint32_t glint_rgb; float glint_amount; int glint_steps; float sparkle; float wave_dir_x, wave_dir_z; arc_texture foam_map; float foam_map_scale; float foam_threshold; arc_texture shore_sdf; float shore_x0, shore_z0, shore_x1, shore_z1; float shore_reach; int foam_lines; float foam_line_spacing; float foam_line_speed; float foam_line_width; } arc_water;
+typedef struct { float level; float x0, z0, x1, z1; uint32_t shallow_rgb, deep_rgb; float deep; float clarity; uint32_t foam_rgb; float foam_width, foam_amount; float wave_scale, wave_speed, wave_strength; arc_texture normal_map; float reflect; float caustics; float cx, cz, radius; bool no_world_mask; uint32_t mid_rgb; float mid_depth; int bands; float band_soft; float glint_size; uint32_t glint_rgb; float glint_amount; int glint_steps; float sparkle; float wave_dir_x, wave_dir_z; arc_texture foam_map; float foam_map_scale; float foam_threshold; arc_texture shore_sdf; float shore_x0, shore_z0, shore_x1, shore_z1; float shore_reach; int foam_lines; float foam_line_spacing; float foam_line_speed; float foam_line_width; float caustic_blur; } arc_water;
 ARC_API arc_water arc_water_default(void);
 ARC_API void arc_draw_water(const arc_water *w);
 ```

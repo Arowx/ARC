@@ -439,7 +439,7 @@ static const char *SKY_FS =   /* the same gradient as the soft renderer's sky_fi
    surfaces that can cover this one, 1/w, 1/h; u_wo: those (0.10.40), 2 vec4 each: its area, { level, area kind };
    the world mask on 16 */
 static const char *WATER_FS =
-    "uniform highp sampler2D u_depth; uniform sampler2D u_rtex, u_ntex; uniform mat4 u_ivp; uniform vec4 u_w[16];\n"
+    "uniform highp sampler2D u_depth; uniform sampler2D u_rtex, u_ntex; uniform mat4 u_ivp; uniform vec4 u_w[17];\n"
     "uniform highp sampler2D u_ftex, u_stex;\n"   /* 0.10.41: the foam map, the shore field */
     "uniform vec4 u_eye, u_ld, u_lc, u_amb, u_fc, u_fog, u_et, u_eh, u_vs, u_rp; uniform float u_time, u_hasd; out vec4 o_col;\n"
     "uniform vec4 u_wo[6]; uniform highp sampler2D u_wmask; uniform vec4 u_wm0, u_wm1;\n"
@@ -504,8 +504,10 @@ static const char *WATER_FS =
     "  float a = scene ? 1.0 - u_w[0].z * (1.0 - kd) : 1.0, caust = 0.0;\n"
     "  if (scene && u_w[5].w > 0.0) {\n"
     "    vec2 c = Sp.xz * 1.3 + n.xz * 0.6;\n"
-    "    float cv = 1.0 - abs(wn(c + vec2(t * 0.25, -t * 0.2)) + wn(c * 1.4 + vec2(-t * 0.2, t * 0.17)) - 1.0);\n"
-    "    cv *= cv; cv *= cv; cv *= cv; caust = u_w[5].w * cv * (1.0 - kd) * (1.0 - a) * 0.9;\n"
+    "    float cd = wn(c + vec2(t * 0.25, -t * 0.2)) + wn(c * 1.4 + vec2(-t * 0.2, t * 0.17)) - 1.0, cv;\n"
+    "    if (u_w[16].x > 0.0) { float bl = u_w[16].x * min(kd * 2.0, 1.0), rd = 0.3 * bl; cv = pow(max(1.0 - sqrt(cd * cd + rd * rd), 1e-4), 8.0 - 5.0 * bl); }\n"
+    "    else { cv = 1.0 - abs(cd); cv *= cv; cv *= cv; cv *= cv; }\n"
+    "    caust = u_w[5].w * cv * (1.0 - kd) * (1.0 - a) * 0.9;\n"
     "  }\n"
     "  float dfo = min(dv, dr * 0.7), edge = 1.0 - clamp(dfo / u_w[2].w, 0.0, 1.0);\n"
     "  float fn = wn(H.xz * 1.7 + t * u_w[12].xy + n.xz * 0.8) * 0.65 + wn(H.xz * 4.3 + t * u_w[12].zw) * 0.35;\n"

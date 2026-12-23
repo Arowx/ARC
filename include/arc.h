@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.41"
-#define ARC_VERSION_NUM 1041  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.42"
+#define ARC_VERSION_NUM 1042  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -119,6 +119,7 @@ extern "C" {
 #define ARC_HAS_ASTC           1022  /* ARC_TEXFMT_ASTC4: ASTC 4x4 .arct (version 3); x.astc.arct / .astc.arcm picked where the GPU takes ASTC, not BC */
 #define ARC_HAS_MESHOPT        1023  /* .arcm version 5: geometry through meshoptimizer's codecs (mesh2arcm.py / arc_import.py --meshopt) */
 #define ARC_HAS_WATER          1037  /* arc_water, arc_draw_water */
+#define ARC_HAS_CAUSTIC_BLUR   1042  /* arc_water.caustic_blur: caustics that go out of focus with depth */
 #define ARC_HAS_WATER_STYLE    1041  /* arc_water: mid colour and bands, glint shape, wind, foam map, shore foam lines (arc_water_shore_bake) */
 #define ARC_HAS_WATERS         1040  /* several arc_draw_water surfaces a pass, circles, water under arc_set_world_mask */
 #define ARC_HAS_FLOW_NEXT_TO   1039  /* arc_flow_field: a goal inside a blocked area means "next to it", on every side */
@@ -970,7 +971,7 @@ ARC_API void arc_mesh_set_reflected(arc_mesh m, bool on);         /* false: left
    It works with the light, fog, post (bright foam and highlights bloom) and arc_reflection_plane: with a plane within
    0.05 of the level, the surface reflects the mirror pass instead of the sky gradient. Nothing is drawn while the
    camera is below the level. All four renderers; `frame.water` = { level, on_screen, drawn, world_mask, bands,
-   glint_size, wave_dir, foam_map, foam_lines }. Zero in a field means
+   glint_size, wave_dir, foam_map, foam_lines, caustic_blur }. Zero in a field means
    its default (as arc_water_default); a negative clarity, foam_amount, wave_strength, reflect or caustics turns it off.
    0.10.40: up to ARC_MAX_WATERS surfaces a pass, one per call, each with its own level, area and look: lakes at
    different heights, a moat, a raised circle of sea (`cx, cz, radius`). Where two lie behind each other a pixel shows
@@ -1019,6 +1020,8 @@ typedef struct {
     float foam_line_spacing;           /* world units between them (1.2) */
     float foam_line_speed;             /* world units a second (0.4) */
     float foam_line_width;             /* 0..1 of the spacing (0.25); they thin out and fade with the distance */
+    float caustic_blur;                /* 0.10.42, 0..1: the caustic lines go out of focus with depth: sharp at the surface, this much
+                                          softer, wider and dimmer from half of `deep` down (0 = equally sharp everywhere) */
 } arc_water;
 ARC_API arc_water arc_water_default(void);
 ARC_API void      arc_draw_water(const arc_water *w);

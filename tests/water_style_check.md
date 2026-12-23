@@ -64,6 +64,18 @@ expect frame.water.wave_dir[1] == 0.5
 shot wind.png
 ```
 
+## Caustics that blur with depth (0.10.42)
+
+```arc-check
+game samples/water/water.c
+args --size 640x360
+do tide 1.5; step 2
+expect frame.water.caustic_blur == 0
+do wset caustic_blur 1; step 1
+expect frame.water.caustic_blur == 1
+shot caustic_blur.png
+```
+
 ## All together, and the state still saves
 
 ```arc-check

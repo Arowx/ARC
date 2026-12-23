@@ -2,6 +2,13 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.42 — 23 Dec 2026: caustics that blur with depth (Tidepunk)
+
+- **`arc_water.caustic_blur`** (0..1): the caustic lines stay crisp in the shallows and get softer, wider and dimmer
+  down to half of `deep`. 0, the default, is the same picture as before. Written by Tidepunk as a patch; same look on
+  the software renderer, GL 3.3, WebGL2 and D3D11.
+- `frame.water(s).caustic_blur`; `wset caustic_blur 1` in `samples/water`; `ARC_HAS_CAUSTIC_BLUR`.
+
 ## 0.10.41 — 22 Dec 2026: stylised water (Tidepunk #43 to #47)
 
 New optional fields on `arc_water`. With all of them 0 the picture is the same as before, byte for byte on the

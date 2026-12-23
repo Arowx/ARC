@@ -419,6 +419,7 @@ w.radius`); the nearest surface wins where they overlap. Check them with `count(
 from your heights in init and again when the tide has moved about 0.1, passing the last texture as `reuse`, and set
 `shore_reach` and `shore_x0 .. z1` to what you baked. `frame.water.foam_lines == 0` means the field is missing.
 See `samples/water` (`toon 1`, `wset bands 3`).
+0.10.42: `caustic_blur = 1` lets the caustic nets go out of focus on a deep floor (0 = equally sharp everywhere).
 
 ## Up to 16 players (0.10.31)
 

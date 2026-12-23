@@ -58,7 +58,7 @@ static const struct { const char *name; size_t at; int kind; } FIELDS[] = {   /*
     F(shallow_rgb, 2), F(deep_rgb, 2), F(deep, 0), F(clarity, 0), F(foam_rgb, 2), F(foam_width, 0), F(foam_amount, 0), F(wave_scale, 0), F(wave_speed, 0),
     F(wave_strength, 0), F(reflect, 0), F(caustics, 0), F(mid_rgb, 2), F(mid_depth, 0), F(bands, 1), F(band_soft, 0), F(glint_size, 0), F(glint_rgb, 2),
     F(glint_amount, 0), F(glint_steps, 1), F(sparkle, 0), F(wave_dir_x, 0), F(wave_dir_z, 0), F(foam_map_scale, 0), F(foam_threshold, 0), F(shore_reach, 0),
-    F(foam_lines, 1), F(foam_line_spacing, 0), F(foam_line_speed, 0), F(foam_line_width, 0),
+    F(foam_lines, 1), F(foam_line_spacing, 0), F(foam_line_speed, 0), F(foam_line_width, 0), F(caustic_blur, 0),
 #undef F
 };
 static bool wset(const char *name, const char *v) {
