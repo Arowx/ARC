@@ -764,7 +764,9 @@ hashes as a LAN session, in rooms named by short codes. `arc_net_desc.relay` (or
 `arc_net_host_online()` makes a room (`ARC_NET_EV_ROOM` gives the code), `arc_net_join_online("K7QF")` joins it.
 `arc_net_desc.turns = ARC_NET_TURNS_SIMULTANEOUS`: everyone sends orders in the same turn and it ends when every connected
 player has called `arc_net_turn_end()` (`ARC_NET_EV_TURN_DONE` per player, then `ARC_NET_EV_TURN` with `ARC_NET_EVERYONE`).
-0.10.4: rollback matches play online too (desktop: UDP through the relay, direct once hole punching works; `docs/RELAY.md`). Testing:
+0.10.4: rollback matches play online too (desktop: UDP through the relay, direct once hole punching works; `docs/RELAY.md`).
+0.10.43: and in the web build, over the room's WebSocket; web and desktop players mix, either may host, no game code changes
+(the relay must be 0.10.43 or later, else `ARC_NET_REFUSED`). Test that path headless with `--net-no-udp`. Testing:
 
 ```sh
 build/arc_relay --port 47880 &

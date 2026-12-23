@@ -94,6 +94,9 @@ typedef struct net_rb {
        through the relay's UDP port, or straight to a peer once hole punching has worked (rt) */
     bool online; int hub; uint32_t relay_ip; int relay_port; double next_reg; bool peers_heard;
     struct { bool pub_known, direct; uint32_t pip; int pport; double last_direct, last_punch; int64_t sent_direct, sent_relayed; } rt[RB_MAXP];
+    /* 0.10.43 no UDP (a browser, --net-no-udp): datagrams on the room's own link; the newest for each player waits here
+       while the link is behind */
+    bool ws; struct { uint8_t d[RB_PKT]; size_t n; int64_t sent, replaced; } wsq[RB_MAXP];
 } net_rb;
 
 /* ---- the replay of a recorded match: every player's confirmed input by tick ---- */
@@ -204,6 +207,7 @@ static void rb_simq_flush(net_rb *rb) {
 }
 
 /* ---- 0.10.4 online: datagrams through the relay (ARU), hole punching (see arc_net_core.h) ---- */
+static void rb_receive(net_rb *rb, const uint8_t *d, int n, uint32_t ip, int port);
 static size_t rb_aru_head(uint8_t *b, int type) {
     uint64_t s = (uint64_t)NET->session;
     b[0] = 'A'; b[1] = 'R'; b[2] = 'U'; b[3] = NCORE_UDP_VER; b[4] = (uint8_t)type;
@@ -211,8 +215,30 @@ static size_t rb_aru_head(uint8_t *b, int type) {
     return NCORE_UDP_HDR;
 }
 static bool rb_aru_mine(const uint8_t *d) { uint64_t s = 0; for (int i = 0; i < 8; i++) s |= (uint64_t)d[5 + i] << (8 * i); return s == (uint64_t)NET->session; }
+/* 0.10.43 the datagrams waiting for the room's link: on it now if it has kept up (last: whatever its state, before it closes) */
+static void rb_ws_flush(net_rb *rb, bool last) {
+    net_conn *c = &NET->conns[0]; bool any = false;
+    if (!rb->ws || c->state != C_LIVE || (!last && !conn_keeps_up(c))) return;
+    for (int p = 0; p < RB_MAXP; p++) if (rb->wsq[p].n) {
+        m_begin(M_DGRAM); m_u8((unsigned)p); m_bytes(rb->wsq[p].d, rb->wsq[p].n);
+        if (last) conn_queue_now(c); else conn_queue(c);
+        rb->wsq[p].n = 0; rb->wsq[p].sent++; any = true;
+    }
+    if (any) conn_pump(c);                                /* (a broken link is noticed by client_frame) */
+}
+/* one that came in on the link (M_DGRAM) */
+static void rb_link_dgram(int from, const uint8_t *d, int n) {
+    net_rb *rb = NET->rb;
+    if (!rb || !rb->armed || !rb->online || n < 9 || d[8] != from) return;
+    rb_receive(rb, d, n, 0, 0);
+}
 static void rb_route(net_rb *rb, int slot, const uint8_t *d, size_t n) {
-    if (slot < 0 || slot >= RB_MAXP || n + NCORE_UDP_HDR + 2 > NCORE_UDP_MAX) return;
+    if (slot < 0 || slot >= RB_MAXP || n > NCORE_DGRAM_MAX) return;
+    if (rb->ws) {
+        if (rb->wsq[slot].n) rb->wsq[slot].replaced++;
+        memcpy(rb->wsq[slot].d, d, n); rb->wsq[slot].n = n; rb->st.packets_sent++;
+        return;                                            /* (sent together by rb_ws_flush, at the end of rb_send_all) */
+    }
     double now = net_now();
     if (rb->rt[slot].direct && now - rb->rt[slot].last_direct > 1.5) {
         rb->rt[slot].direct = false;
@@ -244,7 +270,6 @@ static void rb_online_upkeep(net_rb *rb) {
         rb_send_dgram(rb, rb->rt[p].pip, rb->rt[p].pport, b, k); rb->rt[p].last_punch = now;
     }
 }
-static void rb_receive(net_rb *rb, const uint8_t *d, int n, uint32_t ip, int port);
 static void rb_aru(net_rb *rb, const uint8_t *d, int n, uint32_t ip, int port) {
     if (!rb->online || n < NCORE_UDP_HDR + 1 || d[3] != NCORE_UDP_VER || !rb_aru_mine(d)) return;
     int type = d[4]; const uint8_t *q = d + NCORE_UDP_HDR; int qn = n - NCORE_UDP_HDR; double now = net_now();
@@ -525,6 +550,8 @@ static void rb_arm(uint64_t seed) {
         rb_free(N->rb); N->rb = NULL;
     }
     int kind = N->replay ? RBK_REPLAY : N->rb_hooks ? RBK_TEST : RBK_LIVE;
+    bool ws = kind == RBK_LIVE && N->online && !N->memory && net_no_udp();   /* 0.10.43: on the room's link */
+    if (ws && !(N->caps & NCORE_CAP_DGRAM)) { N->relay_old = true; return; }   /* (leaves the room next frame: net_refuse_relay) */
     net_rb *rb = rb_new(kind);
     rb->seed = seed; rb->start_tick = G.ticks + 1; rb->local = arc_net_local_player();
     for (int p = 0; p < RB_MAXP; p++) if (N->V.p[p].in_match) { rb->mask |= (uint8_t)(1u << p); rb->np = p + 1; }
@@ -539,7 +566,7 @@ static void rb_arm(uint64_t seed) {
     rb->online = N->online && !N->memory;   /* 0.10.4: a relay room */
     if (rb->online) {
         rb->hub = -1; for (int p = 0; p < RB_MAXP && rb->hub < 0; p++) if (rb_in_match(rb, p)) rb->hub = p;
-        rb->relay_ip = N->join_ip; rb->relay_port = N->join_port; rb->next_reg = now;
+        rb->relay_ip = N->join_ip; rb->relay_port = N->join_port; rb->next_reg = now; rb->ws = ws;
     }
     if (rb_is_hub(rb)) {
         for (int p = 0; p < RB_MAXP; p++) if (rb_in_match(rb, p) && p != rb->local) { rb->peer[p].on = true; rb->peer[p].opened = now; rb->peer[p].last_recv = now; rb->peer[p].known = rb->online; }
@@ -547,7 +574,7 @@ static void rb_arm(uint64_t seed) {
     if (N->memory) {
         rb->mem_ep = memudp_open(N->mode == MODE_HOST ? N->port : 50000 + (int)(((uintptr_t)N >> 4) % 10000));
         if (rb->mem_ep < 0) rb->mem_ep = memudp_open(60000 + rb->local);
-    } else {
+    } else if (!rb->ws) {
 #if NET_SOCKETS
         int uport = N->mode == MODE_HOST && !rb->online ? N->port : 0;   /* (online: any port; the relay learns it) */
         rb->sock = ns_udp(uport, false);
@@ -555,13 +582,12 @@ static void rb_arm(uint64_t seed) {
         if (!rb->sock_ok) { printf("ARC error net rollback: cannot open UDP port %d\n", uport); fflush(stdout); }
 #endif
     }
-    rb->armed = true;
-#if !NET_SOCKETS
-    if (rb->online) {   /* 0.10.4: a browser has no UDP: it plays alone (the others drop it) */
-        printf("ARC error net rollback: real-time matches through the relay need UDP (desktop builds); this build plays alone\n"); fflush(stdout);
-        rb_lost_host("no UDP in this build");
+#if NET_SOCKETS
+    else {                                                 /* 0.10.43: the system's send queue counts as "behind" too: keep it short */
+        int sz = 32768; if (N->conns[0].fd != NET_BAD) ns_setsockopt(N->conns[0].fd, SOL_SOCKET, SO_SNDBUF, (const char *)&sz, (ns_len)sizeof sz);
     }
 #endif
+    rb->armed = true;
 }
 /* match tick 0 (and again when a correction goes back to it): the match generator and the START event */
 static void rb_match_begin(net_rb *rb) {
@@ -723,6 +749,7 @@ static void rb_send_all(net_rb *rb, bool force) {
         if (!pe->on || !pe->known) continue;
         if (force || now - pe->last_send >= 1.0 / 60.0) rb_send_peer(rb, q, U_INPUT);
     }
+    rb_ws_flush(rb, false);
 }
 typedef struct { const uint8_t *p; size_t n, i; bool bad; } rb_r;
 static unsigned rr8(rb_r *r) { if (r->i + 1 > r->n) { r->bad = true; return 0; } return r->p[r->i++]; }
@@ -825,7 +852,7 @@ static void rb_lost_host(const char *why) {
 static void rb_end(void) {
     net_machine *N = NET; net_rb *rb = N->rb;
     if (!rb) return;
-    if (rb->kind == RBK_LIVE || rb->kind == RBK_TEST) { for (int k = 0; k < 2; k++) for (int q = 0; q < RB_MAXP; q++) if (rb->peer[q].on && rb->peer[q].known) { bool s = N->sim.on; N->sim.on = false; rb_send_peer(rb, q, U_BYE); N->sim.on = s; } }
+    if (rb->kind == RBK_LIVE || rb->kind == RBK_TEST) { for (int k = 0; k < 2; k++) for (int q = 0; q < RB_MAXP; q++) if (rb->peer[q].on && rb->peer[q].known) { bool s = N->sim.on; N->sim.on = false; rb_send_peer(rb, q, U_BYE); N->sim.on = s; } rb_ws_flush(rb, true); }
     rb_free(rb); N->rb = NULL;
 }
 
@@ -1171,8 +1198,10 @@ static void rb_dump(arc_json *j) {
         arc_json_int_k(j, "hub", rb->hub); arc_json_bool_k(j, "relay_only", g_rb_relay_only);
         arc_json_arr_k(j, "peers");
         for (int p = 0; p < RB_MAXP; p++) if (rb_in_match(rb, p) && p != rb->local && (rb_is_hub(rb) || p == rb->hub)) {
-            arc_json_obj(j); arc_json_int_k(j, "player", p); arc_json_str_k(j, "path", rb->rt[p].direct && !g_rb_relay_only ? "direct" : "relay");
-            arc_json_int_k(j, "sent_direct", (long long)rb->rt[p].sent_direct); arc_json_int_k(j, "sent_relayed", (long long)rb->rt[p].sent_relayed); arc_json_end(j);
+            arc_json_obj(j); arc_json_int_k(j, "player", p); arc_json_str_k(j, "path", rb->ws ? "websocket" : rb->rt[p].direct && !g_rb_relay_only ? "direct" : "relay");
+            arc_json_int_k(j, "sent_direct", (long long)rb->rt[p].sent_direct); arc_json_int_k(j, "sent_relayed", (long long)rb->rt[p].sent_relayed);
+            if (rb->ws) { arc_json_int_k(j, "sent_websocket", (long long)rb->wsq[p].sent); arc_json_int_k(j, "replaced", (long long)rb->wsq[p].replaced); }
+            arc_json_end(j);
         }
         arc_json_end(j);
         arc_json_end(j);

@@ -245,7 +245,7 @@ then compare the `"game"` sections of the two dumps (and `net.seq` / `net.last_h
 Turn-based games send commands; action games send **input**. In a rollback match every machine runs the whole game every
 tick from every player's input, GGPO style: `samples/netarena/netarena.c` is a complete example (2-4 ships, bullets,
 pickups, sounds, particles). The lobby, LAN discovery, version check, ready flags and the seed are the 0.8 session's; from
-the start the match runs over UDP.
+the start the match runs over UDP (in the web build, over the room's WebSocket).
 
 ## How it works
 
@@ -372,7 +372,9 @@ build/netarena_headless --headless --replay a.rec --dump-at-exit ra.json
   sounds, packets, the last confirmed hash), `dump` has `net.rollback` with the same, and the FPS overlay (F3, `fps on`)
   shows a line `net d2 rb N/max avg A Pms +adv`.
 - `--net-sim` on UDP: `lag`, `jitter` (reorders datagrams), `loss`, `dup` (duplicates), `freeze_at=TICK,freeze_ms=MS`
-  (this machine hangs: the others wait, then recover), `drop_at=TICK` (the cable is pulled: the others drop it).
+  (this machine hangs: the others wait, then recover), `drop_at=TICK` (the cable is pulled: the others drop it),
+  `stall_at=TICK,stall_ms=MS` (0.10.43, online: the link to the relay hangs, the machine doesn't). Over a WebSocket (the web,
+  `--net-no-udp`) `loss` holds the link up as TCP does and nothing is reordered.
 - A typed `cheat` changes one machine only: the next hash comparison reports the desync on every machine.
 - `python3 tests/rollback_test.py` runs ARC's own scenarios over real UDP (lag 0/50/150, scripted inputs, 3 players,
   desync, stall, drop, sounds; every final state compared and every recording replayed); `--client-exe "wine
@@ -455,8 +457,8 @@ arc_net_setup(&d);
 - **Relay restarts:** the games reconnect by themselves and the first one back gives the relay the room's log; play
   carries on. Commands in flight at that moment are lost: on `ARC_NET_EV_CONNECTED` play the current turn again
   (netturns resets its "played this turn" flag there).
-- **Rollback online (0.10.4):** real-time matches play through the relay too, desktop builds only (UDP; see
-  `docs/RELAY.md`, "Real-time (rollback) matches"). `arc_net_resume` and LAN discovery are LAN things.
+- **Rollback online (0.10.4):** real-time matches play through the relay too: UDP on desktop, and since 0.10.43 the room's
+  WebSocket in the web build, mixed in one room (`docs/RELAY.md`, "Real-time (rollback) matches"). `arc_net_resume` and LAN discovery are LAN things.
 - **Desktop builds** speak `ws://` (no TLS on desktop) or `tcp://` to the relay's own port; open it next to the
   proxy's 443 (`docs/RELAY.md`).
 
