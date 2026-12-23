@@ -902,7 +902,7 @@ ARC_API void arc_mesh_set_reflected(arc_mesh m, bool on);    // false: left out 
    It works with the light, fog, post (bright foam and highlights bloom) and arc_reflection_plane: with a plane within
    0.05 of the level, the surface reflects the mirror pass instead of the sky gradient. Nothing is drawn while the
    camera is below the level. All four renderers; `frame.water` = { level, on_screen, drawn, world_mask, bands,
-   glint_size, wave_dir, foam_map, foam_lines }. Zero in a field means
+   glint_size, wave_dir, foam_map, foam_lines, caustic_blur }. Zero in a field means
    its default (as arc_water_default); a negative clarity, foam_amount, wave_strength, reflect or caustics turns it off.
    0.10.40: up to ARC_MAX_WATERS surfaces a pass, one per call, each with its own level, area and look: lakes at
    different heights, a moat, a raised circle of sea (`cx, cz, radius`). Where two lie behind each other a pixel shows
@@ -913,7 +913,7 @@ ARC_API void arc_mesh_set_reflected(arc_mesh m, bool on);    // false: left out 
 
 ```c
 #define ARC_MAX_WATERS 4
-typedef struct { float level; float x0, z0, x1, z1; uint32_t shallow_rgb, deep_rgb; float deep; float clarity; uint32_t foam_rgb; float foam_width, foam_amount; float wave_scale, wave_speed, wave_strength; arc_texture normal_map; float reflect; float caustics; float cx, cz, radius; bool no_world_mask; uint32_t mid_rgb; float mid_depth; int bands; float band_soft; float glint_size; uint32_t glint_rgb; float glint_amount; int glint_steps; float sparkle; float wave_dir_x, wave_dir_z; arc_texture foam_map; float foam_map_scale; float foam_threshold; arc_texture shore_sdf; float shore_x0, shore_z0, shore_x1, shore_z1; float shore_reach; int foam_lines; float foam_line_spacing; float foam_line_speed; float foam_line_width; } arc_water;
+typedef struct { float level; float x0, z0, x1, z1; uint32_t shallow_rgb, deep_rgb; float deep; float clarity; uint32_t foam_rgb; float foam_width, foam_amount; float wave_scale, wave_speed, wave_strength; arc_texture normal_map; float reflect; float caustics; float cx, cz, radius; bool no_world_mask; uint32_t mid_rgb; float mid_depth; int bands; float band_soft; float glint_size; uint32_t glint_rgb; float glint_amount; int glint_steps; float sparkle; float wave_dir_x, wave_dir_z; arc_texture foam_map; float foam_map_scale; float foam_threshold; arc_texture shore_sdf; float shore_x0, shore_z0, shore_x1, shore_z1; float shore_reach; int foam_lines; float foam_line_spacing; float foam_line_speed; float foam_line_width; float caustic_blur; } arc_water;
 ARC_API arc_water arc_water_default(void);
 ARC_API void arc_draw_water(const arc_water *w);
 ```
@@ -3600,13 +3600,17 @@ ARC_API void arc_net_sim(const char *spec);
      - Transports: the web build uses the browser's WebSocket (wss:// from an https page such as itch.io); desktop builds
        speak ws:// (plain: no TLS on desktop) or tcp:// (ARC's own protocol) to the relay's plain port. The relay
        speaks both on one port; a TLS proxy (Caddy, nginx) in front gives the web its wss://.
-     - 0.10.4 rollback (real-time) matches play online too, desktop builds only (UDP): after the room's start, every
+     - 0.10.4 rollback (real-time) matches play online too. Desktop builds use UDP: after the room's start, every
        player's datagrams go to the relay's UDP port (the same number as its TCP port) and on to the others, or straight
        to them once hole punching works (it is tried at once and keeps being checked; a path that goes quiet for 1.5 s
        falls back to the relay). The lowest player in the match is the hub, doing the LAN host's part (passing inputs on,
        deciding drops). The same arc_net calls as on a LAN; `dump` shows net.rollback.online (hub, each peer's path).
-       --net-relay-only (or `net direct off`) keeps every datagram on the relay. A browser has no UDP: a web build that
-       hosts a rollback room is refused, and one that joins plays alone.
+       --net-relay-only (or `net direct off`) keeps every datagram on the relay.
+     - 0.10.43 the web build plays them too: a browser has no UDP, so its datagrams go over the WebSocket it has for the
+       room and the relay bridges the two (web and desktop players mix in one room; either may host). The same calls and
+       the same results; a lost packet costs a short wait there, so a poor connection feels worse than over UDP. A relay
+       from before 0.10.43 cannot do it: arc_net_status() is then ARC_NET_REFUSED, with the reason in
+       arc_net_message(). --net-no-udp makes a desktop build do as a browser does (tests); `dump` says "websocket".
      - On the web, arc_net_host / arc_net_join go online by themselves when a relay is set (arc_net_join takes the code),
        and only without a relay do they fail with ARC_NET_UNAVAILABLE (browsers cannot accept connections).
    Agent commands: net host_online | net join_online CODE | net room (prints "ARC net room CODE relay=URL player=N", also
@@ -3699,7 +3703,7 @@ ARC_API const char *arc_net_command_card(void);    // inside command(): the card
 ---- Real-time rollback matches (0.8.1) ----
    For action games: every machine runs the whole simulation every tick from every player's INPUT (not commands), GGPO
    style. Set the match up with the session above (host, join, ready, start: the lobby, LAN discovery and version check
-   are the same) and arc_net_desc.mode = ARC_NET_ROLLBACK (the host's mode decides). From the start the match runs over UDP:
+   are the same) and arc_net_desc.mode = ARC_NET_ROLLBACK (the host's mode decides). From the start the match runs over UDP (web: the room's WebSocket, 0.10.43):
      - Every tick each machine packs its local player's input (arc_app.net_input, or ARC's default: keys, pad buttons and
        sticks) and sends it to the others (each datagram repeats every input not yet acknowledged, so a lost one costs
        nothing). The input is used `input_delay` ticks later (2 by default), which hides that much lag completely.
@@ -3733,7 +3737,8 @@ ARC_API const char *arc_net_command_card(void);    // inside command(): the card
        is this machine's input with no delay, so single-player code needs no branches.
    Agent commands: net mode rollback|turns | net delay N | net rollback N | net input HEX|off | net input P HEX (synctest) |
    net stop_at T | net stats | net synctest N [PLAYERS] | net wait tick N|confirmed N|waiting|resumed|dropped.
-   --net-sim also takes dup=P (duplicate datagrams) and freeze_at=TICK,freeze_ms=MS (this machine hangs); lag, jitter (which
+   --net-sim also takes dup=P (duplicate datagrams) and freeze_at=TICK,freeze_ms=MS (this machine hangs), stall_at=TICK,stall_ms=MS (0.10.43: its
+   link to the host or relay hangs, the machine doesn't); lag, jitter (which
    reorders datagrams) and loss apply to every datagram. --net-synctest N checks a game offline: every tick it rolls back N
    ticks and compares the state hashes (an "ARC error synctest" + report folder when save_state misses something).
    See docs/MULTIPLAYER.md ("Real-time games").

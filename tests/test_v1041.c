@@ -28,6 +28,8 @@ static void v1041_init(void) {
     arc__water_style(&w, &s);
     CHECK(s.w[27] == 0 && s.w[31] == 0 && s.w[32] < 0 && s.w[35] == 0.9f && s.w[36] == 240.0f && s.w[37] == 0 && s.w[38] == 0 && s.w[52] == 0 && s.w[55] == 0);
     CHECK(s.w[40] == 0.7f && s.w[41] == 0.4f && s.w[42] == -0.5f && s.w[50] == -0.15f);
+    CHECK(ARC_HAS_CAUSTIC_BLUR == 1042 && s.w[64] == 0);
+    w.caustic_blur = 3; arc__water_style(&w, &s); CHECK(s.w[64] == 1); w.caustic_blur = 0;   /* 0.10.42: clamped */
     /* a wind: every layer's pattern moves within 25 degrees of it, whatever its length; the speeds as before */
     w.wave_dir_x = 0; w.wave_dir_z = 7; arc__water_style(&w, &s);
     bool along = true;

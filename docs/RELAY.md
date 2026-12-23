@@ -40,6 +40,7 @@ joins, drops, the start, desyncs, refusals, rooms closing). `--verbose` adds eve
 | `--max-conns N` / `--max-conns-per-ip N` | 1000 / 32 | connections in all (at most FD_SETSIZE - 16) / from one address |
 | `--creates-per-min N` | 20 | rooms one address may make per minute |
 | `--bad-codes-per-min N` | 30 | wrong codes one address may try per minute (then refused for the rest of the minute) |
+| `--no-ws-datagrams` | off | as before 0.10.43: no real-time matches for browsers (for tests) |
 | `--rate-msgs N` / `--rate-bytes N` | 200 / 524288 | messages / bytes per second per connection (bursts of 10x / 8x); over it the link is closed |
 | `--max-log N` / `--max-log-mb N` | 1000000 / 16 | a room's log: entries / MB of command text; beyond, commands are refused ("the room's log is full") |
 | `--room-idle S` | 900 | an empty room is kept this long (for players to come back), then closed |
@@ -194,7 +195,8 @@ cleanly. Put a TLS proxy (Caddy for Windows) in front of it for the web build.
 ## Real-time (rollback) matches (0.10.4)
 
 Rollback matches (0.8.1) send every player's input every tick, repeated until acknowledged, so a lost datagram costs
-nothing; over a TCP link one lost packet would hold up everything behind it. So online they use UDP:
+nothing; over a TCP link one lost packet holds up everything behind it. So online, desktop builds use UDP (browsers
+can't: see below):
 
 - The lobby, the room code, ready flags and the start go over the room's WebSocket / TCP link as for turns.
 - From the start each player opens a UDP socket and registers it with the relay's **UDP port** (the same number as its
@@ -216,13 +218,27 @@ nothing; over a TCP link one lost packet would hold up everything behind it. So 
 - **Firewall:** open **UDP** 47880 on the relay's server next to TCP 47880 (`ufw allow 47880`). Behind Caddy / nginx,
   only the TCP side goes through the proxy; UDP goes straight to the relay. The relay forwards at most a few hundred
   datagrams a second per player in a room and only between addresses that registered with the room's tokens.
-- **Browsers:** no UDP, and WebRTC's data channels (the browser's only UDP-like path) would need the relay and every
-  desktop build to speak DTLS + SCTP + ICE: far too big without libraries. So real-time matches online are desktop only:
-  a web build that hosts a rollback room is refused with that reason, and one that joins one plays alone.
+- **Browsers (0.10.43):** a browser has no UDP, so the web build sends the same datagrams over the WebSocket it already has
+  for the room (`M_DGRAM` in `src/arc_net_core.h`), and the relay bridges: each datagram goes on by UDP to a player that has
+  registered an address, else over that player's link. Web to web, web to desktop and desktop to desktop mix in one room,
+  and a web player may host. Desktop pairs still talk directly. The game code doesn't change.
+  - **Only the newest datagram waits.** When a link is behind, a newer datagram from the same sender replaces the one still
+    waiting, in the browser and in the relay, so a hang isn't followed by a growing delay. Room commands (chat, ready, drops)
+    are never replaced or held back.
+  - **What it costs:** a packet lost on the way holds the link up for a moment (about the round trip, or 200 ms and up), so on
+    a poor connection the match waits more often than it would over UDP. On a good one there is no difference to feel.
+  - **Limits:** these messages use the room's datagram allowance (600 a second per player), not `--rate-msgs`. Past the
+    allowance they are dropped and count as ordinary messages, so a flood is cut off.
+  - **An older relay** can't do this: a web player that hosts or joins is refused with the reason. Update the relay first;
+    older desktop builds keep working with a new relay, but a desktop player needs 0.10.43 or later if its UDP address
+    never reaches the relay.
+  - A browser slows a hidden tab down, so the others wait for it and drop it after 3 s without a datagram.
 - **Testing:** `--net-lag MS`, `--net-loss PCT`, `--net-jitter MS` (or `--net-sim`) on each player; `--net-relay-only`
   (or `net direct off`) keeps every datagram on the relay (on one machine hole punching always works).
   `python3 tests/relay_rollback_test.py` plays 3000-tick netarena matches at 80 ms / 5 % / 20 ms: direct, relayed, three
-  players, a dropped player and a dropped hub (`--client-exe "wine .../netarena_headless.exe"` for Windows players).
+  players, a dropped player and a dropped hub; 0.10.43 also players without UDP (`--net-no-udp`: a desktop build that does
+  as a browser does) hosting, joining, dropped and with a link that hangs, an older relay, and with `--web` the web build in
+  headless Chromium (`--client-exe "wine .../netarena_headless.exe"` for Windows players).
 
 ## As a Cloudflare Worker with a Durable Object (not implemented)
 

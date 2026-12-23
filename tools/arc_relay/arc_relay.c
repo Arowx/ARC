@@ -65,8 +65,8 @@ typedef int rsock;
 #define RELAY_STR(x) RELAY_STR2(x)   /* (0.10.31: the protocol number in messages) */
 static struct {
     int port; char bind[64]; int max_rooms, max_conns, max_conns_ip, creates_min, bad_min, rate_msgs, rate_bytes, max_log, code_len, max_log_mb;
-    double room_idle, room_quiet, restore_wait; bool raw, verbose; uint64_t seed;
-} CFG = { NCORE_RELAY_PORT, "0.0.0.0", 1000, 1000, 32, 20, 30, 200, 512 * 1024, 1000000, 4, 16, 900, 21600, 2.0, true, false, 0 };
+    double room_idle, room_quiet, restore_wait; bool raw, verbose; uint64_t seed; bool no_ws_dgrams;
+} CFG = { NCORE_RELAY_PORT, "0.0.0.0", 1000, 1000, 32, 20, 30, 200, 512 * 1024, 1000000, 4, 16, 900, 21600, 2.0, true, false, 0, false };
 #define RELAY_HASH_RING 256                             /* hashes come back right after each command: a short ring per room */
 static volatile int g_stop;
 static double now_s(void) {
@@ -126,6 +126,7 @@ typedef struct {
     int room, slot;                                    /* -1 when not in a room */
     ncore_hello hello;                                 /* kept while held for a restore */
     double tok_msgs, tok_bytes, tok_at;                /* rate limits (token buckets) */
+    net_buf dg[NCORE_MAXP]; int dg_n; bool dg_link;    /* 0.10.43 the newest rollback datagram from each player, waiting for `out` to empty */
 } rconn;
 typedef struct { uint32_t off, len; int8_t from; uint8_t flags, kind; } rentry;
 typedef struct {
@@ -143,7 +144,7 @@ typedef struct {
 static rconn *C; static int NC;
 static rroom *RM; static int NR;
 static rsock g_listen = RBAD, g_udp = RBAD;
-static struct { int conns_now; long long accepted, refused, commands, udp_fwd, udp_bad; } STAT;
+static struct { int conns_now; long long accepted, refused, commands, udp_fwd, udp_bad, ws_fwd, ws_replaced; } STAT;
 
 /* per address: connections now, room creations and wrong codes this minute */
 #define IPT 2048
@@ -276,6 +277,7 @@ static void c_free(int ci, const char *why, double now) {
     if (c->fd != RBAD) rclose(c->fd);
     int s = ip_slot(c->ip); if (IPS[s].conns > 0) IPS[s].conns--;
     nb_free(&c->in); nb_free(&c->msg); nb_free(&c->out);
+    for (int p = 0; p < NCORE_MAXP; p++) nb_free(&c->dg[p]);
     memset(c, 0, sizeof *c); c->fd = RBAD; c->room = c->slot = -1;
     STAT.conns_now--;
 }
@@ -304,7 +306,7 @@ static void room_admit(int ci, int ri, double now) {
     if (!rejoin) ncore_unique_name(&r->AV, h->name, nm, sizeof nm); else snprintf(nm, sizeof nm, "%s", r->AV.p[slot].name);
     r->conn[slot] = ci; c->room = ri; c->slot = slot; c->state = CS_LIVE; c->next_ping = now;
     m_begin(M_WELCOME); m_u16(NET_PROTO); m_u8((unsigned)slot); m_u8((unsigned)r->maxp); m_u64(r->session); m_str(r->name); m_str(r->code);
-    m_u8(NCORE_CAP_PRIVATE | NCORE_CAP_CARDS); c_send(c);   /* (0.10.32 caps; 0.10.33 cards) */
+    m_u8(NCORE_CAP_PRIVATE | NCORE_CAP_CARDS | (CFG.no_ws_dgrams ? 0u : NCORE_CAP_DGRAM)); c_send(c);   /* (0.10.32 caps; 0.10.33 cards) */
     for (uint32_t i = from; i < (uint32_t)r->log_n; i++) send_seq_r(c, r, (int)i);
     m_begin(M_CAUGHT_UP); m_u32((uint32_t)r->log_n); c_send(c);
     if (!rejoin) ncore_priv_free(&r->plog[slot]);      /* 0.10.32: a new player starts with nothing; a returning one gets theirs */
@@ -360,6 +362,58 @@ static void on_hello(int ci, net_rd *rd, double now) {
     if (RM[ri].restoring) { c->state = CS_HOLD; c->room = ri; c->slot = -1; c->next_ping = now; if (RM[ri].restoring == 1) rlog("room %s: %s waits for the restore (%u commands)", code, h->name, h->last); return; }
     room_admit(ci, ri, now);
 }
+/* ======================================================================== */
+/* Rollback datagrams on their way out: UDP, or the room's link (0.10.43)     */
+/* ======================================================================== */
+static void udp_to(uint32_t ip, uint16_t port, const uint8_t *d, size_t n) {
+    struct sockaddr_in sa; memset(&sa, 0, sizeof sa); sa.sin_family = AF_INET; sa.sin_addr.s_addr = ip; sa.sin_port = port;
+    sendto(g_udp, (const char *)d, (int)n, 0, (struct sockaddr *)&sa, (socklen_t)sizeof sa);
+}
+static uint64_t le64(const uint8_t *p) { uint64_t v = 0; for (int i = 0; i < 8; i++) v |= (uint64_t)p[i] << (8 * i); return v; }
+static void put64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i)); }
+static void udp_head(uint8_t *b, int type, uint64_t session) { b[0] = 'A'; b[1] = 'R'; b[2] = 'U'; b[3] = NCORE_UDP_VER; b[4] = (uint8_t)type; put64(b + 5, session); }
+/* a room's allowance: a few hundred a second per player is plenty */
+static bool dgram_spend(rroom *r, double now) {
+    r->udp_tok += (now - r->udp_at) * 600.0 * r->maxp; r->udp_at = now;
+    if (r->udp_tok > 1200.0 * r->maxp) r->udp_tok = 1200.0 * r->maxp;
+    if (r->udp_tok < 1.0) return false;
+    r->udp_tok -= 1.0; return true;
+}
+static bool dgram_link(const rroom *r, int to) { return !CFG.no_ws_dgrams && C[r->conn[to]].state == CS_LIVE; }
+static bool dgram_reaches(const rroom *r, int to) { return r->conn[to] >= 0 && (r->ua[to].known || dgram_link(r, to)); }
+/* one payload to a player: by UDP if it has registered an address, else on its link. There only the newest from each
+   sender waits: an older one that has not left yet is replaced */
+static void dgram_to(rroom *r, int from, int to, const uint8_t *pl, size_t n) {
+    if (n < 1 || n > NCORE_DGRAM_MAX) { STAT.udp_bad++; return; }
+    STAT.udp_fwd++;
+    if (r->ua[to].known) {
+        uint8_t b[NCORE_UDP_MAX];
+        udp_head(b, NCORE_UDP_FROM, r->session); b[NCORE_UDP_HDR] = (uint8_t)from; memcpy(b + NCORE_UDP_HDR + 1, pl, n);
+        udp_to(r->ua[to].ip, r->ua[to].port, b, NCORE_UDP_HDR + 1 + n);
+        return;
+    }
+    rconn *c = &C[r->conn[to]];
+    if (!c->dg_link) {                                 /* the system's own queue counts too: keep it short on this link */
+        int sz = 32768; setsockopt(c->fd, SOL_SOCKET, SO_SNDBUF, (const char *)&sz, (socklen_t)sizeof sz); c->dg_link = true;
+        rlog("room %s player %d (%s) datagrams over %s", r->code, to, r->AV.p[to].name, c->proto == P_WS ? "WebSocket" : "TCP");
+    }
+    STAT.ws_fwd++;
+    if (c->dg[from].n) { STAT.ws_replaced++; c->dg[from].n = 0; } else c->dg_n++;
+    nb_put(&c->dg[from], pl, n);
+}
+static void dgram_release(rconn *c) {
+    for (int p = 0; p < NCORE_MAXP; p++) if (c->dg[p].n) {
+        if (c->state == CS_LIVE) { m_begin(M_DGRAM); m_u8((unsigned)p); m_bytes(c->dg[p].b, c->dg[p].n); c_send(c); }
+        c->dg[p].n = 0;
+    }
+    c->dg_n = 0;
+}
+static void ws_datagram(rroom *r, int from, net_rd *rd) {   /* M_DGRAM: the sender is the link's own slot */
+    unsigned to = r_u8(rd);
+    if (rd->bad || to >= NCORE_MAXP || (int)to == from || !dgram_reaches(r, (int)to)) { STAT.udp_bad++; return; }
+    dgram_to(r, from, (int)to, rd->p + rd->i, rd->n - rd->i);
+}
+
 static void on_live(int ci, int type, net_rd *rd, double now) {
     rconn *c = &C[ci]; rroom *r = &RM[c->room]; int p = c->slot;
     switch (type) {
@@ -392,6 +446,7 @@ static void on_live(int ci, int type, net_rd *rd, double now) {
     case M_PONG: { double t = r_f64(rd); if (!rd->bad) c->ping_ms = (int)((now - t) * 1000.0 + 0.5); break; }
     case M_SYNC: { uint32_t id = r_u32(rd); m_begin(M_SYNCED); m_u32(id); m_u32((uint32_t)r->log_n); c_send(c); break; }
     case M_BYE: room_drop(ci, "left", now); c_close_after(c, now); break;
+    case M_DGRAM: ws_datagram(r, p, rd); break;        /* 0.10.43 */
     case M_WHISPER: {                                  /* 0.10.32: to the masked players only (and kept for their rejoins) */
         unsigned mask = r_u16(rd); uint32_t s = r_u32(rd); char text[NCORE_WHISPER_MAX + 1]; r_str(rd, text, sizeof text);
         if (rd->bad) return;
@@ -519,14 +574,15 @@ static void on_bytes(int ci, double now) {
         if (k == 0) break;
         if (k < 0) { c_free(ci, "garbled data", now); return; }
         /* rate limit: messages per second per link (the log a restoring player sends is exempt) */
-        if (c->state != CS_RESTORING) {
+        bool dgram = type == M_DGRAM && c->state == CS_LIVE && !CFG.no_ws_dgrams && dgram_spend(&RM[c->room], now);   /* 0.10.43: their own allowance; past it, this one */
+        if (c->state != CS_RESTORING && !dgram) {
             c->tok_msgs += (now - c->tok_at) * CFG.rate_msgs; c->tok_bytes += (now - c->tok_at) * CFG.rate_bytes; c->tok_at = now;
             if (c->tok_msgs > CFG.rate_msgs * 10.0) c->tok_msgs = CFG.rate_msgs * 10.0;
             if (c->tok_bytes > CFG.rate_bytes * 8.0) c->tok_bytes = CFG.rate_bytes * 8.0;
             c->tok_msgs -= 1.0; c->tok_bytes -= (double)total;
             if (c->tok_msgs < 0 || c->tok_bytes < 0) { rlog("conn %s: rate limit exceeded", c->ip); room_drop(ci, "rate limit", now); c_bye(c, "rate limit exceeded: too many messages", false, now); return; }
         }
-        on_message(ci, type, &rd, now);
+        if (type != M_DGRAM || dgram) on_message(ci, type, &rd, now); else STAT.udp_bad++;
         if (c->state == CS_FREE) return;
         nb_drop_front(s, total);
     }
@@ -617,13 +673,6 @@ static bool udp_open(void) {
     int big = 1 << 20; setsockopt(g_udp, SOL_SOCKET, SO_RCVBUF, (const char *)&big, (socklen_t)sizeof big); setsockopt(g_udp, SOL_SOCKET, SO_SNDBUF, (const char *)&big, (socklen_t)sizeof big);
     return true;
 }
-static void udp_to(uint32_t ip, uint16_t port, const uint8_t *d, size_t n) {
-    struct sockaddr_in sa; memset(&sa, 0, sizeof sa); sa.sin_family = AF_INET; sa.sin_addr.s_addr = ip; sa.sin_port = port;
-    sendto(g_udp, (const char *)d, (int)n, 0, (struct sockaddr *)&sa, (socklen_t)sizeof sa);
-}
-static uint64_t le64(const uint8_t *p) { uint64_t v = 0; for (int i = 0; i < 8; i++) v |= (uint64_t)p[i] << (8 * i); return v; }
-static void put64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i)); }
-static void udp_head(uint8_t *b, int type, uint64_t session) { b[0] = 'A'; b[1] = 'R'; b[2] = 'U'; b[3] = NCORE_UDP_VER; b[4] = (uint8_t)type; put64(b + 5, session); }
 static int room_by_session(uint64_t s) { for (int i = 0; i < NR; i++) if (RM[i].used && RM[i].session == s) return i; return -1; }
 static void udp_datagram(const uint8_t *d, int n, uint32_t ip, uint16_t port, double now) {
     if (n < NCORE_UDP_HDR + 2 || d[0] != 'A' || d[1] != 'R' || d[2] != 'U' || d[3] != NCORE_UDP_VER) { STAT.udp_bad++; return; }
@@ -648,16 +697,10 @@ static void udp_datagram(const uint8_t *d, int n, uint32_t ip, uint16_t port, do
     }
     if (type == NCORE_UDP_FWD && n >= NCORE_UDP_HDR + 2) {
         int from = q[0], to = q[1];
-        if (from >= NCORE_MAXP || to >= NCORE_MAXP || !r->ua[from].known || r->ua[from].ip != ip || r->ua[from].port != port || !r->ua[to].known || r->conn[to] < 0) { STAT.udp_bad++; return; }
-        r->udp_tok = r->udp_tok + (now - r->udp_at) * 600.0 * r->maxp; r->udp_at = now;   /* a few hundred a second per player is plenty */
-        if (r->udp_tok > 1200.0 * r->maxp) r->udp_tok = 1200.0 * r->maxp;
-        if (r->udp_tok < 1.0) { STAT.udp_bad++; return; }
-        r->udp_tok -= 1.0;
-        uint8_t b[NCORE_UDP_MAX]; size_t pl = (size_t)n - NCORE_UDP_HDR - 2;
-        if (NCORE_UDP_HDR + 1 + pl > sizeof b) return;
-        udp_head(b, NCORE_UDP_FROM, r->session); b[NCORE_UDP_HDR] = (uint8_t)from; memcpy(b + NCORE_UDP_HDR + 1, q + 2, pl);
+        if (from >= NCORE_MAXP || to >= NCORE_MAXP || !r->ua[from].known || r->ua[from].ip != ip || r->ua[from].port != port || !dgram_reaches(r, to)) { STAT.udp_bad++; return; }
+        if (!dgram_spend(r, now)) { STAT.udp_bad++; return; }
         r->ua[from].last = now;
-        udp_to(r->ua[to].ip, r->ua[to].port, b, NCORE_UDP_HDR + 1 + pl); STAT.udp_fwd++;
+        dgram_to(r, from, to, q + 2, (size_t)n - NCORE_UDP_HDR - 2);
         return;
     }
     STAT.udp_bad++;
@@ -720,7 +763,7 @@ static void usage(void) {
            "  --room-idle S (900: empty rooms are kept that long) --room-quiet S (21600: rooms with no command that long close)\n"
            "  --creates-per-min N (20) --bad-codes-per-min N (30) --rate-msgs N (200/s) --rate-bytes N (524288/s)\n"
            "  --max-log N (1000000 entries a room) --max-log-mb N (16 MB of command text a room) --restore-wait S (2)\n"
-           "  --code-len N (4..6) --no-raw --verbose --seed N\n");
+           "  --code-len N (4..6) --no-ws-datagrams (as before 0.10.43: no real-time matches for browsers) --no-raw --verbose --seed N\n");
 }
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
@@ -742,6 +785,7 @@ int main(int argc, char **argv) {
         else if (OPT("--restore-wait")) CFG.restore_wait = atof(v);
         else if (OPT("--code-len")) CFG.code_len = atoi(v);
         else if (OPT("--seed")) CFG.seed = strtoull(v, NULL, 10);
+        else if (!strcmp(a, "--no-ws-datagrams")) CFG.no_ws_dgrams = true;
         else if (!strcmp(a, "--no-raw")) CFG.raw = false;
         else if (!strcmp(a, "--verbose")) CFG.verbose = true;
         else { usage(); return !strcmp(a, "--help") || !strcmp(a, "-h") ? 0 : 2; }
@@ -795,14 +839,17 @@ int main(int argc, char **argv) {
             if (C[i].state == CS_FREE) continue;
             if (k > 0 && FD_ISSET(C[i].fd, &rs)) read_conn(i, now);
         }
-        for (int i = 0; i < NC; i++) if (C[i].state != CS_FREE && C[i].out.n) flush_out(&C[i]);
+        for (int i = 0; i < NC; i++) if (C[i].state != CS_FREE) {
+            if (C[i].out.n) flush_out(&C[i]);
+            if (C[i].dg_n && !C[i].out.n) { dgram_release(&C[i]); flush_out(&C[i]); }   /* 0.10.43: only on a link that has kept up */
+        }
         if (now >= next_house) { housekeeping(now); next_house = now + 0.05; }
     }
     /* a clean shutdown: every player is told (and reconnects by itself when the relay is back) */
     double now = now_s();
     int told = 0;
     for (int i = 0; i < NC; i++) if (C[i].state == CS_LIVE || C[i].state == CS_HOLD || C[i].state == CS_RESTORING) { C[i].room = -1; c_bye(&C[i], "the relay is shutting down (it may be restarting)", true, now); told++; }
-    rlog("shutting down: %d rooms, %d players told, %lld commands relayed, %lld datagrams forwarded (%lld refused)", room_count(), told, STAT.commands, STAT.udp_fwd, STAT.udp_bad);
+    rlog("shutting down: %d rooms, %d players told, %lld commands relayed, %lld datagrams forwarded (%lld refused; %lld over WebSocket, %lld replaced by a newer one)", room_count(), told, STAT.commands, STAT.udp_fwd, STAT.udp_bad, STAT.ws_fwd, STAT.ws_replaced);
     for (double until = now_s() + 1.0; now_s() < until; ) {
         bool any = false;
         for (int i = 0; i < NC; i++) if (C[i].state != CS_FREE && C[i].out.n) { flush_out(&C[i]); any = any || C[i].out.n; }
@@ -813,7 +860,7 @@ int main(int argc, char **argv) {
         struct timespec ts = { 0, 10000000 }; nanosleep(&ts, NULL);
 #endif
     }
-    for (int i = 0; i < NC; i++) if (C[i].state != CS_FREE) { if (C[i].fd != RBAD) rclose(C[i].fd); nb_free(&C[i].in); nb_free(&C[i].msg); nb_free(&C[i].out); }
+    for (int i = 0; i < NC; i++) if (C[i].state != CS_FREE) { if (C[i].fd != RBAD) rclose(C[i].fd); nb_free(&C[i].in); nb_free(&C[i].msg); nb_free(&C[i].out); for (int p = 0; p < NCORE_MAXP; p++) nb_free(&C[i].dg[p]); }
     for (int ri = 0; ri < NR; ri++) if (RM[ri].used) { free(RM[ri].log); nb_free(&RM[ri].text); free(RM[ri].hring); }
     free(C); free(RM);
     if (g_listen != RBAD) rclose(g_listen);

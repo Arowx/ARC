@@ -1455,7 +1455,7 @@ void arc_reflection_plane(float y, float strength, float scale) {   /* 0.8.7 */
 }
 /* 0.10.37 water */
 #define WATER_FR_MAX 16   /* surfaces listed in the frame JSON (all passes) */
-typedef struct { bool on_screen, follow, wmask, fmap; int kind, pass, bands, lines; float level, a[4], glint, dir[2]; } water_fr;
+typedef struct { bool on_screen, follow, wmask, fmap; int kind, pass, bands, lines; float level, a[4], glint, dir[2], cblur; } water_fr;
 static struct { int n; water_fr w[WATER_FR_MAX]; } g_water_fr;
 static bool to_screen_vp(arc_m4 vp, float vw, float vh, arc_v3 p, arc_v2 *out);
 void arc__water_frame_reset(void) { g_water_fr.n = 0; }
@@ -1501,6 +1501,7 @@ void arc__water_style(const arc_water *w, arc__water_surf *ws) {
     float gs = arc_clampf(w->glint_size, 0, 1);
     o[36] = gs > 0 ? 240.0f * powf(1.0f / 30.0f, gs) : 240.0f; o[37] = (float)arc_clampi(w->glint_steps, 0, 4);
     o[38] = arc_clampf(w->sparkle, 0, 1); o[39] = w->band_soft > 0 ? w->band_soft : 0.1f;
+    o[64] = arc_clampf(w->caustic_blur, 0, 1);
     static const float FIX[12] = { 0.7f, 0.4f, -0.5f, 0.8f, 0.05f, 0.03f, -0.02f, -0.04f, 0.12f, 0.07f, -0.15f, 0.11f };
     memcpy(o + 40, FIX, sizeof FIX);
     float dx = w->wave_dir_x, dz = w->wave_dir_z, dl = sqrtf(dx * dx + dz * dz);
@@ -1597,7 +1598,7 @@ void arc_draw_water(const arc_water *w) {
     if (g_water_fr.n < WATER_FR_MAX) {
         water_fr *f = &g_water_fr.w[g_water_fr.n++];
         f->on_screen = water_on_screen(p, o); f->follow = !w->no_world_mask; f->wmask = f->follow && p->wm[7] > 0.5f;
-        f->bands = (int)o[27]; f->lines = (int)o[55]; f->fmap = o[52] > 0; f->glint = w->glint_size; f->dir[0] = w->wave_dir_x; f->dir[1] = w->wave_dir_z;
+        f->bands = (int)o[27]; f->lines = (int)o[55]; f->fmap = o[52] > 0; f->glint = w->glint_size; f->cblur = o[64]; f->dir[0] = w->wave_dir_x; f->dir[1] = w->wave_dir_z;
         f->kind = (int)o[3]; f->pass = R.pass_count; f->level = w->level; memcpy(f->a, o + 4, sizeof f->a);
     }
 }
@@ -1609,6 +1610,7 @@ static void water_json_one(arc_json *j, const water_fr *f, bool list) {
     arc_json_num_k(j, "level", f->level); arc_json_bool_k(j, "on_screen", f->on_screen);
     arc_json_bool_k(j, "drawn", true); arc_json_bool_k(j, "world_mask", f->wmask);
     arc_json_int_k(j, "bands", f->bands); arc_json_num_k(j, "glint_size", f->glint); arc_json_bool_k(j, "foam_map", f->fmap); arc_json_int_k(j, "foam_lines", f->lines);
+    arc_json_num_k(j, "caustic_blur", f->cblur);
     arc_json_arr_k(j, "wave_dir"); arc_json_num(j, f->dir[0]); arc_json_num(j, f->dir[1]); arc_json_end(j);
     if (list && f->kind) {
         arc_json_arr_k(j, f->kind == 2 ? "circle" : "area");

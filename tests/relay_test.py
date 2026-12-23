@@ -286,7 +286,7 @@ def scen_limits(a, d):
     check(all('status=hosting' in o for o in outs[:2]) and 'too many rooms made from your address' in outs[2], 'limits: room creations per address are limited')
     try: body = urllib.request.urlopen(f'http://127.0.0.1:{a.port + 10}/health', timeout=5).read().decode()
     except Exception as e: body = str(e)
-    check(body.startswith('ARC relay (protocol 1)'), f'limits: a plain GET answers the status ({body.strip()})')
+    check(body.startswith('ARC relay (protocol 2)'), f'limits: a plain GET answers the status ({body.strip()})')
     r.stop()
     check('shutting down' in r.out() and 'stopped' in r.out() and r.p.returncode == 0, 'limits: SIGTERM shuts the relay down cleanly')
 
@@ -343,7 +343,7 @@ def main():
                                'samples/netturns/netturns.c', 'src/arc.c', '-o', 'build/netturns_headless.exe', '-static'], cwd=ROOT)
     if a.web:
         web = os.path.join(ROOT, 'build', 'webtest_net'); os.makedirs(web, exist_ok=True)
-        subprocess.check_call(['bash', '-c', 'source /home/claude/emsdk/emsdk_env.sh >/dev/null 2>&1; emcc -std=c11 -Iinclude -Wall -Wextra -O2 -ffp-contract=off samples/netturns/netturns.c src/arc.c '
+        subprocess.check_call(['bash', '-c', 'for d in /home/claude/emsdk /root/emsdk "$EMSDK"; do [ -f "$d/emsdk_env.sh" ] && . "$d/emsdk_env.sh" >/dev/null 2>&1 && break; done; emcc -std=c11 -Iinclude -Wall -Wextra -O2 -ffp-contract=off samples/netturns/netturns.c src/arc.c '
                                '-o build/webtest_net/netturns.html --shell-file web/shell.html -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 '
                                '-sEXPORTED_FUNCTIONS=_main,_malloc,_free,_arc_web_audio_fill,_arc_web_command -sEXPORTED_RUNTIME_METHODS=lengthBytesUTF8,stringToUTF8,HEAPF32'], cwd=ROOT)
     a.exe = os.path.abspath(a.exe) if os.path.exists(a.exe) else a.exe

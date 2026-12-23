@@ -38,7 +38,11 @@
                               the relay sees them (their public addresses: for hole punching)
      PUNCH / PUNCH_ACK        client <-> client, sent straight to a peer's public address: u8 from, u8 to
    Payloads are the rollback match's own datagrams ("ARB..."); a pair of players that hear each other's PUNCH talk
-   directly, else through the relay. */
+   directly, else through the relay.
+   0.10.43: a player with no UDP (a browser) sends the same payloads as M_DGRAM messages on the link it already has for
+   the room (WebSocket or raw TCP: the slot is known, so no REG, token or address check) and gets the others' that way.
+   The relay bridges the two, player by player. Only the newest payload from each sender waits for a link that is behind
+   (each one repeats everything not yet acknowledged, so an older one is worth nothing). */
 #define NCORE_UDP_VER 1
 enum { NCORE_UDP_REG = 1, NCORE_UDP_FWD, NCORE_UDP_FROM, NCORE_UDP_PEERS, NCORE_UDP_PUNCH, NCORE_UDP_PUNCH_ACK };
 #define NCORE_UDP_HDR 13                    /* "ARU" ver type session */
@@ -66,7 +70,10 @@ NCORE_FN void nb_free(net_buf *b) { free(b->b); memset(b, 0, sizeof *b); }
 enum { M_HELLO = 1, M_WELCOME, M_REFUSE, M_CMD, M_SEQ, M_REFUSED, M_HASH, M_DESYNC, M_PING, M_PONG, M_PINGS, M_BYE, M_SYNC, M_SYNCED, M_CAUGHT_UP,
        M_RESTORE_FROM, M_RESTORED,         /* 0.8.5: a relay that restarted asks a returning player for the room's log */
        M_WHISPER, M_PRIV, M_DEAL,
-       M_CMD_CARD };                       /* 0.10.33 a command sent as a card: u8 flags, str card, str text (client -> host) */        /* 0.10.32 private messages and secret dealing (outside the sequence):
+       M_CMD_CARD,                         /* 0.10.33 a command sent as a card: u8 flags, str card, str text (client -> host) */
+       M_DGRAM };                          /* 0.10.43 a rollback datagram on the room's link: client -> relay u8 to, payload;
+                                              relay -> client u8 from, payload */
+                                           /* 0.10.32 private messages and secret dealing (outside the sequence):
                                               WHISPER client -> host: u16 to_mask, u32 after_seq, str text;
                                               PRIV host -> one player: u32 id, u8 kind (NCORE_PRIV_*), u8 from, u32 seq, str text;
                                               DEAL client (the room's host) -> host / relay: u8 n, n x str card
@@ -75,6 +82,8 @@ enum { NCORE_PRIV_WHISPER, NCORE_PRIV_CARD, NCORE_PRIV_FELLOWS };   /* M_PRIV ki
                                               FELLOWS: text = "CARD P Q ...", the other players dealt the same card) */
 #define NCORE_CAP_PRIVATE 1                 /* 0.10.32 M_WELCOME's trailing u8 caps: whispers and dealing understood */
 #define NCORE_CAP_CARDS 2                   /* 0.10.33 fellow holders, and commands sent as a card */
+#define NCORE_CAP_DGRAM 4                   /* 0.10.43 the relay carries rollback datagrams on the room's link (M_DGRAM) */
+#define NCORE_DGRAM_MAX (NCORE_UDP_MAX - NCORE_UDP_HDR - 2)   /* largest payload of an M_DGRAM or a FWD */
 #define NCORE_FROM_CARD (-3)                /* = ARC_NET_FROM_CARD: the sender of an NK_CARD entry (no player) */
 #define NCORE_WHISPER_MAX 1024              /* bytes of a whisper */
 #define NCORE_CARD_MAX 31                   /* bytes of a dealt card */
@@ -93,6 +102,7 @@ NCORE_FN void m_str(const char *s) {
     m_u16((unsigned)n);
     if (g_msg.n + n <= sizeof g_msg.b) { memcpy(g_msg.b + g_msg.n, s, n); g_msg.n += n; }
 }
+NCORE_FN void m_bytes(const uint8_t *p, size_t n) { for (size_t i = 0; i < n; i++) m_u8(p[i]); }
 NCORE_FN void m_finish(void) { uint32_t len = (uint32_t)(g_msg.n - 4); for (int i = 0; i < 4; i++) g_msg.b[i] = (uint8_t)(len >> (8 * i)); }
 typedef struct { const uint8_t *p; size_t n, i; bool bad; } net_rd;
 NCORE_FN unsigned r_u8(net_rd *r) { if (r->i + 1 > r->n) { r->bad = true; return 0; } return r->p[r->i++]; }

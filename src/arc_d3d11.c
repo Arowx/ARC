@@ -326,7 +326,7 @@ static const char *HLSL =
        reversed-Z, mirror on, surfaces that can cover this one; wv: width, height; wo: those (0.10.40), 2 vec4 each:
        its area, { level, area kind }; wy.x: under the world mask (wm0, wm1, t19) */
     "Texture2D wnt : register(t20), wfm : register(t21), wsh : register(t22); SamplerState smp5 : register(s5);\n"
-    "cbuffer W : register(b4) { float4 wt[16]; float4 wx; float4 wv; float4 wo[6]; float4 wy; };\n"
+    "cbuffer W : register(b4) { float4 wt[17]; float4 wx; float4 wv; float4 wo[6]; float4 wy; };\n"
     "bool w_in(float kind, float4 a, float2 p) { if (kind > 1.5) { float2 d = p - a.xy; return dot(d, d) <= a.z * a.z; } return kind < 0.5 || (p.x >= a.x && p.x <= a.z && p.y >= a.y && p.y <= a.w); }\n"
     "float w_h(int x, int y) { uint h = (uint)x * 73856093u ^ (uint)y * 19349663u; h = (h ^ (h >> 13u)) * 1274126177u; h ^= h >> 16u; return (float)(h & 0xFFFFu) / 65535.0; }\n"
     "float w_n(float2 p) { float2 f = floor(p), a = p - f; int2 q = int2(f); a = a * a * (3.0 - 2.0 * a);\n"
@@ -390,8 +390,10 @@ static const char *HLSL =
     "  float a = scene ? 1.0 - wt[0].z * (1.0 - kd) : 1.0, caust = 0.0;\n"
     "  if (scene && wt[5].w > 0.0) {\n"
     "    float2 cc = Sp.xz * 1.3 + n.xz * 0.6;\n"
-    "    float cv = 1.0 - abs(w_n(cc + float2(t * 0.25, -t * 0.2)) + w_n(cc * 1.4 + float2(-t * 0.2, t * 0.17)) - 1.0);\n"
-    "    cv *= cv; cv *= cv; cv *= cv; caust = wt[5].w * cv * (1.0 - kd) * (1.0 - a) * 0.9;\n"
+    "    float cd = w_n(cc + float2(t * 0.25, -t * 0.2)) + w_n(cc * 1.4 + float2(-t * 0.2, t * 0.17)) - 1.0, cv;\n"
+    "    if (wt[16].x > 0.0) { float bl = wt[16].x * min(kd * 2.0, 1.0), rd = 0.3 * bl; cv = pow(max(1.0 - sqrt(cd * cd + rd * rd), 1e-4), 8.0 - 5.0 * bl); }\n"
+    "    else { cv = 1.0 - abs(cd); cv *= cv; cv *= cv; cv *= cv; }\n"
+    "    caust = wt[5].w * cv * (1.0 - kd) * (1.0 - a) * 0.9;\n"
     "  }\n"
     "  float dfo = min(dv, dr * 0.7), edge = 1.0 - saturate(dfo / wt[2].w);\n"
     "  float fn = w_n(H.xz * 1.7 + t * wt[12].xy + n.xz * 0.8) * 0.65 + w_n(H.xz * 4.3 + t * wt[12].zw) * 0.35;\n"
@@ -833,7 +835,7 @@ static bool d3d_init(void) {
     D.cb_mat = make_buffer(832, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* (0.10.30: btm, the resident draw tint - 1) */   /* (0.9.9: m11; 0.10.1: pat, pjm; 0.10.15: glw) */
     D.cb_quad = make_buffer(16, D3D11_BIND_CONSTANT_BUFFER, 1, NULL); D.quad_sdf = -1;
     D.cb_post = make_buffer(368, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);
-    D.cb_water = make_buffer(sizeof(float) * (ARC__WATER_N + 36), D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* 0.10.37: wt[16] (0.10.41), wx, wv; 0.10.40: wo[6], wy */
+    D.cb_water = make_buffer(sizeof(float) * (ARC__WATER_N + 36), D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* 0.10.37: wt[17] (0.10.42), wx, wv; 0.10.40: wo[6], wy */
     D3D11_RASTERIZER_DESC rd = { 0 }; rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_BACK; rd.FrontCounterClockwise = TRUE; rd.DepthClipEnable = TRUE; rd.ScissorEnable = TRUE;
     rd.MultisampleEnable = D.msaa ? TRUE : FALSE;
     ID3D11Device_CreateRasterizerState(D.dev, &rd, &D.rs_cull); rd.FrontCounterClockwise = FALSE; ID3D11Device_CreateRasterizerState(D.dev, &rd, &D.rs_cull_cw);

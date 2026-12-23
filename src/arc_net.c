@@ -309,7 +309,8 @@ typedef struct net_machine {
     /* discovery */
     net_sock fsock; double find_until, find_next; arc_net_game found[16]; int nfound;
     /* --net-sim (0.8.1: dup, freeze_at, freeze_ms for rollback datagrams) */
-    struct { bool on; double lag, jitter, loss, timeout, dup, freeze_ms; uint64_t drop_at, rejoin_at, freeze_at; arc_rng rng; } sim;
+    struct { bool on; double lag, jitter, loss, timeout, dup, freeze_ms; uint64_t drop_at, rejoin_at, freeze_at; arc_rng rng;
+             uint64_t stall_at; double stall_ms, stall_until; bool stalled; } sim;   /* (0.10.43 stall_at, stall_ms: the link hangs, the machine does not) */
     /* scripts: net wait / net sync */
     struct { int kind; long long arg; char name[24]; double deadline; } wait;
     /* recording (input.rec.net) and replays of it */
@@ -324,6 +325,7 @@ typedef struct net_machine {
     /* 0.10.32 private messages and dealing: caps (what the host / relay understands: NCORE_CAP_*), each player's private
        log on a LAN host (for rejoins), and this machine's own: what it received (priv_seen: the last id, for rejoins),
        its card and salt, and the full text of the last private event returned (ev_priv: by event slot) */
+    bool relay_old;                                    /* 0.10.43: rollback without UDP on a relay that cannot carry it */
     uint8_t caps; ncore_privlog plog[NET_MAXP]; ncore_privlog mine; uint32_t priv_seen;
     char my_card[NCORE_CARD_MAX + 1], my_salt[33]; int ev_priv[64], last_priv; uint64_t deal_rng;
     /* 0.10.33 the host's record of the current deal (card commands are checked against it; never sent or logged), the
@@ -332,11 +334,14 @@ typedef struct net_machine {
 } net_machine;
 static net_machine g_net0;
 static net_machine *NET = &g_net0;
+static bool g_net_no_udp;                              /* 0.10.43 --net-no-udp: online, do as a browser does */
+static bool net_no_udp(void) { return !NET_SOCKETS || g_net_no_udp; }
 static bool g_net_verbose; static char g_net_report[512] = "net_desync";
 
 static double net_now(void) { return NET->clock ? NET->clock() : arc__plat_time(); }
 /* 0.8.1 rollback (arc_rollback.c) */
 static void rb_arm(uint64_t seed);
+static void rb_link_dgram(int from, const uint8_t *d, int n);   /* 0.10.43 */
 static void rb_drop_player(int p, const char *why);
 static void rb_lost_host(const char *why);
 static void rb_end(void);
@@ -561,6 +566,7 @@ EM_JS(int, web_ws_recv, (int id, uint8_t *p, int cap), {   /* bytes copied (whol
     }
     return n;
 });
+EM_JS(int, web_ws_buffered, (int id), { var S = Module.arcWS, e = S && S.socks[id]; return e ? e.ws.bufferedAmount : 0; });   /* 0.10.43 */
 EM_JS(void, web_ws_close, (int id), { var S = Module.arcWS, e = S && S.socks[id]; if (!e) return; try { e.ws.close(); } catch (x) {} delete S.socks[id]; });
 EM_JS(int, web_page_https, (void), { return location.protocol === "https:" ? 1 : 0; });
 static void web_ws_close_id(int id) { if (id >= 0) web_ws_close(id); }
@@ -584,6 +590,7 @@ static bool web_ws_pump(net_conn *c, double now) { (void)c; (void)now; return fa
 static bool conn_pump(net_conn *c) {
     if (c->sim_losses >= 99) return false;
     double now = net_now();
+    if (NET->sim.stall_until > now) return true;       /* 0.10.43 --net-sim stall_at: nothing moves either way */
     size_t used = 0;
     while (used + sizeof(double) + 4 <= c->simq.n) {
         double rel; uint32_t n; memcpy(&rel, c->simq.b + used, sizeof rel); memcpy(&n, c->simq.b + used + sizeof rel, 4);
@@ -620,6 +627,17 @@ static bool conn_pump(net_conn *c) {
     if (c->ws_bad) return false;
 #endif
     return !(c->peer_closed && !c->in.n);
+}
+/* 0.10.43: has the link kept up (nothing of mine still waiting to leave)? A rollback datagram only goes out on one that
+   has; until then the newest waits (arc_rollback.c). With --net-sim, a "lost" message holds the link up. */
+static bool conn_keeps_up(const net_conn *c) {
+    net_machine *N = NET; double now = net_now();
+    if (c->state != C_LIVE || N->sim.stall_until > now || c->wire.n || c->wsout.n) return false;
+    if (N->sim.on && c->sim_last > now + (N->sim.lag + N->sim.jitter) * 0.001) return false;
+#if defined(__EMSCRIPTEN__)
+    if (c->kind == 3 && web_ws_buffered(c->web_id) > 512) return false;
+#endif
+    return true;
 }
 /* the next whole message in c->in (consumed by msg_done) */
 static bool conn_next(net_conn *c, net_rd *r, int *type, size_t *total, bool *bad) {
@@ -1103,6 +1121,16 @@ static void client_send_hello(void) {
     ncore_hello_write(&h);
     conn_queue(c);
 }
+/* 0.10.43 leave a relay that cannot do what this game needs, and say so (instead of playing alone) */
+static void net_refuse_relay(void) {
+    net_machine *N = NET;
+    char text[256]; snprintf(text, sizeof text, "the relay is too old for real-time matches %s (it needs ARC 0.10.43 or later)", NET_SOCKETS ? "without UDP" : "in a browser");
+    N->relay_old = false;
+    arc_net_leave();
+    N->status = ARC_NET_REFUSED; net_set_message("%s", text);
+    printf("ARC error net refused: %s\n", text); fflush(stdout);
+    ev_push(ARC_NET_EV_REFUSED, -1, 0, false, text);
+}
 static void client_message(int type, net_rd *r) {
     net_machine *N = NET; net_conn *c = &N->conns[0];
     switch (type) {
@@ -1115,6 +1143,7 @@ static void client_message(int type, net_rd *r) {
         }
         char room[16] = ""; if (r_more(r)) r_str(r, room, sizeof room);   /* 0.8.5: a relay names the room */
         N->caps = r_more(r) ? (uint8_t)r_u8(r) : 0;    /* 0.10.32: what this host / relay understands */
+        if (N->online && !N->memory && net_no_udp() && N->desc.mode == ARC_NET_ROLLBACK && !(N->caps & NCORE_CAP_DGRAM)) { c->state = C_LIVE; net_refuse_relay(); return; }   /* 0.10.43 */
         N->local = (int)slot; N->desc.max_players = (int)maxp; snprintf(N->d_name, sizeof N->d_name, "%s", hn);
         c->state = C_LIVE; N->status = ARC_NET_CONNECTED; N->message[0] = 0; N->auto_retry = false;
         bool new_room = false;
@@ -1163,6 +1192,7 @@ static void client_message(int type, net_rd *r) {
         uint32_t id = r_u32(r); unsigned kind = r_u8(r), from = r_u8(r); uint32_t s = r_u32(r); char text[NCORE_WHISPER_MAX + 1]; r_str(r, text, sizeof text);
         if (!r->bad) net_priv_in(id, (int)kind, (int)from, s, text);
         break; }
+    case M_DGRAM: { int from = (int)r_u8(r); if (!r->bad) rb_link_dgram(from, r->p + r->i, (int)(r->n - r->i)); break; }   /* 0.10.43 */
     case M_PING: { double t = r_f64(r); m_begin(M_PONG); m_f64(t); conn_queue(c); break; }
     case M_PONG: { double t = r_f64(r); c->ping_ms = (int)((net_now() - t) * 1000.0 + 0.5); break; }
     case M_PINGS: { unsigned n = r_u8(r); for (unsigned i = 0; i < n && i < NET_MAXP; i++) { unsigned v = r_u16(r); N->ping_table[i] = v == 0xFFFF ? -1 : (int)v; } break; }
@@ -1186,6 +1216,10 @@ static void client_frame(void) {
     /* --net-sim drop_at / rejoin_at: pull the cable at a tick, plug it back in later */
     if (N->sim.on && N->sim.drop_at && !N->sim_dropped && G.ticks >= N->sim.drop_at && c->state == C_LIVE) {
         N->sim_dropped = true; client_lost("network dropped (simulated)", false);
+    }
+    if (N->sim.on && N->sim.stall_at && !N->sim.stalled && G.ticks >= N->sim.stall_at && c->state == C_LIVE) {   /* 0.10.43 */
+        N->sim.stalled = true; N->sim.stall_until = now + N->sim.stall_ms * 0.001;
+        printf("ARC log net link stalled for %.0f ms (simulated)\n", N->sim.stall_ms); fflush(stdout);
     }
     if (N->sim_dropped && N->sim.rejoin_at && G.ticks >= N->sim.rejoin_at && N->status == ARC_NET_LOST) {
         N->sim.rejoin_at = 0; net_out("ARC log net rejoining %s (simulated)\n", N->join_addr);
@@ -1290,6 +1324,7 @@ void arc__net_frame(void) {
     net_machine *N = NET;
     if (N->mode == MODE_HOST) host_frame();
     else if (N->mode == MODE_CLIENT) client_frame();
+    if (N->relay_old) net_refuse_relay();              /* 0.10.43: found out at the start */
     if (N->rb) rb_frame();                             /* 0.8.1: the rollback match's datagrams */
     if (N->find_until > 0) find_frame();
     if (N->desync_pending && (uint32_t)N->napplied >= N->desync_upto) net_write_report();
@@ -1431,11 +1466,8 @@ bool arc_net_host_online(void) {
     if (N->replay) { net_set_message("a replay cannot host"); return false; }
     if (N->mode != MODE_OFFLINE) { net_set_message("already in a session (arc_net_leave first)"); printf("ARC error net host_online: %s\n", N->message); fflush(stdout); return false; }
     if (!N->desc_set) { net_fill_desc(NULL); N->desc_set = true; }
-    if (N->cfg_mode >= 0) N->desc.mode = N->cfg_mode;   /* 0.10.4: rollback matches play online too (UDP through the relay) */
+    if (N->cfg_mode >= 0) N->desc.mode = N->cfg_mode;   /* 0.10.4: rollback matches play online too (UDP through the relay; 0.10.43 the room's link where there is no UDP) */
     if (N->desc.mode == ARC_NET_ROLLBACK && N->desc.max_players > ARC_NET_ROLLBACK_PLAYERS) N->desc.max_players = ARC_NET_ROLLBACK_PLAYERS;
-#if !NET_SOCKETS
-    if (N->desc.mode == ARC_NET_ROLLBACK) { net_no_online("real-time (rollback) matches need UDP: desktop builds only (a browser has no UDP)"); return false; }
-#endif
     return net_online_open(NCORE_OP_CREATE, NULL, false);
 }
 bool arc_net_join_online(const char *code) {
@@ -2033,9 +2065,11 @@ void arc_net_sim(const char *spec) {
         else if (!strcmp(p, "dup")) N->sim.dup = arc_clampf((float)atof(v), 0, 0.95f);          /* 0.8.1: rollback datagrams */
         else if (!strcmp(p, "freeze_at")) N->sim.freeze_at = strtoull(v, NULL, 10);
         else if (!strcmp(p, "freeze_ms")) N->sim.freeze_ms = atof(v);
-        else { printf("ARC error net-sim: unknown setting '%s' (lag jitter loss dup drop_at rejoin_at freeze_at freeze_ms timeout seed)\n", p); fflush(stdout); }
+        else if (!strcmp(p, "stall_at")) N->sim.stall_at = strtoull(v, NULL, 10);              /* 0.10.43: the link alone */
+        else if (!strcmp(p, "stall_ms")) N->sim.stall_ms = atof(v);
+        else { printf("ARC error net-sim: unknown setting '%s' (lag jitter loss dup drop_at rejoin_at freeze_at freeze_ms stall_at stall_ms timeout seed)\n", p); fflush(stdout); }
     }
-    N->sim.on = N->sim.lag > 0 || N->sim.jitter > 0 || N->sim.loss > 0 || N->sim.drop_at || N->sim.rejoin_at || N->sim.dup > 0 || N->sim.freeze_at;
+    N->sim.on = N->sim.lag > 0 || N->sim.jitter > 0 || N->sim.loss > 0 || N->sim.drop_at || N->sim.rejoin_at || N->sim.dup > 0 || N->sim.freeze_at || N->sim.stall_at;
     arc_rng_seed(&N->sim.rng, seed, 77);
 }
 void arc__net_startup(void) {
@@ -2055,6 +2089,7 @@ void arc__net_startup(void) {
     if (N->sim.lag > 0 || N->sim.jitter > 0 || N->sim.loss > 0) N->sim.on = true;
     if ((v = arc_arg_value("net-name"))) snprintf(N->my_name, sizeof N->my_name, "%s", v);
     if ((v = arc_arg_value("net-relay"))) snprintf(N->flag_relay, sizeof N->flag_relay, "%s", v);    /* 0.8.5 */
+    if (arc_arg_flag("net-no-udp")) g_net_no_udp = true;                                          /* 0.10.43 */
     if ((v = arc_arg_value("net-delay"))) N->cfg_delay = arc_clampi(atoi(v), 0, 10);           /* 0.8.1 */
     if ((v = arc_arg_value("net-rollback"))) N->cfg_window = arc_clampi(atoi(v), 0, ARC_NET_MAX_ROLLBACK);
     if ((v = arc_arg_value("net-mode"))) N->cfg_mode = !strcmp(v, "rollback") ? ARC_NET_ROLLBACK : ARC_NET_TURNS;

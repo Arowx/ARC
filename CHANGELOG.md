@@ -2,6 +2,27 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.43 — 23 Dec 2026: real-time matches in the web build (Tidepunk #50)
+
+- **Rollback matches in a browser:** `arc_net_host_online()` and `arc_net_join_online()` now work for
+  `ARC_NET_ROLLBACK` in the web build, with the same calls, events and results. A browser has no UDP, so its datagrams go
+  over the room's WebSocket and `arc_relay` bridges them to the players on UDP. Web and desktop mix in one room and
+  either may host. **Needs the new relay:** an older one refuses web players with the reason.
+- Only the newest datagram from each sender waits for a link that is behind, so a hang isn't followed by a growing delay.
+  Room commands are never replaced. These messages use the relay's datagram allowance, not `--rate-msgs`.
+- `--net-no-udp`: a desktop build that does as a browser does, for tests. `--net-sim stall_at=TICK,stall_ms=MS`: the link
+  hangs, the machine doesn't. `dump`: `net.rollback.online.peers[].path` is `"websocket"`, with `sent_websocket` and
+  `replaced`.
+- Desktop online matches, LAN matches and turn-based sessions are as before. `ARC_HAS_WEB_ROLLBACK`.
+- `tests/relay_rollback_test.py`: eight new scenarios headless, and two with `--web` for the web build in headless Chromium.
+
+## 0.10.42 — 23 Dec 2026: caustics that blur with depth (Tidepunk)
+
+- **`arc_water.caustic_blur`** (0..1): the caustic lines stay crisp in the shallows and get softer, wider and dimmer
+  down to half of `deep`. 0, the default, is the same picture as before. Written by Tidepunk as a patch; same look on
+  the software renderer, GL 3.3, WebGL2 and D3D11.
+- `frame.water(s).caustic_blur`; `wset caustic_blur 1` in `samples/water`; `ARC_HAS_CAUSTIC_BLUR`.
+
 ## 0.10.41 — 22 Dec 2026: stylised water (Tidepunk #43 to #47)
 
 New optional fields on `arc_water`. With all of them 0 the picture is the same as before, byte for byte on the
