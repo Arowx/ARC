@@ -14,6 +14,11 @@
    Datagram (little-endian): "ARB" proto, u32 session, u8 from, u8 type, u32 frame, u32 t_send, u32 t_echo, u16 hold,
    i16 advantage*100, u8 flags, u32 desync tick, u8 np, np x u32 acks, u8 ndrops {u8 p, u32 tick}, u8 nhash {u32 tick,
    u64 hash}, u8 nblocks {u8 p, u32 first, u8 count, count x {u8 size, bytes}}.
+   0.10.50: a match with a player beyond the first four slots (up to 16) uses proto 2, the same but smaller: v = a varint, z = a
+   signed one (zigzag). After the desync tick: u8 np, np x z (tick - ack), u8 ndrops {u8 p, u32 tick}, u8 nhash (at most
+   2), u8 nblocks {u8 p, z (tick - first), u8 nruns, nruns x {u8 ticks, u8 size, bytes}}: equal inputs in a row are one run. Which
+   player comes first turns round, so when a datagram is full everyone's inputs still get through. Matches within the first
+   four slots keep proto 1, byte for byte.
    All the rings are allocated when the match starts; nothing is allocated per tick (snapshot buffers grow only when the
    state does). The self-test runs several machines in one process with hooks instead of ARC's engine state. */
 
@@ -32,6 +37,8 @@
 #define RB_TIMEOUT 3.0
 #define RB_WAIT_EVENT 0.5
 #define RB_PROTO 1
+#define RB_PROTO_WIDE 2                /* 0.10.50 */
+#define RB_NARROW 4                    /* slots a proto 1 datagram speaks for */
 #define RB_NONE INT64_MAX
 #define RB_DEFAULT_INPUT 39            /* 32 bytes of key bits, 6 axes, flags */
 
@@ -40,7 +47,7 @@ enum { U_INPUT = 1, U_BYE = 2 };
 
 typedef struct { int64_t frame; uint8_t size, confirmed, used, pad; uint8_t d[ARC_NET_INPUT_MAX]; } rb_in;
 typedef struct { int64_t frame; uint8_t *data; size_t size, cap; } rb_slot;
-typedef struct { int64_t frame; uint64_t mine; bool have; uint8_t rmask, bad; uint64_t remote[RB_MAXP]; } rb_hrec;
+typedef struct { int64_t frame; uint64_t mine; bool have; uint16_t rmask, bad; uint64_t remote[RB_MAXP]; } rb_hrec;
 typedef struct { int64_t frame; uint8_t *d; size_t n, cap; } rb_bytes;
 typedef struct { int64_t frame; uint64_t tick; uint32_t off, len; } rb_ev;
 typedef struct { int64_t frame; uint32_t snd; uint16_t nth; uint8_t seen; arc_voice v; } rb_snd;
@@ -49,6 +56,7 @@ typedef struct {
     bool on, known; uint32_t ip; int port;
     double last_recv, last_send, opened;
     uint32_t echo; double echo_at;
+    unsigned fresh;                      /* 0.10.50 rb->news when last sent to */
     int64_t has[RB_MAXP];                /* what the peer has of each player's input (its acknowledgements) */
     int64_t frame; double frame_at; bool frame_known;
     float radv, adv; bool adv_init;      /* its advantage over me (as it says), mine over it */
@@ -63,7 +71,7 @@ typedef struct {
 typedef struct net_rb {
     int kind; bool armed;
     uint64_t start_tick, seed;
-    int local; uint8_t mask; int np;                       /* players in the match: a bit each */
+    int local; uint16_t mask; int np; bool wide; unsigned turn; int64_t bytes;                       /* players in the match: a bit each */
     int delay, window, synctest;
     int64_t cur;                                           /* the next tick to simulate (live) */
     int64_t sim_frame; bool in_sim, resim;
@@ -77,6 +85,7 @@ typedef struct net_rb {
     net_sock sock; int mem_ep; bool sock_ok;
     rb_dg *simq; int simn;
     uint8_t pkt[RB_PKT];
+    unsigned news;                                         /* 0.10.50 counts inputs that came in (wide matches send early only for those) */
     int skip_debt, skip_gap; int64_t next_sync;
     double stall_since, stall_mark; int waiting; bool wait_told; int n_waiting, n_resumed, n_dropped;
     int64_t stop_at;
@@ -312,7 +321,10 @@ static void rb_advance_have(net_rb *rb, int p) {
 }
 static int64_t rb_low(const net_rb *rb) {             /* the oldest input still needed (recording, prediction, peers' acks) */
     int64_t lo = rb->final_ - 1; if (rb->rec_upto < lo) lo = rb->rec_upto;
-    for (int q = 0; q < RB_MAXP; q++) if (rb->peer[q].on) for (int p = 0; p < RB_MAXP; p++) if (rb_in_match(rb, p) && rb->peer[q].has[p] < lo) lo = rb->peer[q].has[p];
+    for (int q = 0; q < RB_MAXP; q++) if (rb->peer[q].on) for (int p = 0; p < RB_MAXP; p++) if (rb_in_match(rb, p) && rb->peer[q].has[p] < lo) {
+        if (rb->drop_at[p] >= 0 && rb->peer[q].has[p] >= rb->drop_at[p]) continue;   /* 0.10.50: it has all there will ever be (this froze matches of 3 and more after a drop) */
+        lo = rb->peer[q].has[p];
+    }
     return lo < 0 ? 0 : lo;
 }
 static void rb_arrive(net_rb *rb, int p, int64_t f, const uint8_t *d, int n) {
@@ -326,7 +338,7 @@ static void rb_arrive(net_rb *rb, int p, int64_t f, const uint8_t *d, int n) {
         rb->st.mispredicted++;
     }
     bool keep_used = e->frame == f && e->used;
-    rb_store(rb, p, f, d, n); e->used = keep_used ? 1 : 0;
+    rb_store(rb, p, f, d, n); e->used = keep_used ? 1 : 0; rb->news++;
     rb_advance_have(rb, p);
 }
 /* the input a tick uses: confirmed, or the last known one repeated (marked: compared when the real one arrives) */
@@ -554,7 +566,8 @@ static void rb_arm(uint64_t seed) {
     if (ws && !(N->caps & NCORE_CAP_DGRAM)) { N->relay_old = true; return; }   /* (leaves the room next frame: net_refuse_relay) */
     net_rb *rb = rb_new(kind);
     rb->seed = seed; rb->start_tick = G.ticks + 1; rb->local = arc_net_local_player();
-    for (int p = 0; p < RB_MAXP; p++) if (N->V.p[p].in_match) { rb->mask |= (uint8_t)(1u << p); rb->np = p + 1; }
+    for (int p = 0; p < RB_MAXP; p++) if (N->V.p[p].in_match) { rb->mask |= (uint16_t)(1u << p); rb->np = p + 1; }
+    rb->wide = rb->np > RB_NARROW;
     if (!rb_in_match(rb, rb->local) && kind != RBK_REPLAY) { printf("ARC error net rollback: this machine is not in the match\n"); fflush(stdout); }
     N->rb = rb;
     if (kind == RBK_REPLAY) { for (int p = 0; p < RB_MAXP; p++) if (RBR.drop_at[p] >= 0) rb->drop_at[p] = RBR.drop_at[p]; rb->armed = true; return; }
@@ -672,7 +685,7 @@ static void rb_update_final(net_rb *rb) {
         rb_hrec *r = &rb->hr[i];
         if (r->frame < 0 || !r->have || r->frame > rb->final_) continue;
         if (r->frame > rb->last_hash_tick || rb->last_hash_tick < 0) { if (!rb->synctest) { rb->last_hash_tick = r->frame; rb->last_hash = r->mine; } }
-        for (int p = 0; p < RB_MAXP; p++) if ((r->rmask >> p) & 1 && !((r->bad >> p) & 1) && r->remote[p] != r->mine) { r->bad |= (uint8_t)(1u << p); rb_desync(rb, r->frame, p, r->remote[p]); }
+        for (int p = 0; p < RB_MAXP; p++) if ((r->rmask >> p) & 1 && !((r->bad >> p) & 1) && r->remote[p] != r->mine) { r->bad |= (uint16_t)(1u << p); rb_desync(rb, r->frame, p, r->remote[p]); }
     }
     if (rb->synctest && rb->cur > 0) { rb->last_hash_tick = rb->cur - 1; rb_hrec *r = &rb->hr[rb_hidx(rb, rb->cur - 1) % RB_HRING]; if (r->frame == rb->cur - 1) rb->last_hash = r->mine; }
     rb_sounds_prune(rb);
@@ -686,27 +699,57 @@ static void w8(rb_w *w, unsigned v) { if (w->n + 1 > w->cap) { w->full = true; r
 static void w16(rb_w *w, unsigned v) { w8(w, v & 0xFF); w8(w, (v >> 8) & 0xFF); }
 static void w32(rb_w *w, uint32_t v) { for (int i = 0; i < 4; i++) w8(w, (v >> (8 * i)) & 0xFF); }
 static void w64(rb_w *w, uint64_t v) { for (int i = 0; i < 8; i++) w8(w, (unsigned)((v >> (8 * i)) & 0xFF)); }
+static void wv(rb_w *w, uint64_t v) { while (v > 127) { w8(w, (unsigned)(v & 127) | 128u); v >>= 7; } w8(w, (unsigned)v); }
+static void wz(rb_w *w, int64_t v) { wv(w, v < 0 ? ((uint64_t)(-(v + 1)) << 1) | 1u : (uint64_t)v << 1); }
+static bool rb_same_in(const rb_in *a, const rb_in *b) { return a->size == b->size && !memcmp(a->d, b->d, a->size); }
+/* 0.10.50 the inputs of a wide datagram, as runs */
+static int rb_put_runs(net_rb *rb, rb_w *w, int q, bool hub) {
+    int nblocks = 0;
+    for (int k = 0; k < rb->np; k++) {
+        int p = (int)((rb->turn + (unsigned)k) % (unsigned)rb->np);
+        if (!rb_in_match(rb, p) || p == q || (!hub && p != rb->local)) continue;
+        int64_t from = rb->peer[q].has[p], to = rb->have[p];
+        if (rb->drop_at[p] >= 0 && to > rb->drop_at[p]) to = rb->drop_at[p];
+        if (from < to - (RB_RING - 4)) from = to - (RB_RING - 4);
+        if (from >= to) continue;
+        if (w->n + 12 > RB_BUDGET) break;
+        size_t at = w->n; w8(w, (unsigned)p); wz(w, rb->cur - from); size_t nat = w->n; w8(w, 0);
+        int runs = 0;
+        for (int64_t f = from; f < to && runs < 255; runs++) {
+            const rb_in *e = rb_slot_in(rb, p, f); int64_t g = f;
+            while (g < to) { const rb_in *x = rb_slot_in(rb, p, g); if (x->frame != g || !x->confirmed || !rb_same_in(e, x)) break; g++; }
+            if (g == f || w->n + 2 + e->size > RB_BUDGET) break;
+            w8(w, (unsigned)(g - f)); w8(w, e->size); for (int i = 0; i < e->size; i++) w8(w, e->d[i]);
+            f = g;
+        }
+        if (!runs) { w->n = at; continue; }
+        w->p[nat] = (uint8_t)runs; nblocks++;
+    }
+    rb->turn++;
+    return nblocks;
+}
 static uint32_t rb_ms(void) { return (uint32_t)(int64_t)(net_now() * 1000.0); }
 static void rb_send_peer(net_rb *rb, int q, int type) {
     net_machine *N = NET; rb_peer *pe = &rb->peer[q];
     if (!pe->on || !pe->known) return;
     double now = net_now();
     rb_w w = { rb->pkt, 0, RB_PKT, false };
-    w8(&w, 'A'); w8(&w, 'R'); w8(&w, 'B'); w8(&w, RB_PROTO);
+    w8(&w, 'A'); w8(&w, 'R'); w8(&w, 'B'); w8(&w, rb->wide ? RB_PROTO_WIDE : RB_PROTO);
     w32(&w, (uint32_t)N->session); w8(&w, (unsigned)rb->local); w8(&w, (unsigned)type);
     w32(&w, (uint32_t)rb->cur); w32(&w, rb_ms()); w32(&w, pe->echo);
     double hold = pe->echo ? (now - pe->echo_at) * 1000.0 : 0; w16(&w, (unsigned)arc_clampi((int)hold, 0, 65535));
     int adv = (int)(pe->adv * 100.0f); w16(&w, (unsigned)(uint16_t)(int16_t)arc_clampi(adv, -32000, 32000));
     w8(&w, rb->desync_reported ? 1u : 0u); w32(&w, (uint32_t)(rb->desync_tick < 0 ? 0 : rb->desync_tick));
-    w8(&w, RB_MAXP);
-    for (int p = 0; p < RB_MAXP; p++) w32(&w, (uint32_t)rb->have[p]);
+    int np = rb->wide ? rb->np : RB_NARROW;
+    w8(&w, (unsigned)np);
+    for (int p = 0; p < np; p++) { if (rb->wide) wz(&w, rb->cur - rb->have[p]); else w32(&w, (uint32_t)rb->have[p]); }
     bool hub = rb_is_hub(rb);
     int nd = 0; for (int p = 0; p < RB_MAXP; p++) nd += rb->drop_at[p] >= 0 && hub;
     w8(&w, (unsigned)nd);
     for (int p = 0; p < RB_MAXP; p++) if (rb->drop_at[p] >= 0 && hub) { w8(&w, (unsigned)p); w32(&w, (uint32_t)rb->drop_at[p]); }
     /* my newest final hashes */
     int64_t x0 = (rb->final_ / RB_HASH_EVERY) * RB_HASH_EVERY; int nh = 0; int64_t hf[4]; uint64_t hv[4];
-    for (int k = 0; k < 4 && x0 - k * RB_HASH_EVERY >= 0 && !rb->synctest; k++) {
+    for (int k = 0; k < (rb->wide ? 2 : 4) && x0 - k * RB_HASH_EVERY >= 0 && !rb->synctest; k++) {
         int64_t f = x0 - k * RB_HASH_EVERY; rb_hrec *r = &rb->hr[rb_hidx(rb, f) % RB_HRING];
         if (r->frame == f && r->have && f <= rb->final_) { hf[nh] = f; hv[nh] = r->mine; nh++; }
     }
@@ -714,7 +757,8 @@ static void rb_send_peer(net_rb *rb, int q, int type) {
     for (int k = 0; k < nh; k++) { w32(&w, (uint32_t)hf[k]); w64(&w, hv[k]); }
     /* inputs: client its own; host every player's but the peer's own; from what the peer has */
     size_t nb_at = w.n; w8(&w, 0); int nblocks = 0;
-    if (type == U_INPUT)
+    if (type == U_INPUT && rb->wide) nblocks = rb_put_runs(rb, &w, q, hub);
+    else if (type == U_INPUT)
         for (int p = 0; p < RB_MAXP; p++) {
             if (!rb_in_match(rb, p) || p == q) continue;
             if (!hub && p != rb->local) continue;
@@ -740,14 +784,15 @@ static void rb_send_peer(net_rb *rb, int q, int type) {
     if (w.full) return;
     if (rb->online) rb_route(rb, hub ? q : rb->hub, rb->pkt, w.n);   /* 0.10.4: through the relay, or straight */
     else rb_send_dgram(rb, pe->ip, pe->port, rb->pkt, w.n);
-    pe->last_send = now; rb->last_any_send = now;
+    pe->last_send = now; rb->last_any_send = now; pe->fresh = rb->news; rb->bytes += (int64_t)w.n;
 }
 static void rb_send_all(net_rb *rb, bool force) {
     double now = net_now();
     for (int q = 0; q < RB_MAXP; q++) {
         rb_peer *pe = &rb->peer[q];
         if (!pe->on || !pe->known) continue;
-        if (force || now - pe->last_send >= 1.0 / 60.0) rb_send_peer(rb, q, U_INPUT);
+        /* between ticks: every 1/60 s; a wide match only passes on what is new, every 1/30 s, or shows a sign of life */
+        if (force || now - pe->last_send >= (!rb->wide ? 1.0 / 60.0 : pe->fresh != rb->news ? 1.0 / 30.0 : 0.1)) rb_send_peer(rb, q, U_INPUT);
     }
     rb_ws_flush(rb, false);
 }
@@ -756,11 +801,13 @@ static unsigned rr8(rb_r *r) { if (r->i + 1 > r->n) { r->bad = true; return 0; }
 static unsigned rr16(rb_r *r) { unsigned a = rr8(r); return a | (rr8(r) << 8); }
 static uint32_t rr32(rb_r *r) { uint32_t v = 0; for (int i = 0; i < 4; i++) v |= (uint32_t)rr8(r) << (8 * i); return v; }
 static uint64_t rr64(rb_r *r) { uint64_t v = 0; for (int i = 0; i < 8; i++) v |= (uint64_t)rr8(r) << (8 * i); return v; }
+static uint64_t rrv(rb_r *r) { uint64_t v = 0; for (int s = 0; s < 42; s += 7) { unsigned b = rr8(r); v |= (uint64_t)(b & 127u) << s; if (!(b & 128u)) return v; } r->bad = true; return 0; }
+static int64_t rrz(rb_r *r) { uint64_t v = rrv(r); return v & 1u ? -(int64_t)(v >> 1) - 1 : (int64_t)(v >> 1); }
 static void rb_set_drop(net_rb *rb, int p, int64_t f, const char *why);
 static void rb_receive(net_rb *rb, const uint8_t *d, int n, uint32_t ip, int port) {
     net_machine *N = NET;
     rb_r r = { d, (size_t)n, 0, false };
-    if (n < 8 || d[0] != 'A' || d[1] != 'R' || d[2] != 'B' || d[3] != RB_PROTO) return;
+    if (n < 8 || d[0] != 'A' || d[1] != 'R' || d[2] != 'B' || d[3] != (rb->wide ? RB_PROTO_WIDE : RB_PROTO)) return;
     r.i = 4;
     uint32_t sess = rr32(&r); int from = (int)rr8(&r), type = (int)rr8(&r);
     if (r.bad || sess != (uint32_t)N->session) return;
@@ -777,7 +824,7 @@ static void rb_receive(net_rb *rb, const uint8_t *d, int n, uint32_t ip, int por
     uint32_t frame = rr32(&r), tsend = rr32(&r), techo = rr32(&r); unsigned hold = rr16(&r); int adv = (int)(int16_t)rr16(&r);
     unsigned flags = rr8(&r); uint32_t dtick = rr32(&r);
     unsigned np = rr8(&r); if (r.bad || np > 16) return;
-    uint32_t acks[16]; for (unsigned p = 0; p < np; p++) acks[p] = rr32(&r);
+    int64_t acks[16]; for (unsigned p = 0; p < np; p++) acks[p] = rb->wide ? (int64_t)frame - rrz(&r) : (int64_t)rr32(&r);
     if (r.bad) return;
     if (techo) {
         float rtt = (float)((double)(rb_ms() - techo) - (double)hold); if (rtt < 0) rtt = 0;
@@ -785,7 +832,7 @@ static void rb_receive(net_rb *rb, const uint8_t *d, int n, uint32_t ip, int por
     }
     pe->echo = tsend ? tsend : 1; pe->echo_at = now;
     if (!pe->frame_known || (int64_t)frame >= pe->frame) { pe->frame = frame; pe->frame_at = now; pe->frame_known = true; pe->radv = (float)adv / 100.0f; }
-    for (unsigned p = 0; p < np && p < RB_MAXP; p++) if ((int64_t)acks[p] > pe->has[p]) pe->has[p] = acks[p];
+    for (unsigned p = 0; p < np && p < RB_MAXP; p++) if (acks[p] > pe->has[p]) pe->has[p] = acks[p];
     unsigned nd = rr8(&r);
     for (unsigned k = 0; k < nd && !r.bad; k++) { unsigned p = rr8(&r); uint32_t f = rr32(&r); if (!r.bad && !hub && p < RB_MAXP) rb_set_drop(rb, (int)p, f, "the host dropped them"); }
     unsigned nh = rr8(&r);
@@ -794,11 +841,22 @@ static void rb_receive(net_rb *rb, const uint8_t *d, int n, uint32_t ip, int por
         if (r.bad || f % RB_HASH_EVERY) continue;
         rb_hrec *hr = &rb->hr[rb_hidx(rb, f) % RB_HRING];
         if (hr->frame != (int64_t)f) { if (hr->frame > (int64_t)f) continue; memset(hr, 0, sizeof *hr); hr->frame = f; }
-        hr->remote[from] = h; hr->rmask |= (uint8_t)(1u << from);
+        hr->remote[from] = h; hr->rmask |= (uint16_t)(1u << from);
     }
     unsigned nb = rr8(&r);
     for (unsigned k = 0; k < nb && !r.bad; k++) {
-        unsigned p = rr8(&r); uint32_t first = rr32(&r); unsigned cnt = rr8(&r);
+        unsigned p = rr8(&r);
+        if (rb->wide) {                              /* 0.10.50 runs */
+            int64_t f = (int64_t)frame - rrz(&r); unsigned runs = rr8(&r);
+            for (unsigned i = 0; i < runs && !r.bad; i++) {
+                unsigned ticks = rr8(&r), sz = rr8(&r); if (r.bad || sz > ARC_NET_INPUT_MAX || r.i + sz > r.n) { r.bad = true; break; }
+                const uint8_t *in = r.p + r.i; r.i += sz;
+                if ((!hub || (int)p == from) && p < RB_MAXP) for (unsigned t = 0; t < ticks; t++) rb_arrive(rb, (int)p, f + t, in, (int)sz);
+                f += ticks;
+            }
+            continue;
+        }
+        uint32_t first = rr32(&r); unsigned cnt = rr8(&r);
         for (unsigned i = 0; i < cnt && !r.bad; i++) {
             unsigned sz = rr8(&r); if (sz > ARC_NET_INPUT_MAX || r.i + sz > r.n) { r.bad = true; break; }
             const uint8_t *in = r.p + r.i; r.i += sz;
@@ -1189,7 +1247,7 @@ static void rb_dump(arc_json *j) {
     arc_json_num_k(j, "frame_advantage", s.frame_advantage);
     arc_json_int_k(j, "sounds_played", s.sounds_played); arc_json_int_k(j, "sounds_deduped", s.sounds_deduped);
     arc_json_int_k(j, "sounds_late", s.sounds_late); arc_json_int_k(j, "sounds_cancelled", s.sounds_cancelled);
-    arc_json_int_k(j, "packets_sent", (long long)s.packets_sent); arc_json_int_k(j, "packets_received", (long long)s.packets_received);
+    arc_json_int_k(j, "packets_sent", (long long)s.packets_sent); arc_json_int_k(j, "packets_received", (long long)s.packets_received); arc_json_int_k(j, "bytes_sent", (long long)rb->bytes);   /* 0.10.50 */
     arc_json_int_k(j, "waits", rb->n_waiting); arc_json_int_k(j, "dropped", rb->n_dropped);
     arc_json_int_k(j, "last_hash_tick", (long long)s.last_hash_tick); arc_json_str_k(j, "last_hash", arc_fmt("%016llx", (unsigned long long)s.last_hash));
     arc_json_int_k(j, "desync_tick", (long long)s.desync_tick);
@@ -1257,7 +1315,7 @@ static void rb_synctest_start(int n, int players) {
     rb->synctest = arc_clampi(n, 1, RB_SLOTS - 2); rb->window = rb->synctest;
     rb->seed = g_seed; rb->start_tick = G.ticks; rb->local = 0;     /* (a command runs between ticks: the next one is match tick 0) */
     players = arc_clampi(players, 1, RB_MAXP);
-    rb->mask = (uint8_t)((1u << players) - 1); rb->np = players;
+    rb->mask = (uint16_t)((1u << players) - 1); rb->np = players; rb->wide = players > RB_NARROW;
     for (int p = 0; p < players; p++) { for (int64_t f = 0; f < rb->delay; f++) rb_store(rb, p, f, NULL, 0); rb->have[p] = rb->delay; }
     rb->local_next = rb->delay;
     rb->armed = true; N->rb = rb;
@@ -1269,7 +1327,7 @@ static bool rb_agent(const char *sub, int argc, const char **argv, const char *r
         const char *m = argc > 2 ? argv[2] : "";
         if (!strcmp(m, "rollback")) N->cfg_mode = ARC_NET_ROLLBACK; else if (!strcmp(m, "turns")) N->cfg_mode = ARC_NET_TURNS;
         else { printf("ARC error net mode rollback|turns\n"); return true; }
-        if ((N->mode == MODE_HOST || N->online) && !N->V.started) { N->desc.mode = N->cfg_mode; if (N->desc.mode == ARC_NET_ROLLBACK && N->desc.max_players > RB_MAXP) N->desc.max_players = RB_MAXP; }
+        if ((N->mode == MODE_HOST || N->online) && !N->V.started) N->desc.mode = N->cfg_mode;
         printf("ARC ok net mode %s\n", m);
     } else if (!strcmp(sub, "delay")) {
         if (argc > 2) arc_net_set_input_delay(atoi(argv[2]));

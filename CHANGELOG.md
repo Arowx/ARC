@@ -2,6 +2,25 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.51 — 25 Dec 2026: the FPS template juiced up
+
+- **Scrap Yard (`--template fps`) has power-ups:** triple shot, blast rounds, rapid fire and a rail gun that goes through a whole line, for a
+  while and stacking; DAMAGE +25% and MAGAZINE +6 for the run. Every 4th kill drops one, and an upgrade falls from the sky after each wave.
+- **Juice:** damage numbers, combo scores up to x5, shock rings and lights on every blast, flying cases, robots that blow up, a held breath on big
+  hits, view kick, lean and landing dip, colour fringes and a heartbeat when hurt, dust in the evening light.
+- **A new font and HUD:** Chakra Petch (OFL), health blocks, a pip a shot, power-up timers, robots left in the wave. It scales with the window, so
+  it is no longer tiny in full screen.
+- No engine changes. Games already made from the template don't change.
+
+## 0.10.50 — 25 Dec 2026: real-time matches for up to 16 players (#58)
+
+- **`ARC_NET_ROLLBACK_PLAYERS` is 16** (was 4): `.mode = ARC_NET_ROLLBACK, .max_players = 16`, on LAN and through the relay, desktop
+  and web. `ARC_HAS_ROLLBACK16`. A game that leaves `max_players` at 0 still gets 4.
+- Matches of more than 4 use a smaller datagram that sends inputs that don't change only once. Matches of 2 to 4 keep their
+  protocol byte for byte; `NET_PROTO` is the same and **the relay needs no rebuilding**.
+- **Fixed: a match of 3 or 4 froze for good about 2 seconds after a player dropped out** (at 60 ticks a second). In every release since 0.8.1.
+- `net max_players N`, `net.max_players` and `net.rollback.bytes_sent` in the dump. samples/netarena: `--set netarena.players=16`.
+
 ## 0.10.49 — 25 Dec 2026: full screen in every game
 
 - **Alt+Enter and F11 switch full screen** in every game, on the desktop and the web, with no code: rebuild the game to get it. Games

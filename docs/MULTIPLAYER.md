@@ -17,7 +17,7 @@ under "Multiplayer (0.8)"; `samples/netturns/netturns.c` is a complete small gam
 - **Everything that affects who plays is in the same sequence:** joins, leaves, rejoins, ready flags, names, the start
   and every end of turn. Every machine sees them at the same point.
 - **Up to 16 players** (0.10.31; 8 before) in turn-based sessions, LAN or relay: `arc_net_desc.max_players` 2..16
-  (0 = 16). Real-time rollback matches stay at `ARC_NET_ROLLBACK_PLAYERS` (4). Builds before and after 0.10.31 speak
+  (0 = 16). Real-time rollback matches allow 16 too since 0.10.50 (4 before, and still 4 when `max_players` is 0). Builds before and after 0.10.31 speak
   different network protocols (1 and 2) and refuse each other with a message; update games and the relay together.
 - **Private messages and secret dealing** (0.10.32): `arc_net_whisper(mask, text)` reaches only the players in the mask;
   `arc_net_deal(cards, n)` has the relay shuffle and deal one card to each player privately, with public commitments so
@@ -251,7 +251,11 @@ the start the match runs over UDP (in the web build, over the room's WebSocket).
 
 - **Each tick, each machine packs its own player's input** (a few bytes) and sends it to the others. Every datagram
   repeats every input the receiver has not acknowledged yet, so a lost datagram costs nothing: the next one carries it.
-  Clients send to the host, which relays to the other clients (2 players: one hop; up to 4 players).
+  Clients send to the host, which relays to the other clients (2 players: one hop; up to 16 players, 4 before 0.10.50).
+  More than 4: the host's upload is the limit. Measured with 16 netarena bots that change their input all the time, at 80 ms lag and
+  5% loss: about 230 KB/s from the host at 60 ticks a second, 110 KB/s at 20, and 3 to 7 KB/s from everyone else. Inputs
+  of a few bytes that change rarely cost far less. Everyone waits for the slowest player, so use `.input_delay` 3 or more
+  (4 at 20 ticks a second is 200 ms).
 - **The input is used `input_delay` ticks later** (2 by default, at most 10, set per machine: `arc_net_set_input_delay`,
   `net delay N`, `--net-delay N`). That much lag is hidden completely; the rest is predicted.
 - **A remote input that has not arrived is predicted**: the player's last known input repeated. The tick runs at once.

@@ -3588,7 +3588,7 @@ ARC_API float arc_fabsf(float x);
 #define ARC_NET_PORT 47800
 ```
 
-0.10.31: 16 (was 8) for turn-based sessions, LAN and relay; real-time rollback keeps ARC_NET_ROLLBACK_PLAYERS.
+0.10.31: 16 (was 8) for turn-based sessions, LAN and relay; since 0.10.50 for real-time rollback too.
    Builds before 0.10.31 and after cannot play together (network protocol 2: refused with "a different ARC").
 
 ```c
@@ -3822,7 +3822,10 @@ ARC_API const char *arc_net_command_card(void);    // inside command(): the card
        info.json, state.bin at tick T on every machine, dump.json, inputs.txt).
      - A player whose packets stop for 3 s (or whose link closes) is dropped: ARC_NET_EV_DROPPED, and from the tick the
        host decides their input is all zeros everywhere (arc_net_input_dropped). Rejoining a rollback match is not supported.
-     - Up to 4 players (the host relays inputs between clients). --record records every player's confirmed input, so
+     - Up to 16 players (0.10.50; 4 before), the host relaying inputs between clients. For more than 4 keep the input to a few
+       bytes that change rarely (what doesn't change costs almost nothing to send) and use .input_delay 3 or more; every player waits for
+       the slowest one.
+       --record records every player's confirmed input, so
        --replay reproduces the match offline exactly (with seek and the timeline). Offline (no match) arc_net_input(0)
        is this machine's input with no delay, so single-player code needs no branches.
    Agent commands: net mode rollback|turns | net delay N | net rollback N | net input HEX|off | net input P HEX (synctest) |
@@ -3838,7 +3841,7 @@ enum { ARC_NET_TURNS = 0, ARC_NET_ROLLBACK = 1 };
 #define ARC_NET_NO_DELAY (-1)
 #define ARC_NET_INPUT_MAX 64    // bytes of one player's input for one tick
 #define ARC_NET_MAX_ROLLBACK 15
-#define ARC_NET_ROLLBACK_PLAYERS 4
+#define ARC_NET_ROLLBACK_PLAYERS 16    // (4 before 0.10.50)
 ```
 
 arc_app.net_input (optional): pack this machine's input for one tick into buf (at most cap = ARC_NET_INPUT_MAX bytes)

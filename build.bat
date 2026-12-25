@@ -99,6 +99,9 @@ python tools\arc_check.py tests\action_check.md --exe build\action_headless.exe 
 rem 0.10.34: the spatial hash (samples\rts, RTS #35)
 cl %CFLAGS% /DARC_HEADLESS_ONLY samples\rts\rts.c src\arc.c /Fo:build\ /Fe:build\rts_headless.exe || exit /b 1
 python tools\arc_check.py tests\rts_check.md --exe build\rts_headless.exe || exit /b 1
+rem 0.10.50: 16 players in real time (#58)
+cl %CFLAGS% /DARC_HEADLESS_ONLY samples\netarena\netarena.c src\arc.c /Fo:build\ /Fe:build\netarena_headless.exe || exit /b 1
+python tools\arc_check.py tests\net16_check.md --exe build\netarena_headless.exe || exit /b 1
 rem 0.10.37: water (samples\water, Tidepunk)
 cl %CFLAGS% /DARC_HEADLESS_ONLY samples\water\water.c src\arc.c /Fo:build\ /Fe:build\water_headless.exe || exit /b 1
 python tools\arc_check.py tests\water_island_check.md --exe build\water_headless.exe || exit /b 1

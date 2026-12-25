@@ -3,7 +3,7 @@
    10 on a LAN) are run by hand with netturns_headless. Included by test_core.c (after test_v085_relay.c). */
 static void v1031_init(void) {
     CHECK(ARC_NET_MAX_PLAYERS == 16 && NCORE_MAXP == 16 && NET_PROTO == 2 && ARC_HAS_NET_16_PLAYERS == 1031);
-    CHECK(ARC_NET_ROLLBACK_PLAYERS == 4);   /* (real-time rollback keeps its own cap) */
+    CHECK(ARC_NET_ROLLBACK_PLAYERS == 16);   /* (0.10.50; was 4) */
     /* simultaneous turns with 14 players: the turn ends only when the last of them (player 13) has ended it */
     net_view v; memset(&v, 0, sizeof v); v.owner = -1;
     for (int p = 0; p < 14; p++) view_apply(&v, NK_JOIN, p, "x");

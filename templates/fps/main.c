@@ -20,14 +20,18 @@
  *                    tick; the walls come from MAP through blocks().
  *   light            a low sun, wall lamps (add_lamps) and light that bounces off the level (light_grid, baked once from
  *                    draw_level at the start): see NOTES.md, "Light".
- *   juice            gun bob, sway and kick, a flash light, recoil on the view, hit markers on the crosshair,
- *                    floating score and HEADSHOT text (arc_popup_text), a red arrow toward whoever hit you, shake,
- *                    sparks, decals, explosions, death animations, a gun that pulls back near walls.
+ *   power-ups        POWERS: triple shot, blast rounds, rapid fire and rail gun for a while (they stack), damage and
+ *                    magazine upgrades for the run. Dropped by every DROP_EVERY-th kill; an upgrade falls after each wave.
+ *   juice            gun bob, sway, kick and flying cases; recoil, a lean, a landing dip and a field of view kick on
+ *                    the view; hit markers, damage numbers and combo scores (add_pop); lights and shock rings
+ *                    (add_flash); a held breath on big hits (hit_stop); colour fringes when hurt; dust in the air.
+ *   HUD              draw_hud: sizes are for a 720-line window and grow with it; the font is Chakra Petch (OFL).
  *   assets/          models, sounds and music made with Ludo (ludo.ai) and imported with tools/arc_import.py.
  *                    The walker is a rigged model with idle / walk / shoot / punch / hit / death clips.
  *   dump()           phase, wave, score, health, ammo, position, view, counts, accuracy, and every enemy.
  *   command()        agent commands: look YAW [PITCH], fire, reload_gun, tp X Z, spawn_at X Z [walker|drone],
- *                    barrel X Z, wave N, clear, health N, ammo MAG [RESERVE], freeze, god, restart.
+ *                    barrel X Z, wave N, clear, health N, ammo MAG [RESERVE], power KIND, drop KIND X Z [HEIGHT],
+ *                    freeze, god, restart. KIND: triple blast rapid rail damage mag.
  *   arc_var          tunables: speed, sensitivity, fov, damage, fire_rate, enemy_speed.
  * Grow it: more guns (a row in a table like KINDS, switched with 1-3), a level per wave (MAP strings), doors,
  * a minimap from MAP, online co-op (docs/MULTIPLAYER.md).
@@ -46,12 +50,16 @@
 #endif
 #define EYE 1.6f             /* eye height when standing */
 #define RADIUS 0.35f         /* the player's size against walls */
-#define MAG 12               /* shots a magazine holds */
+#define MAG 12               /* shots a magazine holds, before the MAGAZINE + upgrades */
 #define MAX_RESERVE 96
 #define MAX_ENEMIES 32
 #define MAX_BARRELS 16
 #define MAX_PICKUPS 8
 #define MAX_SPAWNS 8
+#define MAX_DROPS 8
+#define MAX_POPS 24
+#define MAX_FLASHES 12
+#define COMBO_TICKS 180      /* a kill keeps the combo going this long */
 static const char *MAP[MH] = {
     "####L##########L####",
     "#S.......##.......S#",
@@ -77,6 +85,19 @@ static const char *MAP[MH] = {
 enum { PHASE_PLAY, PHASE_BETWEEN, PHASE_DYING, PHASE_OVER };
 enum { E_WALKER, E_DRONE, E_KINDS };
 enum { PK_HEALTH, PK_AMMO };
+/* power-ups. The first four change the blaster for a while (they stack: triple + blast is chaos), the last two are upgrades
+   for the rest of the run. Dropped by every DROP_EVERY-th kill, and one upgrade falls from the sky after each wave.
+   Add one: a row here, and its effect in fire(), shot_damage() or tick_hits() */
+enum { PW_TRIPLE, PW_BLAST, PW_RAPID, PW_RAIL, PW_TIMED, PW_DAMAGE = PW_TIMED, PW_MAG, PW_KINDS };
+static const struct { const char *name, *title; uint32_t rgb; int ticks, max; } POWERS[PW_KINDS] = {
+    { "triple", "TRIPLE SHOT",  0x50C8FF, 900, 0 },   /* three shots in a fan */
+    { "blast",  "BLAST ROUNDS", 0xFF7A28, 720, 0 },   /* every shot explodes */
+    { "rapid",  "RAPID FIRE",   0xFFE050, 720, 0 },   /* more than twice the fire rate */
+    { "rail",   "RAIL GUN",     0x60FFC8, 720, 0 },   /* three times the damage, through every robot in line; slower */
+    { "damage", "DAMAGE +25%",  0xFF5070, 0,   6 },
+    { "mag",    "MAGAZINE +6",  0xB890FF, 0,   4 },
+};
+#define DROP_EVERY 4
 /* each enemy kind: hit points, speed (x enemy_speed), score, nav radius */
 static const struct { const char *name; int hp; float speed; int score; float radius; } KINDS[E_KINDS] = {
     { "walker", 60, 2.2f, 100, 0.45f },
@@ -85,7 +106,7 @@ static const struct { const char *name; int hp; float speed; int score; float ra
 /* target ids for ARC's shots: the player is 1; enemy i's body 100 + i, its head 200 + i; barrel i 400 + i */
 enum { T_PLAYER = 1, T_BODY = 100, T_HEAD = 200, T_BARREL = 400 };
 enum { L_ENEMY = 1, L_BARREL = 2, L_PLAYER = 4 };   /* target layers: what each kind of shot can hit */
-enum { U_BLASTER = 1, U_PLASMA = 2 };               /* the shot's user field: whose shot it is */
+enum { U_BLASTER = 1, U_PLASMA = 2, U_BLAST = 3 };  /* the shot's user field: whose shot it is (U_BLAST: yours, and it explodes) */
 
 typedef struct {
     bool on; int kind, hp;
@@ -100,6 +121,9 @@ typedef struct {
 } Enemy;
 typedef struct { bool on; int fuse; arc_v3 p; } Barrel;
 typedef struct { int kind; int respawn; arc_v3 p; } Pickup;   /* respawn 0 = there to take */
+typedef struct { bool on; int kind, life; arc_v3 p; float y, vy; } Drop;   /* a power-up: falls, bobs, blinks, goes */
+typedef struct { int t, life; arc_v3 p; float px; uint32_t rgb; char text[28]; } Pop;   /* floating text (damage, score) */
+typedef struct { int t, life; arc_v3 p; uint32_t rgb; float light, range, ring; } Flash;   /* a light that dies away, and a ring on the floor */
 typedef struct {
     int phase, wave, score, best, kills, headshots, shots, hits;
     int health, mag, reserve, reload;                 /* reload: ticks left (0 = not reloading) */
@@ -112,6 +136,12 @@ typedef struct {
     float hurt_dir; int hurt_dir_t;                   /* where the last hit came from (world yaw) */
     bool captured, god, freeze;
     float shown_score;
+    int power[PW_TIMED];                              /* ticks left of each timed power-up */
+    int dmg_up, mag_up, supply;                       /* upgrades taken; which one the next supply drop is */
+    int combo, combo_t, best_combo, wave_kills;
+    int hit_stop, got, got_t;                         /* robots hold still for a moment after a big hit; the power-up just taken */
+    float punch, roll, dip, hurt_fx, hp_shown;        /* view: field of view kick, lean, landing; screen fringes; the health bar catching up */
+    Drop d[MAX_DROPS]; Pop pop[MAX_POPS]; Flash fl[MAX_FLASHES];
     Enemy e[MAX_ENEMIES];
     Barrel b[MAX_BARRELS];
     Pickup k[MAX_PICKUPS]; int npickups;
@@ -121,12 +151,13 @@ static Game G;
 
 static float *SPEED, *SENS, *FOV, *DAMAGE, *FIRE_RATE, *ENEMY_SPEED;
 static float v_speed, v_sens, v_fov, v_damage, v_rate, v_espeed;
-static arc_mesh m_floor, m_wall, m_crate, m_barrel, m_walker, m_drone, m_gun, m_pickup[2], m_ball, m_hood;
+static arc_mesh m_floor, m_wall, m_crate, m_barrel, m_walker, m_drone, m_gun, m_pickup[2], m_ball, m_hood, m_cage;
 static arc_anim a_walker; static int clip_idle = -1, clip_walk = -1, clip_shoot = -1, clip_punch = -1, clip_hit = -1, clip_death = -1;
-static arc_sound s_shot, s_hit, s_boom, s_hurt, s_pickup, s_reload, s_plasma, s_wave, s_empty;
+static arc_sound s_shot, s_hit, s_boom, s_hurt, s_pickup, s_reload, s_plasma, s_wave, s_empty, s_power, s_combo, s_rail, s_beat, s_blast;
 static arc_music music;
 static arc_cam_rig rig;
 static arc_navmesh NAV;
+static arc_font font;
 static int fx_sparks, fx_plasma_hit;
 static arc_light_grid light_grid; static bool light_baked;
 
@@ -154,6 +185,13 @@ static const arc_fx FX_SPAWN = { .life = 0.6f, .speed = 3, .spread = 3.14159f, .
 static const arc_fx FX_PICK = { .life = 0.6f, .speed = 4, .spread = 3.14159f, .size = 0.12f, .size_end = 0.02f, .color = 0x60FF90,
                                 .glow = 2.5f, .additive = true, .drag = 2, .burst = 24 };
 
+static const arc_fx FX_CASE = { .life = 1.1f, .life_var = 0.2f, .speed = 2.2f, .speed_var = 0.5f, .spread = 0.35f, .size = 0.035f,
+                                .color = 0xE8B048, .gravity = { 0, -14, 0 }, .bounce = 0.45f, .spin = 14, .spin_var = 8, .burst = 1 };
+static const arc_fx FX_DUST = { .life = 5, .life_var = 1, .speed = 0.15f, .speed_var = 0.1f, .spread = 3.14159f, .radius = 7, .size = 0.022f,
+                                .color = 0xFFC890, .alpha = 0.55f, .glow = 0.6f, .additive = true, .burst = 1 };
+static const arc_fx FX_EMBER = { .life = 0.8f, .life_var = 0.3f, .speed = 0.5f, .speed_var = 0.3f, .spread = 1.2f, .radius = 0.35f, .size = 0.05f,
+                                 .size_end = 0.01f, .color = 0xFFFFFF, .glow = 2, .additive = true, .gravity = { 0, 1.5f, 0 }, .burst = 1 };
+
 /* ---- the map ---- */
 static char cell_at(int x, int z) { return x < 0 || z < 0 || x >= MW || z >= MH ? '#' : MAP[z][x]; }
 static bool is_wall(char c) { return c == '#' || c == 'L'; }   /* L: a wall with a lamp on each side that faces open ground */
@@ -164,6 +202,10 @@ static arc_v3 cell_centre(int x, int z) { return arc_v3_make(((float)x + 0.5f) *
 static bool wall_at(float x, float z) { return blocks((int)floorf(x / CELL), (int)floorf(z / CELL), NULL); }
 
 /* ---- small helpers ---- */
+static uint32_t mix_rgb(uint32_t a, uint32_t b, float t) {
+    uint32_t c = 0; for (int k = 0; k < 24; k += 8) c |= (uint32_t)(arc_lerpf((float)((a >> k) & 255), (float)((b >> k) & 255), t) + 0.5f) << k;
+    return c;
+}
 static arc_v3 fwd_flat(float yaw) { return arc_v3_make(arc_sinf(yaw), 0, arc_cosf(yaw)); }
 static arc_v3 right_of(float yaw) { return arc_v3_make(-arc_cosf(yaw), 0, arc_sinf(yaw)); }
 static arc_v3 view_dir(void) {
@@ -173,7 +215,7 @@ static arc_v3 view_dir(void) {
 static arc_v3 eye_pos(void) {
     float y = G.phase == PHASE_DYING || G.phase == PHASE_OVER ? arc_lerpf(0.35f, EYE, (float)G.dying / 90.0f) : EYE;
     float bob = arc_sinf(G.bob_t * 2) * 0.05f * G.bob_w;
-    return arc_v3_make(G.pos.x, G.pos.y + y + bob, G.pos.z);
+    return arc_v3_make(G.pos.x, G.pos.y + y + bob - G.dip, G.pos.z);
 }
 static arc_v3 enemy_centre(const Enemy *e) { return arc_v3_make(e->nav.pos.x, e->kind == E_DRONE ? e->fly : 1.0f, e->nav.pos.z); }
 static void play_at(arc_sound s, float vol, arc_v3 p) {   /* panned and quieter with distance, at a varied pitch */
@@ -182,14 +224,67 @@ static void play_at(arc_sound s, float vol, arc_v3 p) {   /* panned and quieter 
     arc_play_var(s, vol / (1.0f + dist * 0.08f), pan, 0.08f);
 }
 static void shake(float amount) { arc_cam_rig_shake(&rig, amount); }
+static int mag_size(void) { return MAG + 6 * G.mag_up; }
+static int shot_damage(void) { return (int)(*DAMAGE * (1.0f + 0.25f * (float)G.dmg_up) * (G.power[PW_RAIL] > 0 ? 3.0f : 1.0f) + 0.5f); }
+static void add_pop(arc_v3 p, uint32_t rgb, float px, const char *text) {   /* the oldest makes room */
+    Pop *q = &G.pop[0];
+    for (int i = 0; i < MAX_POPS; i++) { if (G.pop[i].life == 0) { q = &G.pop[i]; break; } if (G.pop[i].t > q->t) q = &G.pop[i]; }
+    p.y += 0.24f * (float)((q - G.pop) % 3);   /* so two at once don't cover each other */
+    *q = (Pop){ 0, 55, p, px, rgb, "" };
+    size_t n = strlen(text); if (n > sizeof q->text - 1) n = sizeof q->text - 1;
+    memcpy(q->text, text, n); q->text[n] = 0;
+}
+static void add_flash(arc_v3 p, uint32_t rgb, float light, float range, float ring, int life) {
+    Flash *q = &G.fl[0];
+    for (int i = 0; i < MAX_FLASHES; i++) { if (G.fl[i].life == 0) { q = &G.fl[i]; break; } if (G.fl[i].t > q->t) q = &G.fl[i]; }
+    *q = (Flash){ 0, life, p, rgb, light, range, ring };
+}
 static bool los(arc_v3 a, arc_v3 b) {   /* the walls only (the shots' grid; the mask leaves every target out) */
     arc_v3 d = arc_v3_sub(b, a); float L = arc_v3_len(d); if (L < 1e-4f) return true;
     arc_shot_desc s; memset(&s, 0, sizeof s); s.from = a; s.dir = d; s.range = L; s.mask = 0x80000000u;
     return !arc_shot_cast(&s, NULL);
 }
 static int count_kind(int kind) { int n = 0; for (int i = 0; i < MAX_ENEMIES; i++) n += G.e[i].on && !G.e[i].dying && (kind < 0 || G.e[i].kind == kind); return n; }
+static int count_drops(void) { int n = 0; for (int i = 0; i < MAX_DROPS; i++) n += G.d[i].on; return n; }
 static int count_barrels(void) { int n = 0; for (int i = 0; i < MAX_BARRELS; i++) n += G.b[i].on; return n; }
 static int count_pickups(void) { int n = 0; for (int i = 0; i < G.npickups; i++) n += G.k[i].respawn == 0; return n; }
+
+/* ---- power-ups ---- */
+static void add_drop(int kind, arc_v3 p, float height) {
+    for (int i = 0; i < MAX_DROPS; i++) if (!G.d[i].on) {
+        p.y = 0; G.d[i] = (Drop){ true, kind, kind < PW_TIMED ? 1200 : 3600, p, height, height > 3 ? 0 : 5.0f }; return;
+    }
+}
+static void take_power(int kind) {
+    if (kind < PW_TIMED) G.power[kind] = POWERS[kind].ticks;
+    else if (kind == PW_DAMAGE) { if (G.dmg_up < POWERS[kind].max) G.dmg_up++; }
+    else { if (G.mag_up < POWERS[kind].max) G.mag_up++; }
+    if (kind == PW_MAG || kind == PW_RAPID) { G.mag = mag_size(); G.reload = 0; }   /* and a full magazine to enjoy it with */
+    G.got = kind; G.got_t = 110; G.punch += 7;
+    arc_v3 c = arc_v3_add(G.pos, arc_v3_make(0, 0.8f, 0));
+    arc_fx fx = FX_PICK; fx.color = POWERS[kind].rgb; fx.color_end = POWERS[kind].rgb; arc_fx_burst(&fx, c, arc_v3_make(0, 1, 0), 40);
+    add_flash(c, POWERS[kind].rgb, 5, 9, 7, 28);
+    arc_play(s_power, 0.55f, 0);
+    arc_event("power", "\"kind\":\"%s\"", POWERS[kind].name);
+}
+static void tick_drops(float dt) {
+    for (int i = 0; i < PW_TIMED; i++) if (G.power[i] > 0 && G.phase == PHASE_PLAY) G.power[i]--;   /* (the clock stops between waves) */
+    for (int i = 0; i < MAX_DROPS; i++) if (G.d[i].on) {
+        Drop *d = &G.d[i];
+        if (d->y > 0 || d->vy > 0) {
+            d->vy -= 14.0f * dt; if (d->vy < -9) d->vy = -9;
+            d->y += d->vy * dt;
+            if (d->y <= 0) {
+                bool hard = d->vy < -7; d->y = 0; d->vy = 0;
+                if (hard) { add_flash(arc_v3_add(d->p, arc_v3_make(0, 0.6f, 0)), POWERS[d->kind].rgb, 4, 9, 6, 24); arc_fx_burst(&FX_SMOKE, d->p, arc_v3_make(0, 1, 0), 8); play_at(s_blast, 0.5f, d->p); shake(0.2f); }
+            }
+        }
+        if (d->life % 6 == 0) { arc_fx fx = FX_EMBER; fx.color = fx.color_end = POWERS[d->kind].rgb; arc_fx_burst(&fx, arc_v3_add(d->p, arc_v3_make(0, d->y + 0.7f, 0)), arc_v3_make(0, 1, 0), 0); }
+        float dx = d->p.x - G.pos.x, dz = d->p.z - G.pos.z;
+        if (d->y < 1.2f && dx * dx + dz * dz < 1.3f * 1.3f && G.phase < PHASE_DYING) { d->on = false; take_power(d->kind); continue; }
+        if (--d->life <= 0) d->on = false;
+    }
+}
 
 /* ---- spawning, waves, reset ---- */
 static int add_enemy(int kind, arc_v3 p, bool awake) {
@@ -216,7 +311,7 @@ static void spawn_one(void) {
     add_enemy(kind, G.spawns[best], false);
 }
 static void start_wave(int n) {
-    G.wave = n; G.phase = PHASE_PLAY; G.banner = 0;
+    G.wave = n; G.phase = PHASE_PLAY; G.banner = 0; G.wave_kills = 0;
     G.to_spawn = 3 + 2 * n; if (G.to_spawn > 24) G.to_spawn = 24;
     G.spawn_timer = 30; G.spawn_next = 0;
     arc_play(s_wave, 0.5f, 0);
@@ -235,7 +330,7 @@ static void place_from_map(void) {
 static void reset(void) {
     int best = G.best; bool captured = G.captured;
     memset(&G, 0, sizeof G); G.best = best; G.captured = captured;
-    G.health = 100; G.mag = MAG; G.reserve = 48; G.on_ground = true;
+    G.health = 100; G.hp_shown = 100; G.mag = MAG; G.reserve = 48; G.on_ground = true;
     place_from_map();
     arc_shots_clear();
     arc_cam_rig_snap(&rig);
@@ -251,32 +346,73 @@ static arc_v3 muzzle_pos(void) {   /* where the gun's barrel ends, in the world 
     return arc_v3_add(p, arc_v3_scale(f, 0.51f - G.retract));
 }
 static void start_reload(void) {
-    if (G.reload > 0 || G.mag >= MAG || G.reserve <= 0 || G.phase >= PHASE_DYING) return;
+    if (G.reload > 0 || G.mag >= mag_size() || G.reserve <= 0 || G.phase >= PHASE_DYING) return;
     G.reload = 80; play_at(s_reload, 0.6f, G.pos);
+}
+/* one shot: to where the crosshair points (the first wall or target along the view), from the muzzle */
+static void fire_bullet(arc_v3 eye, arc_v3 from, arc_v3 dir, bool blast) {
+    arc_shot_desc c; memset(&c, 0, sizeof c); c.from = eye; c.dir = dir; c.range = 60; c.mask = L_ENEMY | L_BARREL; c.owner = T_PLAYER;
+    arc_shot_hit h; arc_v3 aim = arc_v3_add(eye, arc_v3_scale(dir, 60));
+    if (arc_shot_cast(&c, &h)) aim = h.point;
+    arc_shot_desc s; memset(&s, 0, sizeof s);
+    s.from = from; s.dir = arc_v3_sub(aim, from); s.range = arc_v3_len(s.dir) + 0.5f;
+    s.mask = L_ENEMY | L_BARREL; s.owner = T_PLAYER; s.user = blast ? U_BLAST : U_BLASTER;
+    s.tracer_rgb = blast ? 0xFF7020 : G.power[PW_TRIPLE] > 0 ? 0x60D0FF : G.power[PW_RAPID] > 0 ? 0xFFF080 : 0xFFC060;
+    s.tracer_width = blast ? 0.06f : 0.035f; s.tracer_life = 0.06f;
+    s.decal_size = 0.25f; s.impact_fx = fx_sparks; s.flash_light = 2.5f; s.flash_rgb = s.tracer_rgb;
+    arc_shot_fire(&s);
+}
+/* the rail gun: through everything up to the wall */
+static float off_line(arc_v3 a, arc_v3 dir, float len, arc_v3 p) {   /* how far p is from the line; far away when beyond its ends */
+    float t = arc_v3_dot(arc_v3_sub(p, a), dir); if (t < 0 || t > len) return 1e9f;
+    return arc_v3_len(arc_v3_sub(p, arc_v3_add(a, arc_v3_scale(dir, t))));
+}
+static void damage_enemy(int i, int dmg, bool head);
+static void light_barrel(int i, int fuse);
+static void fire_rail(arc_v3 eye, arc_v3 from, arc_v3 dir) {
+    dir = arc_v3_norm(dir);
+    arc_shot_desc c; memset(&c, 0, sizeof c); c.from = eye; c.dir = dir; c.range = 60; c.mask = 0x80000000u;   /* walls only */
+    arc_shot_hit h; float len = arc_shot_cast(&c, &h) ? h.dist : 60; arc_v3 end = arc_v3_add(eye, arc_v3_scale(dir, len));
+    bool any = false;
+    for (int i = 0; i < MAX_ENEMIES; i++) if (G.e[i].on && !G.e[i].dying) {
+        const Enemy *e = &G.e[i]; arc_v3 p = e->nav.pos; bool head = false, hit;
+        if (e->kind == E_WALKER) {
+            head = off_line(eye, dir, len, arc_v3_add(p, arc_v3_make(0, 1.66f, 0))) < 0.26f; hit = head;
+            for (float y = 0.3f; y < 1.3f; y += 0.2f) hit = hit || off_line(eye, dir, len, arc_v3_add(p, arc_v3_make(0, y, 0))) < 0.4f;
+        } else hit = off_line(eye, dir, len, enemy_centre(e)) < 0.45f;
+        if (!hit) continue;
+        if (!any) G.hits++;
+        any = true; G.hit_marker = 8; if (head) G.headshots++;
+        arc_fx fx = FX_PLASMA; fx.color = 0xA0FFE0; fx.color_end = 0x20A080; arc_fx_burst(&fx, enemy_centre(e), dir, 14);
+        damage_enemy(i, (int)((float)shot_damage() * (head ? 2.5f : 1.0f)), head);
+    }
+    for (int i = 0; i < MAX_BARRELS; i++) if (G.b[i].on && off_line(eye, dir, len, arc_v3_add(G.b[i].p, arc_v3_make(0, 0.6f, 0))) < 0.6f) light_barrel(i, 1);
+    arc_shot_desc s; memset(&s, 0, sizeof s);   /* the beam, for show */
+    s.from = from; s.dir = arc_v3_sub(end, from); s.range = arc_v3_len(s.dir) + 0.5f; s.mask = 0x80000000u; s.owner = T_PLAYER;
+    s.tracer_rgb = 0x80FFD8; s.tracer_width = 0.045f; s.tracer_life = 0.22f; s.decal_size = 0.5f; s.impact_fx = fx_sparks; s.flash_light = 5; s.flash_rgb = 0x60FFC8;
+    arc_shot_fire(&s);
 }
 static void fire(void) {
     if (G.cooldown > 0 || G.reload > 0 || G.phase >= PHASE_DYING) return;
     if (G.mag <= 0) { G.cooldown = 15; play_at(s_empty, 0.6f, G.pos); start_reload(); return; }
-    G.mag--; G.shots++;
+    G.mag--;
     set_targets();   /* where everything is now (a shot fired by a command lands before this tick's own update) */
-    G.cooldown = (int)(60.0f / *FIRE_RATE);
-    /* where the crosshair points (the first wall or target along the view), then a shot from the muzzle to it */
-    arc_v3 eye = eye_pos(), dir = view_dir();
-    arc_shot_desc c; memset(&c, 0, sizeof c); c.from = eye; c.dir = dir; c.range = 60; c.mask = L_ENEMY | L_BARREL; c.owner = T_PLAYER;
-    arc_shot_hit h; arc_v3 aim = arc_v3_add(eye, arc_v3_scale(dir, 60));
-    if (arc_shot_cast(&c, &h)) aim = h.point;
-    arc_v3 from = muzzle_pos();
+    bool rail = G.power[PW_RAIL] > 0, blast = G.power[PW_BLAST] > 0, rapid = G.power[PW_RAPID] > 0;
+    G.cooldown = (int)(60.0f / (*FIRE_RATE * (rapid ? 2.4f : 1.0f) * (rail ? 0.6f : 1.0f)));
+    int n = G.power[PW_TRIPLE] > 0 ? 3 : 1;
+    arc_v3 eye = eye_pos(), dir = view_dir(), from = muzzle_pos();
     if (!los(eye, from)) from = eye;   /* muzzle in a wall: shoot from the eye */
-    arc_shot_desc s; memset(&s, 0, sizeof s);
-    s.from = from; s.dir = arc_v3_sub(aim, from); s.range = arc_v3_len(s.dir) + 0.5f;
-    s.mask = L_ENEMY | L_BARREL; s.owner = T_PLAYER; s.user = U_BLASTER;
-    s.tracer_rgb = 0xFFC060; s.tracer_width = 0.035f; s.tracer_life = 0.06f;
-    s.decal_size = 0.25f; s.impact_fx = fx_sparks; s.flash_light = 2.5f; s.flash_rgb = 0xFFB050;
-    arc_shot_fire(&s);
-    G.kick += 0.025f; G.kick_rot = 1; G.muzzle = 3;
+    for (int k = 0; k < n; k++) {
+        G.shots++;
+        arc_v3 d = k == 0 ? dir : arc_v3_add(dir, arc_v3_scale(right_of(G.yaw), k == 1 ? 0.07f : -0.07f));
+        if (rail) fire_rail(eye, from, d); else fire_bullet(eye, from, d, blast);
+    }
+    G.kick += rail ? 0.05f : rapid ? 0.014f : 0.025f; G.kick_rot = rail ? 1.6f : 1; G.muzzle = 3; G.punch += rail ? 5.0f : 1.2f;
     arc_fx_burst(&FX_MUZZLE, from, dir, 0);
-    shake(0.08f);
-    arc_play_var(s_shot, 0.35f, 0, 0.06f);
+    arc_fx_burst(&FX_CASE, arc_v3_add(arc_v3_add(eye, arc_v3_scale(dir, 0.4f)), arc_v3_make(0, -0.15f, 0)), arc_v3_add(arc_v3_scale(right_of(G.yaw), 0.8f), arc_v3_make(0, 0.9f, 0)), 0);
+    shake(rail ? 0.2f : blast ? 0.12f : 0.08f);
+    arc_play_var(rail ? s_rail : s_shot, 0.35f, 0, 0.06f);
+    if (blast) arc_play_var(s_shot, 0.25f, 0, 0.3f);
     if (G.mag == 0) start_reload();
 }
 static void fire_plasma(Enemy *e, int i) {
@@ -295,7 +431,7 @@ static void fire_plasma(Enemy *e, int i) {
 /* ---- damage ---- */
 static void hurt_player(int dmg, arc_v3 from) {
     if (G.god || G.phase >= PHASE_DYING) return;
-    G.health -= dmg; G.hurt_flash = 20; shake(0.25f + 0.02f * (float)dmg);
+    G.health -= dmg; G.hurt_flash = 20; G.hurt_fx = 1; shake(0.25f + 0.02f * (float)dmg);
     G.hurt_dir = arc_atan2f(from.x - G.pos.x, from.z - G.pos.z); G.hurt_dir_t = 60;
     play_at(s_hurt, 0.7f, G.pos);
     if (G.health <= 0) {
@@ -307,9 +443,17 @@ static void hurt_player(int dmg, arc_v3 from) {
 static void kill_enemy(Enemy *e, bool head) {
     e->dying = e->kind == E_WALKER ? 100 : 1; e->death_t = 0; arc_nav_agent_stop(&e->nav);
     G.kills++; G.kill_marker = 12;
-    int pts = KINDS[e->kind].score * G.wave + (head ? 50 * G.wave : 0); G.score += pts;
+    /* kills in quick succession multiply: x2, x3 ... x5, each a step higher */
+    G.combo++; G.combo_t = COMBO_TICKS; G.wave_kills++; if (G.combo > G.best_combo) G.best_combo = G.combo;
+    int mult = G.combo < 5 ? G.combo : 5;
+    int pts = (KINDS[e->kind].score * G.wave + (head ? 50 * G.wave : 0)) * mult; G.score += pts;
     arc_v3 c = enemy_centre(e);
-    arc_popup_text(arc_v3_add(c, arc_v3_make(0, 0.9f, 0)), head ? 0xFF6040 : 0xFFE060, 2.5f, head ? arc_fmt("HEADSHOT +%d", pts) : arc_fmt("+%d", pts));
+    add_pop(arc_v3_add(c, arc_v3_make(0, 0.9f, 0)), head ? 0xFF7048 : 0xFFE060, head ? 34.0f : 28.0f, head ? arc_fmt("HEADSHOT +%d", pts) : arc_fmt("+%d", pts));
+    if (mult > 1) arc_play_ex(s_combo, 0.35f, 0, 1.0f + 0.12f * (float)(mult - 2), false);
+    if (head || G.combo > 1) G.hit_stop = 4;
+    G.punch += head ? 3.0f : 1.5f;
+    add_flash(c, 0xFFA040, 4, 7, e->kind == E_DRONE ? 3.0f : 0, 14);
+    if (G.kills % DROP_EVERY == 0) add_drop(arc_rand_range(0, PW_TIMED - 1), e->nav.pos, 1.0f);
     arc_fx_burst(&FX_SPARKS, c, arc_v3_make(0, 1, 0), 30);
     if (e->kind == E_DRONE) {   /* drones burst at once */
         arc_fx_burst(&FX_FIRE, c, arc_v3_make(0, 1, 0), 14); arc_fx_burst(&FX_DEBRIS, c, arc_v3_make(0, 1, 0), 0);
@@ -321,10 +465,24 @@ static void damage_enemy(int i, int dmg, bool head) {
     Enemy *e = &G.e[i];
     if (!e->on || e->dying) return;
     e->hp -= dmg; e->flash = 5; e->hit_t = 0.001f;
+    if (e->hp > 0) add_pop(arc_v3_add(enemy_centre(e), arc_v3_make(0.25f * (float)(G.shots % 3 - 1), 0.75f, 0)), head ? 0xFFB040 : 0xFFFFFF, head ? 26.0f : 20.0f, arc_fmt("%d", dmg));
     if (e->windup > 0 && e->kind == E_WALKER && head) e->windup += 10;   /* a head shot staggers the windup */
     if (e->hp <= 0) kill_enemy(e, head); else play_at(s_hit, 0.45f, enemy_centre(e));
 }
 static void light_barrel(int i, int fuse) { if (G.b[i].on && G.b[i].fuse == 0) G.b[i].fuse = fuse; }
+/* a blast round going off: robots within 2.4 m, nothing to you */
+static void explode_shot(arc_v3 p) {
+    const float R = 2.4f;
+    arc_v3 back = arc_v3_sub(eye_pos(), p); float bl = arc_v3_len(back); if (bl > 0.01f) p = arc_v3_add(p, arc_v3_scale(back, arc_minf(0.15f, bl) / bl));   /* off the wall */
+    arc_fx_burst(&FX_FIRE, p, arc_v3_make(0, 1, 0), 11); arc_fx_burst(&FX_SPARKS, p, arc_v3_make(0, 1, 0), 12);
+    add_flash(p, 0xFF8030, 6, 8, p.y < 1.8f ? 4.5f : 0, 14);
+    play_at(s_blast, 0.7f, p);
+    for (int k = 0; k < MAX_ENEMIES; k++) if (G.e[k].on && !G.e[k].dying) {
+        float d = arc_v3_len(arc_v3_sub(enemy_centre(&G.e[k]), p));
+        if (d < R && los(p, enemy_centre(&G.e[k]))) damage_enemy(k, (int)(((float)shot_damage() + 15.0f) * (1.0f - 0.7f * d / R)), false);
+    }
+    for (int k = 0; k < MAX_BARRELS; k++) if (G.b[k].on && arc_v3_len(arc_v3_sub(arc_v3_add(G.b[k].p, arc_v3_make(0, 0.6f, 0)), p)) < 1.6f) light_barrel(k, 4);
+}
 static void explode_barrel(int i) {
     Barrel *b = &G.b[i]; b->on = false; b->fuse = 0;
     arc_v3 c = arc_v3_add(b->p, arc_v3_make(0, 0.6f, 0));
@@ -332,6 +490,7 @@ static void explode_barrel(int i) {
     arc_fx_burst(&FX_DEBRIS, c, arc_v3_make(0, 1, 0), 20);
     arc_decal_add((arc_texture){ 0 }, b->p, arc_v3_make(0, 1, 0), 3.0f, 0, 0xD0101010, 0);
     play_at(s_boom, 1.0f, c);
+    add_flash(c, 0xFF9040, 14, 14, 9, 26); G.hit_stop = 4;
     const float R = 4.5f;
     for (int k = 0; k < MAX_ENEMIES; k++) if (G.e[k].on && !G.e[k].dying) {
         float d = arc_v3_len(arc_v3_sub(enemy_centre(&G.e[k]), c));
@@ -339,7 +498,7 @@ static void explode_barrel(int i) {
     }
     float dp = arc_v3_len(arc_v3_sub(arc_v3_add(G.pos, arc_v3_make(0, 1, 0)), c));
     if (dp < R && los(c, eye_pos())) hurt_player((int)(60.0f * (1.0f - dp / R)) + 5, c);
-    shake(dp < 12 ? 0.9f - dp * 0.05f : 0.2f);
+    shake(dp < 12 ? 0.9f - dp * 0.05f : 0.2f); if (dp < 12) { G.punch += 8.0f * (1.0f - dp / 12.0f); G.hurt_fx = arc_maxf(G.hurt_fx, 0.7f * (1.0f - dp / 12.0f)); }
     for (int k = 0; k < MAX_BARRELS; k++) if (G.b[k].on && arc_v3_len(arc_v3_sub(G.b[k].p, b->p)) < R) light_barrel(k, 9 + k % 4);
 }
 
@@ -364,6 +523,7 @@ static void init(void) {
     m_pickup[PK_HEALTH] = arc_mesh_load("assets/meshes/health.arcm"); arc_mesh_set_name(m_pickup[PK_HEALTH], "health");
     m_pickup[PK_AMMO] = arc_mesh_load("assets/meshes/ammo.arcm"); arc_mesh_set_name(m_pickup[PK_AMMO], "ammo");
     m_hood = arc_mesh_cube(0xFFFFFF); arc_mesh_set_name(m_hood, "lamp"); arc_mesh_set_cast_shadow(m_hood, false);
+    m_cage = arc_mesh_cube(0xFFFFFF); arc_mesh_set_name(m_cage, "cage"); arc_mesh_set_cast_shadow(m_cage, false);
     m_ball = arc_mesh_sphere(0xFFFFFF, 10); arc_mesh_set_name(m_ball, "glow");
     arc_mesh_set_cast_shadow(m_gun, false);
     s_shot = arc_sound_load("assets/sfx/shot.mp3"); s_hit = arc_sound_load("assets/sfx/hit.mp3");
@@ -371,6 +531,13 @@ static void init(void) {
     s_pickup = arc_sound_load("assets/sfx/pickup.mp3"); s_reload = arc_sound_load("assets/sfx/reload.mp3");
     s_plasma = arc_sound_load("assets/sfx/plasma.mp3"); s_wave = arc_sound_load("assets/sfx/wave.mp3");
     s_empty = arc_sound_load("assets/sfx/empty.mp3");
+    /* these come from ARC's little synth: no files */
+    s_power = arc_sound_make(&(arc_sfx){ ARC_WAVE_TRIANGLE, 420, 1500, 0.01f, 0.12f, 0.35f, 0.5f, 0, 14, 0.5f });
+    s_combo = arc_sound_make(&(arc_sfx){ ARC_WAVE_SQUARE, 660, 990, 0.004f, 0.05f, 0.14f, 0.3f, 0.3f, 0, 0 });
+    s_rail  = arc_sound_make(&(arc_sfx){ ARC_WAVE_SAW, 1900, 90, 0.002f, 0.05f, 0.4f, 0.5f, 0, 0, 0 });
+    s_beat  = arc_sound_make(&(arc_sfx){ ARC_WAVE_SINE, 72, 40, 0.01f, 0.06f, 0.16f, 0.9f, 0, 0, 0 });
+    s_blast = arc_sound_make(&(arc_sfx){ ARC_WAVE_NOISE, 420, 50, 0.002f, 0.06f, 0.32f, 0.6f, 0, 0, 0 });
+    font = arc_font_load("assets/fonts/chakra_sdf48.arcf");   /* Chakra Petch Bold (OFL), sharp at any size */
     music = arc_music_load("assets/music/music.opus"); arc_music_set_volume(music, 0.4f); arc_music_play(music, true);
     /* the navmesh, the shots' walls and the camera's walls all come from MAP */
     arc_grid g; arc_grid_init(&g, NULL, MW, MH);
@@ -385,8 +552,6 @@ static void init(void) {
        shade and lamps that fade with the square of the distance */
     arc_set_linear_light(true); arc_set_real_falloff(true); arc_set_shadow_softness(0.4f);
     light_grid = arc_light_grid_create(&(arc_light_grid_desc){ .min = { 0, 0, 0 }, .max = { MW * CELL, 4, MH * CELL }, .spacing = CELL, .rays = 512, .bake_ms = LIGHT_BAKE_MS });
-    arc_set_post(&(arc_post){ .bloom = 0.4f, .bloom_threshold = 1.6f, .tonemap = true, .exposure = 1.9f, .vignette = 0.25f, .contrast = 0.05f, .fxaa = true,
-                              .ssao = 0.9f, .ssao_radius = 0.5f, .ssao_ambient = true });
     arc_decal_fade_distance(25, 35);
     size_t n = 0; uint8_t *best = arc_load("best", arc_frame(), &n);
     reset();
@@ -436,12 +601,14 @@ static void tick_player(float dt) {
     if (G.on_ground && (arc_key_pressed(ARC_KEY_SPACE) || arc_pad_pressed(0, ARC_PAD_A))) { G.vy = 6.0f; G.on_ground = false; }
     if (!G.on_ground) {
         G.vy -= 18.0f * dt; G.pos.y += G.vy * dt;
-        if (G.pos.y <= 0) { G.pos.y = 0; G.vy = 0; G.on_ground = true; G.bob_t += 0.6f; }
+        if (G.pos.y <= 0) { G.pos.y = 0; G.dip = arc_clampf(-G.vy * 0.018f, 0, 0.16f); G.vy = 0; G.on_ground = true; G.bob_t += 0.6f; }
     }
     /* gun bob, sway and pull back near walls (looks, kept in G so rewinds show the same frame) */
     G.bob_w = arc_lerpf(G.bob_w, G.on_ground && wl > 0.1f ? (sprint ? 1.6f : 1.0f) : 0.0f, 0.15f);
     G.bob_t += dt * sp * 1.6f * (wl > 0.1f ? 1.0f : 0.0f);
-    G.sway_x *= 0.85f; G.sway_y *= 0.85f;
+    G.sway_x *= 0.85f; G.sway_y *= 0.85f; G.dip *= 0.86f;
+    G.roll = arc_lerpf(G.roll, -ix * (wl > 0.1f ? 0.022f : 0), 0.12f);   /* lean into a sidestep */
+    if (sprint) G.punch += (7.0f - G.punch) * 0.15f;
     {
         arc_v3 e = eye_pos(); arc_v3 f = fwd_flat(G.yaw);
         arc_shot_desc s; memset(&s, 0, sizeof s); s.from = e; s.dir = f; s.range = 1.0f; s.mask = 0x80000000u;
@@ -452,7 +619,7 @@ static void tick_player(float dt) {
     if (G.cooldown > 0) G.cooldown--;
     if ((G.captured && !grabbed && arc_key_down(ARC_MOUSE_LEFT)) || arc_pad_axis(ARC_AXIS_RT) > 0.5f) fire();
     if (arc_key_pressed(ARC_KEY_R) || arc_pad_pressed(0, ARC_PAD_X)) start_reload();
-    if (G.reload > 0 && --G.reload == 0) { int take = MAG - G.mag < G.reserve ? MAG - G.mag : G.reserve; G.mag += take; G.reserve -= take; }
+    if (G.reload > 0 && --G.reload == 0) { int room = mag_size() - G.mag, take = room < G.reserve ? room : G.reserve; G.mag += take; G.reserve -= take; }
     G.kick *= 0.82f; G.kick_rot *= 0.75f;
 }
 
@@ -511,7 +678,14 @@ static void tick_enemies(float dt) {
         Enemy *e = &G.e[i]; e->age++; e->anim_t += dt;
         if (e->flash > 0) e->flash--;
         if (e->hit_t > 0) { e->hit_t += dt; if (e->hit_t > 0.35f) e->hit_t = 0; }
-        if (e->dying) { e->death_t += dt; if (--e->dying == 0) e->on = false; continue; }
+        if (e->dying) { e->death_t += dt; 
+            if (--e->dying == 0) {   /* the wreck goes up */
+                arc_v3 w = arc_v3_add(e->nav.pos, arc_v3_make(0, 0.3f, 0)); e->on = false;
+                arc_fx_burst(&FX_FIRE, w, arc_v3_make(0, 1, 0), 12); arc_fx_burst(&FX_DEBRIS, w, arc_v3_make(0, 1, 0), 10); arc_fx_burst(&FX_SMOKE, w, arc_v3_make(0, 1, 0), 4);
+                add_flash(w, 0xFF8030, 4, 7, 0, 14); play_at(s_blast, 0.35f, w);
+            }
+            continue;
+        }
         if (e->age <= 30 || G.freeze || G.phase >= PHASE_DYING) continue;   /* popping in / frozen for tests / player down */
         arc_v3 c = enemy_centre(e);
         float dist = arc_v3_len(arc_v3_sub(arc_v3_make(G.pos.x, 0, G.pos.z), arc_v3_make(e->nav.pos.x, 0, e->nav.pos.z)));
@@ -547,20 +721,22 @@ static void tick_hits(void) {
     arc_shot_hit hits[ARC_SHOTS_HITS]; int nh = arc_shots_hits(hits, ARC_SHOTS_HITS);
     for (int k = 0; k < nh; k++) {
         const arc_shot_hit *h = &hits[k];
+        if (h->user == U_BLAST) explode_shot(h->point);
         if (h->kind != ARC_HIT_TARGET) continue;
-        if (h->user == U_BLASTER) G.hits++;
+        bool mine = h->user == U_BLASTER || h->user == U_BLAST;
+        if (mine) G.hits++;
         if (h->id == T_PLAYER && h->user == U_PLASMA) {
             int i = h->owner - T_BODY;
             hurt_player(12, i >= 0 && i < MAX_ENEMIES ? G.e[i].nav.pos : h->point);
         } else if (h->id >= T_BARREL) {
             light_barrel(h->id - T_BARREL, 1);
-        } else if (h->user == U_BLASTER) {
+        } else if (mine) {
             bool head = h->id >= T_HEAD;
             int i = h->id - (head ? T_HEAD : T_BODY);
             if (i < 0 || i >= MAX_ENEMIES) continue;
             if (head) G.headshots++;
             G.hit_marker = 8;
-            damage_enemy(i, (int)(*DAMAGE * (head ? 2.5f : 1.0f)), head);
+            damage_enemy(i, (int)((float)shot_damage() * (head ? 2.5f : 1.0f)), head);
         }
     }
 }
@@ -578,13 +754,20 @@ static void tick_world(void) {
         else G.reserve = G.reserve + 24 > MAX_RESERVE ? MAX_RESERVE : G.reserve + 24;
         p->respawn = 900;
         arc_fx_burst(&FX_PICK, arc_v3_add(p->p, arc_v3_make(0, 0.5f, 0)), arc_v3_make(0, 1, 0), 0);
-        arc_popup_text(arc_v3_add(p->p, arc_v3_make(0, 1.0f, 0)), p->kind == PK_HEALTH ? 0x60FF90 : 0xFFC040, 2.0f, p->kind == PK_HEALTH ? "+40 HEALTH" : "+24 AMMO");
+        add_pop(arc_v3_add(p->p, arc_v3_make(0, 1.0f, 0)), p->kind == PK_HEALTH ? 0x60FF90 : 0xFFC040, 26, p->kind == PK_HEALTH ? "+40 HEALTH" : "+24 AMMO");
+        add_flash(arc_v3_add(p->p, arc_v3_make(0, 0.8f, 0)), p->kind == PK_HEALTH ? 0x60FF90 : 0xFFC040, 3, 7, 4, 20); G.punch += 3;
         play_at(s_pickup, 0.6f, p->p);
     }
     if (G.phase == PHASE_PLAY) {
         if (G.to_spawn > 0 && --G.spawn_timer <= 0 && count_kind(-1) < 10) { spawn_one(); G.to_spawn--; G.spawn_timer = 45; }
         if (G.to_spawn == 0 && count_kind(-1) == 0) {
             G.phase = PHASE_BETWEEN; G.between = 180; G.banner = 0;
+            if (G.wave_kills > 0) {   /* a supply drop out of the sky: magazine and damage in turn */
+                int k = G.supply++ % 2 ? PW_DAMAGE : PW_MAG;
+                if (k == PW_MAG && G.mag_up >= POWERS[PW_MAG].max) k = PW_DAMAGE;
+                if (k == PW_DAMAGE && G.dmg_up >= POWERS[PW_DAMAGE].max) k = arc_rand_range(0, PW_TIMED - 1);
+                add_drop(k, arc_v3_make(MW * CELL / 2, 0, MH * CELL / 2 + 3), 14); G.wave_kills = 0;
+            }
             G.reserve = G.reserve + 12 > MAX_RESERVE ? MAX_RESERVE : G.reserve + 12;
         }
     } else if (G.phase == PHASE_BETWEEN && --G.between <= 0) start_wave(G.wave + 1);
@@ -599,24 +782,56 @@ static void tick(void) {
     if (G.hurt_dir_t > 0) G.hurt_dir_t--;
     if (G.muzzle > 0) G.muzzle--;
     G.banner++;
+    if (G.got_t > 0) G.got_t--;
+    if (G.combo_t > 0 && --G.combo_t == 0) G.combo = 0;
+    G.punch *= 0.86f; if (G.punch > 14) G.punch = 14;
+    G.hurt_fx *= 0.9f; G.hp_shown += ((float)G.health - G.hp_shown) * 0.08f;
+    for (int i = 0; i < MAX_POPS; i++) if (G.pop[i].life && ++G.pop[i].t >= G.pop[i].life) G.pop[i].life = 0;
+    for (int i = 0; i < MAX_FLASHES; i++) if (G.fl[i].life && ++G.fl[i].t >= G.fl[i].life) G.fl[i].life = 0;
+    if (G.banner % 5 == 0) arc_fx_burst(&FX_DUST, arc_v3_add(G.pos, arc_v3_make(0, 1.6f, 0)), arc_v3_make(1, 0.1f, 0), 0);
+    if (G.health > 0 && G.health <= 25 && G.phase < PHASE_DYING && G.banner % 50 == 0) arc_play(s_beat, 0.8f, 0);
     if (G.phase == PHASE_OVER) {
         if (arc_key_pressed(ARC_KEY_R) || arc_key_pressed(ARC_KEY_ENTER) || arc_pad_pressed(0, ARC_PAD_START)) reset();
     } else if (G.phase == PHASE_DYING) {
         if (--G.dying <= 0) G.phase = PHASE_OVER;
     } else tick_player(dt);
     set_targets();
-    tick_enemies(dt);
+    if (G.hit_stop > 0) G.hit_stop--; else tick_enemies(dt);   /* a held breath after a big hit */
     set_targets();   /* where they are now, for this tick's projectiles */
     arc_shots_update(dt);
     tick_hits();
     tick_world();
+    tick_drops(dt);
     rig.target = eye_pos(); rig.yaw = G.yaw; rig.pitch = G.pitch + G.kick;
-    rig.fov_y = *FOV * 0.0174533f;
+    rig.fov_y = (*FOV + G.punch) * 0.0174533f;
     rig.look_pending = G.captured ? 0.0028f * *SENS : 0;   /* 0.10.27: the view turns every frame on fast screens */
     arc_cam_rig_update(&rig, dt);
 }
 
 /* ---- drawing ---- */
+static int newest_power(void) { int b = -1; for (int i = 0; i < PW_TIMED; i++) if (G.power[i] > 0 && (b < 0 || G.power[i] > G.power[b])) b = i; return b; }
+static void draw_drops(void) {
+    for (int i = 0; i < MAX_DROPS; i++) if (G.d[i].on) {
+        const Drop *d = &G.d[i]; uint32_t rgb = POWERS[d->kind].rgb; float t = (float)d->life;
+        if (d->life < 180 && (d->life / 8) % 2) continue;   /* blinks before it goes */
+        arc_v3 c = arc_v3_add(d->p, arc_v3_make(0, 0.85f + d->y + 0.08f * arc_sinf(t * 0.08f), 0));
+        arc_draw_mesh_styled(m_ball, arc_m4_trs_y(c, 0, arc_v3_make(0.3f, 0.3f, 0.3f)), &(arc_mesh_style){ .tint = rgb, .emissive = 3 });
+        for (int k = 0; k < 2; k++) {   /* a cage of two cubes turning against each other */
+            arc_m4 m = arc_m4_mul(arc_m4_translate(c), arc_m4_mul(arc_m4_rotate_y(t * (k ? -0.05f : 0.035f)), arc_m4_mul(arc_m4_rotate_x(0.785f), arc_m4_rotate_z(0.615f + t * 0.01f))));
+            arc_draw_mesh_styled(m_cage, arc_m4_mul(m, arc_m4_scale(arc_v3_make(0.5f - 0.1f * (float)k, 0.5f - 0.1f * (float)k, 0.5f - 0.1f * (float)k))), &(arc_mesh_style){ .tint = rgb, .hologram = 0.7f });
+        }
+        arc_draw_mesh_styled(m_ball, arc_m4_trs_y(arc_v3_add(d->p, arc_v3_make(0, 5, 0)), 0, arc_v3_make(0.16f, 10, 0.16f)), &(arc_mesh_style){ .tint = rgb, .emissive = 1, .transparency = 0.82f, .additive = true });   /* a beam to find it by */
+        arc_draw_marker(&(arc_marker){ .shape = ARC_MARK_RING, .x = d->p.x, .z = d->p.z, .size = 1.6f, .fill_rgb = rgb, .fill_alpha = 0.7f, .pulse = 2, .pulse_amount = 0.5f });
+        arc_light_point(c, rgb, 2.2f, 6);
+    }
+}
+static void draw_flashes(void) {
+    for (int i = 0; i < MAX_FLASHES; i++) if (G.fl[i].life) {
+        const Flash *f = &G.fl[i]; float t = (float)f->t / (float)f->life, k = 1 - t;
+        arc_light_point(f->p, f->rgb, f->light * k * k, f->range);
+        if (f->ring > 0) arc_draw_marker(&(arc_marker){ .shape = ARC_MARK_RING, .x = f->p.x, .z = f->p.z, .size = 0.4f + f->ring * arc_ease_out_cubic(t), .inner = 0.75f + 0.2f * t, .fill_rgb = f->rgb, .fill_alpha = 0.55f * k });
+    }
+}
 static void draw_gun(void) {
     if (G.phase >= PHASE_DYING) return;
     arc_v2 mp = arc_mouse_pending();   /* follow the camera's per-frame turn (rig.look_pending), not just the tick's */
@@ -632,7 +847,14 @@ static void draw_gun(void) {
     m = arc_m4_mul(m, arc_m4_translate(local));
     m = arc_m4_mul(m, arc_m4_rotate_x(-G.kick_rot * 0.12f - rel * 0.6f));
     m = arc_m4_mul(m, arc_m4_rotate_z(rel * 0.5f));
-    arc_draw_mesh_styled(m_gun, m, &(arc_mesh_style){ .emissive = G.muzzle > 0 ? 0.4f : 0 });
+    int pw = newest_power();   /* it takes on the colour of the newest power-up, and blinks as that runs out */
+    float glow = pw >= 0 && (G.power[pw] > 120 || (G.power[pw] / 10) % 2) ? 0.10f + 0.04f * arc_sinf((float)G.banner * 0.15f) : 0;
+    arc_draw_mesh_styled(m_gun, m, &(arc_mesh_style){ .emissive = G.muzzle > 0 ? 0.4f : glow, .tint = glow > 0 ? mix_rgb(0xFFFFFF, POWERS[pw].rgb, 0.6f) : 0xFFFFFF });
+    if (G.muzzle > 0) {   /* the flash itself: a hot ball, a different size each shot */
+        float z = 0.05f + 0.025f * (float)((G.shots * 7 + G.muzzle) % 3);
+        arc_draw_mesh_styled(m_ball, arc_m4_trs_y(muzzle_pos(), 0, arc_v3_make(z, z, z)), &(arc_mesh_style){ .tint = pw >= 0 ? POWERS[pw].rgb : 0xFFC060, .emissive = 8 });
+    }
+    if (glow > 0) arc_light_point(muzzle_pos(), POWERS[pw].rgb, 0.5f, 3);
     if (G.muzzle > 0) arc_light_point(muzzle_pos(), 0xFFB050, 6.0f, 9);
 }
 static void draw_walker(const Enemy *e) {
@@ -682,9 +904,127 @@ static void draw_level(void *user) {   /* what stays put: drawn each frame, and 
         }
     }
 }
+/* ---- HUD: sizes are for a 720-line window and grow with it ---- */
+static float U = 1;
+static float hud(float x, float y, float px, uint32_t rgb, int flags, const char *t) {   /* px = the line height at 720 lines */
+    px *= U;
+    if (font.id) return arc_font_draw_aligned(font, x, y, px / (float)arc_font_size(font), rgb, flags, t);
+    arc_draw_text_ex(x, y, arc_maxf(1, floorf(px / 12)), rgb, flags, t); return 0;   /* no font file: ARC's own */
+}
+static void bar(float x, float y, float w, float h, float k, uint32_t rgb) {
+    arc_draw_rect(x, y, w, h, arc_rgba(0x000000, 0.45f)); arc_draw_rect(x, y, w * arc_clampf(k, 0, 1), h, rgb);
+}
+static void draw_hud(void) {
+    enum { C = ARC_TEXT_CENTER | ARC_TEXT_SHADOW, R = ARC_TEXT_RIGHT | ARC_TEXT_SHADOW, L = ARC_TEXT_SHADOW };
+    float SW = (float)arc_width(), SH = (float)arc_height(), cx = SW / 2, cy = SH / 2; U = SH / 720.0f;
+    const float M = 24 * U;
+    /* floating numbers: pop up, drift, fade */
+    for (int i = 0; i < MAX_POPS; i++) if (G.pop[i].life) {
+        const Pop *p = &G.pop[i]; float t = (float)p->t / (float)p->life; arc_v2 q;
+        if (!arc_world_to_screen(arc_v3_add(p->p, arc_v3_make(0, 0.7f * arc_ease_out_cubic(t), 0)), &q)) continue;
+        float pop = p->t < 8 ? 0.6f + 0.7f * (float)p->t / 8.0f : arc_maxf(1.0f, 1.3f - 0.05f * (float)(p->t - 8));
+        hud(q.x, q.y, p->px * pop, arc_rgba(p->rgb, t > 0.6f ? (1 - t) / 0.4f : 1), C, p->text);
+    }
+    if (G.phase < PHASE_DYING) {   /* the crosshair opens as the gun kicks (and shows three marks for a triple shot); ticks on a hit, red on a kill */
+        float gap = (6 + G.kick * 300) * U, l = 8 * U, w = arc_maxf(2, 2 * U); int pw = newest_power(); uint32_t col = pw >= 0 ? POWERS[pw].rgb : 0xFFFFFF;
+        arc_draw_line2d(cx - gap - l, cy, cx - gap, cy, w, col); arc_draw_line2d(cx + gap, cy, cx + gap + l, cy, w, col);
+        arc_draw_line2d(cx, cy - gap - l, cx, cy - gap, w, col); arc_draw_line2d(cx, cy + gap, cx, cy + gap + l, w, col);
+        if (G.power[PW_TRIPLE] > 0) for (int k = -1; k <= 1; k += 2) { float x = cx + (float)k * 0.07f * SH / (2 * tanf(rig.fov_y / 2)); arc_draw_line2d(x, cy - l / 2, x, cy + l / 2, w, col); }
+        if (G.hit_marker > 0 || G.kill_marker > 0) {
+            uint32_t hc = G.kill_marker > 0 ? 0xFF3030 : 0xFFFFFF; float a = (G.kill_marker > 0 ? 7.0f + (float)G.kill_marker * 0.5f : 7.0f) * U, b = a + 8 * U, hw = 2.5f * U;
+            arc_draw_line2d(cx - b, cy - b, cx - a, cy - a, hw, hc); arc_draw_line2d(cx + a, cy - a, cx + b, cy - b, hw, hc);
+            arc_draw_line2d(cx - b, cy + b, cx - a, cy + a, hw, hc); arc_draw_line2d(cx + a, cy + a, cx + b, cy + b, hw, hc);
+        }
+    }
+    /* top left: score */
+    hud(M, 14 * U, 40, 0xFFFFFF, L, arc_fmt("SCORE %d", (int)(G.shown_score + 0.5f)));
+    hud(M, 54 * U, 20, 0xB8C4D0, L, arc_fmt("BEST %d    KILLS %d", G.best, G.kills));
+    /* top middle: the wave, and how much of it is left */
+    if (G.phase <= PHASE_BETWEEN) {
+        int left = count_kind(-1) + G.to_spawn, all = arc_mini(3 + 2 * G.wave, 24);
+        hud(cx, 12 * U, 24, 0xFFC040, C, arc_fmt("WAVE %d", G.wave));
+        bar(cx - 90 * U, 42 * U, 180 * U, 5 * U, 1 - (float)left / (float)all, 0xFFC040);
+        if (left > 0) hud(cx, 50 * U, 18, 0xB8C4D0, C, arc_fmt("%d LEFT", left));
+    }
+    if (G.combo > 1) {   /* right of the crosshair: the combo and the time it has left */
+        float k = (float)G.combo_t / (float)COMBO_TICKS, px = 38 + 12 * arc_clampf((float)(G.combo_t - COMBO_TICKS + 12) / 12.0f, 0, 1);
+        uint32_t col = mix_rgb(0xFFE060, 0xFF4060, arc_clampf((float)(G.combo - 2) / 4.0f, 0, 1));
+        hud(cx + 150 * U, cy - 30 * U, px, col, L, arc_fmt("x%d", G.combo < 5 ? G.combo : 5));
+        hud(cx + 200 * U, cy - 14 * U, 18, 0xFFFFFF, L, arc_fmt("%d KILLS", G.combo));
+        bar(cx + 150 * U, cy + 16 * U, 110 * U, 4 * U, k, col);
+    }
+    {   /* bottom left: health, in ten blocks; what was just lost stays white for a moment */
+        float x = M, y = SH - 44 * U, w = 25 * U, h = 18 * U; uint32_t col = G.health > 50 ? 0x60E080 : G.health > 25 ? 0xFFC040 : 0xFF4040;
+        for (int i = 0; i < 10; i++) {
+            float lo = (float)i * 10, xx = x + (float)i * (w + 3 * U);
+            arc_draw_rect(xx, y, w, h, arc_rgba(0x000000, 0.45f));
+            arc_draw_rect(xx, y, w * arc_clampf((G.hp_shown - lo) / 10, 0, 1), h, 0xFFFFFF);
+            arc_draw_rect(xx, y, w * arc_clampf(((float)G.health - lo) / 10, 0, 1), h, col);
+        }
+        hud(x, y - 40 * U, 34, col, L, arc_fmt("%d", G.health));
+        hud(x + 66 * U, y - 28 * U, 18, 0xB8C4D0, L, "HEALTH");
+        float ux = x + 160 * U;
+        if (G.dmg_up) ux += hud(ux, y - 28 * U, 18, POWERS[PW_DAMAGE].rgb, L, arc_fmt("DAMAGE +%d%%", 25 * G.dmg_up)) + 14 * U;
+        if (G.mag_up) hud(ux, y - 28 * U, 18, POWERS[PW_MAG].rgb, L, arc_fmt("MAGAZINE %d", mag_size()));
+    }
+    {   /* bottom right: ammo, a pip a shot; the running power-ups stand on top */
+        int cap = mag_size(); float pw = arc_minf(12 * U, 260 * U / (float)cap), x1 = SW - M;
+        for (int i = 0; i < cap; i++) arc_draw_rect(x1 - (float)(cap - i) * pw, SH - 44 * U, pw - 3 * U, 18 * U, i < G.mag ? (G.mag <= cap / 4 ? 0xFF6040 : 0xFFE0A0) : arc_rgba(0x000000, 0.45f));
+        hud(x1, SH - 88 * U, 42, G.mag == 0 ? 0xFF5050 : 0xFFFFFF, R, arc_fmt("%d / %d", G.mag, G.reserve));
+        float y = SH - 126 * U;
+        for (int i = 0; i < PW_TIMED; i++) if (G.power[i] > 0) {
+            if (G.power[i] > 120 || (G.power[i] / 10) % 2) hud(x1, y, 24, POWERS[i].rgb, R, POWERS[i].title);
+            bar(x1 - 150 * U, y + 27 * U, 150 * U, 4 * U, (float)G.power[i] / (float)POWERS[i].ticks, POWERS[i].rgb);
+            y -= 40 * U;
+        }
+    }
+    if (G.reload > 0) {
+        bar(cx - 60 * U, cy + 44 * U, 120 * U, 5 * U, 1.0f - (float)G.reload / 80.0f, 0xFFC040);
+        hud(cx, cy + 52 * U, 20, 0xFFC040, C, "RELOADING");
+    } else if (G.mag == 0 && G.phase < PHASE_DYING)
+        hud(cx, cy + 44 * U, 22, 0xFF5050, C, G.reserve > 0 ? "R TO RELOAD" : "NO AMMO");
+    if (G.hurt_dir_t > 0) {   /* a red arrow toward whoever hit you */
+        float rel = arc_wrap_angle(G.hurt_dir - G.yaw), a = (float)G.hurt_dir_t / 60.0f;
+        float sx = -arc_sinf(rel), sy = -arc_cosf(rel), d = 90 * U, e = 14 * U;   /* screen: right is -rel */
+        arc_v2 tip = arc_v2_make(cx + sx * (d + 22 * U), cy + sy * (d + 22 * U)), l = arc_v2_make(cx + sx * d - sy * e, cy + sy * d + sx * e), rr = arc_v2_make(cx + sx * d + sy * e, cy + sy * d - sx * e);
+        uint32_t col = arc_rgba(0xFF3030, a);
+        arc_draw_line2d(l.x, l.y, tip.x, tip.y, 4 * U, col); arc_draw_line2d(rr.x, rr.y, tip.x, tip.y, 4 * U, col);
+    }
+    if (G.hurt_flash > 0) arc_draw_rect(0, 0, SW, SH, arc_rgba(0xFF2020, 0.3f * (float)G.hurt_flash / 20.0f));
+    if (G.got_t > 0 && G.phase < PHASE_DYING) {   /* the power-up you just took */
+        float t = 1 - (float)G.got_t / 110.0f, sc = t < 0.12f ? arc_ease_out_back(t / 0.12f) : 1, a = t > 0.75f ? (1 - t) * 4 : 1; uint32_t rgb = POWERS[G.got].rgb;
+        float w = 330 * U * sc, y = SH * 0.76f;
+        arc_draw_rect(cx - w / 2, y, w, 44 * U, arc_rgba(0x000000, 0.45f * a));
+        arc_draw_rect(cx - w / 2, y, w, 3 * U, arc_rgba(rgb, a)); arc_draw_rect(cx - w / 2, y + 41 * U, w, 3 * U, arc_rgba(rgb, a));
+        if (sc > 0.2f) hud(cx, y + 5 * U, 34 * sc, arc_rgba(rgb, a), C, POWERS[G.got].title);
+    }
+    if (G.phase == PHASE_BETWEEN || (G.phase == PHASE_PLAY && G.banner < 90)) {
+        float t = arc_clampf((float)G.banner / 20.0f, 0, 1), sc = arc_ease_out_back(t);
+        const char *msg = G.phase == PHASE_BETWEEN ? arc_fmt("WAVE %d CLEAR", G.wave) : arc_fmt("WAVE %d", G.wave);
+        if (sc > 0.1f) hud(cx, SH * 0.2f, 76 * sc, 0xFFC040, C, msg);
+        if (t >= 1) hud(cx, SH * 0.2f + 80 * U, 24, 0xFFFFFF, C, G.phase == PHASE_BETWEEN ? (count_drops() ? "SUPPLY DROP IN THE YARD" : "GET READY") : "SCRAP THEM ALL");
+    }
+    if (!G.captured && G.phase < PHASE_DYING && !arc_headless()) hud(cx, SH * 0.72f, 26, 0xFFFFFF, C, "CLICK TO PLAY  -  ESC LETS GO OF THE MOUSE");
+    if (G.phase == PHASE_OVER) {
+        arc_draw_rect(0, 0, SW, SH, arc_rgba(0x000000, 0.55f));
+        hud(cx, SH * 0.26f, 92, 0xFF6060, C, "SCRAPPED");
+        hud(cx, SH * 0.26f + 100 * U, 48, 0xFFFFFF, C, G.score >= G.best && G.score > 0 ? arc_fmt("NEW BEST %d", G.score) : arc_fmt("SCORE %d   BEST %d", G.score, G.best));
+        hud(cx, SH * 0.26f + 160 * U, 26, 0xC0C8D0, C,
+            arc_fmt("WAVE %d    KILLS %d    HEADSHOTS %d    BEST COMBO %d    ACCURACY %d%%", G.wave, G.kills, G.headshots, G.best_combo, G.shots ? arc_mini(100, G.hits * 100 / G.shots) : 0));
+        hud(cx, SH * 0.26f + 220 * U, 30, 0xFFC040, C, "R TO RESTART");
+    }
+}
+
 static void draw(float alpha) {
     (void)alpha;
-    arc_camera cam = arc_cam_rig_camera(&rig); arc_set_camera(&cam);
+    arc_camera cam = arc_cam_rig_camera(&rig);
+    { arc_v3 rt = right_of(G.yaw); cam.up = arc_v3_add(cam.up, arc_v3_scale(rt, G.roll)); }
+    arc_set_camera(&cam);
+    {   /* the lens: colour fringes when it hurts, a closing dark edge when you are nearly done */
+        float low = G.health <= 25 && G.phase < PHASE_DYING ? 0.5f + 0.5f * arc_cosf((float)(G.banner % 50) * 0.12566f) : 0;
+        arc_set_post(&(arc_post){ .bloom = 0.4f, .bloom_threshold = 1.6f, .tonemap = true, .exposure = 1.9f, .vignette = 0.25f + 0.3f * low, .contrast = 0.05f, .fxaa = true,
+                                  .aberration = arc_clampf(G.hurt_fx * 0.8f + 0.15f * low, 0, 1), .ssao = 0.9f, .ssao_radius = 0.5f, .ssao_ambient = true });
+    }
     arc_set_sky_ex(0x2C4884, 0xD08848, 0x302820);
     arc_set_fog(0xC08858, 22, 70);
     arc_set_light(arc_v3_make(-0.75f, 0.62f, 0.45f), 0xFFC890, 0x586078);   /* a low evening sun */
@@ -721,61 +1061,13 @@ static void draw(float alpha) {
             arc_light_point(enemy_centre(e), 0xFF3020, 0.9f, 4);
         }
     }
+    draw_drops(); draw_flashes();
     arc_draw_decals();
     arc_shots_draw();
     arc_draw_particles();
     draw_gun();
 
-    /* HUD */
-    float SW = (float)arc_width(), SH = (float)arc_height(), cx = SW / 2, cy = SH / 2;
-    {   /* the crosshair opens up as the gun kicks; white ticks on a hit, red on a kill */
-        float gap = 6 + G.kick * 300; uint32_t col = 0xFFFFFF;
-        arc_draw_line2d(cx - gap - 8, cy, cx - gap, cy, 2, col); arc_draw_line2d(cx + gap, cy, cx + gap + 8, cy, 2, col);
-        arc_draw_line2d(cx, cy - gap - 8, cx, cy - gap, 2, col); arc_draw_line2d(cx, cy + gap, cx, cy + gap + 8, 2, col);
-        if (G.hit_marker > 0 || G.kill_marker > 0) {
-            uint32_t hc = G.kill_marker > 0 ? 0xFF3030 : 0xFFFFFF; float a = 7, b = 14;
-            arc_draw_line2d(cx - b, cy - b, cx - a, cy - a, 2.5f, hc); arc_draw_line2d(cx + a, cy - a, cx + b, cy - b, 2.5f, hc);
-            arc_draw_line2d(cx - b, cy + b, cx - a, cy + a, 2.5f, hc); arc_draw_line2d(cx + a, cy + a, cx + b, cy + b, 2.5f, hc);
-        }
-    }
-    arc_draw_textf(16, 12, 3, 0xFFFFFF, "SCORE %d", (int)(G.shown_score + 0.5f));
-    arc_draw_textf(16, 42, 2, 0xC0C8D0, "WAVE %d   KILLS %d   BEST %d", G.wave, G.kills, G.best);
-    {   /* health */
-        float hw = 220, hp = (float)G.health / 100.0f; uint32_t col = G.health > 50 ? 0x60E080 : G.health > 25 ? 0xFFC040 : 0xFF4040;
-        arc_draw_rect(16, SH - 40, hw + 4, 22, arc_rgba(0x000000, 0.5f));
-        arc_draw_rect(18, SH - 38, hw * hp, 18, col);
-        arc_draw_text_ex(18 + hw / 2, SH - 36, 2, 0xFFFFFF, ARC_TEXT_CENTER | ARC_TEXT_OUTLINE, arc_fmt("HEALTH %d", G.health));
-    }
-    arc_draw_text_ex(SW - 16, SH - 50, 4, G.mag == 0 ? 0xFF5050 : 0xFFFFFF, ARC_TEXT_RIGHT | ARC_TEXT_OUTLINE, arc_fmt("%d / %d", G.mag, G.reserve));
-    if (G.reload > 0) {
-        arc_draw_rect(cx - 60, cy + 40, 120, 6, arc_rgba(0x000000, 0.5f));
-        arc_draw_rect(cx - 60, cy + 40, 120 * (1.0f - (float)G.reload / 80.0f), 6, 0xFFC040);
-        arc_draw_text_ex(cx, cy + 52, 2, 0xFFC040, ARC_TEXT_CENTER | ARC_TEXT_OUTLINE, "RELOADING");
-    } else if (G.mag == 0 && G.phase < PHASE_DYING)
-        arc_draw_text_ex(cx, cy + 40, 2, 0xFF5050, ARC_TEXT_CENTER | ARC_TEXT_OUTLINE, G.reserve > 0 ? "R TO RELOAD" : "NO AMMO");
-    if (G.hurt_dir_t > 0) {   /* a red arrow toward whoever hit you */
-        float rel = arc_wrap_angle(G.hurt_dir - G.yaw), a = (float)G.hurt_dir_t / 60.0f;
-        float sx = -arc_sinf(rel), sy = -arc_cosf(rel), r = 90;   /* screen: right is -rel */
-        arc_v2 tip = arc_v2_make(cx + sx * (r + 22), cy + sy * (r + 22)), l = arc_v2_make(cx + sx * r - sy * 14, cy + sy * r + sx * 14), rr = arc_v2_make(cx + sx * r + sy * 14, cy + sy * r - sx * 14);
-        uint32_t col = arc_rgba(0xFF3030, a);
-        arc_draw_line2d(l.x, l.y, tip.x, tip.y, 4, col); arc_draw_line2d(rr.x, rr.y, tip.x, tip.y, 4, col);
-    }
-    if (G.hurt_flash > 0) arc_draw_rect(0, 0, SW, SH, arc_rgba(0xFF2020, 0.3f * (float)G.hurt_flash / 20.0f));
-    if (G.phase == PHASE_BETWEEN || (G.phase == PHASE_PLAY && G.banner < 90)) {
-        float t = arc_clampf((float)G.banner / 20.0f, 0, 1), sc = 4.0f * arc_ease_out_back(t);
-        const char *msg = G.phase == PHASE_BETWEEN ? arc_fmt("WAVE %d CLEAR", G.wave) : arc_fmt("WAVE %d", G.wave);
-        if (sc > 0.1f) arc_draw_text_ex(cx, SH / 4, sc, 0xFFC040, ARC_TEXT_CENTER | ARC_TEXT_OUTLINE, msg);
-    }
-    if (!G.captured && G.phase < PHASE_DYING && !arc_headless())
-        arc_draw_text_ex(cx, SH * 0.7f, 2, 0xFFFFFF, ARC_TEXT_CENTER | ARC_TEXT_OUTLINE, "CLICK TO PLAY - ESC LETS GO OF THE MOUSE");
-    if (G.phase == PHASE_OVER) {
-        arc_draw_rect(0, 0, SW, SH, arc_rgba(0x000000, 0.5f));
-        arc_draw_text_ex(cx, SH / 3, 5, 0xFF6060, ARC_TEXT_CENTER | ARC_TEXT_OUTLINE, "SCRAPPED - R to restart");
-        arc_draw_text_ex(cx, SH / 3 + 60, 3, 0xFFFFFF, ARC_TEXT_CENTER | ARC_TEXT_OUTLINE,
-                         G.score >= G.best && G.score > 0 ? arc_fmt("NEW BEST %d", G.score) : arc_fmt("SCORE %d   BEST %d", G.score, G.best));
-        arc_draw_text_ex(cx, SH / 3 + 100, 2, 0xC0C8D0, ARC_TEXT_CENTER | ARC_TEXT_OUTLINE,
-                         arc_fmt("WAVE %d   KILLS %d   HEADSHOTS %d   ACCURACY %d%%", G.wave, G.kills, G.headshots, G.shots ? G.hits * 100 / G.shots : 0));
-    }
+    draw_hud();
 }
 
 static void dump(arc_json *j) {
@@ -784,6 +1076,9 @@ static void dump(arc_json *j) {
     arc_json_int_k(j, "best", G.best); arc_json_int_k(j, "kills", G.kills); arc_json_int_k(j, "headshots", G.headshots);
     arc_json_int_k(j, "health", G.health); arc_json_int_k(j, "mag", G.mag); arc_json_int_k(j, "reserve", G.reserve);
     arc_json_bool_k(j, "reloading", G.reload > 0);
+    arc_json_int_k(j, "mag_size", mag_size()); arc_json_int_k(j, "shot_damage", shot_damage()); arc_json_int_k(j, "combo", G.combo); arc_json_int_k(j, "best_combo", G.best_combo);
+    arc_json_obj_k(j, "power"); for (int i = 0; i < PW_TIMED; i++) arc_json_int_k(j, POWERS[i].name, G.power[i]); arc_json_end(j);   /* ticks left */
+    arc_json_arr_k(j, "drops"); for (int i = 0; i < MAX_DROPS; i++) if (G.d[i].on) { arc_json_obj(j); arc_json_str_k(j, "kind", POWERS[G.d[i].kind].name); arc_json_num_k(j, "x", G.d[i].p.x); arc_json_num_k(j, "y", G.d[i].y); arc_json_num_k(j, "z", G.d[i].p.z); arc_json_end(j); } arc_json_end(j);
     arc_json_num_k(j, "x", G.pos.x); arc_json_num_k(j, "y", G.pos.y); arc_json_num_k(j, "z", G.pos.z);
     arc_json_num_k(j, "yaw_deg", G.yaw * 57.29578f); arc_json_num_k(j, "pitch_deg", G.pitch * 57.29578f);
     arc_json_int_k(j, "shots", G.shots); arc_json_int_k(j, "hits", G.hits);
@@ -802,6 +1097,7 @@ static void dump(arc_json *j) {
     arc_json_end(j);
 }
 static int kind_of(const char *s) { return !strcmp(s, "drone") ? E_DRONE : E_WALKER; }
+static int power_of(const char *s) { for (int i = 0; i < PW_KINDS; i++) if (!strcmp(s, POWERS[i].name)) return i; return -1; }
 static void clear_enemies(void) { for (int i = 0; i < MAX_ENEMIES; i++) G.e[i].on = false; G.to_spawn = 0; arc_shots_clear(); }
 static bool command(const char *name, int argc, const char **argv) {
     if (!strcmp(name, "look") && argc >= 1) { G.yaw = arc_wrap_angle((float)atof(argv[0]) / 57.29578f); G.pitch = argc >= 2 ? (float)atof(argv[1]) / 57.29578f : 0; return true; }
@@ -817,6 +1113,8 @@ static bool command(const char *name, int argc, const char **argv) {
         for (int i = 0; i < MAX_BARRELS; i++) if (!G.b[i].on) { G.b[i] = (Barrel){ true, 0, arc_v3_make((float)atof(argv[0]), 0, (float)atof(argv[1])) }; break; }
         return true;
     }
+    if (!strcmp(name, "power") && argc >= 1 && power_of(argv[0]) >= 0) { take_power(power_of(argv[0])); return true; }
+    if (!strcmp(name, "drop") && argc >= 3 && power_of(argv[0]) >= 0) { add_drop(power_of(argv[0]), arc_v3_make((float)atof(argv[1]), 0, (float)atof(argv[2])), argc >= 4 ? (float)atof(argv[3]) : 0.5f); return true; }
     if (!strcmp(name, "wave") && argc >= 1) { clear_enemies(); start_wave(atoi(argv[0])); return true; }
     if (!strcmp(name, "clear")) { clear_enemies(); return true; }
     if (!strcmp(name, "health") && argc >= 1) { G.health = atoi(argv[0]); return true; }

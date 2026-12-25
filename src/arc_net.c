@@ -1386,10 +1386,10 @@ static void net_fill_desc(const arc_net_desc *d) {
     N->desc.game = N->d_game; N->desc.version = N->d_version; N->desc.name = N->d_name;
     N->desc.relay = N->d_relay[0] ? N->d_relay : NULL;
     if (N->desc.turns != ARC_NET_TURNS_SIMULTANEOUS) N->desc.turns = ARC_NET_TURNS_ALTERNATE;
+    if (N->desc.max_players <= 0 && N->desc.mode == ARC_NET_ROLLBACK) N->desc.max_players = 4;   /* (0.10.50: as before; up to 16 when asked for) */
     if (N->desc.max_players <= 0 || N->desc.max_players > NET_MAXP) N->desc.max_players = NET_MAXP;
     if (N->desc.max_players < 2) N->desc.max_players = 2;
     if (!N->desc.port) N->desc.port = ARC_NET_PORT;
-    if (N->desc.mode == ARC_NET_ROLLBACK && N->desc.max_players > ARC_NET_ROLLBACK_PLAYERS) N->desc.max_players = ARC_NET_ROLLBACK_PLAYERS;
 }
 void arc_net_setup(const arc_net_desc *d) { net_fill_desc(d); NET->desc_set = true; }
 /* ---- 0.8.5 online: the relay ---- */
@@ -1467,7 +1467,6 @@ bool arc_net_host_online(void) {
     if (N->mode != MODE_OFFLINE) { net_set_message("already in a session (arc_net_leave first)"); printf("ARC error net host_online: %s\n", N->message); fflush(stdout); return false; }
     if (!N->desc_set) { net_fill_desc(NULL); N->desc_set = true; }
     if (N->cfg_mode >= 0) N->desc.mode = N->cfg_mode;   /* 0.10.4: rollback matches play online too (UDP through the relay; 0.10.43 the room's link where there is no UDP) */
-    if (N->desc.mode == ARC_NET_ROLLBACK && N->desc.max_players > ARC_NET_ROLLBACK_PLAYERS) N->desc.max_players = ARC_NET_ROLLBACK_PLAYERS;
     return net_online_open(NCORE_OP_CREATE, NULL, false);
 }
 bool arc_net_join_online(const char *code) {
@@ -1498,7 +1497,7 @@ bool arc_net_host(const arc_net_desc *d) {
 #endif
     if (N->mode != MODE_OFFLINE) { net_set_message("already in a session (arc_net_leave first)"); printf("ARC error net host: %s\n", N->message); fflush(stdout); return false; }
     if (d || !N->desc_set) net_fill_desc(d);
-    if (N->cfg_mode >= 0) { N->desc.mode = N->cfg_mode; if (N->desc.mode == ARC_NET_ROLLBACK && N->desc.max_players > ARC_NET_ROLLBACK_PLAYERS) N->desc.max_players = ARC_NET_ROLLBACK_PLAYERS; }
+    if (N->cfg_mode >= 0) { N->desc.mode = N->cfg_mode; }
     N->port = N->desc.port;
     if (N->memory) {
         int slot = -1; for (int i = 0; i < 8; i++) if (!g_memhosts[i].host) { slot = i; break; }
@@ -1998,14 +1997,14 @@ bool arc__net_state_read(arc_reader *r, bool commit) {
 /* ---- dump ---- */
 void arc__net_dump_json(arc_json *j) {
     net_machine *N = NET;
-    if (!N->touched && N->status == ARC_NET_OFFLINE) return;
+    if (!N->touched && N->status == ARC_NET_OFFLINE && !N->rb && N->cfg_mode < 0) return;   /* (0.10.50: also with a mode chosen, or a synctest) */
     arc_json_obj_k(j, "net");
     arc_json_str_k(j, "status", arc_net_status_name(N->status));
     if (N->message[0]) arc_json_str_k(j, "message", N->message);
     arc_json_bool_k(j, "host", arc_net_is_host());
     arc_json_int_k(j, "local", arc_net_local_player());
     arc_json_int_k(j, "seq", N->napplied); arc_json_int_k(j, "received", N->log_n);
-    arc_json_bool_k(j, "started", N->V.started);
+    arc_json_bool_k(j, "started", N->V.started); arc_json_int_k(j, "max_players", N->desc.max_players);   /* 0.10.50 */
     arc_json_int_k(j, "seed", (long long)N->V.seed);
     arc_json_int_k(j, "turn", N->V.turn); arc_json_int_k(j, "owner", arc_net_turn_owner());
     arc_json_str_k(j, "last_hash", arc_fmt("%016llx", (unsigned long long)N->last_hash)); arc_json_int_k(j, "last_hash_seq", N->last_hash_seq);
@@ -2158,6 +2157,9 @@ void arc__net_agent(int argc, const char **argv, const char *line) {
         if (argc > 2) d.port = atoi(argv[2]);
         if (argc > 3) d.max_players = atoi(argv[3]);
         if (arc_net_host(&d)) printf("ARC ok net host port=%d\n", N->port);
+    } else if (!strcmp(sub, "max_players")) {   /* 0.10.50, before hosting */
+        if (argc > 2 && N->mode == MODE_OFFLINE && !N->online) { arc_net_desc m = N->desc; m.max_players = atoi(argv[2]); arc_net_setup(&m); }
+        printf("ARC ok net max_players %d\n", N->desc.max_players);
     } else if (!strcmp(sub, "join")) { if (argc < 3) printf("ARC error net join ADDRESS\n"); else if (arc_net_join(argv[2])) printf("ARC ok net join %s\n", argv[2]); }
     else if (!strcmp(sub, "leave")) { arc_net_leave(); printf("ARC ok net leave\n"); }
     else if (!strcmp(sub, "find")) {

@@ -171,6 +171,61 @@ expect frame.cutaway.on == false
 expect frame.cutaway.cap == "#292929"
 ```
 
+## Power-ups change the blaster
+
+```arc-check
+game .
+do clear; freeze; god; look 0 0; power triple; fire; step 2
+# a triple shot fires three, for one round of ammo
+expect game.shots == 3
+expect game.mag == 11
+expect game.power.triple > 890
+# blast rounds explode: the walker you didn't aim at is hurt too
+do restart; clear; freeze; god; power blast; spawn_at 19 25 walker; spawn_at 20.3 25 walker; look 0 -6; fire; step 3
+expect game.list[0].hp < 40
+expect game.list[1].hp < 60
+# the rail gun goes through a whole line, at three times the damage
+do restart; clear; freeze; god; power rail; spawn_at 19 23 walker; spawn_at 19 24.6 walker; spawn_at 19 26.2 walker; look 0 -4; fire; step 3
+expect game.kills == 3
+expect game.mag == 11
+expect game.combo == 3
+# 100, then x2, then x3
+expect game.score == 600
+expect frame.texts[*].text contains "x3"
+# rapid fire: more than twice the shots in a second
+do restart; clear; freeze; god; look 0 0; power rapid; ammo 12 60; power mag; step 2
+expect game.mag_size == 18
+expect game.mag == 18
+# upgrades add up and last; the timed ones run out (the clock runs only during a wave)
+do power damage; power damage; step 1
+expect game.shot_damage == 30
+do spawn_at 35 35 walker; step 730
+expect game.power.rapid == 0
+expect game.shot_damage == 30
+expect game.mag_size == 18
+```
+
+## Drops: every fourth kill, and one from the sky after a wave
+
+```arc-check
+game .
+do clear; freeze; god; look 0 0
+do spawn_at 19 22 walker; spawn_at 19 23.6 walker; spawn_at 19 25.2 walker; spawn_at 19 26.8 walker; power rail; look 0 -4; fire; step 3
+expect game.kills == 4
+# the wave is over: its upgrade is on the way down, next to what the fourth robot dropped
+expect game.drops[*].kind contains "mag"
+do step 25
+expect frame.texts[*].text contains "SUPPLY DROP"
+do step 75; tp 19 23; step 5
+expect game.mag_size == 18
+expect frame.texts[*].text contains "MAGAZINE +6"
+# one you drop yourself: walk into it
+do drop blast 25 19; step 60; tp 25 19; step 2
+expect game.power.blast > 700
+do state_check
+expect game.phase exists
+```
+
 ## Light
 
 ```arc-check
