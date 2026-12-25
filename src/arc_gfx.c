@@ -2030,6 +2030,38 @@ void arc_set_fog_exp(uint32_t rgb, float density) {
     R.fog[0] = 0; R.fog[1] = 0; R.fog[2] = density > 0 ? 1.0f : 0.0f; R.fog[3] = density > 0 ? density : 0;
     if (R.in_frame && R.pass_count) pass_copy_view(cur_pass());
 }
+/* 0.10.54 haze: kept until changed; worked out per view at the end of the frame (haze_passes) */
+static arc_haze g_haze; static bool g_haze_on;
+static float hz_def(float v, float d) { return v < 0 ? 0.0f : v > 0 ? v : d; }
+void arc_set_haze(const arc_haze *h) { g_haze_on = h && h->density > 0; if (g_haze_on) g_haze = *h; }
+static void haze_pass(arc__pass *p) {
+    const arc_haze *h = &g_haze; float *z = p->hz; bool ln = p->mamb[3] > 0.5f; float amb = hz_def(h->ambient, 1), a[3] = { p->mamb[0], p->mamb[1], p->mamb[2] };
+    if (p->lgrid) arc__lg_air(p->eye, ln, a);
+    z[0] = arc_minf(h->density, 100.0f); z[1] = h->height; z[2] = h->falloff > 0 ? 1.0f / arc_maxf(h->falloff, 1e-3f) : 0; z[3] = hz_def(h->distance, 40);
+    if (z[2] <= 0) z[1] = 0;
+    arc__unpack_rgb(h->rgb ? h->rgb : 0xFFFFFF, z + 4); z[7] = hz_def(h->sun, 1);
+    for (int i = 0; i < 3; i++) z[8 + i] = a[i] * amb;
+    z[11] = hz_def(h->lamps, 1); z[12] = arc_minf(hz_def(h->forward, 0.5f), 0.9f); z[13] = (float)arc_clampi(h->steps > 0 ? h->steps : 32, 8, 64);
+    z[14] = arc_clampf(h->noise, 0, 1); z[15] = h->noise_scale > 0 ? h->noise_scale : 0.5f;
+    double t = arc_time() * z[15]; z[16] = (float)(h->wind.x * t); z[17] = (float)(h->wind.y * t); z[18] = (float)(h->wind.z * t); z[19] = ln ? 1.0f : 0.0f;
+    const float *m = p->ivp; bool persp = fabsf(m[11]) > 1e-9f; z[20] = m[11]; z[21] = m[15]; z[22] = persp ? 1.0f : 0.0f; z[23] = sqrtf(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
+}
+static void haze_passes(void) {   /* once a view: with its last pass that draws 3D (a view can be split by a render target drawn in the middle) */
+    if (!g_haze_on) return;
+    for (int pi = R.pass_count - 1; pi >= 0; pi--) {
+        arc__pass *p = &R.passes[pi]; if ((p->target && !p->vport) || p->mirror || !(p->mb_count || p->imm_count)) continue;
+        haze_pass(p); p->haze = true;
+        for (int k = pi + 1; k < R.pass_count && !(R.passes[k].target == p->target && R.passes[k].clear); k++) if (R.passes[k].target == p->target && R.passes[k].haze) { p->haze = false; break; }
+    }
+}
+void arc__haze_json(arc_json *j) {   /* frame.haze */
+    if (!g_haze_on) return;
+    int views = 0; const arc__pass *q = NULL; for (int i = 0; i < R.pass_count; i++) if (R.passes[i].haze) { views++; q = &R.passes[i]; }
+    arc_json_obj_k(j, "haze"); arc_json_num_k(j, "views", views);
+    if (q) { const float *z = q->hz; arc_json_num_k(j, "density", z[0]); arc_json_num_k(j, "distance", z[3]); arc_json_num_k(j, "steps", z[13]); arc_json_num_k(j, "sun", z[7]); arc_json_num_k(j, "lamps", z[11]);
+        arc_json_bool_k(j, "sun_shadows", q->shadow[0] > 0); arc_json_num_k(j, "shadow_lamps", q->lsh_n); }
+    arc_json_end(j);
+}
 void arc_set_rim(uint32_t rgb, float power) {
     arc__unpack_rgb(rgb & 0xFFFFFF, R.rim); R.rim[3] = power > 0.1f ? power : 0.1f;
     if (R.in_frame && R.pass_count) pass_copy_view(cur_pass());
@@ -3252,7 +3284,7 @@ static int refl_pass_one(int nb, int vport) {
     memset(M->post, 0, sizeof M->post); M->soft = 0; M->shadow[0] = 0;
     if (M->sky[3] > 0) memcpy(M->sky_ivp, arc_m4_inverse(M->view_proj_std).m, sizeof M->sky_ivp);
     M->imm_count = M->line_count = M->b2_count = M->ltri_count = 0;
-    M->mirror = 1; M->clip[0] = 0; M->clip[1] = 1; M->clip[2] = 0; M->clip[3] = -(y + 0.005f); M->refl_tex = 0; M->water = 0;
+    M->mirror = 1; M->clip[0] = 0; M->clip[1] = 1; M->clip[2] = 0; M->clip[3] = -(y + 0.005f); M->refl_tex = 0; M->water = 0; M->haze = false; memset(M->hz, 0, sizeof M->hz);
     pass_lights(M, P->nlights, vport);   /* its own tiles: the mirrored view */
     M->lsh_n = 0;   /* no light shadows in the mirror (as no sun shadows) */
     int mb0 = nb, ranges[2][2] = { { P->mb_first, P->mb_count }, { P->mb_first + P->mb_count, P->tb_count } };
@@ -3397,6 +3429,7 @@ static void gfx_end_mode(int mode) {
         }
         memcpy(p->ivp, iv.m, sizeof p->ivp);
     }
+    haze_passes();   /* 0.10.54 */
 
     nb = refl_pass(nb);   /* 0.8.7 */
     R.mesh_batch_count = nb;
@@ -3806,6 +3839,7 @@ void arc__frame_json(arc_json *j) {
     arc_json_arr_k(j, "size"); arc_json_num(j, W); arc_json_num(j, H); arc_json_end(j);
     int targets = 0; for (int pi = 0; pi < R.pass_count; pi++) targets += R.passes[pi].target != 0;
     arc__sh_frame_json(j);   /* 0.10.52 */
+    arc__haze_json(j);
     arc_json_num_k(j, "passes", R.pass_count); arc_json_num_k(j, "target_passes", targets);
     {   /* 0.10.11 lines: thin and thick segments this frame, the widest (pixels) and the brightest glow; dropped draws */
         int thin = 0, tv = 0; for (int pi = 0; pi < R.pass_count; pi++) { thin += R.passes[pi].line_count / 2; tv += R.passes[pi].ltri_count; }

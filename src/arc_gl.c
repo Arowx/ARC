@@ -347,6 +347,7 @@ static const char *MESH_FS =
     "  float t = 0.0; vec3 r = vec3(0.0); for (int i = 0; i < 4; i++) { t += b[i]; r += b[i] * c[i].rgb; }\n"
     "  return vec4(t > 0.0 ? r / t : vec3(0.0), 1.0);\n"
     "}\n"
+    "uniform highp vec4 u_hz0;\n" ARC__HAZE_VEIL   /* 0.10.54 */
     "#ifdef ARC_USER\nflat in vec3 v_org;\n#endif\n"
     "/*USER*/"
     "void main() {\n"
@@ -483,6 +484,7 @@ static const char *MESH_FS =
     "    vec4 sp = u_ivp * vec4(gl_FragCoord.xy / u_soft.xy * 2.0 - 1.0, sd * 2.0 - 1.0, 1.0);\n"
     "    o_col.a *= clamp(length(sp.xyz / sp.w - v_wp) / -v_fx0.y, 0.0, 1.0);\n"
     "  }\n"
+    "  if (u_hz0.x > 0.0 && u_opaque < 0.5) o_col.a *= hz_veil(u_eye.xyz, v_wp, u_hz0);\n"   /* 0.10.54 */
     "}\n";
 /* shadow map: depth only; textures with cut-out alpha cut out their shadow too */
 static const char *SHADOW_FS =
@@ -511,6 +513,18 @@ static const char *SKY_FS =   /* the same gradient as the soft renderer's sky_fi
    mirror pass on 9, the game's normal map on 7. u_vs: width, height, flip, reversed-Z; u_rp: mirror on,
    surfaces that can cover this one, 1/w, 1/h; u_wo: those (0.10.40), 2 vec4 each: its area, { level, area kind };
    the world mask on 16 */
+/* 0.10.54 haze: ARC__HAZE_SRC with this language's names; u_two: 0 the half-size march, 1 the joining over the picture */
+static const char *HAZE_FS =
+    "uniform highp sampler2D u_depth, u_half; uniform highp sampler2DShadow u_shadow, u_lshadow; uniform highp usampler2D u_ltile; uniform float u_two; out vec4 o_col;\n"
+    "uniform vec4 hz[8]; uniform vec4 sh, shc, ld, mlc, cp[3]; uniform mat4 cvp[3], ivp;\n"
+    "#define HZ_LOOP\n#define HZ_MUL(m, v) ((m) * (v))\n#define HZ_CMP(at, r) texture(u_shadow, vec3(at, r))\n#define HZ_LCMP(at, r) texture(u_lshadow, vec3(at, r))\n"
+    "#define HZ_DEP(p) texelFetch(u_depth, p, 0).r\n#define HZ_HALF(p) texelFetch(u_half, p, 0)\n"
+    "vec4 HZ_LT(int li, int k) { int i = li * 4 + k; return uintBitsToFloat(texelFetch(u_ltile, ivec2(i & 63, 37 + (i >> 6)), 0)); }\n"
+    "uint HZ_TILE(int x, int y) { int t = y * 16 + x; return texelFetch(u_ltile, ivec2(t >> 2, 36), 0)[t & 3]; }\n"
+    "int HZ_IDX(int at) { return int(texelFetch(u_ltile, ivec2((at >> 2) & 63, at >> 8), 0)[at & 3]); }\n"
+    "vec3 toE(vec3 c) { c = max(c, 0.0); return mix(c, pow(c, vec3(1.0 / 2.2)), lessThan(c, vec3(1.0))); }\n"
+    ARC__HAZE_SRC
+    "void main() { ivec2 q = ivec2(gl_FragCoord.xy); if (u_two < 0.5) o_col = hz_march(q); else o_col = hz_join(q); }\n";
 static const char *WATER_FS =
     "uniform highp sampler2D u_depth; uniform sampler2D u_rtex, u_ntex; uniform mat4 u_ivp; uniform vec4 u_w[17];\n"
     "uniform highp sampler2D u_ftex, u_stex;\n"   /* 0.10.41: the foam map, the shore field */
@@ -769,9 +783,9 @@ static const char *QUAD_FS =
 typedef struct { GLuint vao, vbo, ibo, sbo; int icount; } gl_mesh;
 static struct {
     GLuint mesh_prog, line_prog, quad_prog;
-    union { struct { GLint u_amb, u_bones, u_btm, u_clip, u_cp, u_cut0, u_cut1, u_cut2, u_cut3, u_cvp, u_dtex, u_em, u_emap, u_env_bot, u_env_hor, u_env_top, u_etex, u_eye, u_fc, u_flip, u_fog, u_glow, u_ivp, u_layers, u_lc, u_ld, u_lg, u_lgrid, u_lsh, u_lshadow, u_ltile, u_m0, u_m1, u_m2, u_m3, u_m4, u_m5, u_m6, u_mflip, u_mtex, u_nlt, u_ntex, u_opaque, u_otex, u_paint, u_paint3, u_pat_fs, u_pat_vs, u_pjm, u_ptex, u_ramt, u_rim, u_rpar, u_rtex, u_sdepth, u_sh, u_shadow, u_shc, u_soft, u_spl, u_spl2, u_svp, u_tex, u_time, u_vp, u_wm0, u_wm1, u_wmask, u_us; }; GLint locs[69]; };   /* the mesh program's uniforms, together: a custom shader's program has its own (0.10.52) */
-    struct { GLuint prog, sprog; int ver; GLint locs[69], s_vp, s_flip, s_bones, s_tex, s_us; } ush[ARC__MAX_SHADERS]; int ush_now;   /* 0.10.52 custom shaders' programs, and which one is in use (0: ARC's own) */
-    GLint locs0[69]; const arc__pass *up; float uflip; bool uopaque, usoft; float usoft4[4];   /* what gl_mesh_uniforms was last given */
+    union { struct { GLint u_amb, u_bones, u_btm, u_clip, u_cp, u_cut0, u_cut1, u_cut2, u_cut3, u_cvp, u_dtex, u_em, u_emap, u_env_bot, u_env_hor, u_env_top, u_etex, u_eye, u_fc, u_flip, u_fog, u_glow, u_ivp, u_layers, u_lc, u_ld, u_lg, u_lgrid, u_lsh, u_lshadow, u_ltile, u_m0, u_m1, u_m2, u_m3, u_m4, u_m5, u_m6, u_mflip, u_mtex, u_nlt, u_ntex, u_opaque, u_otex, u_paint, u_paint3, u_pat_fs, u_pat_vs, u_pjm, u_ptex, u_ramt, u_rim, u_rpar, u_rtex, u_sdepth, u_sh, u_shadow, u_shc, u_soft, u_spl, u_spl2, u_svp, u_tex, u_time, u_vp, u_wm0, u_wm1, u_wmask, u_us, u_hz0; }; GLint locs[70]; };   /* the mesh program's uniforms, together: a custom shader's program has its own (0.10.52) */
+    struct { GLuint prog, sprog; int ver; GLint locs[70], s_vp, s_flip, s_bones, s_tex, s_us; } ush[ARC__MAX_SHADERS]; int ush_now;   /* 0.10.52 custom shaders' programs, and which one is in use (0: ARC's own) */
+    GLint locs0[70]; const arc__pass *up; float uflip; bool uopaque, usoft; float usoft4[4];   /* what gl_mesh_uniforms was last given */
     GLuint soft_tex, soft_fbo; int soft_w, soft_h; GLenum soft_fmt; int soft_win;   /* 0.7 soft particles; soft_win: */
                                                                                                                   /* the window's format (index + 1, -1 = none) */
     GLuint dummy_arr; bool cut_on; float cut2[4]; 
@@ -796,6 +810,7 @@ static struct {
     /* post-processing: the screen's 3D in HDR (optionally multisampled, resolved), bloom levels */
     GLuint down_prog, up_prog, comp_prog, post_vao, sky_prog, water_prog; GLint uw[20], uw_wm1, uw_ft, uw_st;   /* uw: 0.10.37 water uniforms */
     GLint uk_ivp, uk_top, uk_hor, uk_bot;
+    GLuint haze_prog, hz_tex, hz_fbo; int hz_w, hz_h; GLint uz[16];   /* 0.10.54 haze: its program, half-size picture and uniforms */
     GLint ud_src, ud_texel, ud_thr, uu_src, uu_down, uu_texel, uc_scene, uc_bloom, uc_p0, uc_p1, uc_p2, uc_tilt, uc_ao, uc_lut, uc_p3, uc_p4, uc_res, uc_nan;
     GLuint ssao_prog; GLint ua_depth, ua_ivp, ua_vp, ua_ss;
     /* the post buffers: ps[0] the screen's, the rest render targets' own (0.8.2, arc_target_set_post; ps_id: the target) */
@@ -1028,7 +1043,7 @@ static void gl_mesh_locs(GLuint p) {   /* into GL.locs */
     GL.u_svp = glGetUniformLocation(p, "u_svp");
     GL.u_sh = glGetUniformLocation(p, "u_sh");
     GL.u_shadow = glGetUniformLocation(p, "u_shadow");
-    GL.u_pat_vs = GL.u_pat_fs; GL.u_us = glGetUniformLocation(p, "u_us");
+    GL.u_pat_vs = GL.u_pat_fs; GL.u_us = glGetUniformLocation(p, "u_us"); GL.u_hz0 = glGetUniformLocation(p, "u_hz0");
 }
 static bool gl_init(void) {
     if (!ARC_GL_LOAD()) return false;
@@ -1110,6 +1125,8 @@ static bool gl_init(void) {
         GL.uw_wm1 = glGetUniformLocation(GL.water_prog, "u_wm1"); GL.uw_ft = glGetUniformLocation(GL.water_prog, "u_ftex"); GL.uw_st = glGetUniformLocation(GL.water_prog, "u_stex");
         for (int i = 0; i < 20; i++) GL.uw[i] = glGetUniformLocation(GL.water_prog, UN[i]);
     }
+    GL.haze_prog = gl_program(POST_VS, HAZE_FS);   /* 0.10.54 */
+    if (GL.haze_prog) { static const char *const UN[14] = { "u_depth", "u_half", "u_shadow", "u_lshadow", "u_ltile", "u_two", "hz", "sh", "shc", "ld", "mlc", "cp", "cvp", "ivp" }; for (int i = 0; i < 14; i++) GL.uz[i] = glGetUniformLocation(GL.haze_prog, UN[i]); }
     GL.sky_prog = gl_program(POST_VS, SKY_FS);
     if (GL.sky_prog) {
         GL.uk_ivp = glGetUniformLocation(GL.sky_prog, "u_ivp"); GL.uk_top = glGetUniformLocation(GL.sky_prog, "u_top");
@@ -1355,7 +1372,7 @@ static void gl_mesh_uniforms_to(const arc__pass *P, float flip, bool opaque, boo
     glUniform1f(GL.u_opaque, opaque ? (GL.share ? 2.0f : 1.0f) : 0.0f);
     glUniform1i(GL.u_tex, 0); glUniform1i(GL.u_bones, 1); glUniform1i(GL.u_shadow, 2);
     glUniform1i(GL.u_ntex, 3); glUniform1i(GL.u_otex, 4); glUniform1i(GL.u_etex, 5); glUniform1i(GL.u_dtex, 7); glUniform1i(GL.u_mtex, 8);
-    glUniform1f(GL.u_time, P->time);
+    glUniform1f(GL.u_time, P->time); glUniform4fv(GL.u_hz0, 1, P->hz);
     {   /* 0.9.9 world mask (unit 16) and cutaway */
         bool wm = P->wm[7] > 0.5f && P->wmask && GL.tex[P->wmask];
         float w0[4] = { P->wm[0], P->wm[1], P->wm[2], P->wm[3] }, w1[4] = { P->wm[4], P->wm[5], P->wm[6], wm ? 1.0f : 0.0f };
@@ -1817,6 +1834,40 @@ static void gl_water(const arc__pass *P, int pw, int ph, float flip) {
     }
     glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST); glDepthFunc(GL.zless); glEnable(GL_CULL_FACE); glDisable(GL_BLEND);
 }
+/* 0.10.54 the haze over what is drawn so far: the march into a half-size picture, then joined over the pass (premultiplied) */
+static void gl_haze(const arc__pass *P, int pw, int ph, float flip) {
+    if (!GL.haze_prog) return;
+    if (!gl_depth_copy(pw, ph)) { static bool said; if (!said) { said = true; fprintf(stderr, "ARC log haze: the window's depth can't be copied here: no haze (post-processing on makes it work)\n"); } return; }
+    GLint cur = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &cur); int hw = (pw + 1) / 2, hh = (ph + 1) / 2;
+    if (GL.hz_w != hw || GL.hz_h != hh) {
+        if (GL.hz_tex) { glDeleteTextures(1, &GL.hz_tex); glDeleteFramebuffers(1, &GL.hz_fbo); }
+        glActiveTexture(GL_TEXTURE0);
+        for (int k = 0; k < 2; k++) {   /* half floats where they can be drawn into, else 8 bits */
+            GL.hz_tex = gl_color_tex(hw, hh, k ? GL_RGBA8 : GL_RGBA16F); GL.hz_fbo = gl_fbo_for(GL.hz_tex);
+            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) break;
+            if (!k) { glDeleteTextures(1, &GL.hz_tex); glDeleteFramebuffers(1, &GL.hz_fbo); }
+        }
+        GL.hz_w = hw; GL.hz_h = hh;
+    }
+    int atlas = P->shadow_n > 1 ? P->shadow_res * 2 : P->shadow_res; bool sh = P->shadow[0] > 0 && GL.shadow_tex && GL.shadow_res == atlas;
+    bool on = P->nlights > 0 && P->lt_tiles >= 0 && GL.cur_frame && GL.cur_frame->light_tiles, lsh = on && P->lsh_n > 0 && P->mb_count && GL.lsh_ok;
+    float h[32], shp[4] = { sh ? P->shadow[0] : 0, P->shadow[1], P->shadow[2], P->shadow[3] }, shc[4] = { (float)(P->shadow_n > 0 ? P->shadow_n : 1), 0, P->shadow_n > 1 ? 0.5f : 1.0f, 0 };
+    memcpy(h, P->hz, sizeof P->hz); h[24] = (float)pw; h[25] = (float)ph; h[26] = (float)hw; h[27] = (float)hh; h[28] = flip; h[29] = P->zrev ? 1.0f : 0.0f; h[30] = lsh ? (float)P->lsh_n : 0; h[31] = on ? 1.0f : 0.0f;
+    glUseProgram(GL.haze_prog); for (int i = 0; i < 5; i++) { static const GLint U[5] = { 6, 7, 2, 14, 12 }; glUniform1i(GL.uz[i], U[i]); }
+    glUniform1f(GL.uz[5], 0); glUniform4fv(GL.uz[6], 8, h); glUniform4fv(GL.uz[7], 1, shp); glUniform4fv(GL.uz[8], 1, shc); glUniform4fv(GL.uz[9], 1, P->light_dir); glUniform4fv(GL.uz[10], 1, P->mlight);
+    glUniform4fv(GL.uz[11], 3, P->shadow_cp); glUniformMatrix4fv(GL.uz[12], 3, GL_FALSE, P->shadow_cvp); glUniformMatrix4fv(GL.uz[13], 1, GL_FALSE, P->ivp);
+    glActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_2D, GL.soft_tex); glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, GL.tex[1]);
+    glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, sh ? GL.shadow_tex : GL.shadow_dummy); glActiveTexture(GL_TEXTURE12); glBindTexture(GL_TEXTURE_2D, GL.ltile_tex);
+    glActiveTexture(GL_TEXTURE14); glBindTexture(GL_TEXTURE_2D, lsh ? GL.lsh_tex : GL.shadow_dummy);
+    glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glDisable(GL_CULL_FACE); glDisable(GL_BLEND);
+    glBindFramebuffer(GL_FRAMEBUFFER, GL.hz_fbo); glViewport(0, 0, hw, hh); gl_fullscreen();
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)cur); glViewport(0, 0, pw, ph);
+    glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, GL.hz_tex); glUniform1f(GL.uz[5], 1);
+    glEnable(GL_BLEND); glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL.share ? GL_ZERO : GL_ONE, GL_ONE_MINUS_SRC_ALPHA);   /* (share: the ambient share fades with what it belongs to) */
+    gl_fullscreen();
+    glBindTexture(GL_TEXTURE_2D, GL.tex[1]); glActiveTexture(GL_TEXTURE0);
+    glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST); glDepthFunc(GL.zless); glEnable(GL_CULL_FACE); glDisable(GL_BLEND);
+}
 static void gl_draw_2d(const arc__frame_data *f, const arc__pass *P, int pw, int ph, float flip);
 /* 0.8.2: after a target's last pass of the frame with its own post: post from its scene buffer into the target (ssao
    with the last of its passes that drew 3D), then the 2D of all its passes on top (as soft_target_post) */
@@ -1913,6 +1964,7 @@ static void gl_render(const arc__frame_data *f) {
             glDepthMask(GL_TRUE); glDisable(GL_BLEND); glEnable(GL_CULL_FACE);
         }
         if (P->water) gl_water(P, pw, ph, flip);   /* 0.10.37 */
+        if (P->haze) gl_haze(P, pw, ph, flip);     /* 0.10.54 */
         if (P->tb_count) {                      /* see-through and additive meshes, already sorted back to front */
             gl_mesh_uniforms(P, flip, false);
             if (P->soft) gl_soft_depth(P, pw, ph);

@@ -419,6 +419,15 @@ static void lg_pass(arc__pass *p) {
     const lg_grid *G = R.lgrid ? &g_lg[R.lgrid] : NULL; bool on = G && G->used && G->ready && tex_ok((arc_texture){ G->tex });
     p->lgrid = on ? G->tex : 0; if (on) { memcpy(p->lg, G->g, sizeof p->lg); p->lg[7] = R.lg_int; } else memset(p->lg, 0, sizeof p->lg);
 }
+/* 0.10.54 haze: the grid's light in the air at a point: the mean of what faces every way get there (as the meshes' ambient) */
+bool arc__lg_air(arc_v3 p, bool linear, float out[3]) {
+    const lg_grid *G = R.lgrid ? &g_lg[R.lgrid] : NULL; if (!G || !G->used || !G->ready || !G->px) return false;
+    static const float N[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } }; float s[3] = { 0, 0, 0 }, wt = 0;
+    for (int i = 0; i < 6; i++) { float c[3], a = arc__lg_sample(G->g, G->px, p, arc_v3_make(N[i][0], N[i][1], N[i][2]), c); for (int k = 0; k < 3; k++) s[k] += (linear ? arc__to_linear(c[k]) : c[k]) * a; wt += a; }
+    if (wt < 0.5f) return false;
+    for (int k = 0; k < 3; k++) out[k] = s[k] / wt * R.lg_int;
+    return true;
+}
 /* the file: "ARCG", version, nx ny nz, min, max, then the picture (packs compress it) */
 bool arc_light_grid_save(arc_light_grid g, const char *path) {
     lg_grid *G = lg_of(g); if (!G || !G->ready || !path) return false;

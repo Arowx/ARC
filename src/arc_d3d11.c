@@ -10,8 +10,10 @@
 #include <d3dcompiler.h>
 
 typedef HRESULT (WINAPI *pD3DCompile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
+#define ARC__HAZE_NAMES "#define vec2 float2\n#define vec3 float3\n#define vec4 float4\n#define ivec2 int2\n#define ivec3 int3\n#define mix lerp\n#define fract frac\n"   /* 0.10.54 the shared haze text in HLSL's words */
+#define ARC__HAZE_UNDEF "#undef vec2\n#undef vec3\n#undef vec4\n#undef ivec2\n#undef ivec3\n#undef mix\n#undef fract\n"
 static const char *HLSL =
-    "cbuffer F : register(b0) { column_major float4x4 vp; float4 eye, ld, lc, amb, fc, fog, rim, screen, misc; column_major float4x4 svp; float4 sh; float4 envt, envh, envb; float4 nlt; float4 tm; column_major float4x4 cvp[3]; float4 cp[3]; float4 shc; column_major float4x4 ivp; float4 soft; float4 clipp, rpar; float4 wm0, wm1, cut0, cut1, cut2, cut3; float4 mlc, mamb, menvt, menvh, menvb; float4 em[5]; float4 lg[4]; };\n"   /* 0.10.44 m...: arc__pass.mlight and so on */
+    "cbuffer F : register(b0) { column_major float4x4 vp; float4 eye, ld, lc, amb, fc, fog, rim, screen, misc; column_major float4x4 svp; float4 sh; float4 envt, envh, envb; float4 nlt; float4 tm; column_major float4x4 cvp[3]; float4 cp[3]; float4 shc; column_major float4x4 ivp; float4 soft; float4 clipp, rpar; float4 wm0, wm1, cut0, cut1, cut2, cut3; float4 mlc, mamb, menvt, menvh, menvb; float4 em[5]; float4 lg[4]; float4 hz[8]; };\n"   /* 0.10.44 m...: arc__pass.mlight and so on */
     "float3 toL(float3 c) { c = max(c, 0.0); return float3(c.r < 1.0 ? pow(c.r, 2.2) : c.r, c.g < 1.0 ? pow(c.g, 2.2) : c.g, c.b < 1.0 ? pow(c.b, 2.2) : c.b); }\n"
     "float3 toE(float3 c) { c = max(c, 0.0); return float3(c.r < 1.0 ? pow(c.r, 1.0 / 2.2) : c.r, c.g < 1.0 ? pow(c.g, 1.0 / 2.2) : c.g, c.b < 1.0 ? pow(c.b, 1.0 / 2.2) : c.b); }\n"
     "cbuffer M : register(b2) { float4 m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11; float4 pat[4]; float4 pjm[32]; float4 glw[3]; float4 btm; };\n"   /* 0.10.15 glw: glow mask groups (colour x strength), glw[0].w on (the mask in etex, t7) */   /* 0.10.1 paint pattern (see arc__pattern) */   /* 0.9.9 m10.w: colour by layer; m11.x: this mesh is cut away */   /* 0.9.6 m9: splat layer scales; m10: sharpness, layers, on */   /* 0.8.9 m8: tint3 rgb, w = blue on */   /* 0.8.8 m7: paint tint2 rgb, w = on (mask t13) */
@@ -183,6 +185,7 @@ static const char *HLSL =
     "struct VO { float4 pos : SV_Position; float4 c : COLOR; float2 uv : TEXCOORD0; };\n"
     "float4 fix_z(float4 p) { if (misc.y < 0.5) p.z = (p.z + p.w) * 0.5; return p; }\n"   /* 0.7.2 misc.y: reversed-Z, already 0..1 */
     "float3x4 bone(uint b) { uint x = (b % 512) * 3, y = b / 512; return float3x4(bones.Load(int3(x, y, 0)), bones.Load(int3(x + 1, y, 0)), bones.Load(int3(x + 2, y, 0))); }\n"
+    ARC__HAZE_NAMES ARC__HAZE_VEIL ARC__HAZE_UNDEF
     "SamplerState ul_smp0 : register(s7); SamplerState ul_smp1 : register(s8);\n"
     "/*USER*/"   /* 0.10.52 a custom shader's text goes in here (see d3d_user_ready) */
     "VM vs_mesh(MI i) {\n"
@@ -372,6 +375,7 @@ static const char *HLSL =
     "    float4 sp = mul(ivp, float4(i.pos.x / soft.x * 2.0 - 1.0, 1.0 - i.pos.y / soft.y * 2.0, sd * 2.0 - 1.0, 1.0));\n"
     "    oc.a *= saturate(length(sp.xyz / sp.w - i.wp) / -i.fx0.y);\n"
     "  }\n"
+    "  if (hz[0].x > 0.0 && misc.x < 0.5) oc.a *= hz_veil(eye.xyz, i.wp, hz[0]);\n"   /* 0.10.54 */
     "  return oc;\n"
     "}\n"
     "struct LI { float3 p : POSITION; float4 c : COLOR; float g : TEXCOORD0; };\n"
@@ -413,6 +417,14 @@ static const char *HLSL =
     "float w_s1(int x, int y) { float2 c = wsh.Load(int3(x, y, 0)).rg; return (c.r * 256.0 + c.g) / 257.0; }\n"
     "float w_shore(float2 uv) { uint mw, mh; wsh.GetDimensions(mw, mh); int2 sz = int2((int)mw, (int)mh); float2 g = uv * float2(sz - 1), b = floor(g), f = g - b; int2 i0 = clamp(int2(b), int2(0, 0), sz - 1), i1 = min(i0 + 1, sz - 1);\n"
     "  return lerp(lerp(w_s1(i0.x, i0.y), w_s1(i1.x, i0.y), f.x), lerp(w_s1(i0.x, i1.y), w_s1(i1.x, i1.y), f.x), f.y); }\n"
+    "Texture2D hhalf : register(t25);\n"   /* 0.10.54 haze (ARC__HAZE_SRC) */
+    "#define HZ_LOOP [loop]\n#define HZ_MUL(m, v) mul(m, v)\n#define HZ_CMP(at, r) hz_cs(at, r)\n#define HZ_LCMP(at, r) hz_cl(at, r)\n#define HZ_DEP(p) sdepth.Load(int3(p, 0)).r\n#define HZ_HALF(p) hhalf.Load(int3(p, 0))\n"
+    "#define HZ_LT(li, k) ltex.Load(int3(k, li, 0))\n#define HZ_TILE(x, y) ltile.Load(int3(x, y, 0))\n#define HZ_IDX(at) (int)lidx.Load(int3((at) & 255, (at) >> 8, 0))\n"
+    "float hz_cs(float2 at, float r) { return shadow_tex.SampleCmpLevelZero(shadow_smp, float2(at.x, 1.0 - at.y), r); }\n"
+    "float hz_cl(float2 at, float r) { return lshadow_tex.SampleCmpLevelZero(shadow_smp, float2(at.x, 1.0 - at.y), r); }\n"
+    ARC__HAZE_NAMES ARC__HAZE_SRC ARC__HAZE_UNDEF
+    "float4 ps_haze(VP i) : SV_Target { return hz_march(int2(i.pos.xy)); }\n"
+    "float4 ps_hjoin(VP i) : SV_Target { return hz_join(int2(i.pos.xy)); }\n"
     "float3 w_unp(float2 n, float z) { float4 v = mul(ivp, float4(n, z, 1.0)); return v.xyz / (abs(v.w) < 1e-12 ? 1e-12 : v.w); }\n"
     "float4 ps_water(VP i) : SV_Target {\n"
     "  float L = wt[0].x; float2 nd = float2(i.pos.x / wv.x * 2.0 - 1.0, 1.0 - i.pos.y / wv.y * 2.0);\n"
@@ -621,7 +633,7 @@ static const char *HLSL =
     "  return float4(saturate(c), 1.0);\n"
     "}\n";
 
-typedef struct { float vp[16]; float eye[4], ld[4], lc[4], amb[4], fc[4], fog[4], rim[4], screen[4], misc[4]; float svp[16]; float sh[4]; float env[12]; float nlt[4]; float tm[4]; float cvp[48]; float cp[12]; float shc[4]; float ivp[16]; float soft[4]; float clip[4], rpar[4]; float wm0[4], wm1[4], cut0[4], cut1[4], cut2[4], cut3[4]; float mlc[4], mamb[4], menv[12]; float em[20]; float lg[16]; } d3d_cb;
+typedef struct { float vp[16]; float eye[4], ld[4], lc[4], amb[4], fc[4], fog[4], rim[4], screen[4], misc[4]; float svp[16]; float sh[4]; float env[12]; float nlt[4]; float tm[4]; float cvp[48]; float cp[12]; float shc[4]; float ivp[16]; float soft[4]; float clip[4], rpar[4]; float wm0[4], wm1[4], cut0[4], cut1[4], cut2[4], cut3[4]; float mlc[4], mamb[4], menv[12]; float em[20]; float lg[16]; float hz[32]; } d3d_cb;
 typedef struct { ID3D11Texture2D *tex; ID3D11RenderTargetView *rtv; ID3D11ShaderResourceView *srv; int w, h; } d3d_rt;
 typedef struct { ID3D11Buffer *vb, *ib, *sb; int icount; } d3d_mesh;
 typedef struct { ID3D11Texture2D *tex, *depth; ID3D11ShaderResourceView *srv; ID3D11RenderTargetView *rtv; ID3D11DepthStencilView *dsv; int flags; int w, h; ID3D11ShaderResourceView *dsrv; int fmt; } d3d_tex;
@@ -664,7 +676,7 @@ static struct {
     } ps[1 + ARC__PSET_MAX];
     uint32_t ps_id[1 + ARC__PSET_MAX];
     bool share;
-    ID3D11PixelShader *ps_ssao, *ps_dcopy, *ps_dcopy_ms, *ps_water; ID3D11Buffer *cb_water; ID3D11BlendState *bs_premul;   /* 0.10.37 water */
+    ID3D11PixelShader *ps_ssao, *ps_dcopy, *ps_dcopy_ms, *ps_water, *ps_haze, *ps_hjoin; d3d_rt hzrt; ID3D11BlendState *bs_haze; ID3D11Buffer *cb_water; ID3D11BlendState *bs_premul;   /* 0.10.37 water */
 } D;
 typedef struct d3d_pset d3d_pset;
 static d3d_pset *PS = &D.ps[0];   /* the post buffers in use */
@@ -857,6 +869,9 @@ static bool d3d_init(void) {
         }
         if (b_vp && b_sk) ID3D11Device_CreatePixelShader(D.dev, ID3D10Blob_GetBufferPointer(b_sk), ID3D10Blob_GetBufferSize(b_sk), NULL, &D.ps_sky);
         {   /* 0.10.37 water */
+            ID3DBlob *b_hz = b_vp ? compile(fn, "ps_haze", "ps_4_0") : NULL, *b_hj = b_hz ? compile(fn, "ps_hjoin", "ps_4_0") : NULL;   /* 0.10.54 */
+            if (b_hz && b_hj) { ID3D11Device_CreatePixelShader(D.dev, ID3D10Blob_GetBufferPointer(b_hz), ID3D10Blob_GetBufferSize(b_hz), NULL, &D.ps_haze); ID3D11Device_CreatePixelShader(D.dev, ID3D10Blob_GetBufferPointer(b_hj), ID3D10Blob_GetBufferSize(b_hj), NULL, &D.ps_hjoin); }
+            REL(b_hz); REL(b_hj);
             ID3DBlob *b_wt = b_vp ? compile(fn, "ps_water", "ps_4_0") : NULL;
             if (b_wt) ID3D11Device_CreatePixelShader(D.dev, ID3D10Blob_GetBufferPointer(b_wt), ID3D10Blob_GetBufferSize(b_wt), NULL, &D.ps_water);
             REL(b_wt);
@@ -976,6 +991,7 @@ static bool d3d_init(void) {
     rt->SrcBlendAlpha = D3D11_BLEND_ZERO; ID3D11Device_CreateBlendState(D.dev, &bd, &D.bs_mesh_add);   /* additive meshes keep the target's alpha */
     rt->SrcBlend = D3D11_BLEND_ONE; rt->DestBlend = D3D11_BLEND_INV_SRC_ALPHA; rt->SrcBlendAlpha = D3D11_BLEND_ONE; rt->DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
     ID3D11Device_CreateBlendState(D.dev, &bd, &D.bs_premul);   /* 0.10.37 water: premultiplied */
+    rt->SrcBlendAlpha = D3D11_BLEND_ZERO; ID3D11Device_CreateBlendState(D.dev, &bd, &D.bs_haze);   /* 0.10.54: over a scene whose alpha is the ambient share */
     rt->SrcBlend = D3D11_BLEND_DEST_COLOR; rt->DestBlend = D3D11_BLEND_ZERO; rt->SrcBlendAlpha = D3D11_BLEND_DEST_ALPHA; rt->DestBlendAlpha = D3D11_BLEND_ZERO;
     ID3D11Device_CreateBlendState(D.dev, &bd, &D.bs[ARC__BLEND_MULTIPLY]);
     for (int i = 0; i < 8; i++) {
@@ -1010,7 +1026,7 @@ static void d3d_shutdown(void) {
     REL(D.ms_rtv); REL(D.ms_dsv); REL(D.ms_tex); REL(D.ms_depth);
     REL(D.ps_shadow); REL(D.smp_shadow); REL(D.sh_srv); REL(D.sh_dsv); REL(D.sh_tex);
     for (int i = 0; i <= ARC__PSET_MAX; i++) { PS = &D.ps[i]; d3d_post_free(); D.ps_id[i] = 0; } PS = &D.ps[0];
-    REL(D.vs_post); REL(D.ps_down); REL(D.ps_up); REL(D.ps_comp); REL(D.ps_sky); REL(D.cb_post); REL(D.ps_ssao); REL(D.ps_dcopy); REL(D.ps_dcopy_ms); REL(D.ps_water); REL(D.cb_water); REL(D.bs_premul);
+    REL(D.vs_post); REL(D.ps_down); REL(D.ps_up); REL(D.ps_comp); REL(D.ps_sky); REL(D.cb_post); REL(D.ps_ssao); REL(D.ps_dcopy); REL(D.ps_dcopy_ms); REL(D.ps_water); REL(D.ps_haze); REL(D.ps_hjoin); REL(D.bs_haze); d3d_rt_free(&D.hzrt); REL(D.cb_water); REL(D.bs_premul);
     d3d_rt_free(&D.softc); REL(D.dsrv); REL(D.ms_dsrv);
     REL(D.rtv); REL(D.dsv); REL(D.depth_tex); REL(D.swap); REL(D.ctx); REL(D.dev);
 }
@@ -1135,6 +1151,8 @@ static void d3d_pass_cb(const arc__pass *P, int pw, int ph, bool opaque) {
     cb.rpar[0] = rt ? P->refl[0] : 0; cb.rpar[1] = P->refl[1]; cb.rpar[2] = P->refl[2]; cb.rpar[3] = P->refl[3];
     cb.shc[0] = (float)(P->shadow_n > 0 ? P->shadow_n : 1); cb.shc[1] = P->shadow_soft; cb.shc[2] = P->shadow_n > 1 ? 0.5f : 1.0f; cb.shc[3] = 0;
     if (!(D.sh_srv && D.sh_res == (P->shadow_n > 1 ? P->shadow_res * 2 : P->shadow_res))) cb.sh[0] = 0;
+    memcpy(cb.hz, P->hz, sizeof P->hz); cb.hz[24] = (float)pw; cb.hz[25] = (float)ph; cb.hz[26] = (float)((pw + 1) / 2); cb.hz[27] = (float)((ph + 1) / 2);   /* 0.10.54 */
+    cb.hz[28] = -1; cb.hz[29] = D.zrev && P->zrev ? 1.0f : 0.0f; cb.hz[30] = cb.nlt[1]; cb.hz[31] = lon ? 1.0f : 0.0f;
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(ID3D11DeviceContext_Map(D.ctx, (ID3D11Resource *)D.cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, &cb, sizeof cb); ID3D11DeviceContext_Unmap(D.ctx, (ID3D11Resource *)D.cb, 0); }
     if (lon) {   /* 0.9.5 this pass's light tiles and lists (the light data went up with the frame) */
@@ -1617,6 +1635,24 @@ static void d3d_water(const arc__pass *P, int pw, int ph, ID3D11RenderTargetView
     ID3D11DeviceContext_RSSetState(c, D.rs_cull); ID3D11DeviceContext_OMSetDepthStencilState(c, D.ds_on, 0);
     ID3D11DeviceContext_OMSetBlendState(c, D.bs[ARC__BLEND_NONE], bf, 0xFFFFFFFF);
 }
+/* 0.10.54 the haze over what is drawn so far: the march into a half-size picture (t25), then joined over the pass (premultiplied); the
+   pass's constants (b0), shadow maps and light lists are up already; the depth copy is the soft particles' (t9) */
+static void d3d_haze(const arc__pass *P, int pw, int ph, ID3D11RenderTargetView *rtv, ID3D11DepthStencilView *dsv, ID3D11ShaderResourceView *ds, bool ms) {
+    ID3D11DeviceContext *c = D.ctx; float bf[4] = { 0 }; ID3D11ShaderResourceView *nul = NULL; int hw = (pw + 1) / 2, hh = (ph + 1) / 2;
+    if (!D.ps_haze || !D.ps_hjoin || !D.vs_post || !D.bs_haze) return;
+    if (D.hzrt.w != hw || D.hzrt.h != hh || !D.hzrt.tex) { d3d_rt_free(&D.hzrt); if (!d3d_rt_make(&D.hzrt, hw, hh, DXGI_FORMAT_R16G16B16A16_FLOAT)) { d3d_rt_free(&D.hzrt); return; } }
+    if (!d3d_soft_depth(pw, ph, rtv, dsv, ds, ms)) return;
+    D.soft[2] = 0; d3d_pass_cb(P, pw, ph, true);
+    ID3D11DeviceContext_IASetInputLayout(c, NULL); ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_VSSetShader(c, D.vs_post, NULL, 0); ID3D11DeviceContext_RSSetState(c, D.rs_none); ID3D11DeviceContext_OMSetDepthStencilState(c, D.ds_off, 0);
+    ID3D11DeviceContext_OMSetBlendState(c, D.bs[ARC__BLEND_NONE], bf, 0xFFFFFFFF);
+    ID3D11DeviceContext_PSSetShaderResources(c, 25, 1, &nul); d3d_fullscreen(D.hzrt.rtv, hw, hh, D.ps_haze, NULL, NULL);
+    ID3D11DeviceContext_OMSetRenderTargets(c, 1, &rtv, NULL); ID3D11DeviceContext_PSSetShaderResources(c, 25, 1, &D.hzrt.srv);
+    ID3D11DeviceContext_OMSetBlendState(c, D.share ? D.bs_haze : D.bs_premul, bf, 0xFFFFFFFF); d3d_fullscreen(rtv, pw, ph, D.ps_hjoin, NULL, NULL);
+    ID3D11DeviceContext_PSSetShaderResources(c, 25, 1, &nul); ID3D11DeviceContext_PSSetShaderResources(c, 9, 1, &nul);
+    ID3D11DeviceContext_OMSetRenderTargets(c, 1, &rtv, dsv); ID3D11DeviceContext_RSSetState(c, D.rs_cull); ID3D11DeviceContext_OMSetDepthStencilState(c, D.ds_on, 0);
+    ID3D11DeviceContext_OMSetBlendState(c, D.bs[ARC__BLEND_NONE], bf, 0xFFFFFFFF);
+}
 /* 0.8.2: after a target's last pass of the frame with its own post: post from its scene buffer into the target (ssao
    with the last of its passes that drew 3D), then the 2D of all its passes on top (as soft_target_post) */
 static void d3d_target_post(const arc__frame_data *f, int pi) {
@@ -1761,6 +1797,11 @@ static void d3d_render(const arc__frame_data *f) {
             bool ms = tt ? false : to_scene ? PS->scene_samples != 0 : D.msaa != 0;
             ID3D11ShaderResourceView *ds = tps ? tps->scene_dsrv : tt ? tt->dsrv : to_scene ? (PS->scene_samples ? PS->scene_ms_dsrv : PS->scene_dsrv) : (D.msaa ? D.ms_dsrv : D.dsrv);
             d3d_water(P, pw, ph, rtv, dsv, ds, ms);
+        }
+        if (P->haze) {                         /* 0.10.54 */
+            bool ms = tt ? false : to_scene ? PS->scene_samples != 0 : D.msaa != 0;
+            ID3D11ShaderResourceView *ds = tps ? tps->scene_dsrv : tt ? tt->dsrv : to_scene ? (PS->scene_samples ? PS->scene_ms_dsrv : PS->scene_dsrv) : (D.msaa ? D.ms_dsrv : D.dsrv);
+            d3d_haze(P, pw, ph, rtv, dsv, ds, ms);
         }
         if (P->tb_count) {                      /* see-through and additive meshes, already sorted back to front */
             bool soft = false;

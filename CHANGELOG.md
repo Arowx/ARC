@@ -2,6 +2,15 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.54 — 25 Dec 2026: haze: light shafts, lit fog, ground mist
+
+- **`arc_set_haze`: air that catches the light.** Sunbeams through windows and trees, cones under spot lamps, a glow round point lamps, all
+  cut by whatever stands in the way (they use the shadows the scene already has), and mist that lies on the ground and drifts.
+  `density`, `rgb`, `height`, `falloff`, `sun`, `lamps`, `ambient`, `forward`, `distance`, `steps`, `noise`, `wind`. `ARC_HAS_HAZE`.
+- Every renderer, split-screen too; with linear light, light grids (the air takes the room's bounced light) and ssao. See-through things
+  and particles fade in it with distance. Not in mirrors or a game's own render targets.
+- `frame.haze` in the dump. **`samples/haze`:** a hall, a wood at dawn, a street at night.
+
 ## 0.10.53 — 25 Dec 2026: Windows compiler warnings fixed
 
 - Eight C4244 warnings in `src/arc_shader.c`, which failed the warnings stage of `build.bat test`. Nothing behaves differently.

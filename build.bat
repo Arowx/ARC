@@ -109,6 +109,9 @@ python tools\arc_check.py tests\water_style_check.md --exe build\water_headless.
 rem 0.10.52: custom shaders (samples\looks)
 cl %CFLAGS% /DARC_HEADLESS_ONLY samples\looks\looks.c src\arc.c /Fo:build\ /Fe:build\looks_headless.exe || exit /b 1
 python tools\arc_check.py tests\looks_check.md --exe build\looks_headless.exe || exit /b 1
+rem 0.10.54: haze (samples\haze)
+cl %CFLAGS% /DARC_HEADLESS_ONLY samples\haze\haze.c src\arc.c /Fo:build\ /Fe:build\haze_headless.exe || exit /b 1
+python tools\arc_check.py tests\haze_check.md --exe build\haze_headless.exe || exit /b 1
 rem 0.10.1: review sheets and UI layout (tests\review_game.c)
 cl %CFLAGS% /DARC_HEADLESS_ONLY tests\review_game.c src\arc.c /Fo:build\ /Fe:build\review_headless.exe || exit /b 1
 python tools\arc_check.py tests\review_check.md --exe build\review_headless.exe || exit /b 1

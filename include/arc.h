@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.53"
-#define ARC_VERSION_NUM 1053  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.54"
+#define ARC_VERSION_NUM 1054  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -124,6 +124,7 @@ extern "C" {
 #define ARC_HAS_LINEAR_LIGHT   1044  /* arc_set_linear_light, --linear-light, the `linear on|off` command */
 #define ARC_HAS_ENV_MAP        1045  /* arc_environment_load / _capture, arc_set_environment_map, arc_draw_sky_image, .hdr pictures */
 #define ARC_HAS_ROLLBACK16      1050  /* ARC_NET_ROLLBACK_PLAYERS 16: real-time matches for up to 16 players */
+#define ARC_HAS_HAZE           1054  /* arc_set_haze: light shafts, lit fog, ground mist */
 #define ARC_HAS_SHADERS        1052  /* custom shaders: arc_shader_load, arc_mesh_set_shader, arc_mesh_style.shader */
 #define ARC_HAS_FULLSCREEN_KEYS 1049 /* Alt+Enter and F11 switch full screen, arc_app.no_fullscreen_keys, --fullscreen */
 #define ARC_HAS_REAL_FALLOFF   1047  /* arc_set_real_falloff, arc_post.ssao_ambient */
@@ -915,6 +916,33 @@ ARC_API void   arc_set_linear_light(bool on);
 ARC_API bool   arc_linear_light(void);
 ARC_API void   arc_set_fog(uint32_t rgb, float start, float end);   /* linear; end <= start disables */
 ARC_API void   arc_set_fog_exp(uint32_t rgb, float density);         /* exponential-squared: 1 - exp(-(density*d)^2); 0 disables */
+/* 0.10.54 haze: air that catches the light. Sunbeams through windows, trees and doorways, cones under spot lamps, a glow round
+   point lamps, mist that lies on the ground and drifts. (arc_set_fog above only tints things by distance; use both, haze near and
+   fog far, if you like.) Every renderer, over everything solid, for the screen and split-screen views (not mirrors or your own
+   render targets); see-through things and particles fade in it too.
+       arc_haze h = { .density = 0.04f };                              // even, thin; 0.02 a hint .. 0.15 thick
+       arc_haze mist = { .density = 0.2f, .height = 0.3f, .falloff = 0.6f, .noise = 0.7f, .wind = { 0.3f, 0, 0.1f } };   // on the ground
+       arc_set_haze(&h);                                               // init() or any time; NULL = off. What it is at the frame's end counts
+   Beams need shadows: arc_set_shadows for the sun (they show inside its area, so make the radius cover the room or the clearing) and
+   ARC_LIGHT_SHADOW on the lamps whose beams should be cut by things. They stand out most with the sun behind what casts them, in dark
+   air: a low `ambient` (indoors 0.2 or so). Best with arc_set_linear_light and arc_post .tonemap; not needed. The air's own dim light
+   is arc_set_light's ambient, or the light grid's where the camera is (arc_set_light_grid).
+   Cost: a pass at half resolution, `steps` looks along each ray, each asking the sun's shadow and the lamps near that part of the
+   screen; fewer steps and no noise are cheaper (try 16 on phones). The software renderer takes a second or so a frame for it at
+   1120 x 630, so give headless runs a small --size and draw only the frames you look at. */
+typedef struct {
+    float density;            /* how much light a unit of air scatters (and hides); 0 = no haze */
+    uint32_t rgb;             /* the air's own colour; 0 = white: the light's colours as they are */
+    float height, falloff;    /* full density up to `height` (world y), thinning by e every `falloff` units above it; falloff 0 = even everywhere */
+    float sun, lamps, ambient;   /* how strongly each lights the air: 0 = 1, negative = not at all */
+    float forward;            /* 0..0.9: how much brighter it is looking toward a light; 0 = 0.5, negative = the same from every side */
+    float distance;           /* how far from the camera the haze is worked out; 0 = 40 units. Farther haze does not count */
+    int   steps;              /* 8..64; 0 = 32. Fewer: faster, thin beams get softer */
+    float noise;              /* 0..1: patchy, like drifting smoke */
+    float noise_scale;        /* patches a unit; 0 = 0.5 */
+    arc_v3 wind;              /* how the patches drift, units a second */
+} arc_haze;
+ARC_API void   arc_set_haze(const arc_haze *h);
 /* sky: the screen's background becomes a gradient by view direction, from horizon (level) to top (straight up)
    and to below (straight down). Linear in the view ray's height. Use the fog colour as the horizon so distant
    things fade into the sky. Replaces the clear colour for the screen (not render targets). */

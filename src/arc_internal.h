@@ -239,8 +239,94 @@ typedef struct {
        (none where the depth is the clear value); nothing when S is nearer than tp. Then waves, depth colour,
        lighting, reflection (the pass's env gradient, or its refl_tex at the pixel when reflection is on), specular,
        clarity, caustics, foam and fog as written there. */
+    /* 0.10.54 haze (arc_set_haze; the maths: ARC__HAZE_SRC below and hz_* in arc_soft.c): haze true: after the pass's solid meshes, triangles,
+       lines and water, before its see-through meshes, lay the haze over what is drawn (it reads the depth drawn so far). hz = { density, height,
+       1 / falloff (0 = even), distance }, { air's colour, sun }, { ambient light in the air, lamps }, { forward g, steps, noise, noise
+       scale }, { how far the noise has drifted x y z (in noise cells), linear light on }, { view depth from the depth buffer: 1 / (a z + b) with
+       z = depth x 2 - 1, perspective, scale when it is not }. hz[0] > 0 without `haze`: another pass of the same view does it; see-through
+       pixels' alpha is multiplied by hz_veil in every pass of the view. The light's and ambient colours are the shading's (mlight, mamb). */
+    bool haze; float hz[24];
     int water; arc__water_surf wsurf[4];   /* water: how many surfaces (0.10.40; ARC_MAX_WATERS) */
 } arc__pass;
+/* 0.10.54 haze (arc_set_haze), the same text in both GPU languages (HLSL sees vec3 and so on as its own names; HZ_* and the names sh, shc,
+   cvp, cp, ivp, ld, mlc come from arc_gl.c / arc_d3d11.c). arc_soft.c's hz_* is the reference. Pass 1, half resolution: hz_march, from the camera
+   to what the depth holds (at most `distance`), each pixel starting at one of 16 offsets (a 4 x 4 pattern) inside its first step; gives
+   the light scattered toward the camera and what is left of the light behind. Pass 2, hz_join: a square of 4 x 4 of them centred on each full pixel
+   averaged (which takes the pattern out again: the parts of pixels at its ends add up to one), those at another depth left out, and laid over the picture premultiplied. */
+#define ARC__HAZE_SRC \
+    "float hz_hc(ivec3 c) { uint h = (uint(c.x) * 73856093u) ^ (uint(c.y) * 19349663u) ^ (uint(c.z) * 83492791u); h = h ^ (h >> 13u); h = h * 0x5bd1e995u; h = h ^ (h >> 15u); return float(h & 0xFFFFFFu) / 16777215.0; }\n" \
+    "float hz_vn(vec3 p) {\n" \
+    "  vec3 fl = floor(p); vec3 f = p - fl; ivec3 i = ivec3(int(fl.x), int(fl.y), int(fl.z)); f = f * f * (3.0 - 2.0 * f);\n" \
+    "  float a = mix(hz_hc(i), hz_hc(i + ivec3(1, 0, 0)), f.x); float b = mix(hz_hc(i + ivec3(0, 1, 0)), hz_hc(i + ivec3(1, 1, 0)), f.x);\n" \
+    "  float c = mix(hz_hc(i + ivec3(0, 0, 1)), hz_hc(i + ivec3(1, 0, 1)), f.x); float d = mix(hz_hc(i + ivec3(0, 1, 1)), hz_hc(i + ivec3(1, 1, 1)), f.x);\n" \
+    "  return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);\n}\n" \
+    "float hz_den(vec3 p) {\n" \
+    "  float d = hz[0].x * exp(-max(p.y - hz[0].y, 0.0) * hz[0].z);\n" \
+    "  if (hz[3].z > 0.0) { vec3 q = p * hz[3].w - hz[4].xyz; d *= max(1.0 + (hz_vn(q) * 1.3 + hz_vn(q * 2.7 + 11.0) * 0.7 - 1.0) * 1.8 * hz[3].z, 0.0); }\n" \
+    "  return d;\n}\n" \
+    "float hz_ph(float c) { float g = hz[3].x; float k = 1.0 + g * g - 2.0 * g * c; return (1.0 - g * g) / (k * sqrt(k)); }\n" \
+    "float hz_sun(vec3 p) {\n" \
+    "  if (sh.x <= 0.0) return 1.0;\n" \
+    "  float r = 1.0; float mg = 1.5 * sh.w / shc.z; bool got = false;\n" \
+    "  HZ_LOOP for (int i = 0; i < 3; i++) { if (got || float(i) >= shc.x) break;\n" \
+    "    vec4 s = HZ_MUL(cvp[i], vec4(p, 1.0)); vec3 c = s.xyz * 0.5 + 0.5;\n" \
+    "    if (min(min(c.x, 1.0 - c.x), min(c.y, 1.0 - c.y)) > mg && c.z < 1.0) { r = 1.0 - sh.x * (1.0 - HZ_CMP(cp[i].zw + c.xy * shc.z, c.z - cp[i].x)); got = true; } }\n" \
+    "  return r;\n}\n" \
+    "float hz_lsh(vec3 p, vec4 a, vec4 b, vec4 c, vec4 s) {\n" \
+    "  vec3 d = p - a.xyz; vec3 F; vec3 up; float face = 0.0; bool spot = b.w > -0.25;\n" \
+    "  if (spot) { F = c.xyz; up = abs(F.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0); }\n" \
+    "  else { vec3 ad = abs(d);\n" \
+    "    if (ad.x >= ad.y && ad.x >= ad.z) { face = d.x >= 0.0 ? 0.0 : 1.0; F = vec3(d.x >= 0.0 ? 1.0 : -1.0, 0.0, 0.0); up = vec3(0.0, 1.0, 0.0); }\n" \
+    "    else if (ad.y >= ad.z) { face = d.y >= 0.0 ? 2.0 : 3.0; F = vec3(0.0, d.y >= 0.0 ? 1.0 : -1.0, 0.0); up = vec3(0.0, 0.0, 1.0); }\n" \
+    "    else { face = d.z >= 0.0 ? 4.0 : 5.0; F = vec3(0.0, 0.0, d.z >= 0.0 ? 1.0 : -1.0); up = vec3(0.0, 1.0, 0.0); } }\n" \
+    "  vec3 R = normalize(cross(F, up)); vec3 U = cross(R, F); float zn = s.y; float t = s.z; float tx = s.w; float z = dot(d, F);\n" \
+    "  if (z <= zn) return 1.0;\n" \
+    "  float u = dot(d, R) / (z * t) * 0.5 + 0.5; float v = dot(d, U) / (z * t) * 0.5 + 0.5;\n" \
+    "  if (spot && (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0)) return 1.0;\n" \
+    "  float zf = 1.0 / sqrt(abs(a.w)); float zr = max(z - 2.0 * t * z * tx, zn); float rf = zf / (zf - zn) * (1.0 - zn / zr);\n" \
+    "  u = clamp(u, 1.5 * tx, 1.0 - 1.5 * tx); v = clamp(v, 1.5 * tx, 1.0 - 1.5 * tx);\n" \
+    "  return HZ_LCMP(vec2((face + u) / 6.0, (s.x + v) / 4.0), rf);\n}\n" \
+    "vec3 hz_lamp(vec3 p, vec3 D, int li) {\n" \
+    "  vec4 a = HZ_LT(li, 0); vec4 b = HZ_LT(li, 1); vec4 c = HZ_LT(li, 2); vec4 s = HZ_LT(li, 3);\n" \
+    "  vec3 Lv = a.xyz - p; float d2 = dot(Lv, Lv); float x = d2 * abs(a.w); float q = clamp(1.0 - (a.w < 0.0 ? x * x : x), 0.0, 1.0);\n" \
+    "  vec3 L = Lv / sqrt(max(d2, 1e-12)); float t = clamp((-dot(L, c.xyz) - c.w) / (b.w - c.w), 0.0, 1.0);\n" \
+    "  float w = q * q * t * t * (3.0 - 2.0 * t); if (a.w < 0.0) w /= d2 + 0.25;\n" \
+    "  if (w > 0.0 && s.x >= 0.0 && s.x < hz[7].z) w *= hz_lsh(p, a, b, c, s);\n" \
+    "  return b.rgb * (w * hz_ph(dot(D, L)));\n}\n" \
+    "vec3 hz_unp(vec2 n, float z) { vec4 v = HZ_MUL(ivp, vec4(n, z, 1.0)); return v.xyz / (abs(v.w) < 1e-12 ? 1e-12 : v.w); }\n" \
+    "vec4 hz_march(ivec2 hp) {\n" \
+    "  ivec2 fp = min(hp * 2, ivec2(int(hz[6].x) - 1, int(hz[6].y) - 1)); vec2 nd = (vec2(float(fp.x), float(fp.y)) + 0.5) / hz[6].xy * 2.0 - 1.0; nd.y *= hz[7].x;\n" \
+    "  float dep = HZ_DEP(fp); bool scene = hz[7].y > 0.5 ? dep > 0.0 : dep < 1.0;\n" \
+    "  vec3 O = hz_unp(nd, hz[7].y > 0.5 ? 1.0 : -1.0); vec3 D = normalize(hz_unp(nd, 0.0) - O); float len = hz[0].w;\n" \
+    "  if (scene) len = min(len, max(dot(hz_unp(nd, dep * 2.0 - 1.0) - O, D), 0.0));\n" \
+    "  int xy = hp.x ^ hp.y; float off = (float((xy & 1) * 8 + (hp.y & 1) * 4 + (xy & 2) + ((hp.y & 2) >> 1)) + 0.5) / 16.0;\n" \
+    "  float ds = len / hz[3].y; vec3 S = vec3(0.0, 0.0, 0.0); float T = 1.0; vec3 sun = mlc.rgb * (hz[1].w * hz_ph(dot(D, ld.xyz)));\n" \
+    "  int first = 0; int cnt = 0;\n" \
+    "  if (hz[7].w > 0.5 && hz[2].w > 0.0) { uint e = HZ_TILE(clamp(int(floor((nd.x * 0.5 + 0.5) * 16.0)), 0, 15), clamp(int(floor((nd.y * 0.5 + 0.5) * 9.0)), 0, 8)); first = int(e >> 8u); cnt = min(int(e & 255u), 24); }\n" \
+    "  HZ_LOOP for (int k = 0; k < 64; k++) { if (float(k) >= hz[3].y) break;\n" \
+    "    vec3 p = O + D * ((float(k) + off) * ds); float tr = exp(-hz_den(p) * ds); vec3 L = hz[2].rgb;\n" \
+    "    if (hz[1].w > 0.0) L += sun * hz_sun(p);\n" \
+    "    HZ_LOOP for (int j = 0; j < 24; j++) { if (j >= cnt) break; L += hz_lamp(p, D, HZ_IDX(first + j)) * hz[2].w; }\n" \
+    "    S += T * (1.0 - tr) * L; T *= tr; }\n" \
+    "  return vec4(S * hz[1].rgb, T);\n}\n" \
+    "float hz_lin(float dep) { float z = dep * 2.0 - 1.0; return hz[5].z > 0.5 ? min(1.0 / max(hz[5].x * z + hz[5].y, 1e-9), hz[0].w) : z * hz[5].w; }\n" \
+    "vec4 hz_join(ivec2 q) {\n" \
+    "  ivec2 hs = ivec2(int(hz[6].z), int(hz[6].w)); ivec2 fs = ivec2(int(hz[6].x), int(hz[6].y)); float l0 = hz_lin(HZ_DEP(q)); float tol = hz[5].z > 0.5 ? 0.1 * l0 + 0.1 : 1.0;\n" \
+    "  int bx = q.x / 2; int by = q.y / 2; vec2 od = vec2(float(q.x - bx * 2), float(q.y - by * 2)); vec4 sum = vec4(0.0, 0.0, 0.0, 0.0); float ws = 0.0;\n" \
+    "  HZ_LOOP for (int j = -2; j <= 2; j++) { HZ_LOOP for (int i = -2; i <= 2; i++) {\n" \
+    "    ivec2 h = clamp(ivec2(bx + i, by + j), ivec2(0, 0), hs - 1); float w = max(1.0 - abs(hz_lin(HZ_DEP(min(h * 2, fs - 1))) - l0) / tol, 0.0) + 1e-4;\n" \
+    "    w *= (i == -2 ? 0.75 - 0.5 * od.x : i == 2 ? 0.25 + 0.5 * od.x : 1.0) * (j == -2 ? 0.75 - 0.5 * od.y : j == 2 ? 0.25 + 0.5 * od.y : 1.0);\n" \
+    "    sum += HZ_HALF(h) * w; ws += w; } }\n" \
+    "  sum /= ws; float al = clamp(1.0 - sum.a, 0.0, 1.0); vec3 c = max(sum.rgb, vec3(0.0, 0.0, 0.0));\n" \
+    "  if (hz[4].w > 0.5 && al > 1e-5) c = toE(c / al) * al;\n" \
+    "  return vec4(c, al);\n}\n"
+/* how much of a see-through thing shows through the haze between the camera and it (no noise): both languages, z = hz[0] */
+#define ARC__HAZE_VEIL \
+    "float hz_fy(float y, vec4 z) { float d = y - z.y; return d <= 0.0 ? d : (1.0 - exp(-d * z.z)) / z.z; }\n" \
+    "float hz_veil(vec3 eye, vec3 p, vec4 z) {\n" \
+    "  float t = length(p - eye); float m = min(t, z.w); if (z.x <= 0.0 || t <= 0.0) return 1.0; float y1 = eye.y + (p.y - eye.y) * (m / t); float dy = y1 - eye.y;\n" \
+    "  float s = z.z <= 0.0 ? 1.0 : abs(dy) < 1e-3 ? exp(-max(eye.y - z.y, 0.0) * z.z) : (hz_fy(y1, z) - hz_fy(eye.y, z)) / dy;\n" \
+    "  return exp(-z.x * m * s);\n}\n"
 void arc__water_style(const arc_water *w, arc__water_surf *ws);   /* 0.10.41, arc_gfx.c: the stylised look's part of w */
 /* 0.10.40: the surfaces that can cover surface si (higher, or as high and later), for the GPU water shaders: 2 vec4
    each, its area and { level, area kind, 0, 0 }; returns how many (0..3) */
@@ -713,6 +799,7 @@ void arc__gif_frame(arc__gif *g, const uint8_t *rgba);
 bool arc__gif_end(arc__gif *g);
 
 /* hot reload of assets (arc_core.c watches, the loaders reload in place) */
+bool arc__lg_air(arc_v3 p, bool linear, float out[3]);   /* 0.10.54, arc_lightgrid.c: the light grid's light in the air at a point, all round */
 extern arc__shader_rec arc__shaders[ARC__MAX_SHADERS];   /* 0.10.52 */
 arc__shader_rec *arc__sh_get(uint32_t id);               /* NULL: gone or never compiled */
 void arc__sh_uniforms(const arc__shader_rec *S, const float args[4], const arc__pass *P, bool gl, float out[44]);
@@ -723,6 +810,7 @@ bool arc__sh_surface(arc__shader_rec *S, arc__sh_point *q, float uv_ratio);
 bool arc__sh_compile(arc__shader_rec *S, const char *src, char *err, size_t errn);
 bool arc__shader_reload(uint32_t id, const char *path);
 void arc__sh_frame_json(arc_json *j);
+void arc__haze_json(arc_json *j);
 void arc__sh_command(int argc, const char **argv);
 enum { ARC__HOT_TEXTURE = 1, ARC__HOT_MESH, ARC__HOT_ANIM, ARC__HOT_SOUND, ARC__HOT_LEVEL, ARC__HOT_SHADER };
 void arc__hot_watch(int kind, uint32_t id, const char *path);

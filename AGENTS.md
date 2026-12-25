@@ -548,6 +548,13 @@ only where the light is ambient. It shows most in shade and indoors, least in fu
 bring it back. `arc_set_real_falloff(true)` before adding lamps makes them fade as real ones do: `intensity` is then the
 brightness 1 unit away, so start from about range^2 / 6 times the old intensity, and turn on `.tonemap`. `samples/shading` shows both.
 
+**Haze and light shafts (0.10.54):** `arc_set_haze(&(arc_haze){ .density = 0.05f })` in `init()` makes the air catch the light: beams through
+windows and trees, cones under spot lamps, glows round point lamps. For mist on the ground add `.height`, `.falloff = 1`, `.noise = 0.6f`
+and `.wind`. No beams? The sun needs `arc_set_shadows` with a radius that covers the place, a lamp needs `ARC_LIGHT_SHADOW`, and the
+air must be darker than the beam: lower `.ambient` (0.2 to 0.4 indoors) and raise `.sun` (1.5 to 2.5), with the sun behind the
+windows as the camera sees them. Too white? Less `.density` first, then `.sun`. Set `.distance` to the size of the place (a room 20, a wood
+45). Check `frame.haze`. Headless it is slow: shoot at `--size 480x270`. `samples/haze` has a hall, a wood and a street.
+
 **Custom shaders (0.10.52):** when a mesh needs a look ARC has no style for (lava, a force field, cartoon light, cloth in the wind,
 something burning away), write `assets/NAME.arcshader`: `param float speed = 1;` lines, then `void surface() { base = ...; emissive =
 ...; }` and, to move the shape, `void vertex() { position.y += ...; }`. `s = arc_shader_load("assets/NAME.arcshader")` in `init()`,
