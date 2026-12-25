@@ -536,6 +536,11 @@ ship the file. Too dark? Raise the exposure, not `ambient`, which the grid repla
 wall behind a crate: a smaller `.spacing` (a probe sits close behind it). Check
 `frame.lights[0].light_grid` and `arc_draw_light_grid` (red balls are inside walls). `samples/bounce` shows all of it.
 
+**Corners and lamps (0.10.47):** with linear light, set `.ssao = 0.8f to 1, .ssao_ambient = true` in `arc_post`: corners darken
+only where the light is ambient. It shows most in shade and indoors, least in full sun; that is right, don't raise the radius to
+bring it back. `arc_set_real_falloff(true)` before adding lamps makes them fade as real ones do: `intensity` is then the
+brightness 1 unit away, so start from about range^2 / 6 times the old intensity, and turn on `.tonemap`. `samples/shading` shows both.
+
 ## Terrain (0.9.6)
 
 `arc_terrain_create` from a height grid (noise with `arc_noise_fbm2`, or a heightmap image's grey values) with up to 4

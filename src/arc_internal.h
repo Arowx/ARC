@@ -86,13 +86,19 @@ typedef struct {
 #define ARC__UV_PLAIN (-4096.0f)
 /* 0.10.44 linear light (see arc__pass.mamb) */
 static inline float arc__to_linear(float x) { return x <= 0 ? 0.0f : x < 1 ? powf(x, 2.2f) : x; }
+/* 0.10.47 how a point light fades: d2 = squared distance, ir2 = lights[3]. ir2 > 0: (1 - d2/r2)^2. ir2 < 0 (arc_set_real_falloff):
+   (1 - (d2/r2)^2)^2 / (d2 + 0.04), the inverse square of a lamp about 20 cm across, brought to 0 at the range */
+static inline float arc__lt_fade(float d2, float ir2) {
+    float x = d2 * (ir2 < 0 ? -ir2 : ir2), q; if (x >= 1) return 0;
+    q = ir2 < 0 ? 1 - x * x : 1 - x; return ir2 < 0 ? q * q / (d2 + 0.04f) : q * q;
+}
 static inline float arc__from_linear(float x) { return x <= 0 ? 0.0f : x < 1 ? powf(x, 1.0f / 2.2f) : x; }
 /* One render pass: everything drawn into one target between arc_target_begin/end (target 0 = the screen).
    Order inside a pass: meshes, immediate triangles, lines, then 2D. */
 enum { ARC__POST_ON, ARC__POST_BLOOM, ARC__POST_THRESHOLD, ARC__POST_RADIUS, ARC__POST_EXPOSURE, ARC__POST_TONEMAP,
        ARC__POST_DESAT, ARC__POST_CONTRAST, ARC__POST_VIGNETTE, ARC__POST_TILT, ARC__POST_TILT_FOCUS, ARC__POST_TILT_WIDTH,
        ARC__POST_SSAO, ARC__POST_SSAO_RADIUS, ARC__POST_FXAA, ARC__POST_LUT, ARC__POST_LUT_N, ARC__POST_LUT_STRENGTH,
-       ARC__POST_SCANLINES, ARC__POST_CRT, ARC__POST_PIXELATE, ARC__POST_ABERRATION, ARC__POST_LINEAR /* 0.10.44: the pass's linear light */, ARC__POST_COUNT };
+       ARC__POST_SCANLINES, ARC__POST_CRT, ARC__POST_PIXELATE, ARC__POST_ABERRATION, ARC__POST_LINEAR /* 0.10.44: the pass's linear light */, ARC__POST_SSAO_AMB /* 0.10.47 */, ARC__POST_COUNT };
 #define ARC__WATER_N 68   /* floats in arc__water_surf.w */
 typedef struct { float w[ARC__WATER_N]; uint32_t nmap, fmap, shore; } arc__water_surf;   /* 0.10.40 one water surface (see arc__pass.water) */
 typedef struct {
@@ -134,7 +140,8 @@ typedef struct {
     float env[12];
     /* 0.9.5 point and spot lights, tiled: the frame's lights (arc__frame_data.lights, ARC__LT_FLOATS each: position +
        1/range^2, rgb*intensity + cos(inner), spot dir + cos(outer), then { shadow slot or -1, 0, 0, 0 }; points: dir 0,
-       cos -0.5 / -1, so the cone term is 1) of which this pass sees the first nlights. The screen is split into
+       cos -0.5 / -1, so the cone term is 1; 0.10.47: 1/range^2 is negative for a light with real falloff, see
+       arc__lt_fade) of which this pass sees the first nlights. The screen is split into
        ARC__LT_TX x ARC__LT_TY tiles; a world point p is in tile (tx, ty): c = view_proj * p,
        tx = clamp(floor((c.x / c.w * 0.5 + 0.5) * ARC__LT_TX), 0, ARC__LT_TX - 1), ty the same with c.y (up).
        arc__frame_data.light_tiles[lt_tiles + ty * ARC__LT_TX + tx] = (first << 8) | count: that tile's lights are
@@ -242,7 +249,12 @@ static inline int arc__water_covers(const arc__pass *P, int si, float out[24]) {
    tilt; ssao: scene *= mix(1, ao, ssao), ao = 3x3 bilinear taps (offsets -1.5, 0, 1.5 texels) of the AO buffer
    (r = ao * geometry, g = geometry; sky keeps 1); bloom, exposure, tonemap, desaturate, contrast; lut; vignette;
    scanlines: c *= 1 - s (0.5 - 0.5 cos(2 pi (q.y h - 0.5) / period)), q before pixelate, period = max(2, round(h / 270)).
-   The AO buffer: see soft_ssao. */
+   The AO buffer: see soft_ssao.
+   0.10.47 ARC__POST_SSAO_AMB: ssao darkens only the ambient part. Passes that draw into a post scene buffer then store in
+   its alpha, for opaque mesh pixels and immediate triangles, the share of the pixel's luminance (0.2126 0.7152 0.0722) that
+   is ambient light and reflections of the environment (0 for unlit ones), worked out where the light is summed, then
+   scaled by what the mirror picture, flash, mask and fog leave of it; blended things move it toward 1 by their alpha.
+   In the composite: scene *= 1 + (ao - 1) * ssao * alpha. Otherwise the alpha is 1 and not read. */
 #define ARC__BLOOM_LEVELS 5
 #define ARC__TILT_LEVELS 4
 typedef struct {

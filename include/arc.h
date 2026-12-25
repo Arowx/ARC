@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.46"
-#define ARC_VERSION_NUM 1046  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.47"
+#define ARC_VERSION_NUM 1047  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -123,6 +123,7 @@ extern "C" {
 #define ARC_HAS_WEB_ROLLBACK   1043  /* rollback matches online in the web build (over the room's WebSocket); --net-no-udp */
 #define ARC_HAS_LINEAR_LIGHT   1044  /* arc_set_linear_light, --linear-light, the `linear on|off` command */
 #define ARC_HAS_ENV_MAP        1045  /* arc_environment_load / _capture, arc_set_environment_map, arc_draw_sky_image, .hdr pictures */
+#define ARC_HAS_REAL_FALLOFF   1047  /* arc_set_real_falloff, arc_post.ssao_ambient */
 #define ARC_HAS_LIGHT_GRID     1046  /* arc_light_grid_create / _bake / _save / _load, arc_set_light_grid: bounced light */
 #define ARC_HAS_WATER_STYLE    1041  /* arc_water: mid colour and bands, glint shape, wind, foam map, shore foam lines (arc_water_shore_bake) */
 #define ARC_HAS_WATERS         1040  /* several arc_draw_water surfaces a pass, circles, water under arc_set_world_mask */
@@ -1003,6 +1004,12 @@ ARC_API int    arc_light_count(void);   /* lights added so far this frame */
    shadows; one log line). A point light renders the scene 6 times per pass, a spot once: keep shadowed lights few,
    and ranges short. Spot shadows reach at most 72 degrees from the spot's direction. */
 #define ARC_LIGHT_SHADOW 1
+/* 0.10.47: how the lights added from here on fade (kept until changed; off by default). Off: gently, down to nothing at
+   the range, whatever the size of it. On: as real lamps do, with the square of the distance: intensity is the brightness on
+   a surface 1 unit away, a quarter of it at 2, a sixteenth at 4; the range only says where it is cut off (smoothly).
+   So: bright next to the lamp, dim further out. Use higher intensities (about range^2 / 6 times the old one looks alike
+   halfway out), with tonemap, bloom and arc_set_linear_light. */
+ARC_API void   arc_set_real_falloff(bool on);
 ARC_API void   arc_light_point_ex(arc_v3 pos, uint32_t rgb, float intensity, float range, int flags);
 ARC_API void   arc_light_spot_ex(arc_v3 pos, arc_v3 dir, uint32_t rgb, float intensity, float range, float inner, float outer, int flags);
 ARC_API void   arc_set_light_shadow_resolution(int res);   /* each face's size: 128, 256, 512 (default) or 1024 */
@@ -1133,6 +1140,8 @@ typedef struct {
     float crt_curve;          /* 0..1: bend the picture like a curved tube; black outside */
     float pixelate;           /* screen pixels per chunky pixel (0 or 1 = off; 3 or 4 = retro) */
     float aberration;         /* 0..1: red and blue fringes toward the edges */
+    bool  ssao_ambient;       /* 0.10.47: ssao darkens only the ambient light and reflections on meshes, not sunlight, lamplight or
+                                 glows, as real corners do: no more dirty edges in full sun. Then ssao can go up to 1 */
 } arc_post;
 /* A colour-grading table for arc_post.lut: fn maps each colour (0..1, in place) to its graded colour, sampled on a
    size^3 grid (16 or 32; 0 = 16). Or load one from a PNG made by tools/make_lut.py (it has presets). */

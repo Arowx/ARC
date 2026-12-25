@@ -217,7 +217,7 @@ static const char *MESH_FS =
     "  float ws = 2.0 * t * z0 * tx; vec3 q = d + n * (1.5 * ws); float z = dot(q, F); if (z <= zn) return 1.0;\n"
     "  float u = dot(q, R) / (z * t) * 0.5 + 0.5, v = dot(q, U) / (z * t) * 0.5 + 0.5;\n"
     "  if (spot && (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0)) return 1.0;\n"
-    "  float zf = 1.0 / sqrt(a.w), zr = max(z - ws, zn), ref = zf / (zf - zn) * (1.0 - zn / zr);\n"
+    "  float zf = 1.0 / sqrt(abs(a.w)), zr = max(z - ws, zn), ref = zf / (zf - zn) * (1.0 - zn / zr);\n"
     "  u = clamp(u, 1.5 * tx, 1.0 - 1.5 * tx); v = clamp(v, 1.5 * tx, 1.0 - 1.5 * tx);\n"
     "  vec2 at = vec2((face + u) / 6.0, (s.x + v) / 4.0), dt = vec2(tx / 6.0, tx / 4.0); float acc = 0.0;\n"
     "  for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++) acc += texture(u_lshadow, vec3(at + vec2(float(k), float(j)) * dt, ref));\n"
@@ -243,12 +243,12 @@ static const char *MESH_FS =
     "    if (k >= cnt) break;\n"
     "    int at = first + k, li = int(texelFetch(u_ltile, ivec2((at >> 2) & 63, at >> 8), 0)[at & 3]);\n"
     "    vec4 a = lt_get(li, 0), b = lt_get(li, 1), c = lt_get(li, 2);\n"
-    "    vec3 Lv = a.xyz - wp; float d2 = dot(Lv, Lv), q = clamp(1.0 - d2 * a.w, 0.0, 1.0);\n"
+    "    vec3 Lv = a.xyz - wp; float d2 = dot(Lv, Lv), x = d2 * abs(a.w), q = clamp(1.0 - (a.w < 0.0 ? x * x : x), 0.0, 1.0);\n"
     "    if (q <= 0.0) continue;\n"
     "    vec3 L = Lv / sqrt(max(d2, 1e-12)); float NdotL = max(dot(n, L), 0.0);\n"
     "    if (NdotL <= 0.0) continue;\n"
     "    float t = clamp((-dot(L, c.xyz) - c.w) / (b.w - c.w), 0.0, 1.0);\n"
-    "    float w = q * q * t * t * (3.0 - 2.0 * t);\n"
+    "    float w = q * q * t * t * (3.0 - 2.0 * t); if (a.w < 0.0) w /= d2 + 0.04;\n"   /* 0.10.47 arc__lt_fade */
     "    if (u_lsh > 0) { vec4 s4 = lt_get(li, 3); if (s4.x >= 0.0 && int(s4.x) < u_lsh) { w *= lsh_vis(a, b, c, s4, wp, n); if (w <= 0.0) continue; } }\n"
     "    vec3 lc = b.rgb * w;\n"
     "    acc += kd * lc * NdotL; if (pbr) acc += ggx(n, V, L, NdotL, NdotV, rough, F0) * lc;\n"
@@ -419,6 +419,7 @@ static const char *MESH_FS =
     "  if (ln) { eb = toL(base * v_tint.w); base = toL(base); }\n"
     "  vec3 am = u_ambient.rgb; if (u_em[0].x > 0.5 && u_em[0].z > 0.0 && e_unlit < 0.5) { vec3 q = em_tile(em_turned(n), 6.0); am = mix(am, (ln ? toL(q) : q) * u_em[0].y, u_em[0].z); }\n"
     "  if (u_lg[0].w > 0.5 && e_unlit < 0.5) { vec4 q = lg_at(v_wp, n); am = mix(am, (ln ? toL(q.rgb) : q.rgb) * u_lg[1].w, q.a); }\n"
+    "  vec3 ap = vec3(0.0);\n"   /* 0.10.47: the ambient part (ARC__POST_SSAO_AMB) */
     "  if (e_unlit > 0.5) lit = base * (1.0 + v_tint.w);\n"
     "  else if (u_m0.z > 0.5) {\n"   /* pbr: GGX highlight from the sun, Fresnel-weighted environment */
     "    float metal = clamp(u_m1.x * orm.b, 0.0, 1.0), rough = clamp(u_m1.y * orm.g, 0.045, 1.0);\n"
@@ -430,9 +431,9 @@ static const char *MESH_FS =
     "    e = e + (avg - e) * rough;\n"
     "    vec3 envs = e * (F0 + (max(vec3(1.0 - rough), F0) - F0) * pow5(1.0 - NdotV)) * ao * u_env_top.w;\n"
     "    if (u_em[0].x > 0.5) { float mr = clamp(u_m1.y * orm.g, 0.0, 1.0); vec2 ab = em_fit(mr, NdotV); e = em_reflect(v_wp, 2.0 * NdotV * n - V, mr); envs = (ln ? toL(e) : e) * (F0 * ab.x + ab.y) * ao * u_em[0].y; }\n"
-    "    lit = base * (1.0 - metal) * (am * ao + u_light_col.rgb * diff * vis) + spec + envs + base * tw + rc0;\n"
+    "    lit = base * (1.0 - metal) * (am * ao + u_light_col.rgb * diff * vis) + spec + envs + base * tw + rc0; ap = base * (1.0 - metal) * am * ao + envs;\n"
     "  } else {\n"
-    "    lit = base * (am * ao + u_light_col.rgb * diff * vis + tw) + rc0;\n"
+    "    lit = base * (am * ao + u_light_col.rgb * diff * vis + tw) + rc0; ap = base * am * ao;\n"
     "    if (u_nlt > 0) lit += local_lights(v_wp, n, base, false, n, 1.0, 1.0, base);\n"
     "  }\n"
     "  if (ln) lit += eb;\n"
@@ -443,13 +444,16 @@ static const char *MESH_FS =
     "    float F = 0.6 + 0.4 * pow5(1.0 - max(dot(n, normalize(u_eye.xyz - v_wp)), 0.0));\n"
     "    float rr = u_m0.z > 0.5 ? clamp(u_m1.y * orm.g, 0.0, 1.0) : 0.0;\n"
     "    vec3 rc = textureLod(u_rtex, gl_FragCoord.xy * u_rpar.zw + 0.03 * vec2(n.x, -n.z), min(6.0 * rr, u_rpar.y)).rgb;\n"
-    "    lit = mix(lit, ln ? toL(rc) : rc, u_rpar.x * u_ramt * v_col.a * F);\n"
+    "    lit = mix(lit, ln ? toL(rc) : rc, u_rpar.x * u_ramt * v_col.a * F); ap *= 1.0 - u_rpar.x * u_ramt * v_col.a * F;\n"
     "  }\n"
+    "  const vec3 LW = vec3(0.2126, 0.7152, 0.0722); float sh = clamp(dot(ap, LW) / max(dot(lit, LW), 1e-6), 0.0, 1.0);\n"
     "  if (ln) lit = toE(lit);\n"
+    "  sh *= dot(lit, LW) * (1.0 - v_par.y) * wmv;\n"
     "  lit = mix(lit, vec3(1.0), v_par.y);\n"
     "  float f = fog_f(d);\n"
     "  if (wmv < 1.0) lit = mix(u_wm1.rgb, lit, wmv);\n"
     "  o_col = vec4(e_addfog > 0.5 ? lit * (1.0 - f) : mix(lit, u_fog_col.rgb, f), u_opaque > 0.5 ? 1.0 : tx.a * v_par.w * v_col.a);\n"
+    "  if (u_opaque > 1.5) o_col.a = clamp(sh * (1.0 - f) / max(dot(o_col.rgb, LW), 1e-6), 0.0, 1.0);\n"
     "  if (v_fx0.z > 0.0) {\n"   /* hologram (additive) */
     "    float fr = 1.0 - abs(dot(n, normalize(u_eye.xyz - v_wp))); fr *= fr;\n"
     "    float line = 0.5 + 0.5 * sin(60.0 * v_wp.y - 6.0 * u_time);\n"
@@ -715,7 +719,7 @@ static const char *COMP_FS =
     "  if (u_p2.x > 0.0) s = mix(s, texture(u_tilt, tc).rgb * u_p2.w, u_p2.x * smoothstep(0.0, 1.0, clamp((abs(q.y - u_p2.y) - u_p2.z) / 0.2, 0.0, 1.0)));\n"
     "  bool ln = u_p0.z > 1.5;\n"   /* 0.10.44: p0.z = tonemap + 2 x linear light */
     "  if (ln) s = toL(s);\n"
-    "  if (u_p3.x > 0.0) s *= mix(1.0, ao(tc), u_p3.x);\n"
+    "  if (u_p3.x > 0.0) s *= u_p3.x > 1.5 ? 1.0 + (ao(tc) - 1.0) * (u_p3.x - 2.0) * (badf(texture(u_scene, tc).a) ? 1.0 : texture(u_scene, tc).a) : mix(1.0, ao(tc), u_p3.x);\n"
     "  vec3 bl = texture(u_bloom, tc).rgb * u_p0.x, c = s * u_p0.y + (ln ? toL(bl) : bl);\n"
     "  if (ln ? u_p0.z > 2.5 : u_p0.z > 0.5) { c = max(c, 0.0); c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14); }\n"
     "  if (ln) c = toE(c);\n"
@@ -754,6 +758,7 @@ static struct {
     const arc__frame_data *cur_frame;
     GLuint lsh_tex, lsh_fbo; int lsh_res; bool lsh_ok; GLint u_lshadow, u_lsh;   /* 0.9.5 light shadow atlas (6 x 4 faces of lsh_res); lsh_ok: drawn for the pass now */   /* 0.9.5 tiled lights: data (4 x 256 RGBA32F), a pass's tiles (16 x 9 R32UI), its lists (256 x 36 R8UI) */
     GLint u_btm; GLuint ibuf[ARC__MAX_IBUFS]; int ibuf_cap[ARC__MAX_IBUFS];   /* 0.10.30 resident instances; u_btm: draw tint - 1 */
+    bool share;   /* 0.10.47: this pass's opaque pixels store their ambient share in the scene buffer's alpha */
     GLint u_vp, u_flip, u_eye, u_ld, u_lc, u_amb, u_fc, u_fog, u_rim, u_opaque, u_mflip, u_tex, u_bones, ul_vp, ul_flip, uq_screen, uq_tex, uq_flip, uq_tflip, uq_sdf;
     GLuint inst_vbo, line_vao, line_vbo, ltri_vao, ltri_vbo, quad_vao, quad_vbo, imm_vao, imm_vbo, ident_vbo, bone_tex;
     GLuint fbo[ARC__MAX_TEXTURES], rbo[ARC__MAX_TEXTURES];
@@ -1235,7 +1240,7 @@ static void gl_mesh_uniforms(const arc__pass *P, float flip, bool opaque) {
     float eye[4] = { P->eye.x, P->eye.y, P->eye.z, 0 };
     glUniform4fv(GL.u_eye, 1, eye); glUniform4fv(GL.u_ld, 1, P->light_dir); glUniform4fv(GL.u_lc, 1, P->mlight);
     glUniform4fv(GL.u_amb, 1, P->mamb); glUniform4fv(GL.u_fc, 1, P->fog_col); glUniform4fv(GL.u_fog, 1, P->fog); glUniform4fv(GL.u_rim, 1, P->rim);
-    glUniform1f(GL.u_opaque, opaque ? 1.0f : 0.0f);
+    glUniform1f(GL.u_opaque, opaque ? (GL.share ? 2.0f : 1.0f) : 0.0f);
     glUniform1i(GL.u_tex, 0); glUniform1i(GL.u_bones, 1); glUniform1i(GL.u_shadow, 2);
     glUniform1i(GL.u_ntex, 3); glUniform1i(GL.u_otex, 4); glUniform1i(GL.u_etex, 5); glUniform1i(GL.u_dtex, 7); glUniform1i(GL.u_mtex, 8);
     glUniform1f(GL.u_time, P->time);
@@ -1502,7 +1507,7 @@ static void gl_post(const float *post, const arc__pass *P, GLuint screen, int w,
     glUseProgram(GL.comp_prog); glUniform1i(GL.uc_scene, 0); glUniform1i(GL.uc_bloom, 1); glUniform1i(GL.uc_ao, 3); glUniform1i(GL.uc_lut, 4);
     float p0[4] = { bloom ? post[ARC__POST_BLOOM] / ARC__BLOOM_LEVELS : 0, post[ARC__POST_EXPOSURE], post[ARC__POST_TONEMAP] + 2.0f * post[ARC__POST_LINEAR], post[ARC__POST_DESAT] };
     float p1[4] = { post[ARC__POST_CONTRAST], post[ARC__POST_VIGNETTE], (float)w / (float)h, fmaxf(2.0f, roundf((float)h / 270.0f)) };
-    float p3[4] = { ssao ? post[ARC__POST_SSAO] : 0, post[ARC__POST_FXAA], post[ARC__POST_CRT], post[ARC__POST_PIXELATE] };
+    float p3[4] = { ssao ? post[ARC__POST_SSAO] + 2.0f * post[ARC__POST_SSAO_AMB] : 0, post[ARC__POST_FXAA], post[ARC__POST_CRT], post[ARC__POST_PIXELATE] };
     float p4[4] = { post[ARC__POST_ABERRATION], post[ARC__POST_SCANLINES], lut ? post[ARC__POST_LUT_STRENGTH] : 0, post[ARC__POST_LUT_N] };
     float res[4] = { (float)w, (float)h, 1.0f / (float)w, 1.0f / (float)h };
     glUniform4fv(GL.uc_p3, 1, p3); glUniform4fv(GL.uc_p4, 1, p4); glUniform4fv(GL.uc_res, 1, res); glUniform1f(GL.uc_nan, arc__post_nan ? 1.0f : 0.0f);
@@ -1549,7 +1554,7 @@ static void gl_draw_batches(const arc__frame_data *f, int first, int count, GLen
             if (mb->blend == ARC__MB_ADD) { glEnable(GL_BLEND); glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE); }
             else if (mb->blend == ARC__MB_ALPHA) { glEnable(GL_BLEND); glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
             else glDisable(GL_BLEND);
-            glUniform1f(GL.u_opaque, mb->blend == ARC__MB_OPAQUE ? 1.0f : 0.0f);
+            glUniform1f(GL.u_opaque, mb->blend == ARC__MB_OPAQUE ? (GL.share ? 2.0f : 1.0f) : 0.0f);
             int zf = mb->depth & ARC__Z_FUNC;
             glDepthFunc(zf == ARC__Z_ALWAYS ? GL_ALWAYS : zf == ARC__Z_GREATER ? GL.zgreater : GL.zless);   /* (reversed-Z: swapped) */
             glDepthMask((mb->depth & ARC__Z_NOWRITE) ? GL_FALSE : GL_TRUE);
@@ -1730,6 +1735,7 @@ static void gl_render(const arc__frame_data *f) {
             gl_pset *ps = gl_pset_for(P->target, true);
             if (ps) { PS = ps; tscene = gl_scene_fbo_s(pw, ph, 0); PS = &GL.ps[0]; }
         }
+        GL.share = (to_scene || tscene) && P->post[ARC__POST_SSAO] > 0 && P->post[ARC__POST_SSAO_AMB] > 0;
         glBindFramebuffer(GL_FRAMEBUFFER, tscene ? tscene : tgt ? GL.fbo[P->target] : to_scene ? scene : screen);
         if (!tgt) screen_drawn = true;
         if (GL.zrev) { gl_clip01(true); gl_clear_depth(GL.dclear); }

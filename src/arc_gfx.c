@@ -78,6 +78,7 @@ static struct {
     float post[ARC__POST_COUNT];
     float sky[12];
     bool linear;                                /* 0.10.44 arc_set_linear_light */
+    bool real_fall;                             /* 0.10.47 arc_set_real_falloff */
     uint32_t lgrid; float lg_int;               /* 0.10.46 arc_set_light_grid */
     uint32_t emap; float em[20];                /* 0.10.45 arc_set_environment_map (see arc__pass) */
     arc_camera last_cam;                        /* the camera set last, as given */
@@ -1336,14 +1337,14 @@ static void pass_lights(arc__pass *p, int n, int owner) {
     const float *m = p->view_proj.m;
     for (int i = 0; i < n; i++) {   /* how much a light matters here (for a full tile: the strongest near the eye stay) */
         const float *L = R.lt[i];
-        float r = 1.0f / sqrtf(L[3]), d = arc_v3_dist(arc_v3_make(L[0], L[1], L[2]), p->eye);
+        float r = 1.0f / sqrtf(fabsf(L[3])), d = arc_v3_dist(arc_v3_make(L[0], L[1], L[2]), p->eye);
         float out = arc_maxf(d - r, 0) / r, peak = arc_maxf(L[4], arc_maxf(L[5], L[6]));
         R.lt_score[i] = peak / (1.0f + out * out);
     }
     bool overflow = false;
     for (int i = 0; i < n; i++) {
         if (R.lt_owner[i] && R.lt_owner[i] != owner) continue;   /* 0.10.2 another viewport's */
-        const float *L = R.lt[i]; float r = 1.0f / sqrtf(L[3]);
+        const float *L = R.lt[i]; float r = 1.0f / sqrtf(fabsf(L[3]));
         /* the screen rectangle of the light's box (all 8 corners in front: their projections; else the whole screen) */
         float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f; bool behind = false; int outl = 0, outr = 0, outb = 0, outt = 0;
         for (int k = 0; k < 8; k++) {
@@ -1417,7 +1418,7 @@ static void add_light(arc_v3 pos, arc_v3 dir, uint32_t rgb, float intensity, flo
     R.lt_owner[R.lt_count] = (uint8_t)(R.vp_cur + 1);
     float *L = R.lt[R.lt_count++], c[4]; arc__unpack_rgb(rgb, c);
     if (R.linear) for (int i = 0; i < 3; i++) c[i] = arc__to_linear(c[i]);   /* 0.10.44 */
-    L[0] = pos.x; L[1] = pos.y; L[2] = pos.z; L[3] = 1.0f / (range * range);
+    L[0] = pos.x; L[1] = pos.y; L[2] = pos.z; L[3] = (R.real_fall ? -1.0f : 1.0f) / (range * range);
     L[4] = c[0] * intensity; L[5] = c[1] * intensity; L[6] = c[2] * intensity; L[7] = ci;
     L[8] = dir.x; L[9] = dir.y; L[10] = dir.z; L[11] = co; L[12] = -1; L[13] = L[14] = L[15] = 0;
     if (flags & ARC_LIGHT_SHADOW) {
@@ -1672,6 +1673,7 @@ static void post_pack(const arc_post *q, float *out) {
         out[ARC__POST_TILT_FOCUS] = q->tilt_focus > 0 ? arc_clampf(q->tilt_focus, 0, 1) : 0.5f;
         out[ARC__POST_TILT_WIDTH] = q->tilt_width > 0 ? arc_clampf(q->tilt_width, 0, 1) : 0.15f;
         out[ARC__POST_SSAO] = arc_clampf(q->ssao, 0, 1);
+        out[ARC__POST_SSAO_AMB] = q->ssao > 0 && q->ssao_ambient ? 1.0f : 0.0f;   /* 0.10.47 */
         out[ARC__POST_SSAO_RADIUS] = q->ssao_radius > 0 ? q->ssao_radius : 0.5f;
         out[ARC__POST_FXAA] = q->fxaa ? 1.0f : 0.0f;
         if (lut) {
@@ -1975,6 +1977,7 @@ void arc_set_linear_light(bool on) {
     R.linear = on; if (R.in_frame && R.pass_count) pass_copy_view(cur_pass());
 }
 bool arc_linear_light(void) { return R.linear; }
+void arc_set_real_falloff(bool on) { R.real_fall = on; }
 void arc_set_light(arc_v3 d, uint32_t light, uint32_t ambient) {
     d = arc_v3_norm(d); R.light_dir[0] = d.x; R.light_dir[1] = d.y; R.light_dir[2] = d.z; R.light_dir[3] = 0;
     arc__unpack_rgb(light, R.light_col); arc__unpack_rgb(ambient, R.ambient);
@@ -3914,7 +3917,8 @@ void arc__frame_json(arc_json *j) {
             const float *L = R.lt[l]; arc_json_obj(j);
             arc_json_str_k(j, "kind", L[11] <= -0.9f ? "point" : "spot");
             arc_json_arr_k(j, "pos"); for (int q = 0; q < 3; q++) arc_json_num(j, L[q]); arc_json_end(j);
-            arc_json_num_k(j, "range", L[3] > 0 ? 1.0 / sqrt(L[3]) : 0);
+            arc_json_num_k(j, "range", L[3] != 0 ? 1.0 / sqrt(fabs((double)L[3])) : 0); if (L[3] < 0) arc_json_str_k(j, "falloff", "real");   /* 0.10.47 */
+           
             float mx = arc_maxf(L[4], arc_maxf(L[5], L[6])); float c[3] = { mx > 0 ? L[4] / mx : 0, mx > 0 ? L[5] / mx : 0, mx > 0 ? L[6] / mx : 0 };
             if (R.linear) for (int q = 0; q < 3; q++) c[q] = arc__from_linear(c[q]);
             char hx[8]; fr_hex(hx, fr_pack(c)); arc_json_str_k(j, "rgb", hx); arc_json_num_k(j, "intensity", mx);

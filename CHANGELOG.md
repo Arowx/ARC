@@ -2,6 +2,16 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.47 — 25 Dec 2026: corner shading on ambient light only, and real lamps
+
+- **`arc_post.ssao_ambient`:** ssao darkens only the ambient light and reflections on meshes. Sunlit, lamplit and glowing
+  surfaces keep their full brightness, so corners in full sun no longer look dirty, and `ssao` can go up to 1.
+- **`arc_set_real_falloff(true)`:** the lamps added after it fade with the square of the distance, as real ones do: bright
+  beside the lamp, dim further out. The range only says where they are cut off. Lamps need a higher intensity then; see
+  `arc.h`. Light grids bake with it, and `frame.lights[]` shows `"falloff":"real"`.
+- `samples/shading` switches both. `ARC_HAS_REAL_FALLOFF`.
+- Off by default: other games draw exactly as before. No extra textures or passes.
+
 ## 0.10.46 — 25 Dec 2026: bounced light
 
 - **Light grids:** `arc_light_grid_create` fills a level with evenly spaced probes, `arc_light_grid_bake` traces the sun, the
