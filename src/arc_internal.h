@@ -609,6 +609,7 @@ typedef struct {
 } arc__platform;
 /* 0.10.26 physical keys: on Windows and Linux, letters, digits and punctuation from the key's position (a PC set-1
    scan code, the same numbers as Linux evdev key codes for this block of the keyboard) instead of the layout */
+extern bool arc__fs_want;                       /* 0.10.49: Alt+Enter or F11 went down: arc__frame switches full screen */
 extern bool arc__physical_keys;
 arc_key arc__key_from_scancode(unsigned sc);   /* ARC_KEY_NONE for keys that don't depend on the layout */
 int     arc__scancode_of(arc_key k);           /* the reverse; 0 = none */

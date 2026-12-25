@@ -810,8 +810,22 @@ static float g_raw_wheel;
 
 static inline bool snap_get(const arc__input_snap *s, int k) { return (s->keys[k >> 3] >> (k & 7)) & 1; }
 static inline void snap_set(arc__input_snap *s, int k, bool d) { if (d) s->keys[k >> 3] |= (uint8_t)(1 << (k & 7)); else s->keys[k >> 3] &= (uint8_t)~(1 << (k & 7)); }
+/* 0.10.49 full screen keys. Real keys only (not scripts or replays), and nothing of it reaches the game's input but F11 */
+bool arc__fs_want; static bool g_fs_enter /* the Enter of an Alt+Enter is still down */, g_f11_game /* the game reads F11 itself */;
+static void fs_apply(void) { if (arc__fs_want) { arc__fs_want = false; arc_window_toggle_fullscreen(); } }
+static bool fs_key(arc_key k, bool down) {   /* true: keep the key from the game */
+    if (k == ARC_KEY_ENTER && g_fs_enter) { if (!down) g_fs_enter = false; return true; }
+    if (!down || G.app.no_fullscreen_keys || snap_get(&g_raw, k)) return false;   /* (held: a repeat) */
+    bool alt = k == ARC_KEY_ENTER && snap_get(&g_raw, ARC_KEY_ALT);
+    if (!alt && (k != ARC_KEY_F11 || g_f11_game)) return false;
+    arc__fs_want = true; g_fs_enter = alt;
+#if defined(__EMSCRIPTEN__)
+    fs_apply();   /* browsers allow it only inside the key's own event */
+#endif
+    return alt;
+}
 void arc__input_key(arc_key k, bool down) {
-    if (k <= 0 || k >= ARC_KEY_COUNT) return;
+    if (k <= 0 || k >= ARC_KEY_COUNT || fs_key(k, down)) return;
     snap_set(&g_raw, k, down);
     if (down) g_latch[k >> 3] |= (uint8_t)(1 << (k & 7));
 }
@@ -941,7 +955,7 @@ arc_v2 arc_mouse_pending(void) {
 }
 bool arc_mouse_raw(void) { return arc_mouse_captured() && G.plat && G.plat->mouse_raw && G.plat->mouse_raw(); }
 void arc__input_wheel(float steps) { g_raw_wheel += steps; }
-void arc__input_clear(void) { memset(g_raw.keys, 0, sizeof g_raw.keys); memset(g_latch, 0, sizeof g_latch); }
+void arc__input_clear(void) { g_fs_enter = false; memset(g_raw.keys, 0, sizeof g_raw.keys); memset(g_latch, 0, sizeof g_latch); }
 /* self-tests: make the platform's input now the current tick's (as a tick would; not recorded), so a test can drive
    the UI hooks (arc__ui_tick_begin/end) through several pretend ticks without running the main loop */
 static void touch_raw_seen(void);
@@ -955,7 +969,7 @@ void arc__input_test_step(void) {
     g_cur = s;
 }
 
-bool   arc_key_down(arc_key k) { return k > 0 && k < ARC_KEY_COUNT && snap_get(&g_cur, k); }
+bool   arc_key_down(arc_key k) { if (k == ARC_KEY_F11) g_f11_game = true; return k > 0 && k < ARC_KEY_COUNT && snap_get(&g_cur, k); }
 bool   arc_key_pressed(arc_key k) { return arc_key_down(k) && !snap_get(&g_prev, k); }
 bool   arc_key_released(arc_key k) { return k > 0 && k < ARC_KEY_COUNT && !snap_get(&g_cur, k) && snap_get(&g_prev, k); }
 arc_v2 arc_mouse(void) {   /* (0.10.2: in a viewport's pixels inside it) */
@@ -1624,6 +1638,7 @@ static void print_help(void) {
          "ARC help   frame [FILE.json]       what the frame shows: meshes (names, screen boxes), texts, sprites, rects, lights, UI; render targets too\n"
          "ARC help   inspector [on|off]      the tunables panel (also the ` key with --dev)\n"
          "ARC help   fps [on|off]            the FPS overlay (also --fps, or F3 with --dev)\n"
+         "ARC help   fullscreen [on|off]     full screen or window (also Alt+Enter, F11, --fullscreen)\n"
          "ARC help   reload                  reload every asset loaded from disk (with --hot they reload when saved)\n"
          "ARC help   gif FILE.gif N [EVERY] [MAXW]   record N frames (every 2 ticks, at most 480 px wide)\n"
          "ARC help   shots PREFIX N [EVERY]  PNG frames PREFIX_00000.png ...\n"
@@ -2312,6 +2327,13 @@ static bool run_command(const char *line) {
         void arc__cam_command(int argc, const char **argv); arc__cam_command(argc, argv); return false;
     }
     if (!strcmp(c, "fps")) { g_fps_on = argc > 1 ? !strcmp(argv[1], "on") || !strcmp(argv[1], "1") : !g_fps_on; printf("ARC ok fps %s\n", g_fps_on ? "on" : "off"); fflush(stdout); return false; }
+    if (!strcmp(c, "fullscreen")) {   /* 0.10.49; a game's own `fullscreen` wins */
+        if (G.app.command && G.app.command(c, argc - 1, argv + 1)) return false;
+        if (!G.plat || !G.plat->toggle_fullscreen) { printf("ARC error fullscreen: no window\n"); fflush(stdout); return false; }
+        bool on = arc_window_fullscreen(), want = argc > 1 ? !strcmp(argv[1], "on") || !strcmp(argv[1], "1") : !on;
+        if (want != on) arc_window_toggle_fullscreen();
+        printf("ARC ok fullscreen %s\n", want ? "on" : "off"); fflush(stdout); return false;
+    }
     if (!strcmp(c, "inspector")) { g_inspector = argc > 1 ? !strcmp(argv[1], "on") || !strcmp(argv[1], "1") : !g_inspector; printf("ARC ok inspector %s\n", g_inspector ? "on" : "off"); fflush(stdout); return false; }
     if (!strcmp(c, "ui_click") && argc >= 2) {      /* click a widget by its label (as `ui` lists them) */
         char label[256] = ""; for (int i = 1; i < argc; i++) { if (i > 1) strncat(label, " ", sizeof label - strlen(label) - 1); strncat(label, argv[i], sizeof label - strlen(label) - 1); }
@@ -2477,6 +2499,7 @@ static void usage(void) {
          "  --dev                 developer keys: ` inspector, F3 FPS overlay, F2 tile editor, F9 timeline\n"
          "  --physical-keys       letter keys by position (US names) on any layout, as arc_app.physical_keys\n"
          "  --mouse-accel         web: captured mouse with the system's acceleration (default: raw where the browser allows)\n"
+         "  --fullscreen          start full screen (Alt+Enter or F11 switches)\n"
          "  --fps                 show the FPS overlay (frame rate, timings, draw calls, frame-time graph)\n"
          "  --timeline            show the replay timeline (F9 with --dev or in a replay)\n"
          "  --frames N            quit after N ticks\n"
@@ -2682,6 +2705,7 @@ int arc__startup(int argc, char **argv, const arc__platform *plat) {
 #endif
     g_dev_flag = arc_arg_flag("dev");
     if (arc_arg_flag("fps")) g_fps_on = true;
+    if (arc_arg_flag("fullscreen") && !G.headless) arc__fs_want = true;          /* 0.10.49 */
     if (arc_arg_flag("no-hud")) arc_set_hud_hidden(true);
     if (arc_arg_flag("timeline")) arc_timeline_show(true);                       /* 0.7.2 */
     if (replay_path) tl_load_events(replay_path);
@@ -2746,6 +2770,7 @@ bool arc__frame(void) {
     BG.tick = BG.audio = BG.present = 0;
     arc_arena_reset(&g_frame);
     G.plat->poll();
+    fs_apply();                                     /* 0.10.49 */
     if (arc__quit_requested) G.quit = true;
     arc__net_frame();                               /* 0.8: sockets, once a frame */
     if (arc__load_frame()) {             /* 0.7.1: a group is loading: no ticks, the loading screen instead of draw() */

@@ -200,7 +200,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_headless`
 - `arc_window_resized` - the window size changed since the last tick
 - `arc_window_set_icon` - desktop; ignored on the web
-- `arc_window_toggle_fullscreen` - borderless fullscreen on desktop, the Fullscreen API on the web
+- `arc_window_toggle_fullscreen` - borderless fullscreen on desktop, the Fullscreen API on the web.
 - `arc_window_fullscreen`
 - `arc_set_vsync` - 0.10.29 vsync on or off while running (D3D11 present interval, GLX swap interval).
 - `arc_vsync`

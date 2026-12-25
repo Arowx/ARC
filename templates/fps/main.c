@@ -5,7 +5,7 @@
  * on a navmesh, stop, wind up and fire slow plasma you can dodge, and punch up close) and drones (fast, fragile,
  * they dive in and zap). Head shots on walkers do 2.5x damage. Red barrels blow up when shot, hurting everything
  * near them (you too) and setting off other barrels. Health and ammo packs come back 15 seconds after you take
- * them. Gamepad: left stick moves, right stick looks, RT fires, X reloads, A jumps.
+ * them. Gamepad: left stick moves, right stick looks, RT fires, X reloads, A jumps. Alt+Enter or F11: full screen.
  *
  * Where things are:
  *   MAP              the yard, one character per 2x2 cell: # wall, C crates, B barrel, S spawn pad, P start,

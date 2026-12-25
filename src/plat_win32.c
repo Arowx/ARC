@@ -87,6 +87,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (k) arc__input_key(k, msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
         if (wp == VK_F4 && (msg == WM_SYSKEYDOWN)) arc__quit_requested = true;
         return 0; }
+    case WM_SYSCHAR: if (wp == VK_RETURN) return 0; break;   /* 0.10.49 Alt+Enter: no beep */
     case WM_LBUTTONDOWN: case WM_LBUTTONUP: arc__input_key(ARC_MOUSE_LEFT, msg == WM_LBUTTONDOWN); if (msg == WM_LBUTTONDOWN) SetCapture(h); else ReleaseCapture(); return 0;
     case WM_RBUTTONDOWN: case WM_RBUTTONUP: arc__input_key(ARC_MOUSE_RIGHT, msg == WM_RBUTTONDOWN); return 0;
     case WM_MBUTTONDOWN: case WM_MBUTTONUP: arc__input_key(ARC_MOUSE_MIDDLE, msg == WM_MBUTTONDOWN); return 0;
