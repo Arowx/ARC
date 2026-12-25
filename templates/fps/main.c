@@ -9,7 +9,8 @@
  *
  * Where things are:
  *   MAP              the yard, one character per 2x2 cell: # wall, C crates, B barrel, S spawn pad, P start,
- *                    H health, A ammo. The navmesh, the shots' walls and the drawing all come from it.
+ *                    H health, A ammo, L a wall with a lamp on it. The navmesh, the shots' walls, the drawing
+ *                    and the baked light all come from it.
  *   Game G           all game state in fixed pools, nav agents included: no allocation while playing, and
  *                    save_state/load_state copy it whole with ARC's shots (rewind, seek and the timeline work).
  *   tick()           look, move, jump, fire and reload (tick_player); enemies (tick_enemies); what shots hit
@@ -17,6 +18,8 @@
  *   shots            ARC's arc_shot_fire: your blaster is hitscan from the muzzle to where the crosshair points;
  *                    walker plasma is a slow projectile. Targets (bodies, heads, drones, barrels, you) are set each
  *                    tick; the walls come from MAP through blocks().
+ *   light            a low sun, wall lamps (add_lamps) and light that bounces off the level (light_grid, baked once from
+ *                    draw_level at the start): see NOTES.md, "Light".
  *   juice            gun bob, sway and kick, a flash light, recoil on the view, hit markers on the crosshair,
  *                    floating score and HEADSHOT text (arc_popup_text), a red arrow toward whoever hit you, shake,
  *                    sparks, decals, explosions, death animations, a gun that pulls back near walls.
@@ -36,6 +39,11 @@
 #define CELL 2.0f            /* each MAP character is CELL x CELL world units */
 #define MW 20
 #define MH 20
+#ifdef __EMSCRIPTEN__
+#define LIGHT_BAKE_MS 6     /* the web has one thread: bake the bounced light a little each frame (3 to 4 s) */
+#else
+#define LIGHT_BAKE_MS 0     /* at once, on every core */
+#endif
 #define EYE 1.6f             /* eye height when standing */
 #define RADIUS 0.35f         /* the player's size against walls */
 #define MAG 12               /* shots a magazine holds */
@@ -45,26 +53,26 @@
 #define MAX_PICKUPS 8
 #define MAX_SPAWNS 8
 static const char *MAP[MH] = {
-    "####################",
+    "####L##########L####",
     "#S.......##.......S#",
     "#...H....##....A...#",
     "#..CC..........CC..#",
     "#..C...........C...#",
-    "#.......####.......#",
+    "#.......#LL#.......#",
     "#..##...B..B...##..#",
     "#..#....C..C....#..#",
     "#.....B......B.....#",
-    "#S.......P........S#",
+    "LS.......P........SL",
     "#..................#",
     "#.....B......B.....#",
     "#..#....C..C....#..#",
     "#..##..........##..#",
-    "#.......####.......#",
+    "#.......#LL#.......#",
     "#..C...........C...#",
     "#..CC..........CC..#",
     "#...A....##....H...#",
     "#S.......##.......S#",
-    "####################",
+    "####L##########L####",
 };
 enum { PHASE_PLAY, PHASE_BETWEEN, PHASE_DYING, PHASE_OVER };
 enum { E_WALKER, E_DRONE, E_KINDS };
@@ -113,13 +121,14 @@ static Game G;
 
 static float *SPEED, *SENS, *FOV, *DAMAGE, *FIRE_RATE, *ENEMY_SPEED;
 static float v_speed, v_sens, v_fov, v_damage, v_rate, v_espeed;
-static arc_mesh m_floor, m_wall, m_crate, m_barrel, m_walker, m_drone, m_gun, m_pickup[2], m_ball;
+static arc_mesh m_floor, m_wall, m_crate, m_barrel, m_walker, m_drone, m_gun, m_pickup[2], m_ball, m_hood;
 static arc_anim a_walker; static int clip_idle = -1, clip_walk = -1, clip_shoot = -1, clip_punch = -1, clip_hit = -1, clip_death = -1;
 static arc_sound s_shot, s_hit, s_boom, s_hurt, s_pickup, s_reload, s_plasma, s_wave, s_empty;
 static arc_music music;
 static arc_cam_rig rig;
 static arc_navmesh NAV;
 static int fx_sparks, fx_plasma_hit;
+static arc_light_grid light_grid; static bool light_baked;
 
 /* ---- particles (described once; ARC moves them with its own generator, so replays stay exact) ---- */
 static const arc_fx FX_SPARKS = { .life = 0.3f, .life_var = 0.1f, .speed = 5, .speed_var = 2, .spread = 1.1f, .size = 0.05f,
@@ -147,7 +156,8 @@ static const arc_fx FX_PICK = { .life = 0.6f, .speed = 4, .spread = 3.14159f, .s
 
 /* ---- the map ---- */
 static char cell_at(int x, int z) { return x < 0 || z < 0 || x >= MW || z >= MH ? '#' : MAP[z][x]; }
-static bool solid(char c) { return c == '#' || c == 'C'; }
+static bool is_wall(char c) { return c == '#' || c == 'L'; }   /* L: a wall with a lamp on each side that faces open ground */
+static bool solid(char c) { return is_wall(c) || c == 'C'; }
 static bool blocks(int x, int z, void *user) { (void)user; return solid(cell_at(x, z)); }   /* for shots and the camera */
 static bool walkable(uint8_t v) { return v == 0; }
 static arc_v3 cell_centre(int x, int z) { return arc_v3_make(((float)x + 0.5f) * CELL, 0, ((float)z + 0.5f) * CELL); }
@@ -353,6 +363,7 @@ static void init(void) {
     m_gun = arc_mesh_load("assets/meshes/gun.arcm"); arc_mesh_set_name(m_gun, "gun");
     m_pickup[PK_HEALTH] = arc_mesh_load("assets/meshes/health.arcm"); arc_mesh_set_name(m_pickup[PK_HEALTH], "health");
     m_pickup[PK_AMMO] = arc_mesh_load("assets/meshes/ammo.arcm"); arc_mesh_set_name(m_pickup[PK_AMMO], "ammo");
+    m_hood = arc_mesh_cube(0xFFFFFF); arc_mesh_set_name(m_hood, "lamp"); arc_mesh_set_cast_shadow(m_hood, false);
     m_ball = arc_mesh_sphere(0xFFFFFF, 10); arc_mesh_set_name(m_ball, "glow");
     arc_mesh_set_cast_shadow(m_gun, false);
     s_shot = arc_sound_load("assets/sfx/shot.mp3"); s_hit = arc_sound_load("assets/sfx/hit.mp3");
@@ -370,7 +381,12 @@ static void init(void) {
     arc_cam_rig_set_world((arc_cworld){ 0 }, (arc_physics){ 0 }, 0, blocks, NULL, CELL);
     fx_sparks = arc_shots_fx(&FX_SPARKS); fx_plasma_hit = arc_shots_fx(&FX_PLASMA);
     rig = (arc_cam_rig){ .kind = ARC_RIG_FIRST, .fov_y = *FOV * 0.0174533f, .znear = 0.05f, .zfar = 120 };
-    arc_set_post(&(arc_post){ .bloom = 0.5f, .bloom_threshold = 1.1f, .tonemap = true, .vignette = 0.3f, .contrast = 0.1f, .fxaa = true });
+    /* light (0.10.44 to 0.10.47): added up as real light, bounced off the walls and floor, with corners that darken only in the
+       shade and lamps that fade with the square of the distance */
+    arc_set_linear_light(true); arc_set_real_falloff(true); arc_set_shadow_softness(0.4f);
+    light_grid = arc_light_grid_create(&(arc_light_grid_desc){ .min = { 0, 0, 0 }, .max = { MW * CELL, 4, MH * CELL }, .spacing = CELL, .rays = 512, .bake_ms = LIGHT_BAKE_MS });
+    arc_set_post(&(arc_post){ .bloom = 0.4f, .bloom_threshold = 1.6f, .tonemap = true, .exposure = 1.9f, .vignette = 0.25f, .contrast = 0.05f, .fxaa = true,
+                              .ssao = 0.9f, .ssao_radius = 0.5f, .ssao_ambient = true });
     arc_decal_fade_distance(25, 35);
     size_t n = 0; uint8_t *best = arc_load("best", arc_frame(), &n);
     reset();
@@ -617,7 +633,7 @@ static void draw_gun(void) {
     m = arc_m4_mul(m, arc_m4_rotate_x(-G.kick_rot * 0.12f - rel * 0.6f));
     m = arc_m4_mul(m, arc_m4_rotate_z(rel * 0.5f));
     arc_draw_mesh_styled(m_gun, m, &(arc_mesh_style){ .emissive = G.muzzle > 0 ? 0.4f : 0 });
-    if (G.muzzle > 0) arc_light_point(muzzle_pos(), 0xFFB050, 3.0f, 5);
+    if (G.muzzle > 0) arc_light_point(muzzle_pos(), 0xFFB050, 6.0f, 9);
 }
 static void draw_walker(const Enemy *e) {
     arc_anim_layer L[3]; int n = 0;
@@ -638,25 +654,48 @@ static void draw_walker(const Enemy *e) {
                                                   .charred = e->dying ? arc_clampf(e->death_t, 0, 0.8f) : 0 });
     if (e->windup > 0 && !e->melee)   /* the arm cannon charging: fair warning */
         arc_light_point(arc_v3_add(arc_v3_add(e->nav.pos, arc_v3_make(0, 1.2f, 0)), arc_v3_scale(fwd_flat(e->yaw), 0.5f)), 0xFF40FF,
-                        2.0f * (1.0f - (float)e->windup / 32.0f), 3);
+                        3.0f * (1.0f - (float)e->windup / 32.0f), 5);
 }
-static void draw(float alpha) {
-    (void)alpha;
-    arc_camera cam = arc_cam_rig_camera(&rig); arc_set_camera(&cam);
-    arc_set_sky_ex(0x3A4A6A, 0xC88A5A, 0x302820);
-    arc_set_fog(0xB08060, 18, 55);
-    arc_set_light(arc_v3_make(-0.4f, 1, 0.35f), 0xFFE0C0, 0x40404C);
-    arc_set_shadows(arc_v3_make(G.pos.x, 0, G.pos.z), 22, 2048);
+static void add_lamps(void) {   /* a hood on the wall with a warm light that shines down and out, so none of it goes through the wall */
+    static const int DX[4] = { 1, -1, 0, 0 }, DZ[4] = { 0, 0, 1, -1 };
+    for (int z = 0; z < MH; z++) for (int x = 0; x < MW; x++) if (MAP[z][x] == 'L')
+        for (int k = 0; k < 4; k++) if (!solid(cell_at(x + DX[k], z + DZ[k]))) {
+            arc_v3 out = arc_v3_make((float)DX[k], 0, (float)DZ[k]), p = arc_v3_add(cell_centre(x, z), arc_v3_scale(out, CELL / 2)); p.y = 2.5f;
+            float yaw = arc_atan2f(out.x, out.z);
+            arc_draw_mesh(m_hood, arc_m4_trs_y(arc_v3_add(p, arc_v3_scale(out, 0.16f)), yaw, arc_v3_make(0.42f, 0.08f, 0.34f)), 0x302C28);
+            p = arc_v3_add(p, arc_v3_scale(out, 0.2f)); p.y -= 0.08f;
+            arc_draw_mesh_styled(m_ball, arc_m4_trs_y(p, 0, arc_v3_make(0.16f, 0.12f, 0.16f)), &(arc_mesh_style){ .tint = 0xFFC070, .emissive = 6 });
+            arc_light_spot(p, arc_v3_make(out.x * 0.5f, -1, out.z * 0.5f), 0xFFA850, 11.0f, 12, 0.6f, 1.15f);
+        }
+}
+static void draw_level(void *user) {   /* what stays put: drawn each frame, and once for the light grid's bake */
+    (void)user;
     float W = (float)MW * CELL, H = (float)MH * CELL;
     arc_draw_mesh_styled(m_floor, arc_m4_trs_y(arc_v3_make(W / 2, 0, H / 2), 0, arc_v3_make(W, 1, H)), &(arc_mesh_style){ .uv_scale = 10 });
     for (int z = 0; z < MH; z++) for (int x = 0; x < MW; x++) {
         char c = MAP[z][x]; arc_v3 p = cell_centre(x, z);
-        if (c == '#') arc_draw_mesh_styled(m_wall, arc_m4_trs_y(arc_v3_add(p, arc_v3_make(0, 1.5f, 0)), 0, arc_v3_make(CELL, 3, CELL)),
+        if (is_wall(c)) arc_draw_mesh_styled(m_wall, arc_m4_trs_y(arc_v3_add(p, arc_v3_make(0, 1.5f, 0)), 0, arc_v3_make(CELL, 3, CELL)),
                                           &(arc_mesh_style){ .uv_mirror = (x + z) % 2 == 1, .tint = (x * 7 + z * 3) % 3 == 0 ? 0xE8D8C8 : 0xFFFFFF });
         else if (c == 'C') {   /* two crates stacked, a little turned: full cover */
             arc_draw_mesh(m_crate, arc_m4_trs_y(p, (float)((x + z) % 3) * 0.2f, arc_v3_make(1, 1, 1)), 0xFFFFFF);
             arc_draw_mesh(m_crate, arc_m4_trs_y(arc_v3_add(p, arc_v3_make(0, 1.3f, 0)), (float)((x * 3 + z) % 5) * 0.15f - 0.3f, arc_v3_make(0.95f, 0.95f, 0.95f)), 0xFFFFFF);
-        } else if (c == 'S') arc_draw_marker(&(arc_marker){ .shape = ARC_MARK_RING, .x = p.x, .z = p.z, .size = 1.8f, .inner = 0.8f, .fill_rgb = 0xFF7020, .fill_alpha = 0.35f, .pulse = 1, .pulse_amount = 0.3f });
+        }
+    }
+}
+static void draw(float alpha) {
+    (void)alpha;
+    arc_camera cam = arc_cam_rig_camera(&rig); arc_set_camera(&cam);
+    arc_set_sky_ex(0x2C4884, 0xD08848, 0x302820);
+    arc_set_fog(0xC08858, 22, 70);
+    arc_set_light(arc_v3_make(-0.75f, 0.62f, 0.45f), 0xFFC890, 0x586078);   /* a low evening sun */
+    arc_set_shadows(arc_v3_make(G.pos.x, 0, G.pos.z), 22, 2048);
+    add_lamps();
+    if (!light_baked) { arc_light_grid_bake(light_grid, draw_level, NULL); light_baked = true; }   /* once: from MAP, with the sun, sky and lamps */
+    if (arc_light_grid_ready(light_grid)) arc_set_light_grid(light_grid, 1);
+    draw_level(NULL);
+    for (int i = 0; i < G.nspawns; i++) {
+        arc_v3 p = G.spawns[i];
+        arc_draw_marker(&(arc_marker){ .shape = ARC_MARK_RING, .x = p.x, .z = p.z, .size = 1.8f, .inner = 0.8f, .fill_rgb = 0xFF7020, .fill_alpha = 0.35f, .pulse = 1, .pulse_amount = 0.3f });
     }
     for (int i = 0; i < MAX_BARRELS; i++) if (G.b[i].on) {
         const Barrel *b = &G.b[i];
@@ -669,7 +708,7 @@ static void draw(float alpha) {
         uint32_t rgb = p->kind == PK_HEALTH ? 0x60FF90 : 0xFFB040;
         arc_draw_mesh(m_pickup[p->kind], arc_m4_trs_y(arc_v3_add(p->p, arc_v3_make(0, 0.35f + 0.08f * arc_sinf(t * 0.07f), 0)), t * 0.03f, arc_v3_make(1, 1, 1)), 0xFFFFFF);
         arc_draw_marker(&(arc_marker){ .shape = ARC_MARK_RING, .x = p->p.x, .z = p->p.z, .size = 1.2f, .fill_rgb = rgb, .fill_alpha = 0.6f, .pulse = 2, .pulse_amount = 0.5f });
-        arc_light_point(arc_v3_add(p->p, arc_v3_make(0, 0.8f, 0)), rgb, 1.2f, 3);
+        arc_light_point(arc_v3_add(p->p, arc_v3_make(0, 0.8f, 0)), rgb, 0.9f, 4);
     }
     for (int i = 0; i < MAX_ENEMIES; i++) if (G.e[i].on) {
         const Enemy *e = &G.e[i];
@@ -679,7 +718,7 @@ static void draw(float alpha) {
             float pop = 0.8f * (e->age < 20 ? arc_ease_out_back((float)e->age / 20.0f) : 1.0f), tilt = arc_clampf(e->nav.vel.x * 0.05f, -0.3f, 0.3f);
             arc_m4 m = arc_m4_mul(arc_m4_trs_y(enemy_centre(e), e->yaw, arc_v3_make(pop, pop, pop)), arc_m4_rotate_z(tilt));
             arc_draw_mesh_styled(m_drone, m, &(arc_mesh_style){ .whiten = e->flash > 0 ? 0.8f : 0, .emissive = e->cool > 40 ? 0.5f : 0 });
-            arc_light_point(enemy_centre(e), 0xFF3020, 1.0f, 2.5f);
+            arc_light_point(enemy_centre(e), 0xFF3020, 0.9f, 4);
         }
     }
     arc_draw_decals();

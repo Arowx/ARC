@@ -1954,7 +1954,7 @@ static void v1047_draw(int look) {
     bool amb = look == L_AOREF || look == L_AOAMB || look == L_AOFOG;
     arc_set_light(arc_v3_make(0, 0, 1), look == L_AOSUN ? 0x808080 : look == L_AOMIX ? 0x404040 : 0, amb ? 0x808080 : look == L_AOMIX ? 0x404040 : 0);
     if (look == L_AOFOG) arc_set_fog(0x808080, 0, 20);
-    arc_post p; memset(&p, 0, sizeof p); p.ssao = look == L_FADE ? 0 : 1; p.ssao_radius = 0.8f; p.ssao_ambient = look != L_AOREF; arc_set_post(&p);
+    arc_post p; memset(&p, 0, sizeof p); p.ssao = look == L_FADE ? 0.0f : 1.0f; p.ssao_radius = 0.8f; p.ssao_ambient = look != L_AOREF; arc_set_post(&p);
     if (look == L_FADE) { arc_set_real_falloff(true); arc_light_point(arc_v3_make(0, 0, 1), 0xFFFFFF, 0.5f, 4); arc_set_real_falloff(false); }
     arc_draw_mesh(box, arc_m4_mul(arc_m4_translate(arc_v3_make(0, 0, -0.5f)), arc_m4_scale(arc_v3_make(20, 20, 1))), 0xFFFFFF);
     if (look != L_FADE) arc_draw_mesh(box, arc_m4_translate(arc_v3_make(0, 0, 0.5f)), 0xFFFFFF);
