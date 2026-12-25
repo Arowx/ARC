@@ -440,6 +440,13 @@ once, `arc_draw_instances(mesh, buf, first, count, tint)` draws any range of it 
 per-copy culling, LODs or styles; `frame` gives their count as `resident`, without boxes. `arc_set_vsync(bool)` /
 `arc_vsync()` switch vsync while running; `arc_app.vsync_off` or `--no-vsync` start with it off (benchmarks).
 
+## Full screen (0.10.49)
+
+Every game has it: Alt+Enter or F11 switches between the window and borderless full screen (desktop and web), and `--fullscreen` starts
+that way. Don't bind those keys to a toggle of your own; for a menu option call `arc_window_toggle_fullscreen()` and show
+`arc_window_fullscreen()`. Reading `ARC_KEY_F11` makes F11 yours; `arc_app.no_fullscreen_keys = true` turns both keys off.
+Scripts: `fullscreen [on|off]` (needs a window). Lay the HUD out from `arc_width()` / `arc_height()` each frame.
+
 ## Window size and screen modes (0.10.28)
 
 For a resolution option: `arc_window_set_size(w, h)` makes the drawing area w x h, centred, and returns false when it
@@ -665,6 +672,7 @@ grep for the macro in a build script, instead of searching `arc.h` for function 
 | `--dev` | Developer keys: ` toggles the tunables inspector, F3 the FPS overlay, F2 the tile editor (games that call `arc_editor_begin`), F9 the replay timeline. |
 | `--timeline` | Show the replay timeline from the start (0.7.2). |
 | `--fps` | Show the FPS overlay. |
+| `--fullscreen` | Start full screen (0.10.49; Alt+Enter or F11 switches). |
 | `--msaa N` | Multisampling (overrides `arc_app.msaa`). |
 | `--depth-mode M` / `--reversed-z` | Depth buffer: `standard`, `reversed` or `infinite` (overrides `arc_app.depth_mode`, 0.7.2). |
 | `--no-compressed-textures` | Decode block-compressed textures (`.arct`, `.arcm` v4) on the CPU, as on a GPU without them (0.7.1). |

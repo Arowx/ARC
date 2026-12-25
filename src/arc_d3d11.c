@@ -810,6 +810,12 @@ static bool d3d_init(void) {
     HRESULT hr = D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, flags, fl, 3, D3D11_SDK_VERSION, &sc, &D.swap, &D.dev, NULL, &D.ctx);
     if (FAILED(hr)) hr = D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_WARP, NULL, 0, fl, 3, D3D11_SDK_VERSION, &sc, &D.swap, &D.dev, NULL, &D.ctx);
     if (FAILED(hr)) { fprintf(stderr, "ARC error D3D11 device creation failed (0x%08lx)\n", (unsigned long)hr); return false; }
+    {   /* 0.10.49: DXGI's own Alt+Enter (exclusive full screen) off: ARC switches to a borderless window itself */
+        IDXGIFactory *fac = NULL;
+        if (SUCCEEDED(IDXGISwapChain_GetParent(D.swap, &IID_IDXGIFactory, (void **)&fac)) && fac) {
+            IDXGIFactory_MakeWindowAssociation(fac, D.hwnd, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER); IDXGIFactory_Release(fac);
+        }
+    }
     D.msaa = arc__msaa >= 2 ? (arc__msaa >= 8 ? 8 : arc__msaa >= 4 ? 4 : 2) : 0;
     if (D.msaa) { UINT q = 0; if (FAILED(ID3D11Device_CheckMultisampleQualityLevels(D.dev, DXGI_FORMAT_R8G8B8A8_UNORM, (UINT)D.msaa, &q)) || !q) D.msaa = 0; }
     make_targets();

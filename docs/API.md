@@ -279,7 +279,7 @@ ARC_API bool arc_read_pool(arc_reader *r, arc_pool *p);
 ```c
 typedef struct arc_json arc_json;
 typedef struct arc_net_ev arc_net_ev;    // 0.8 multiplayer events (see Multiplayer below)
-typedef struct { const char *title; int width, height; int tick_hz; uint32_t clear_color; size_t perm_mb, frame_mb; void (*init)(void); void (*tick)(void); void (*draw)(float alpha); void (*dump)(arc_json *j); void (*shutdown)(void); bool (*command)(const char *name, int argc, const char **argv); bool resizable; int min_width, min_height; const char *save_folder; bool immediate; const char *own_flags; int msaa; bool hidpi; bool dev_keys; size_t (*save_state)(void *buf, size_t cap); bool (*load_state)(const void *buf, size_t size); bool hot_reload; void (*reloaded)(void); bool sessions; void (*draw_loading)(float progress); int depth_mode; void (*net_event)(const arc_net_ev *ev); size_t (*net_state)(void *buf, size_t cap); size_t (*net_input)(void *buf, size_t cap); void (*draw_top)(float alpha); bool browser_decode; int max_2d_vertices; bool physical_keys; int max_instances; bool vsync_off; } arc_app;
+typedef struct { const char *title; int width, height; int tick_hz; uint32_t clear_color; size_t perm_mb, frame_mb; void (*init)(void); void (*tick)(void); void (*draw)(float alpha); void (*dump)(arc_json *j); void (*shutdown)(void); bool (*command)(const char *name, int argc, const char **argv); bool resizable; int min_width, min_height; const char *save_folder; bool immediate; const char *own_flags; int msaa; bool hidpi; bool dev_keys; size_t (*save_state)(void *buf, size_t cap); bool (*load_state)(const void *buf, size_t size); bool hot_reload; void (*reloaded)(void); bool sessions; void (*draw_loading)(float progress); int depth_mode; void (*net_event)(const arc_net_ev *ev); size_t (*net_state)(void *buf, size_t cap); size_t (*net_input)(void *buf, size_t cap); void (*draw_top)(float alpha); bool browser_decode; int max_2d_vertices; bool physical_keys; int max_instances; bool vsync_off; bool no_fullscreen_keys; } arc_app;
 ARC_GAME_API arc_app arc_main(int argc, char **argv);    // YOU implement this
 ```
 
@@ -302,7 +302,7 @@ ARC_API float arc_dpi_scale(void);    // pixels per CSS pixel on the web with hi
 ARC_API bool arc_headless(void);
 ARC_API bool arc_window_resized(void);    // the window size changed since the last tick
 ARC_API void arc_window_set_icon(const uint8_t *rgba, int w, int h);    // desktop; ignored on the web
-ARC_API void arc_window_toggle_fullscreen(void);    // borderless fullscreen on desktop, the Fullscreen API on the web
+ARC_API void arc_window_toggle_fullscreen(void);    // borderless fullscreen on desktop, the Fullscreen API on the web. Alt+Enter and F11 call it (0.10.49)
 ARC_API bool arc_window_fullscreen(void);
 ```
 

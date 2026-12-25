@@ -2,6 +2,15 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.49 — 25 Dec 2026: full screen in every game
+
+- **Alt+Enter and F11 switch full screen** in every game, on the desktop and the web, with no code: rebuild the game to get it. Games
+  still start in their window; `--fullscreen` starts full screen. It is a borderless window, so the desktop's resolution
+  and refresh rate stay as they are.
+- The game doesn't see that Enter. A game that reads `ARC_KEY_F11` itself keeps F11. `arc_app.no_fullscreen_keys` turns both off.
+- Agent command `fullscreen [on|off]`. `ARC_HAS_FULLSCREEN_KEYS`.
+- Windows: DXGI's own Alt+Enter (exclusive full screen) is off, so the two can't clash.
+
 ## 0.10.48 — 25 Dec 2026: the FPS template relit
 
 - **Scrap Yard (`--template fps`)** uses the new lighting: a low evening sun, linear light, light that bounces off the walls and

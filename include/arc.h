@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.48"
-#define ARC_VERSION_NUM 1048  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.49"
+#define ARC_VERSION_NUM 1049  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -123,6 +123,7 @@ extern "C" {
 #define ARC_HAS_WEB_ROLLBACK   1043  /* rollback matches online in the web build (over the room's WebSocket); --net-no-udp */
 #define ARC_HAS_LINEAR_LIGHT   1044  /* arc_set_linear_light, --linear-light, the `linear on|off` command */
 #define ARC_HAS_ENV_MAP        1045  /* arc_environment_load / _capture, arc_set_environment_map, arc_draw_sky_image, .hdr pictures */
+#define ARC_HAS_FULLSCREEN_KEYS 1049 /* Alt+Enter and F11 switch full screen, arc_app.no_fullscreen_keys, --fullscreen */
 #define ARC_HAS_REAL_FALLOFF   1047  /* arc_set_real_falloff, arc_post.ssao_ambient */
 #define ARC_HAS_LIGHT_GRID     1046  /* arc_light_grid_create / _bake / _save / _load, arc_set_light_grid: bounced light */
 #define ARC_HAS_WATER_STYLE    1041  /* arc_water: mid colour and bands, glint shape, wind, foam map, shore foam lines (arc_water_shore_bake) */
@@ -458,6 +459,10 @@ typedef struct {
     /* 0.10.29: start with vsync off (frame rate not tied to the screen's refresh): for benchmarks. --no-vsync does
        the same; arc_set_vsync switches it at run time. false = vsync on, as before. */
     bool vsync_off;
+    /* 0.10.49: Alt+Enter and F11 switch between the window and full screen in every game (desktop and web; it always starts
+       in the window, or full screen with --fullscreen). The game doesn't see that Enter. A game that reads
+       ARC_KEY_F11 itself keeps F11, and Alt+Enter still works. true = neither key does anything. */
+    bool no_fullscreen_keys;
 } arc_app;
 
 ARC_GAME_API arc_app  arc_main(int argc, char **argv);   /* YOU implement this */
@@ -479,7 +484,7 @@ ARC_API float    arc_dpi_scale(void);       /* pixels per CSS pixel on the web w
 ARC_API bool     arc_headless(void);
 ARC_API bool     arc_window_resized(void);                  /* the window size changed since the last tick */
 ARC_API void     arc_window_set_icon(const uint8_t *rgba, int w, int h);   /* desktop; ignored on the web */
-ARC_API void     arc_window_toggle_fullscreen(void);        /* borderless fullscreen on desktop, the Fullscreen API on the web */
+ARC_API void     arc_window_toggle_fullscreen(void);        /* borderless fullscreen on desktop, the Fullscreen API on the web. Alt+Enter and F11 call it (0.10.49) */
 ARC_API bool     arc_window_fullscreen(void);
 /* 0.10.29 vsync on or off while running (D3D11 present interval, GLX swap interval). The web always follows the
    browser's refresh (arc_set_vsync is ignored there, arc_vsync() says true); headless only records it. */
