@@ -2,6 +2,13 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.48 — 25 Dec 2026: the FPS template relit
+
+- **Scrap Yard (`--template fps`)** uses the new lighting: a low evening sun, linear light, light that bounces off the walls and
+  floor (baked from `MAP` at the start), corners that darken only in the shade, and wall lamps with real falloff. `L` in
+  `MAP` is a wall with a lamp. The game itself plays as before. Games already made from the template don't change.
+- `tests/test_post.c`: no more C4244 warning on Windows.
+
 ## 0.10.47 — 25 Dec 2026: corner shading on ambient light only, and real lamps
 
 - **`arc_post.ssao_ambient`:** ssao darkens only the ambient light and reflections on meshes. Sunlit, lamplit and glowing

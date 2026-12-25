@@ -170,3 +170,14 @@ expect vars_max == 1024
 expect frame.cutaway.on == false
 expect frame.cutaway.cap == "#292929"
 ```
+
+## Light
+
+```arc-check
+game .
+# the bounced light is baked from MAP before the first frame, and the lamps fade as real ones do
+expect frame.lights[0].light_grid.ready == true
+expect frame.lights[0].linear == true
+expect frame.lights[kind=spot].falloff == "real"
+expect frame.meshes[name=lamp].count >= 8
+```

@@ -1,6 +1,6 @@
 ## This game started from the fps template (Scrap Yard)
 
-- **The level:** `MAP` (20 x 20 characters, each a 2 x 2 cell) is the only description of the yard: `#` wall, `C`
+- **The level:** `MAP` (20 x 20 characters, each a 2 x 2 cell) is the only description of the yard: `#` wall, `L` wall with a lamp, `C`
   crates (a stack of two: full cover), `B` barrel, `S` spawn pad, `P` start, `H` health, `A` ammo. The navmesh
   (`arc_navmesh_add_grid`), the shots' walls (`blocks()` for `arc_shots_set_world`), the player's collisions
   (`wall_at`) and the drawing all read it, so editing the strings changes everything at once. More levels: more
@@ -37,6 +37,17 @@
   hit ticks (white) and kill ticks (red) on the crosshair; `arc_popup_text` for scores and HEADSHOT; a red arrow
   points at whoever hit you (`G.hurt_dir`); the screen flashes red; shake through the rig; death sinks the camera.
   Walkers flash white when hit, glow while aiming, and char as they die.
+- **Light** (0.10.48; all four are engine features you can use in any game):
+  - `arc_set_linear_light` adds light up as real light adds up; `.exposure` in `arc_set_post` is the brightness knob.
+  - `arc_set_real_falloff`: lamps fade with the square of the distance, so intensities are higher than before (a wall lamp 11, the
+    muzzle flash 6). `L` in `MAP` hangs a lamp on every side of that wall that faces open ground (`add_lamps`): a spot that shines
+    down and out, so nothing comes through the wall. Up to 256 lights a frame, pickups, drones and muzzle included.
+  - `light_grid`: the sun, sky and lamps bounced off what `draw_level` draws, baked once at the start (`LIGHT_BAKE_MS`: a little
+    each frame on the web, where the shade is flat for the first 3 to 4 seconds). Change the sun, `MAP` or the lamps and it
+    follows at the next start; for a change while playing set `light_baked = false`. Barrels, robots and the gun are lit by it but
+    aren't in it: keep things that move or blow up out of `draw_level`.
+  - `.ssao` with `.ssao_ambient`: corners darken in the shade and stay clean in the sun.
+  - A night yard: a dark sky, a dim blue sun, and the lamps do the rest.
 - **Assets:** made with Ludo (ludo.ai) and imported with `tools/arc_import.py`:
 
   | Asset | Import options |
@@ -56,5 +67,5 @@
   `god`, `restart`. Mouse look only works while the mouse is captured, so `look` holds in scripted runs.
 - **Tunables:** `speed`, `sensitivity`, `fov` (degrees), `damage`, `fire_rate`, `enemy_speed`.
 - **High score:** kept with `arc_save("best")`.
-- **Tests:** `tests/acceptance.md` has six blocks: moving, shooting, ammo, robots fighting back and death, barrels
+- **Tests:** `tests/acceptance.md` has eight blocks: light, mouse look, moving, shooting, ammo, robots fighting back and death, barrels
   and pickups, waves and `state_check`.
