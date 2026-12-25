@@ -42,7 +42,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Colours, meshes and materials](api/graphics-meshes.md) - 43 names
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
-- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 48 names
+- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 55 names
 - [Drawing meshes and mesh styles](api/graphics-drawing.md) - 37 names
 - [Skeletal animation](api/graphics-animation.md) - 48 names
 - [Particles, trails, decals and stamps](api/graphics-effects.md) - 34 names
@@ -380,6 +380,13 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_draw_billboard_text` - text: height = one line (world units, or pixels with ARC_BB_PIXELS).
 - `arc_set_rim` - Rim light: brightens edges that face away from the camera, so models stand out from the g…
 - `arc_set_environment` - What shiny (pbr) materials reflect: a gradient from straight up (top) through the horizon…
+- `arc_environment` _(type)_ - 0.10.45 environment maps: shiny (pbr) materials reflect a real picture instead of that gr…
+- `arc_environment_load`
+- `arc_environment_from_image`
+- `arc_environment_capture` - Captures what `scene` draws, seen all round from pos, into map ({0} = a new one; returned…
+- `arc_environment_capturing` - true while scene() is being called for a capture
+- `arc_set_environment_map` - NULL = off (the gradient again).
+- `arc_draw_sky_image` - The panorama as the background, behind everything (call it after arc_set_camera).
 - `ARC_MAX_LIGHTS` _(macro)_ - per frame (0.9.5; was 16 per pass)
 - `ARC_MAX_SHADOW_LIGHTS` _(macro)_ - lights casting shadows per frame
 - `arc_light_point`

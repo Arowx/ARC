@@ -23,6 +23,7 @@
 #include "arc_zstd.c"     /* 0.10.20 */
 #include "arc_meshopt.c"  /* 0.10.23 */
 #include "arc_gfx.c"
+#include "arc_env.c"      /* 0.10.45 */
 #include "arc_marker.c"
 #include "arc_scene.c"
 #include "arc_anim.c"
