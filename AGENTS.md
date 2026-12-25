@@ -527,6 +527,15 @@ arc_environment_capture(map, centre, 0, draw_room, NULL)`, with `center`, `box_m
 a capture draws the scene six times and takes about 0.1 s. Check `frame.lights[0].environment` and a `shot`; `samples/reflections` shows
 both. `ambient` tints every lit mesh, so lower it if the scene changes too much.
 
+**Bounced light (0.10.46):** for levels with walls and roofs. `grid = arc_light_grid_create(&(arc_light_grid_desc){ .min = ..., .max = ...,
+.spacing = 1.5f })` around the level's inside, then once per level from `draw()`, after the lights: `arc_light_grid_bake(grid,
+draw_level, NULL)` and `arc_set_light_grid(grid, 1)`. `draw_level` draws only what stays put (walls, floor, crates), not players or pickups.
+Lamps in the bake need `ARC_LIGHT_SHADOW`, or their direct light still shines through walls. The bake stops the game for a moment (0.6 s for
+384 probes on one core), so do it on a loading screen, set `.bake_ms`, or ship a file from `arc_light_grid_save`; on the web always
+ship the file. Too dark? Raise the exposure, not `ambient`, which the grid replaces. Blotches: more `.rays`. A dark smudge on the
+wall behind a crate: a smaller `.spacing` (a probe sits close behind it). Check
+`frame.lights[0].light_grid` and `arc_draw_light_grid` (red balls are inside walls). `samples/bounce` shows all of it.
+
 ## Terrain (0.9.6)
 
 `arc_terrain_create` from a height grid (noise with `arc_noise_fbm2`, or a heightmap image's grey values) with up to 4

@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.45"
-#define ARC_VERSION_NUM 1045  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.46"
+#define ARC_VERSION_NUM 1046  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -123,6 +123,7 @@ extern "C" {
 #define ARC_HAS_WEB_ROLLBACK   1043  /* rollback matches online in the web build (over the room's WebSocket); --net-no-udp */
 #define ARC_HAS_LINEAR_LIGHT   1044  /* arc_set_linear_light, --linear-light, the `linear on|off` command */
 #define ARC_HAS_ENV_MAP        1045  /* arc_environment_load / _capture, arc_set_environment_map, arc_draw_sky_image, .hdr pictures */
+#define ARC_HAS_LIGHT_GRID     1046  /* arc_light_grid_create / _bake / _save / _load, arc_set_light_grid: bounced light */
 #define ARC_HAS_WATER_STYLE    1041  /* arc_water: mid colour and bands, glint shape, wind, foam map, shore foam lines (arc_water_shore_bake) */
 #define ARC_HAS_WATERS         1040  /* several arc_draw_water surfaces a pass, circles, water under arc_set_world_mask */
 #define ARC_HAS_FLOW_NEXT_TO   1039  /* arc_flow_field: a goal inside a blocked area means "next to it", on every side */
@@ -956,6 +957,36 @@ ARC_API void   arc_set_environment_map(const arc_environment *e);   /* NULL = of
 /* The panorama as the background, behind everything (call it after arc_set_camera). The texture is an ordinary one:
    arc_texture_load_ex(path, ARC_TEX_SMOOTH); .hdr pictures load too, clipped at white. */
 ARC_API void   arc_draw_sky_image(arc_texture panorama, float turn);
+/* 0.10.46 bounced light. A light grid fills a box with evenly spaced probes that know the light arriving there from every
+   side: the sky through a window, sunlight and lamplight off walls and floors (coloured by them, several bounces), and
+   glowing meshes. Inside the box it takes the place of arc_set_light's flat ambient colour on every lit mesh, moving ones
+   too, so corners and rooms without a lamp get dark by themselves. Best with arc_set_linear_light.
+     G.grid = arc_light_grid_create(&(arc_light_grid_desc){ .min = { -10, 0, -10 }, .max = { 10, 4, 10 }, .spacing = 1.5f });   (init)
+     if (!G.baked) { arc_light_grid_bake(G.grid, draw_level, NULL); G.baked = true; }     (draw, after the lights)
+     arc_set_light_grid(G.grid, 1);
+   A bake works out where the light goes by tracing rays through the level's triangles on the CPU, so every renderer shows the
+   same. It holds the lights as they were: bake again when a big lamp or a wall changes; small moving lights still
+   light things directly as always. arc_light_grid_save / _load keep a finished one as a file in assets (on the web, prefer
+   that to baking there). At most 4096 probes a grid (the spacing grows to fit) and 16 grids. */
+typedef struct { uint32_t id; } arc_light_grid;
+typedef struct {
+    arc_v3 min, max;     /* the box: the level's inside, floor to ceiling */
+    float spacing;       /* between probes, world units (0 = 2): about half a room's height; smaller costs more to bake */
+    int   rays;          /* a probe, 32..4096 (0 = 1024): more for small bright windows and lamps (blotches), fewer bake faster */
+    int   bounces;       /* 1..8 (0 = 3) */
+    float bake_ms;       /* 0: a bake finishes at once, on every core (a short stop: load screens); else it works this many
+                            milliseconds a frame, the grid showing what it had until it is done (headless: always at once) */
+} arc_light_grid_desc;
+ARC_API arc_light_grid arc_light_grid_create(const arc_light_grid_desc *d);
+/* Bakes what scene(user) draws (solid meshes that stay put; nothing of it is shown) with the sun, the lamps added so far this
+   frame (and by scene itself) and the sky: the environment map, else the sky gradient, else the ambient colour. From draw(). */
+ARC_API bool arc_light_grid_bake(arc_light_grid g, void (*scene)(void *user), void *user);
+ARC_API bool arc_light_grid_ready(arc_light_grid g);                  /* baked or loaded, and no bake still at work */
+ARC_API void arc_set_light_grid(arc_light_grid g, float intensity);   /* {0} = none. intensity 0 = 1. Kept until changed */
+ARC_API bool arc_light_grid_save(arc_light_grid g, const char *path);
+ARC_API arc_light_grid arc_light_grid_load(const char *path);
+ARC_API void arc_light_grid_destroy(arc_light_grid g);
+ARC_API void arc_draw_light_grid(arc_light_grid g, float size);       /* debug: a ball a probe, in its light; red = inside a wall */
 /* Point and spot lights (0.6). Added each frame like drawing: call them from draw() (they light the pass being
    drawn and every pass after it this frame). 0.9.5: up to 256 a frame (tiled: each pixel only pays for the lights
    that reach it; up to 64 may overlap one 16th x 9th of the screen, the strongest near the camera winning there),

@@ -873,6 +873,37 @@ The panorama as the background, behind everything (call it after arc_set_camera)
 ARC_API void arc_draw_sky_image(arc_texture panorama, float turn);
 ```
 
+0.10.46 bounced light. A light grid fills a box with evenly spaced probes that know the light arriving there from every
+   side: the sky through a window, sunlight and lamplight off walls and floors (coloured by them, several bounces), and
+   glowing meshes. Inside the box it takes the place of arc_set_light's flat ambient colour on every lit mesh, moving ones
+   too, so corners and rooms without a lamp get dark by themselves. Best with arc_set_linear_light.
+     G.grid = arc_light_grid_create(&(arc_light_grid_desc){ .min = { -10, 0, -10 }, .max = { 10, 4, 10 }, .spacing = 1.5f });   (init)
+     if (!G.baked) { arc_light_grid_bake(G.grid, draw_level, NULL); G.baked = true; }     (draw, after the lights)
+     arc_set_light_grid(G.grid, 1);
+   A bake works out where the light goes by tracing rays through the level's triangles on the CPU, so every renderer shows the
+   same. It holds the lights as they were: bake again when a big lamp or a wall changes; small moving lights still
+   light things directly as always. arc_light_grid_save / _load keep a finished one as a file in assets (on the web, prefer
+   that to baking there). At most 4096 probes a grid (the spacing grows to fit) and 16 grids.
+
+```c
+typedef struct { uint32_t id; } arc_light_grid;
+typedef struct { arc_v3 min, max; float spacing; int rays; int bounces; float bake_ms; } arc_light_grid_desc;
+ARC_API arc_light_grid arc_light_grid_create(const arc_light_grid_desc *d);
+```
+
+Bakes what scene(user) draws (solid meshes that stay put; nothing of it is shown) with the sun, the lamps added so far this
+   frame (and by scene itself) and the sky: the environment map, else the sky gradient, else the ambient colour. From draw().
+
+```c
+ARC_API bool arc_light_grid_bake(arc_light_grid g, void (*scene)(void *user), void *user);
+ARC_API bool arc_light_grid_ready(arc_light_grid g);    // baked or loaded, and no bake still at work
+ARC_API void arc_set_light_grid(arc_light_grid g, float intensity);    // {0} = none. intensity 0 = 1. Kept until changed
+ARC_API bool arc_light_grid_save(arc_light_grid g, const char *path);
+ARC_API arc_light_grid arc_light_grid_load(const char *path);
+ARC_API void arc_light_grid_destroy(arc_light_grid g);
+ARC_API void arc_draw_light_grid(arc_light_grid g, float size);    // debug: a ball a probe, in its light; red = inside a wall
+```
+
 Point and spot lights (0.6). Added each frame like drawing: call them from draw() (they light the pass being
    drawn and every pass after it this frame). 0.9.5: up to 256 a frame (tiled: each pixel only pays for the lights
    that reach it; up to 64 may overlap one 16th x 9th of the screen, the strongest near the camera winning there),

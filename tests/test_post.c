@@ -43,6 +43,7 @@ enum { L_PLAIN, L_SSAO, L_FXAA, L_LUT_ID, L_LUT_INV, L_CRT, L_PIX, L_SCAN, L_ABE
        L_GLOW,                                       /* 0.10.15 glow masks: one mesh and mask, red group on / blue group on / all off; a mesh's own mask */
        L_LINOFF, L_LIN, L_LINAMB, L_LINPOST,         /* 0.10.44 linear light: half light on quads with it off, on, with ambient, with the tonemap */
        L_ENVPIC, L_ENVCAP, L_ENVAMB,                /* 0.10.45 environment maps: a panorama, a captured room, ambient light from a map */
+       L_LGSKY, L_LGROOM, L_LGBOUNCE,               /* 0.10.46 light grids: open sky, two rooms and a thin wall, bounces between grey walls */
        L_COUNT };
 static const arc_camera SCAM = { { 0, 3.0f, 6 }, { 0, 0, -12 }, { 0, 1, 0 }, 0.9f, 0, 0.1f, 100 };   /* the shadow looks */
 static uint8_t *img[L_COUNT]; static arc_texture lut_id, lut_inv, nine; static arc_mesh cube, ball, twobox;
@@ -531,10 +532,12 @@ static void v1044_draw(int look);
 static void v1044_check(void);
 static void v1045_draw(int look);
 static void v1045_check(void);
+static void v1046_draw(int look);
+static void v1046_check(void);
 static void finish(void) {
     bool all = true; for (int i = 0; i < L_COUNT; i++) if (!img[i]) all = false;
     CHECK(all);
-    if (all) { check_all(); v1044_check(); v1045_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
+    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
     printf("ARC test %s %d/%d post and shadow checks passed\n", fails ? "FAILED" : "OK", checks - fails, checks); exit(fails ? 1 : 0);
 }
 /* ---- 0.7.2 the tile editor: a 4 x 2 grid in the 2D view at 20 px a cell. ARC draws it over the frame (after draw()):
@@ -1269,6 +1272,7 @@ static void draw(float alpha) {
     if (look == L_CTEX) { ct_draw(); char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path); return; }
     if (look == L_EDIT) { v072p_draw(); return; }
     if (look == L_LOBBY) { v080p_draw(); return; }
+    if (look >= L_LGSKY) { v1046_draw(look); return; }
     if (look >= L_ENVPIC) { v1045_draw(look); return; }
     if (look >= L_LINOFF) { v1044_draw(look); return; }
     if (look == L_LOBBY_ON) { v085p_draw(); return; }
@@ -1880,6 +1884,59 @@ static void v1045_check(void) {
     CHECK(z[0] > z[1] + 15 && z[2] > z[1] + 15);      /* facing +z: magenta light mostly */
     CHECK(x[0] > x[1] + 15 && x[0] > x[2] + 15);      /* toward +x: red */
     CHECK(n[1] > n[0] + 15 && n[1] > n[2] + 10);      /* toward -x: green */
+}
+/* ---- 0.10.46 light grids: white quads with no light but the grid's, so they show its colour. LGSKY: nothing but sky all round:
+   the sky's colour. LGROOM: two closed rooms with glowing walls, 10 cm between them: each its own colour, right up to the
+   wall (saved to a file and loaded again). LGBOUNCE: a closed room of grey walls (half the light comes back) that glow 0.2:
+   three bounces make 0.2 x (1 + 0.5 + 0.25). ---- */
+static arc_light_grid v1046_g[3]; static arc_mesh v1046_grey;
+static void v1046_box(arc_mesh m, arc_v3 lo, arc_v3 hi, uint32_t glow) {   /* a closed room lo..hi: six slabs 5 cm thick outside it */
+    for (int f = 0; f < 6; f++) {
+        float l[3] = { lo.x - 0.05f, lo.y - 0.05f, lo.z - 0.05f }, h[3] = { hi.x + 0.05f, hi.y + 0.05f, hi.z + 0.05f }; int a = f / 2;
+        if (f & 1) l[a] = h[a] - 0.05f; else h[a] = l[a] + 0.05f;
+        arc_mesh_style st; memset(&st, 0, sizeof st); st.emissive_mask = v1044_mask; st.glow_rgb[0] = glow; st.glow[0] = 1;
+        arc_draw_mesh_styled(m, arc_m4_mul(arc_m4_translate(arc_v3_make((l[0] + h[0]) / 2, (l[1] + h[1]) / 2, (l[2] + h[2]) / 2)), arc_m4_scale(arc_v3_make(h[0] - l[0], h[1] - l[1], h[2] - l[2]))), &st);
+    }
+}
+static void v1046_scene(void *user) {
+    static arc_mesh black; if (!black.id) black = arc_mesh_cube(0x000000);
+    int k = *(int *)user;
+    if (k == 0) arc_draw_mesh(black, arc_m4_translate(arc_v3_make(0, -900, 0)), 0xFFFFFF);
+    if (k == 1) { v1046_box(black, arc_v3_make(-4, -2, -2), arc_v3_make(-0.05f, 2, 2), 0xC82828); v1046_box(black, arc_v3_make(0.05f, -2, -2), arc_v3_make(4, 2, 2), 0x283CDC); }
+    if (k == 2) v1046_box(v1046_grey, arc_v3_make(-4, -2, -2), arc_v3_make(4, 2, 2), 0x7B7B7B);
+}
+static void v1046_draw(int look) {
+    arc_set_linear_light(true); arc_set_fog(0, 0, 0); arc_set_rim(0, 3); arc_set_light(arc_v3_make(0, 0, -1), 0x000000, 0x000000); arc_set_environment_map(NULL);
+    arc_reflection_plane(0, 0, 0); arc_set_shadows(arc_v3_make(0, 0, 0), 0, 0); arc_set_post(NULL); arc_set_sky_ex(0x6080A0, 0x6080A0, 0x6080A0);
+    arc_camera front = { { 0, 0, 10 }, { 0, 0, 0 }, { 0, 1, 0 }, 0, 4.0f, 0.1f, 50 }; arc_set_camera(&front);
+    if (!v1046_g[0].id) {
+        v1046_grey = arc_mesh_cube(0xBABABA);
+        for (int k = 0; k < 3; k++) {
+            arc_light_grid_desc d; memset(&d, 0, sizeof d); d.min = arc_v3_make(-4, -2, -2); d.max = arc_v3_make(4, 2, 2); d.spacing = 1; d.rays = 512;
+            v1046_g[k] = arc_light_grid_create(&d); CHECK(!arc_light_grid_ready(v1046_g[k]));
+            CHECK(arc_light_grid_bake(v1046_g[k], v1046_scene, &k) && arc_light_grid_ready(v1046_g[k]));
+        }
+        CHECK(arc_light_grid_save(v1046_g[1], "lg_test.arcg")); arc_light_grid_destroy(v1046_g[1]);
+        v1046_g[1] = arc_light_grid_load("lg_test.arcg"); CHECK(arc_light_grid_ready(v1046_g[1])); remove("lg_test.arcg");
+    }
+    arc_set_light_grid(v1046_g[look - L_LGSKY], 1);
+    for (int i = 0; i < 6; i++) {   /* at x -2.4 -1.5 -0.4 0.4 1.5 2.4, turned a little each way */
+        static const float x[6] = { -2.4f, -1.5f, -0.4f, 0.4f, 1.5f, 2.4f };
+        arc_m4 r = arc_m4_mul(arc_m4_rotate_y((float)(i - 2) * 0.3f), arc_m4_rotate_x((float)(i & 1) * 0.6f - 0.3f));
+        arc_draw_mesh(v1045_white, arc_m4_mul(arc_m4_mul(arc_m4_translate(arc_v3_make(x[i], 0.2f * (float)(i & 1), 0.3f)), r), arc_m4_scale(arc_v3_make(0.5f, 0.5f, 0.5f))), 0xFFFFFF);
+    }
+    char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path);
+}
+static bool v1046_is(int look, int i, uint32_t want, int tol) {
+    static const int x[6] = { 19, 48, 83, 108, 144, 172 }; const uint8_t *p = px(look, x[i], (i & 1) ? 58 : 64); int r = (int)(want >> 16), g = (int)((want >> 8) & 255), b = (int)(want & 255);
+    bool ok = abs(p[0] - r) <= tol && abs(p[1] - g) <= tol && abs(p[2] - b) <= tol;
+    if (!ok) printf("ARC note light grid: look %d quad %d is %d,%d,%d, wanted %06x\n", look, i, p[0], p[1], p[2], want);
+    return ok;
+}
+static void v1046_check(void) {
+    for (int i = 0; i < 6; i++) CHECK(v1046_is(L_LGSKY, i, 0x6080A0, 2));
+    for (int i = 0; i < 6; i++) CHECK(v1046_is(L_LGROOM, i, i < 3 ? 0xC82828 : 0x283CDC, 4));
+    for (int i = 0; i < 6; i++) CHECK(v1046_is(L_LGBOUNCE, i, 0x9E9E9E, 4));
 }
 static void v101_draw(int look) {
     if (look == L_GLOW) { v115_draw(); return; }

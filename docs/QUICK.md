@@ -42,7 +42,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Colours, meshes and materials](api/graphics-meshes.md) - 43 names
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
-- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 55 names
+- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 65 names
 - [Drawing meshes and mesh styles](api/graphics-drawing.md) - 37 names
 - [Skeletal animation](api/graphics-animation.md) - 48 names
 - [Particles, trails, decals and stamps](api/graphics-effects.md) - 34 names
@@ -387,6 +387,16 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_environment_capturing` - true while scene() is being called for a capture
 - `arc_set_environment_map` - NULL = off (the gradient again).
 - `arc_draw_sky_image` - The panorama as the background, behind everything (call it after arc_set_camera).
+- `arc_light_grid` _(type)_ - 0.10.46 bounced light.
+- `arc_light_grid_desc` _(type)_
+- `arc_light_grid_create`
+- `arc_light_grid_bake` - Bakes what scene(user) draws (solid meshes that stay put; nothing of it is shown) with th…
+- `arc_light_grid_ready` - baked or loaded, and no bake still at work
+- `arc_set_light_grid` - {0} = none.
+- `arc_light_grid_save`
+- `arc_light_grid_load`
+- `arc_light_grid_destroy`
+- `arc_draw_light_grid` - debug: a ball a probe, in its light; red = inside a wall
 - `ARC_MAX_LIGHTS` _(macro)_ - per frame (0.9.5; was 16 per pass)
 - `ARC_MAX_SHADOW_LIGHTS` _(macro)_ - lights casting shadows per frame
 - `arc_light_point`
