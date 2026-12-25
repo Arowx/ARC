@@ -798,6 +798,26 @@ ARC_API void arc_set_fog(uint32_t rgb, float start, float end);    // linear; en
 ARC_API void arc_set_fog_exp(uint32_t rgb, float density);    // exponential-squared: 1 - exp(-(density*d)^2); 0 disables
 ```
 
+0.10.54 haze: air that catches the light. Sunbeams through windows, trees and doorways, cones under spot lamps, a glow round
+   point lamps, mist that lies on the ground and drifts. (arc_set_fog above only tints things by distance; use both, haze near and
+   fog far, if you like.) Every renderer, over everything solid, for the screen and split-screen views (not mirrors or your own
+   render targets); see-through things and particles fade in it too.
+       arc_haze h = { .density = 0.04f };                              // even, thin; 0.02 a hint .. 0.15 thick
+       arc_haze mist = { .density = 0.2f, .height = 0.3f, .falloff = 0.6f, .noise = 0.7f, .wind = { 0.3f, 0, 0.1f } };   // on the ground
+       arc_set_haze(&h);                                               // init() or any time; NULL = off. What it is at the frame's end counts
+   Beams need shadows: arc_set_shadows for the sun (they show inside its area, so make the radius cover the room or the clearing) and
+   ARC_LIGHT_SHADOW on the lamps whose beams should be cut by things. They stand out most with the sun behind what casts them, in dark
+   air: a low `ambient` (indoors 0.2 or so). Best with arc_set_linear_light and arc_post .tonemap; not needed. The air's own dim light
+   is arc_set_light's ambient, or the light grid's where the camera is (arc_set_light_grid).
+   Cost: a pass at half resolution, `steps` looks along each ray, each asking the sun's shadow and the lamps near that part of the
+   screen; fewer steps and no noise are cheaper (try 16 on phones). The software renderer takes a second or so a frame for it at
+   1120 x 630, so give headless runs a small --size and draw only the frames you look at.
+
+```c
+typedef struct { float density; uint32_t rgb; float height, falloff; float sun, lamps, ambient; float forward; float distance; int steps; float noise; float noise_scale; arc_v3 wind; } arc_haze;
+ARC_API void arc_set_haze(const arc_haze *h);
+```
+
 sky: the screen's background becomes a gradient by view direction, from horizon (level) to top (straight up)
    and to below (straight down). Linear in the view ray's height. Use the fog colour as the horizon so distant
    things fade into the sky. Replaces the clear colour for the screen (not render targets).

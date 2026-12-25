@@ -469,6 +469,13 @@ static float wmask_m(const arc__pass *P, float wx, float wz) {
     float m01 = px[((size_t)z1 * t->w + x0) * 4] / 255.0f, m11 = px[((size_t)z1 * t->w + x1) * 4] / 255.0f;
     float a = m00 + (m10 - m00) * fx, b = m01 + (m11 - m01) * fx; return a + (b - a) * fz;
 }
+/* 0.10.54 how much of a see-through point shows through the haze in front of it (ARC__HAZE_VEIL) */
+static float hz_fy(float y, const float *z) { float d = y - z[1]; return d <= 0 ? d : (1 - expf(-d * z[2])) / z[2]; }
+static float hz_veil(arc_v3 eye, arc_v3 p, const float *z) {
+    float t = arc_v3_dist(p, eye), m = arc_minf(t, z[3]); if (z[0] <= 0 || t <= 0) return 1;
+    float y1 = eye.y + (p.y - eye.y) * (m / t), dy = y1 - eye.y, s = z[2] <= 0 ? 1.0f : fabsf(dy) < 1e-3f ? expf(-arc_maxf(eye.y - z[1], 0) * z[2]) : (hz_fy(y1, z) - hz_fy(eye.y, z)) / dy;
+    return expf(-z[0] * m * s);
+}
 static void soft_sh_tex(const arc__tex_rec *t, float uvr, float u, float v, float out[4]) { sample_lod(t, lod_for(t, uvr), u, v, out); }   /* 0.10.52 */
 static const float g_bayer4[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, int dlod, int mlod, int blod, float out[4], bool *discard) {
@@ -692,6 +699,7 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
         for (int ch = 0; ch < 3; ch++) { float c0 = in->tint[ch] * k; out[ch] = c0 * (1.0f - fog); }
         out[3] = fx[2] * arc_clampf(0.25f + 0.75f * fr + 0.3f * line, 0, 1);
     }
+    if (C->blend != ARC__MB_OPAQUE && P->hz[0] > 0) out[3] *= hz_veil(P->eye, wp, P->hz);   /* 0.10.54 */
 }
 
 static void raster3d(const v3 *a, const v3 *b, const v3 *c, const shade_ctx *C) {
@@ -1301,6 +1309,94 @@ static void water_pass(const arc__pass *P) {
         else { uint8_t *o = S.color + i * 4; for (int ch = 0; ch < 3; ch++) o[ch] = to8(c[ch] + o[ch] / 255.0f * (1.0f - c[3])); o[3] = to8(c[3] + o[3] / 255.0f * (1.0f - c[3])); }
     }
 }
+/* ---- 0.10.54 haze: the reference for ARC__HAZE_SRC (arc_internal.h), which says what it does ---- */
+static float hz_den(const float *hz, arc_v3 p) {
+    float d = hz[0] * expf(-arc_maxf(p.y - hz[1], 0) * hz[2]);
+    if (hz[14] > 0) { float x = p.x * hz[15] - hz[16], y = p.y * hz[15] - hz[17], z = p.z * hz[15] - hz[18];
+        d *= arc_maxf(1 + (dn_value(x, y, z) * 1.3f + dn_value(x * 2.7f + 11, y * 2.7f + 11, z * 2.7f + 11) * 0.7f - 1) * 1.8f * hz[14], 0); }
+    return d;
+}
+static float hz_ph(float g, float c) { float k = 1 + g * g - 2 * g * c; return (1 - g * g) / (k * sqrtf(k)); }
+static float hz_sun(const arc__pass *P, arc_v3 p) {
+    if (P->shadow[0] <= 0 || !S.smap) return 1;
+    float sc = P->shadow_n > 1 ? 0.5f : 1.0f, mg = 1.5f * P->shadow[3] / sc;
+    for (int i = 0; i < (P->shadow_n > 0 ? P->shadow_n : 1); i++) {
+        const float *m = P->shadow_cvp + i * 16; float x = m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12], y = m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13], z = m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14];
+        float u = x * 0.5f + 0.5f, v = y * 0.5f + 0.5f, d = z * 0.5f + 0.5f;
+        if (arc_minf(arc_minf(u, 1 - u), arc_minf(v, 1 - v)) <= mg || d >= 1) continue;
+        return 1 - P->shadow[0] * (1 - shadow_cmp(P->shadow_cp[i * 4 + 2] + u * sc, P->shadow_cp[i * 4 + 3] + v * sc, d - P->shadow_cp[i * 4]));
+    }
+    return 1;
+}
+static float hz_lsh(const float *L8, arc_v3 p) {   /* lsh_vis with one look */
+    arc_v3 d = arc_v3_make(p.x - L8[0], p.y - L8[1], p.z - L8[2]), F, up; int face = 0; bool spot = L8[7] > -0.25f;
+    if (spot) { F = arc_v3_make(L8[8], L8[9], L8[10]); up = fabsf(F.y) < 0.99f ? arc_v3_make(0, 1, 0) : arc_v3_make(1, 0, 0); }
+    else { float ax = fabsf(d.x), ay = fabsf(d.y), az = fabsf(d.z);
+        if (ax >= ay && ax >= az) { face = d.x >= 0 ? 0 : 1; F = arc_v3_make(d.x >= 0 ? 1.0f : -1.0f, 0, 0); up = arc_v3_make(0, 1, 0); }
+        else if (ay >= az) { face = d.y >= 0 ? 2 : 3; F = arc_v3_make(0, d.y >= 0 ? 1.0f : -1.0f, 0); up = arc_v3_make(0, 0, 1); }
+        else { face = d.z >= 0 ? 4 : 5; F = arc_v3_make(0, 0, d.z >= 0 ? 1.0f : -1.0f); up = arc_v3_make(0, 1, 0); } }
+    arc_v3 Rt = arc_v3_norm(arc_v3_cross(F, up)), U = arc_v3_cross(Rt, F); float zn = L8[13], t = L8[14], tx = L8[15], z = arc_v3_dot(d, F);
+    if (z <= zn) return 1;
+    float u = arc_v3_dot(d, Rt) / (z * t) * 0.5f + 0.5f, v = arc_v3_dot(d, U) / (z * t) * 0.5f + 0.5f;
+    if (spot && (u < 0 || u > 1 || v < 0 || v > 1)) return 1;
+    float zf = 1.0f / sqrtf(fabsf(L8[3])), zr = arc_maxf(z - 2 * t * z * tx, zn), ref = zf / (zf - zn) * (1 - zn / zr);
+    u = arc_clampf(u, 1.5f * tx, 1 - 1.5f * tx); v = arc_clampf(v, 1.5f * tx, 1 - 1.5f * tx);
+    return lsh_cmp(((float)face + u) / 6.0f, (L8[12] + v) / 4.0f, ref);
+}
+static void hz_lamp(const arc__pass *P, const float *L8, arc_v3 p, arc_v3 D, float out[3]) {
+    arc_v3 Lv = arc_v3_make(L8[0] - p.x, L8[1] - p.y, L8[2] - p.z); float d2 = arc_v3_dot(Lv, Lv), x = d2 * fabsf(L8[3]), q = arc_clampf(1 - (L8[3] < 0 ? x * x : x), 0, 1);
+    if (q <= 0) return;
+    arc_v3 L = arc_v3_scale(Lv, 1.0f / sqrtf(arc_maxf(d2, 1e-12f))); float t = arc_clampf((-(L.x * L8[8] + L.y * L8[9] + L.z * L8[10]) - L8[11]) / (L8[7] - L8[11]), 0, 1);
+    float w = q * q * t * t * (3 - 2 * t); if (L8[3] < 0) w /= d2 + 0.25f;
+    if (w > 0 && L8[12] >= 0 && (int)L8[12] < P->lsh_n && P->mb_count && S.lmap) w *= hz_lsh(L8, p);
+    w *= hz_ph(P->hz[12], arc_v3_dot(D, L)) * P->hz[11]; for (int k = 0; k < 3; k++) out[k] += L8[4 + k] * w;
+}
+static arc_v3 hz_unp(const float *m, float x, float y, float z) {
+    float w = m[3] * x + m[7] * y + m[11] * z + m[15]; if (fabsf(w) < 1e-12f) w = 1e-12f;
+    return arc_v3_make((m[0] * x + m[4] * y + m[8] * z + m[12]) / w, (m[1] * x + m[5] * y + m[9] * z + m[13]) / w, (m[2] * x + m[6] * y + m[10] * z + m[14]) / w);
+}
+static float hz_ndc(const arc__pass *P, float dep) { return P->zrev ? dep * 2 - 1 : dep; }   /* this renderer's depth is clip z / w */
+static float hz_lin(const arc__pass *P, float dep) { const float *hz = P->hz; float z = hz_ndc(P, dep); return hz[22] > 0.5f ? arc_minf(1.0f / arc_maxf(hz[20] * z + hz[21], 1e-9f), hz[3]) : z * hz[23]; }
+static void hz_march(const arc__frame_data *f, const arc__pass *P, int hx, int hy, float o[4]) {
+    const float *hz = P->hz; int fx = arc_mini(hx * 2, S.cw - 1), fy = arc_mini(hy * 2, S.ch - 1); float nx = ((float)fx + 0.5f) / (float)S.cw * 2 - 1, ny = 1 - ((float)fy + 0.5f) / (float)S.ch * 2;
+    float dep = S.depth[(size_t)fy * S.cw + fx]; bool scene = P->zrev ? dep > 0 : dep < 1;
+    arc_v3 O = hz_unp(P->ivp, nx, ny, P->zrev ? 1.0f : -1.0f), D = arc_v3_norm(arc_v3_sub(hz_unp(P->ivp, nx, ny, 0), O)); float len = hz[3];
+    if (scene) len = arc_minf(len, arc_maxf(arc_v3_dot(arc_v3_sub(hz_unp(P->ivp, nx, ny, hz_ndc(P, dep)), O), D), 0));
+    int xy = hx ^ hy, N = (int)hz[13]; float off = ((float)((xy & 1) * 8 + (hy & 1) * 4 + (xy & 2) + ((hy & 2) >> 1)) + 0.5f) / 16.0f, ds = len / (float)N, T = 1, sm[3] = { 0, 0, 0 };
+    float sp = hz[7] * hz_ph(hz[12], D.x * P->light_dir[0] + D.y * P->light_dir[1] + D.z * P->light_dir[2]); const uint8_t *idx = NULL; int cnt = 0;
+    if (P->nlights > 0 && P->lt_tiles >= 0 && f->lights && f->light_tiles && hz[11] > 0) {
+        int tx = arc_clampi((int)floorf((nx * 0.5f + 0.5f) * ARC__LT_TX), 0, ARC__LT_TX - 1), ty = arc_clampi((int)floorf((ny * 0.5f + 0.5f) * ARC__LT_TY), 0, ARC__LT_TY - 1);
+        uint32_t e = f->light_tiles[P->lt_tiles + ty * ARC__LT_TX + tx]; idx = f->light_index + P->lt_idx + (e >> 8); cnt = arc_mini((int)(e & 255u), 24);
+    }
+    for (int k = 0; k < N; k++) {
+        arc_v3 p = arc_v3_madd(O, D, ((float)k + off) * ds); float tr = expf(-hz_den(hz, p) * ds), L[3] = { hz[8], hz[9], hz[10] };
+        if (hz[7] > 0) { float v = sp * hz_sun(P, p); for (int i = 0; i < 3; i++) L[i] += P->mlight[i] * v; }
+        for (int j = 0; j < cnt; j++) hz_lamp(P, f->lights + (size_t)idx[j] * ARC__LT_FLOATS, p, D, L);
+        for (int i = 0; i < 3; i++) sm[i] += T * (1 - tr) * L[i];
+        T *= tr;
+    }
+    for (int i = 0; i < 3; i++) o[i] = sm[i] * hz[4 + i];
+    o[3] = T;
+}
+static void haze_pass_soft(const arc__frame_data *f, const arc__pass *P) {
+    static float *half; static int cap; int hw = (S.cw + 1) / 2, hh = (S.ch + 1) / 2; const float *hz = P->hz;
+    if (hw * hh > cap) { free(half); cap = hw * hh; half = (float *)arc__xalloc(sizeof(float) * 4 * (size_t)cap); }
+    for (int y = 0; y < hh; y++) for (int x = 0; x < hw; x++) hz_march(f, P, x, y, half + ((size_t)y * hw + x) * 4);
+    for (int y = 0; y < S.ch; y++) for (int x = 0; x < S.cw; x++) {
+        size_t at = (size_t)y * S.cw + x; float l0 = hz_lin(P, S.depth[at]), tol = hz[22] > 0.5f ? 0.1f * l0 + 0.1f : 1.0f, sum[4] = { 0, 0, 0, 0 }, ws = 0; int bx = x / 2, by = y / 2; float ox = (float)(x & 1), oy = (float)(y & 1);
+        for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+            int qx = arc_clampi(bx + i, 0, hw - 1), qy = arc_clampi(by + j, 0, hh - 1), ex = arc_mini(qx * 2, S.cw - 1), ey = arc_mini(qy * 2, S.ch - 1);
+            float w = arc_maxf(1 - fabsf(hz_lin(P, S.depth[(size_t)ey * S.cw + ex]) - l0) / tol, 0) + 1e-4f; const float *q = half + ((size_t)qy * hw + qx) * 4;
+            w *= (i == -2 ? 0.75f - 0.5f * ox : i == 2 ? 0.25f + 0.5f * ox : 1.0f) * (j == -2 ? 0.75f - 0.5f * oy : j == 2 ? 0.25f + 0.5f * oy : 1.0f);
+            for (int c = 0; c < 4; c++) sum[c] += q[c] * w;
+            ws += w;
+        }
+        float al = arc_clampf(1 - sum[3] / ws, 0, 1), c[3];
+        for (int i = 0; i < 3; i++) { c[i] = arc_maxf(sum[i] / ws, 0); if (hz[19] > 0.5f && al > 1e-5f) c[i] = arc__from_linear(c[i] / al) * al; }
+        if (S.fcolor) { float *o = S.fcolor + at * 4; for (int i = 0; i < 3; i++) o[i] = c[i] + o[i] * (1 - al); o[3] = (S.share ? 0 : al) + o[3] * (1 - al); }
+        else { uint8_t *o = S.color + at * 4; for (int i = 0; i < 3; i++) o[i] = to8(c[i] + o[i] / 255.0f * (1 - al)); o[3] = to8(al + o[3] / 255.0f * (1 - al)); }
+    }
+}
 /* order inside a pass: background and solid meshes, immediate triangles, lines, then see-through/additive meshes
    (back to front) and the overlay layer; each batch brings its own blend and depth state */
 static void draw_3d(const arc__frame_data *f, const arc__pass *P) {
@@ -1309,6 +1405,7 @@ static void draw_3d(const arc__frame_data *f, const arc__pass *P) {
     draw_lines(f, P);
     if (P->ltri_count) draw_ltris(f, P);   /* 0.10.11 */
     if (P->water) water_pass(P);           /* 0.10.37 */
+    if (P->haze) haze_pass_soft(f, P);     /* 0.10.54 */
     for (int b = P->mb_first + P->mb_count; b < P->mb_first + P->mb_count + P->tb_count; b++) draw_batch(f, P, &f->mesh_batches[b], f->mesh_batches[b].blend);
 }
 

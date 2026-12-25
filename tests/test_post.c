@@ -46,6 +46,7 @@ enum { L_PLAIN, L_SSAO, L_FXAA, L_LUT_ID, L_LUT_INV, L_CRT, L_PIX, L_SCAN, L_ABE
        L_LGSKY, L_LGROOM, L_LGBOUNCE,               /* 0.10.46 light grids: open sky, two rooms and a thin wall, bounces between grey walls */
        L_AOREF, L_AOAMB, L_AOSUN, L_AOMIX, L_AOFOG, L_FADE,   /* 0.10.47 ssao on ambient light only; real falloff */
        L_SHREF, L_SHSAME, L_SHPAT,                  /* 0.10.52 custom shaders: ARC's own looks, the same made with shaders, known colours */
+       L_HZEVEN, L_HZMIST, L_HZBEAM, L_HZLAMP,      /* 0.10.54 haze: even, on the ground, the sun past an edge, a lamp: worked-out brightness */
        L_COUNT };
 static const arc_camera SCAM = { { 0, 3.0f, 6 }, { 0, 0, -12 }, { 0, 1, 0 }, 0.9f, 0, 0.1f, 100 };   /* the shadow looks */
 static uint8_t *img[L_COUNT]; static arc_texture lut_id, lut_inv, nine; static arc_mesh cube, ball, twobox;
@@ -540,10 +541,12 @@ static void v1047_draw(int look);
 static void v1047_check(void);
 static void v1052_draw(int look);
 static void v1052_check(void);
+static void v1054_draw(int look);
+static void v1054_check(void);
 static void finish(void) {
     bool all = true; for (int i = 0; i < L_COUNT; i++) if (!img[i]) all = false;
     CHECK(all);
-    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); v1047_check(); v1052_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
+    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); v1047_check(); v1052_check(); v1054_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
     printf("ARC test %s %d/%d post and shadow checks passed\n", fails ? "FAILED" : "OK", checks - fails, checks); exit(fails ? 1 : 0);
 }
 /* ---- 0.7.2 the tile editor: a 4 x 2 grid in the 2D view at 20 px a cell. ARC draws it over the frame (after draw()):
@@ -1278,6 +1281,7 @@ static void draw(float alpha) {
     if (look == L_CTEX) { ct_draw(); char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path); return; }
     if (look == L_EDIT) { v072p_draw(); return; }
     if (look == L_LOBBY) { v080p_draw(); return; }
+    if (look >= L_HZEVEN) { v1054_draw(look); return; }
     if (look >= L_SHREF) { v1052_draw(look); return; }
     if (look >= L_AOREF) { v1047_draw(look); return; }
     if (look >= L_LGSKY) { v1046_draw(look); return; }
@@ -1913,6 +1917,7 @@ static void v1046_scene(void *user) {
     if (k == 1) { v1046_box(black, arc_v3_make(-4, -2, -2), arc_v3_make(-0.05f, 2, 2), 0xC82828); v1046_box(black, arc_v3_make(0.05f, -2, -2), arc_v3_make(4, 2, 2), 0x283CDC); }
     if (k == 2) v1046_box(v1046_grey, arc_v3_make(-4, -2, -2), arc_v3_make(4, 2, 2), 0x7B7B7B);
 }
+bool arc__lg_air(arc_v3 p, bool linear, float out[3]);   /* arc_lightgrid.c */
 static void v1046_draw(int look) {
     arc_set_linear_light(true); arc_set_fog(0, 0, 0); arc_set_rim(0, 3); arc_set_light(arc_v3_make(0, 0, -1), 0x000000, 0x000000); arc_set_environment_map(NULL);
     arc_reflection_plane(0, 0, 0); arc_set_shadows(arc_v3_make(0, 0, 0), 0, 0); arc_set_post(NULL); arc_set_sky_ex(0x6080A0, 0x6080A0, 0x6080A0);
@@ -1928,6 +1933,7 @@ static void v1046_draw(int look) {
         v1046_g[1] = arc_light_grid_load("lg_test.arcg"); CHECK(arc_light_grid_ready(v1046_g[1])); remove("lg_test.arcg");
     }
     arc_set_light_grid(v1046_g[look - L_LGSKY], 1);
+    if (look == L_LGSKY) { float q[3] = { 0, 0, 0 }; CHECK(arc__lg_air(arc_v3_make(0, 0, 0), false, q) && fabsf(q[0] * 255 - 0x60) < 4 && fabsf(q[2] * 255 - 0xA0) < 4); }   /* 0.10.54: the haze's ambient from a grid */
     for (int i = 0; i < 6; i++) {   /* at x -2.4 -1.5 -0.4 0.4 1.5 2.4, turned a little each way */
         static const float x[6] = { -2.4f, -1.5f, -0.4f, 0.4f, 1.5f, 2.4f };
         arc_m4 r = arc_m4_mul(arc_m4_rotate_y((float)(i - 2) * 0.3f), arc_m4_rotate_x((float)(i & 1) * 0.6f - 0.3f));
@@ -2026,6 +2032,44 @@ static void v1052_check(void) {
     static const uint32_t want[7] = { 0x3366CC, 0x3366CC, 0x80803F, 0xBF4000, 0x80405A, 0xFFFFFF, 0 };
     for (int i = 0; i < 6; i++) { const uint8_t *q = px(L_SHPAT, 16 + 32 * i - (i == 5 ? 5 : 0), 64); uint32_t w = want[i]; bool ok = abs(q[0] - (int)(w >> 16)) <= 1 && abs(q[1] - (int)((w >> 8) & 255)) <= 1 && abs(q[2] - (int)(w & 255)) <= 1; if (!ok) printf("ARC note shader slab %d: %02X%02X%02X, not %06X\n", i, q[0], q[1], q[2], w); CHECK(ok); }
     const uint8_t *q = px(L_SHPAT, 16 + 32 * 5 + 5, 64); CHECK(q[0] < 0xC0);   /* the half it left out: the sky */
+}
+/* ---- 0.10.54 haze, flat views 4 units tall from z = 10 (near 0.1), 32 pixels a unit, nothing behind: rays run straight back for `distance`.
+   L_HZEVEN: density 0.1, ambient half white, distance 10, with a solid white box face at depth 5 and a see-through one (60%) at the same depth
+   over the dark; L_HZMIST: thinning upward by e a unit above y 0; L_HZBEAM: only sun, straight down, a slab above the view over x > 0; L_HZLAMP: only
+   a lamp at (0, 0, 5) in the middle. ---- */
+static void v1054_draw(int look) {
+    static arc_mesh box; if (!box.id) { box = arc_mesh_cube(0xFFFFFF); }
+    arc_set_linear_light(false); arc_set_fog(0, 0, 0); arc_set_rim(0, 3); arc_set_environment_map(NULL); arc_set_light_grid((arc_light_grid){ 0 }, 1); arc_reflection_plane(0, 0, 0);
+    arc_set_shadows(arc_v3_make(0, 0, 5), look == L_HZBEAM ? 8.0f : 0, look == L_HZBEAM ? 1024 : 0); arc_set_shadow_strength(1); arc_set_sky_ex(0, 0, 0); arc_set_post(NULL);
+    arc_camera front = { { 0, 0, 10 }, { 0, 0, 0 }, { 0, 1, 0 }, 0, 4.0f, 0.1f, 50 }; arc_set_camera(&front);
+    arc_haze h; memset(&h, 0, sizeof h); h.density = 0.1f; h.distance = 10; h.forward = -1; h.steps = 32; h.sun = h.lamps = h.ambient = -1;
+    arc_set_light(arc_v3_make(0, 1, 0), look == L_HZBEAM ? 0xFFFFFF : 0, look == L_HZBEAM || look == L_HZLAMP ? 0 : 0x808080);
+    if (look == L_HZEVEN || look == L_HZMIST) h.ambient = 1;
+    if (look == L_HZMIST) { h.density = 0.3f; h.falloff = 1; }
+    if (look == L_HZBEAM) h.sun = 0.8f;
+    if (look == L_HZLAMP) { h.lamps = 1; arc_light_point(arc_v3_make(0, 0, 5), 0xFFFFFF, 2, 4); }
+    arc_set_haze(&h);
+    if (look == L_HZEVEN) {
+        arc_mesh_style st; memset(&st, 0, sizeof st); st.emissive = 0.498f; arc_draw_mesh_styled(box, arc_m4_trs_y(arc_v3_make(-2, 0, 4.4f), 0, arc_v3_make(1, 2, 1)), &st);   /* half white from the ambient, half its own */
+        st.transparency = 0.4f; arc_draw_mesh_styled(box, arc_m4_trs_y(arc_v3_make(2, 0, 4.4f), 0, arc_v3_make(1, 2, 1)), &st);
+    } else arc_draw_mesh(box, arc_m4_trs_y(look == L_HZBEAM ? arc_v3_make(4, 3, 5) : arc_v3_make(0, 40, 5), 0, arc_v3_make(8, 0.2f, 14)), 0xFFFFFF);
+    char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path);   /* (these looks are the last: nothing turns it off again) */
+}
+static void v1054_near(int look, int x, int y, float want, int tol, const char *what) {
+    int v = (int)(want * 255 + 0.5f), r = px(look, x, y)[0]; if (abs(r - v) > tol) printf("ARC note haze %s: %d, not %d\n", what, r, v);
+    CHECK(abs(r - v) <= tol);
+}
+static void v1054_check(void) {
+    const float A = 128.0f / 255.0f; float T5 = expf(-0.1f * 5.0f), far10 = A * (1 - expf(-1.0f));
+    v1054_near(L_HZEVEN, 96, 64, far10, 2, "even, ten units"); v1054_near(L_HZEVEN, 32, 64, T5 + A * (1 - T5), 2, "over a white face five units off");
+    v1054_near(L_HZEVEN, 160, 64, 0.6f * T5 + far10 * (1 - 0.6f * T5), 3, "a see-through face");
+    for (int i = 0; i < 4; i++) { int y = 16 + 32 * i; float wy = (63.5f - (float)y) / 32.0f, d = 0.3f * expf(-(wy > 0 ? wy : 0)); v1054_near(L_HZMIST, 96, y, A * (1 - expf(-d * 10)), 3, "thinning upward"); }
+    v1054_near(L_HZBEAM, 40, 64, 0.8f * (1 - expf(-1.0f)), 2, "sunlit air"); v1054_near(L_HZBEAM, 150, 64, 0, 1, "air in shade");
+    for (int i = 0; i < 4; i++) {   /* the lamp: added up in fine steps along the ray */
+        int x = 96 + i * 20; float wx = ((float)x + 0.5f - 96) / 32, wy = (63.5f - 64) / 32, T = 1, s = 0, ds = 10.0f / 4000;
+        for (int k = 0; k < 4000; k++) { float z = 9.9f - ((float)k + 0.5f) * ds, d2 = wx * wx + wy * wy + (z - 5) * (z - 5), q = 1 - d2 / 16, tr = expf(-0.1f * ds); if (q > 0) s += T * (1 - tr) * 2 * q * q; T *= tr; }
+        v1054_near(L_HZLAMP, x, 64, s, 3, "a lamp's glow");
+    }
 }
 static void v101_draw(int look) {
     if (look == L_GLOW) { v115_draw(); return; }
