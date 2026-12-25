@@ -777,6 +777,22 @@ Lighting (per pixel): one directional light + ambient, optional rim light, linea
 
 ```c
 ARC_API void arc_set_light(arc_v3 dir_to_light, uint32_t light_rgb, uint32_t ambient_rgb);
+```
+
+0.10.44 linear light: off by default (every picture as before). On, the light on meshes is added up the way real light
+   adds up instead of in screen colours: shading falls off more gently round a curve, two lights together no longer
+   burn out so soon, and shiny (pbr) highlights and reflections look more like metal. Colours are given as before
+   (0xRRGGBB as you see it), and a white light straight on, or ambient alone, gives the same colour either way; what
+   changes is everything in between. ssao, exposure, bloom and the tonemap then work in linear light too; the tonemap
+   gives stronger colours and deeper darks. A scene tuned without it needs a second look: exposure 1.2 to 1.35 and
+   contrast 0 bring dark ground back, a point light's edge reaches further (shorten its range), and dark glossy things
+   show more sky (arc_set_environment with a lower intensity). Unlit meshes, sky, water, lines, particles, fog and 2D
+   are lit as before. Kept until changed: call it from init(), before adding lights; like arc_set_light, the last
+   setting in a pass counts for all of it. Try it on any build: --linear-light, or the command `linear on|off`.
+
+```c
+ARC_API void arc_set_linear_light(bool on);
+ARC_API bool arc_linear_light(void);
 ARC_API void arc_set_fog(uint32_t rgb, float start, float end);    // linear; end <= start disables
 ARC_API void arc_set_fog_exp(uint32_t rgb, float density);    // exponential-squared: 1 - exp(-(density*d)^2); 0 disables
 ```

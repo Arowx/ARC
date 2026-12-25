@@ -42,7 +42,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Colours, meshes and materials](api/graphics-meshes.md) - 43 names
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
-- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 46 names
+- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 48 names
 - [Drawing meshes and mesh styles](api/graphics-drawing.md) - 37 names
 - [Skeletal animation](api/graphics-animation.md) - 48 names
 - [Particles, trails, decals and stamps](api/graphics-effects.md) - 34 names
@@ -368,6 +368,8 @@ arc_app arc_main(int argc, char **argv) {
 ## [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md)
 
 - `arc_set_light` - Lighting (per pixel): one directional light + ambient, optional rim light, linear or expo…
+- `arc_set_linear_light` - 0.10.44 linear light: off by default (every picture as before).
+- `arc_linear_light`
 - `arc_set_fog` - linear; end <= start disables
 - `arc_set_fog_exp` - exponential-squared: 1 - exp(-(density*d)^2); 0 disables
 - `arc_set_sky` - below the horizon = horizon

@@ -84,12 +84,15 @@ typedef struct {
 /* 0.6.5: untextured 2D triangles (fills, lines, untextured arc_draw_triangles2d) join whatever batch is open; their
    vertices carry u = ARC__UV_PLAIN and the 2D shaders use white instead of the texture there (u < -2048) */
 #define ARC__UV_PLAIN (-4096.0f)
+/* 0.10.44 linear light (see arc__pass.mamb) */
+static inline float arc__to_linear(float x) { return x <= 0 ? 0.0f : x < 1 ? powf(x, 2.2f) : x; }
+static inline float arc__from_linear(float x) { return x <= 0 ? 0.0f : x < 1 ? powf(x, 1.0f / 2.2f) : x; }
 /* One render pass: everything drawn into one target between arc_target_begin/end (target 0 = the screen).
    Order inside a pass: meshes, immediate triangles, lines, then 2D. */
 enum { ARC__POST_ON, ARC__POST_BLOOM, ARC__POST_THRESHOLD, ARC__POST_RADIUS, ARC__POST_EXPOSURE, ARC__POST_TONEMAP,
        ARC__POST_DESAT, ARC__POST_CONTRAST, ARC__POST_VIGNETTE, ARC__POST_TILT, ARC__POST_TILT_FOCUS, ARC__POST_TILT_WIDTH,
        ARC__POST_SSAO, ARC__POST_SSAO_RADIUS, ARC__POST_FXAA, ARC__POST_LUT, ARC__POST_LUT_N, ARC__POST_LUT_STRENGTH,
-       ARC__POST_SCANLINES, ARC__POST_CRT, ARC__POST_PIXELATE, ARC__POST_ABERRATION, ARC__POST_COUNT };
+       ARC__POST_SCANLINES, ARC__POST_CRT, ARC__POST_PIXELATE, ARC__POST_ABERRATION, ARC__POST_LINEAR /* 0.10.44: the pass's linear light */, ARC__POST_COUNT };
 #define ARC__WATER_N 68   /* floats in arc__water_surf.w */
 typedef struct { float w[ARC__WATER_N]; uint32_t nmap, fmap, shore; } arc__water_surf;   /* 0.10.40 one water surface (see arc__pass.water) */
 typedef struct {
@@ -97,6 +100,13 @@ typedef struct {
     bool clear; float clear_col[4];
     arc_m4 view_proj; arc_v3 eye;
     float light_dir[4], light_col[4], ambient[4], fog_col[4], fog[4], rim[4];   /* fog: start, 1/len, on, exp density; rim: rgb, power */
+    /* 0.10.44 linear light (arc_set_linear_light): what the mesh shading uses for the light, ambient (w: 1 = linear light on)
+       and environment: the values above, through L when it is on. L(x) = x^2.2 up to 1 and x above, E its inverse
+       (x^(1/2.2)). On: for lit surfaces base, the rim and glows (each finished colour) and the mirror picture go through L, the light is
+       summed, and E gives the colour back before the flash, mask and fog. So everything drawn into the pass, blending
+       and bloom's input stay as they were; post (ARC__POST_LINEAR) does ssao, exposure, bloom's sum and the tonemap
+       between L and E. Water, sky, lines, particles and unlit meshes: unchanged. */
+    float mlight[4], mamb[4], menv[12];
     /* shadows (directional light): light view-projection, { strength (0 = off), depth bias, normal offset (world), 1 / map size } */
     float shadow_vp[16]; float shadow[4]; int shadow_res;
     /* 0.6: cascades (shadow_n 1 = the classic box above, exactly as before) and softness; a 2x2 atlas of

@@ -77,6 +77,7 @@ static struct {
     bool tcasc[ARC__MAX_TEXTURES];                               /* 0.8.2: targets whose passes get shadow cascades */
     float post[ARC__POST_COUNT];
     float sky[12];
+    bool linear;                                /* 0.10.44 arc_set_linear_light */
     float env[12]; bool env_set;                /* arc_set_environment (else derived per pass) */
     float refl_y, refl_strength, refl_scale; uint32_t refl_tex;   /* 0.8.7 planar reflection and its target (made on use) */
     float lt[ARC__MAX_FRAME_LIGHTS][ARC__LT_FLOATS]; int lt_count;   /* this frame's point/spot lights (see arc__pass) */
@@ -392,6 +393,7 @@ bool arc__gfx_init(const arc__backend *backend, int w, int h) {
     arc_set_light(arc_v3_make(0.4f, 1.0f, 0.3f), 0xFFFFFF, 0x404850);
     arc_set_fog(0, 0, 0);
     arc_set_rim(0, 3.0f);
+    if (arc_arg_flag("linear-light")) R.linear = true;   /* 0.10.44: try it on any game */
     R.bones = (float *)arc__xalloc(sizeof(float) * 12 * ARC__MAX_BONES);
     arc_camera c = { { 0, 2, 6 }, { 0, 0, 0 }, { 0, 1, 0 }, 1.0f, 0, 0.1f, 500.0f };
     arc_set_camera(&c);
@@ -1302,6 +1304,13 @@ static void pass_copy_view(arc__pass *p) {
         }
         p->env[3] = 1;
     }
+    p->post[ARC__POST_LINEAR] = R.linear ? 1.0f : 0.0f;   /* 0.10.44 */
+    memcpy(p->mlight, p->light_col, 16); memcpy(p->mamb, p->ambient, 16); memcpy(p->menv, p->env, sizeof p->menv);
+    if (R.linear) for (int i = 0; i < 3; i++) {
+        p->mlight[i] = arc__to_linear(p->mlight[i]); p->mamb[i] = arc__to_linear(p->mamb[i]);
+        for (int k = 0; k < 3; k++) p->menv[k * 4 + i] = arc__to_linear(p->menv[k * 4 + i]);
+    }
+    p->mamb[3] = R.linear ? 1.0f : 0.0f;
 }
 /* 0.9.5 tiled lights (see arc__pass): which of the first n lights can reach each screen tile. 0.10.2: only lights
    added outside viewports (owner 0) and those added inside viewport owner - 1 (owner = its index + 1) */
@@ -1393,6 +1402,7 @@ static void add_light(arc_v3 pos, arc_v3 dir, uint32_t rgb, float intensity, flo
     if (!(range > 0) || !(intensity > 0)) return;
     R.lt_owner[R.lt_count] = (uint8_t)(R.vp_cur + 1);
     float *L = R.lt[R.lt_count++], c[4]; arc__unpack_rgb(rgb, c);
+    if (R.linear) for (int i = 0; i < 3; i++) c[i] = arc__to_linear(c[i]);   /* 0.10.44 */
     L[0] = pos.x; L[1] = pos.y; L[2] = pos.z; L[3] = 1.0f / (range * range);
     L[4] = c[0] * intensity; L[5] = c[1] * intensity; L[6] = c[2] * intensity; L[7] = ci;
     L[8] = dir.x; L[9] = dir.y; L[10] = dir.z; L[11] = co; L[12] = -1; L[13] = L[14] = L[15] = 0;
@@ -1629,6 +1639,7 @@ static void water_json(arc_json *j) {
 void arc_mesh_set_cast_shadow(arc_mesh m, bool on) { if (m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used) { arc__meshes[m.id].no_shadow = !on; if (arc__meshes[m.id].pending) arc__meshes[m.id].pend_set |= 8; } }
 static void post_pack(const arc_post *q, float *out) {
     memset(out, 0, sizeof(float) * ARC__POST_COUNT);
+    out[ARC__POST_LINEAR] = R.linear ? 1.0f : 0.0f;   /* 0.10.44 */
     if (q) {
         float ex = q->exposure > 0 ? q->exposure : 1.0f;
         bool lut = q->lut.id && q->lut.id < ARC__MAX_TEXTURES && arc__textures[q->lut.id].used && arc__textures[q->lut.id].w == arc__textures[q->lut.id].h * arc__textures[q->lut.id].h;
@@ -1944,6 +1955,11 @@ void arc__cull_info(arc_v3 *to_sun, bool *sun_shadows, bool *mirror) {
     *to_sun = arc_v3_make(R.light_dir[0], R.light_dir[1], R.light_dir[2]);
     *sun_shadows = R.sh_radius > 0 && R.sh_strength > 0; *mirror = R.refl_strength > 0;
 }
+void arc_set_linear_light(bool on) {
+    if (R.linear == on) return;
+    R.linear = on; if (R.in_frame && R.pass_count) pass_copy_view(cur_pass());
+}
+bool arc_linear_light(void) { return R.linear; }
 void arc_set_light(arc_v3 d, uint32_t light, uint32_t ambient) {
     d = arc_v3_norm(d); R.light_dir[0] = d.x; R.light_dir[1] = d.y; R.light_dir[2] = d.z; R.light_dir[3] = 0;
     arc__unpack_rgb(light, R.light_col); arc__unpack_rgb(ambient, R.ambient);
@@ -3869,6 +3885,7 @@ void arc__frame_json(arc_json *j) {
         arc_json_obj(j); arc_json_str_k(j, "kind", "sun");
         arc_json_arr_k(j, "dir"); for (int q = 0; q < 3; q++) arc_json_num(j, R.light_dir[q]); arc_json_end(j);
         { char hx[8]; fr_hex(hx, fr_pack(R.light_col)); arc_json_str_k(j, "rgb", hx); fr_hex(hx, fr_pack(R.ambient)); arc_json_str_k(j, "ambient", hx); }
+        if (R.linear) arc_json_bool_k(j, "linear", true);   /* 0.10.44 */
         arc_json_end(j);
         for (int l = 0; l < R.lt_count && l < 64; l++) {
             const float *L = R.lt[l]; arc_json_obj(j);
@@ -3876,6 +3893,7 @@ void arc__frame_json(arc_json *j) {
             arc_json_arr_k(j, "pos"); for (int q = 0; q < 3; q++) arc_json_num(j, L[q]); arc_json_end(j);
             arc_json_num_k(j, "range", L[3] > 0 ? 1.0 / sqrt(L[3]) : 0);
             float mx = arc_maxf(L[4], arc_maxf(L[5], L[6])); float c[3] = { mx > 0 ? L[4] / mx : 0, mx > 0 ? L[5] / mx : 0, mx > 0 ? L[6] / mx : 0 };
+            if (R.linear) for (int q = 0; q < 3; q++) c[q] = arc__from_linear(c[q]);
             char hx[8]; fr_hex(hx, fr_pack(c)); arc_json_str_k(j, "rgb", hx); arc_json_num_k(j, "intensity", mx);
             if (L[12] >= 0) arc_json_bool_k(j, "shadow", true);   /* 0.9.5 */
             arc_json_end(j);
