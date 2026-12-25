@@ -2,6 +2,20 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.46 — 25 Dec 2026: bounced light
+
+- **Light grids:** `arc_light_grid_create` fills a level with evenly spaced probes, `arc_light_grid_bake` traces the sun, the
+  lamps, the sky and glowing meshes through it, and `arc_set_light_grid` lights every lit mesh with the result, moving ones too. A
+  red wall tints the floor beside it, daylight reaches the far side of a room, and a closed room is dark. It takes the place of the flat
+  ambient colour inside its box.
+- **Thin walls hold:** each probe also knows how far it can see, so light doesn't leak through a 10 cm wall. Probes that end up
+  inside walls are left out. Tested with two glowing rooms side by side.
+- The bake runs on the CPU, once, on every core; `.bake_ms` spreads it over frames instead. `arc_light_grid_save` / `_load` keep it as
+  a file. It holds the lights as they were: bake again after a big change.
+- `arc_draw_light_grid` shows the probes; `frame.lights[0].light_grid` says what is in use. `samples/bounce`. `ARC_HAS_LIGHT_GRID`.
+- Off by default: games that don't set a grid draw exactly as before. Water and see-through or posed meshes aren't baked.
+- OpenGL / web: all the lamp data is one texture now, so the mesh shader still needs only WebGL2's guaranteed 16.
+
 ## 0.10.45 — 25 Dec 2026: real reflections
 
 - **Environment maps:** shiny materials reflect a picture of the world instead of a three-colour gradient, sharp when smooth

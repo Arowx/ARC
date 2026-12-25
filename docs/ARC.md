@@ -26,6 +26,8 @@ include/arc.h        the whole public API (read this first)
 src/arc.c            unity build: #includes everything below for the current platform
 src/arc_core.c       math, RNG, arenas, pools, input, vars, JSON, profiler, main loop, agent interface, headless platform
 src/arc_gfx.c        resources, draw lists, camera, text, procedural meshes, PNG/QOI codecs
+src/arc_env.c        environment maps (reflections and sky light from a picture)
+src/arc_lightgrid.c  light grids: bounced light baked into probes
 src/arc_soft.c       software renderer (headless screenshots; reference for the GPU paths)
 src/arc_gl.c         OpenGL 3.3 core / WebGL2 renderer
 src/arc_d3d11.c      Direct3D 11 renderer
@@ -203,7 +205,7 @@ All of the API is in `include/arc.h`, with comments. The groups:
 | Mesh builder | `arc_mb_begin`, `arc_mb_tri/quad/box/lathe/extrude`, `arc_mb_color/transform`, `arc_mb_finish` (auto winding, flat or smooth normals) |
 | Collision | `arc_ray_sphere/box/triangle/mesh`, `arc_cworld_*` (add meshes, boxes, triangles; raycast, overlap, push sphere), `arc_character_move` |
 | UI | `arc_ui_begin/end/columns`, `arc_ui_button(_ex)/toggle/slider/select/list/text/progress/label`, `arc_ui_enabled`, `arc_ui_sound_settings`, `arc_ui_inspector`, `arc_ui_wants_mouse`, themes and fonts |
-| 3D | `arc_set_camera`, `arc_set_light`, `arc_set_linear_light`, `arc_set_environment_map`, `arc_set_fog`, `arc_set_fog_exp`, `arc_set_rim`, `arc_draw_mesh(_ex)`, `arc_draw_mesh_tinted`, `arc_draw_mesh_alpha/additive/styled`, `arc_draw_box`, `arc_draw_triangles/tri/quad3` (immediate), `arc_draw_cube/sphere`, `arc_draw_line`, `arc_draw_box_lines`, `arc_draw_grid`, `arc_world_to_screen`, `arc_screen_ray`, `arc_camera_ray`, `arc_camera_to_screen` (no drawing state: use in `tick`) |
+| 3D | `arc_set_camera`, `arc_set_light`, `arc_set_linear_light`, `arc_set_environment_map`, `arc_light_grid_create/bake`, `arc_set_light_grid`, `arc_set_fog`, `arc_set_fog_exp`, `arc_set_rim`, `arc_draw_mesh(_ex)`, `arc_draw_mesh_tinted`, `arc_draw_mesh_alpha/additive/styled`, `arc_draw_box`, `arc_draw_triangles/tri/quad3` (immediate), `arc_draw_cube/sphere`, `arc_draw_line`, `arc_draw_box_lines`, `arc_draw_grid`, `arc_world_to_screen`, `arc_screen_ray`, `arc_camera_ray`, `arc_camera_to_screen` (no drawing state: use in `tick`) |
 | 2D | `arc_draw_rect`, `arc_draw_rect_lines`, `arc_draw_line2d`, `arc_draw_sprite`, `arc_draw_text(f)`, `arc_draw_text_ex` (aligned, shadow, outline), `arc_text_width/height`, `arc_text_fit_scale` |
 | Output | `arc_screenshot`, `arc_stats` |
 | Audio | `arc_sound_make` (synth), `arc_sound_load` (MP3, QOA, WAV), `arc_play`, `arc_play_ex` (pitch, loop) → `arc_voice` (stop, volume, pan, pitch, low-pass, reverb send), `arc_set_listener` + `arc_play_3d` (positional), `arc_set_reverb`, `arc_set_master_lowpass`, `arc_music_*`, `arc_stream_*` (PCM queues), `arc_set_master_volume`, buses (`arc_set_bus_volume`, `arc_play_bus`, `arc_sound_set_bus`, `arc_audio_save/load_settings`) |
@@ -326,7 +328,6 @@ Version 0.6 does not yet include:
 
 - several textures or materials per mesh (one texture and one material each; `mesh2arcm.py` packs several into one);
 - shadows from point and spot lights, or more than 16 of them lighting one pass;
-- image-based lighting from real environment maps (reflections use a 3-colour gradient);
 - rigid-body physics (ARC has collision queries and a character controller; dynamics are the game's);
 - more than one gamepad, or rumble;
 - IME / compose text input on the web (keys that type a character directly work);

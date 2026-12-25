@@ -78,6 +78,7 @@ static struct {
     float post[ARC__POST_COUNT];
     float sky[12];
     bool linear;                                /* 0.10.44 arc_set_linear_light */
+    uint32_t lgrid; float lg_int;               /* 0.10.46 arc_set_light_grid */
     uint32_t emap; float em[20];                /* 0.10.45 arc_set_environment_map (see arc__pass) */
     arc_camera last_cam;                        /* the camera set last, as given */
     float env[12]; bool env_set;                /* arc_set_environment (else derived per pass) */
@@ -341,6 +342,10 @@ static bool tex_create_img(uint32_t id, arc__img *img, int flags) {
         int levels = (flags & ARC_TEX_MIPMAPS) ? img->c.levels : 1; const uint8_t *lv[ARC__MAX_MIPS]; size_t lb[ARC__MAX_MIPS], total = 0;
         for (int i = 0; i < levels; i++) { lv[i] = img->c.data + img->c.off[i]; lb[i] = arc__ctex_level_bytes(&img->c, i); total += lb[i]; }
         t->fmt = img->c.fmt; t->gpu_bytes = total;
+        {   /* 0.10.46: the average colour, for light grids */
+            int l = img->c.levels - 1, w = arc_maxi(img->w >> l, 1), h = arc_maxi(img->h >> l, 1); uint8_t *a = w * h <= 65536 ? arc__ctex_decode(&img->c, l) : NULL; long long q[4] = { 0, 0, 0, 0 };
+            if (a) { for (int i = 0; i < w * h; i++) for (int k = 0; k < 4; k++) q[k] += a[i * 4 + k]; for (int k = 0; k < 4; k++) t->avg[k] = (uint8_t)(q[k] / (w * h)); if (!t->avg[3]) t->avg[3] = 1; free(a); }
+        }
         if (arc__gfx->tex_create_compressed(id, img->c.fmt, img->w, img->h, levels, lv, lb, flags)) { arc__img_free(img); return true; }
         img->rgba = arc__ctex_decode(&img->c, 0); arc__ctex_free(&img->c); img->comp = false;   /* refused: decode it */
         if (!img->rgba) { memset(t, 0, sizeof *t); return false; }
@@ -1283,6 +1288,8 @@ static void shadow_setup(arc__pass *p) {
         p->shadow[3] = 0.5f / (float)res;   /* one texel of the 2x2 atlas */
     }
 }
+static void lg_pass(arc__pass *p);
+static void lg_json(arc_json *j);
 static void pass_copy_view(arc__pass *p) {
     p->zrev = arc__depth_mode != ARC_DEPTH_STANDARD; p->view_proj_std = R.view_proj;
     p->view_proj = p->zrev ? R.vp_rev : R.view_proj; p->eye = R.eye; p->time = (float)fmod(arc_time(), 1000.0);
@@ -1317,6 +1324,7 @@ static void pass_copy_view(arc__pass *p) {
     p->mamb[3] = R.linear ? 1.0f : 0.0f;
     p->emap = R.emap && tex_ok((arc_texture){ R.emap }) && arc__textures[R.emap].emap ? R.emap : 0;   /* 0.10.45 */
     memcpy(p->em, R.em, sizeof p->em); if (!p->emap) p->em[0] = 0;
+    lg_pass(p);   /* 0.10.46 */
 }
 /* 0.9.5 tiled lights (see arc__pass): which of the first n lights can reach each screen tile. 0.10.2: only lights
    added outside viewports (owner 0) and those added inside viewport owner - 1 (owner = its index + 1) */
@@ -2045,6 +2053,7 @@ void arc__bill_frame(void);
 uint64_t arc__gfx_frame;   /* frames begun: caches use it to avoid freeing what this frame already drew with */
 static int g_rd_n; static long long g_rd_inst;   /* 0.10.30 (the resident draws: see arc_draw_instances) */
 void arc__gfx_begin(void) {
+    arc__lg_frame();   /* 0.10.46: before any pass looks at them */
     g_rd_n = 0; g_rd_inst = 0;
     g_last_valid = false; arc__bill_frame(); arc__gfx_frame++;
     R.raw_count = R.line_count = R.v2_count = R.b2_count = R.imm_count = R.pass_count = R.bone_count = R.lt_count = 0; R.ltri_count = 0; arc__post_nan_count = 0;
@@ -3899,6 +3908,7 @@ void arc__frame_json(arc_json *j) {
             arc_json_obj_k(j, "environment"); arc_json_str_k(j, "map", arc_texture_name((arc_texture){ R.emap })); arc_json_int_k(j, "size", (long long)R.em[3]);
             arc_json_num_k(j, "intensity", R.em[1]); arc_json_num_k(j, "ambient", R.em[2]); arc_json_bool_k(j, "box", R.em[6] > 0.5f); arc_json_end(j);
         }
+        lg_json(j);   /* 0.10.46 */
         arc_json_end(j);
         for (int l = 0; l < R.lt_count && l < 64; l++) {
             const float *L = R.lt[l]; arc_json_obj(j);

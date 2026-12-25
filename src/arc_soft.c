@@ -631,6 +631,10 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
         float q[3]; em_tile(P, em_turned(P, n), 6, q);
         for (int ch = 0; ch < 3; ch++) amb[ch] += ((ln ? arc__to_linear(q[ch]) : q[ch]) * P->em[1] - amb[ch]) * P->em[2];
     }
+    if (P->lgrid && !arc__ext_unlit(in->extra)) {   /* 0.10.46 bounced light */
+        float q[3], a = arc__lg_sample(P->lg, arc__textures[P->lgrid].rgba, wp, n, q);
+        if (a > 0) for (int ch = 0; ch < 3; ch++) amb[ch] += ((ln ? arc__to_linear(q[ch]) : q[ch]) * P->lg[7] - amb[ch]) * a;
+    }
     float rw = 0, rc[4] = { 0, 0, 0, 0 };
     if (C->rt) {   /* 0.8.7 planar reflection: the mirror pass's picture at this pixel, blurred by roughness */
         arc_v3 V = arc_v3_norm(arc_v3_sub(P->eye, wp));

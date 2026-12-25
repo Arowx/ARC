@@ -115,6 +115,11 @@ typedef struct {
        the intensity. ambient > 0, every lit mesh: ambient = mix(mamb, tile 6 towards n x intensity, ambient). With linear
        light the looked-up colours go through L. Water and the sky gradient don't use it. */
     uint32_t emap; float em[20];
+    /* 0.10.46 light grid (arc_set_light_grid; layout and lookup: arc_lightgrid.c, arc__lg_sample is the reference): lgrid =
+       its texture (0 = none), lg = { first probe x, y, z, on }, { 1 / spacing x, y, z, intensity }, { probes x, y, z, probes a
+       row }, { texture width, height, reach, smallest spacing }. Every lit mesh: ambient = mix(ambient, light there x
+       intensity, amount) (after the environment map's). With linear light the looked-up colour goes through L. */
+    uint32_t lgrid; float lg[16];
     /* shadows (directional light): light view-projection, { strength (0 = off), depth bias, normal offset (world), 1 / map size } */
     float shadow_vp[16]; float shadow[4]; int shadow_res;
     /* 0.6: cascades (shadow_n 1 = the classic box above, exactly as before) and softness; a 2x2 atlas of
@@ -309,7 +314,11 @@ typedef struct {
     /* 0.10.45 a render target's picture, top row first, RGBA8 (the target must be w x h) */
     bool (*tex_read)(uint32_t id, uint8_t *rgba, int w, int h);
 } arc__backend;
+#define ARC__LT_ALLROWS (ARC__LT_ROWS + 1 + ARC__MAX_FRAME_LIGHTS / 16)   /* GL's light texture: lists, tiles, lights */
 #define ARC__LT_ROWS (ARC__LT_TILES * ARC__LT_CAP / 256)   /* the light lists, 256 a row */
+#define ARC__MAX_LGRIDS 17   /* light grids (ids 1 .. 16) */
+float arc__lg_sample(const float *g, const uint8_t *px, arc_v3 p, arc_v3 n, float out[3]);
+void arc__lg_frame(void); arc_light_grid arc__lg_from_memory(const uint8_t *b, size_t n);
 #define ARC__EM_TILES 7   /* tiles of an environment map (arc_env.c) */
 float *arc__hdr_read(const uint8_t *d, size_t n, int *w, int *h);
 #define ARC__MAX_IBUFS 1024   /* 0.10.30 resident instance buffers (ids 1 .. 1023) */
@@ -383,6 +392,7 @@ typedef struct {
     /* 0.9.6 texture arrays (arc_texture_array): layers > 0, rgba NULL; layer_id: hidden CPU-only copies of the layers
        (rgba and mips, no GPU texture of their own; the software renderer samples them), freed with the array */
     int layers; uint32_t layer_id[ARC__MAX_LAYERS]; bool cpu_only;
+    uint8_t avg[4];   /* 0.10.46: compressed on the GPU: its average colour (alpha 0 = not known) */
     int vw, vh;   /* 0.9.8 --no-assets: the file's size (the pixels are a 1 x 1 stand-in); 0 = w, h */
 } arc__tex_rec;
 extern bool arc__no_assets;
