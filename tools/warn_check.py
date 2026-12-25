@@ -13,7 +13,8 @@ real compiler with warnings as errors, and each warning is printed with its file
 On Linux, clang's nearest warnings stand in: int and 64-bit values turned into float, double into float, size_t into int
 (-Wimplicit-int-float-conversion -Wimplicit-float-conversion -Wfloat-conversion -Wshorten-64-to-32). Older code has
 some of these, so they are kept in tools/warn_baseline.txt (by file, warning and the text of the line, not line
-numbers, so edits elsewhere don't disturb them); only new ones fail. clang does not catch everything MSVC does (an
+numbers, so edits elsewhere don't disturb them); only new ones fail. 0.10.53: also a comparison stored in a float, read
+from clang's syntax tree (compared_into_float), since clang has no warning for it. clang does not catch everything MSVC does (an
 int constant in a ?: assigned to a float, for one): the MSVC stage is the real safety net.
 Prints "ARC ok warnings ..." or "ARC error warnings ..." (exit code 1).
 """
@@ -58,6 +59,23 @@ def msvc():
     return 0
 
 
+def compared_into_float(cc, src, defs):
+    """(file, line) where a comparison, && || or ! goes straight into a float: MSVC's C4244, which clang has no warning for
+    (0.10.53; eight of them in 0.10.52 turned up on Allan's PC). Read from clang's syntax tree."""
+    cmd = [cc, '-std=c11', '-D_GNU_SOURCE', '-I' + os.path.join(ARC, 'include'), '-I' + os.path.join(ARC, 'src'), '-fsyntax-only', '-w', '-fno-color-diagnostics', '-Xclang', '-ast-dump']
+    p = subprocess.Popen(cmd + ['-D' + d for d in defs] + [src], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors='replace')
+    path, line, cast, hits = '', 0, False, []
+    for l in p.stdout:
+        for a in re.finditer(r'<?([^\s<>]+\.[ch]):(\d+):\d+|\bline:(\d+):\d+', l[:600]):   # positions are given as changes from the one before
+            if a.group(1): path, line = a.group(1), int(a.group(2))
+            else: line = int(a.group(3))
+        node = l.lstrip(' |`-')
+        if cast and node.startswith('ParenExpr'): continue
+        if cast and re.match(r"BinaryOperator .*'int' '(<|>|<=|>=|==|!=|&&|\|\|)'|UnaryOperator .*'int' prefix '!'", node): hits.append((path, line))
+        cast = node.startswith('ImplicitCastExpr') and '<IntegralToFloating>' in node
+    p.wait(); return hits
+
+
 def clang_warnings():
     cc = shutil.which('clang')
     if not cc: return None
@@ -75,6 +93,12 @@ def clang_warnings():
             try: text = open(full, encoding='utf-8', errors='replace').read().splitlines()[line - 1].strip()
             except (OSError, IndexError): text = ''
             found.append(('%s | %s | %s' % (rel, flag, re.sub(r'\s+', ' ', text)), '%s:%d %s' % (rel, line, flag)))
+        if src.endswith('arc.c') and defs: continue   # (the same engine again)
+        for path, line in compared_into_float(cc, src, defs):
+            full = os.path.abspath(path); rel = os.path.relpath(full, ARC).replace(os.sep, '/') if not GAME_FILES else full
+            try: text = open(full, encoding='utf-8', errors='replace').read().splitlines()[line - 1].strip()
+            except (OSError, IndexError): text = ''
+            found.append(('%s | compared-into-float | %s' % (rel, re.sub(r'\s+', ' ', text)), '%s:%d a comparison into a float (write (a < b) ? 1.0f : 0.0f)' % (rel, line)))
     return found
 
 

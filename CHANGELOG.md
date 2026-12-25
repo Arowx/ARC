@@ -2,6 +2,11 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.53 — 25 Dec 2026: Windows compiler warnings fixed
+
+- Eight C4244 warnings in `src/arc_shader.c`, which failed the warnings stage of `build.bat test`. Nothing behaves differently.
+- `tools/warn_check.py` on Linux now finds this kind (a comparison stored in a float), so it is caught before a release.
+
 ## 0.10.52 — 25 Dec 2026: custom shaders
 
 - **A game can write its own shaders for its meshes:** a small text file, `NAME.arcshader`, with `surface()` (colour, glow, metal,
