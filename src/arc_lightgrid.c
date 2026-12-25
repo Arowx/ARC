@@ -241,9 +241,9 @@ static void lg_direct(const lg_grid *G, arc_v3 p, arc_v3 n, float out[3]) {   /*
     arc_v3 sd = arc_v3_make(G->sun_dir[0], G->sun_dir[1], G->sun_dir[2]); float nl = arc_v3_dot(n, sd);
     if (nl > 0 && G->sun[0] + G->sun[1] + G->sun[2] > 0) { float t = 1e30f; if (lg_trace(G, o, sd, &t, true) < 0) for (int k = 0; k < 3; k++) out[k] += G->sun[k] * nl; }
     for (int i = 0; i < G->nlt; i++) {   /* as local_lights */
-        const float *L = G->lt[i]; arc_v3 v = arc_v3_sub(arc_v3_make(L[0], L[1], L[2]), p); float d2 = arc_v3_dot(v, v), q = 1 - d2 * L[3]; if (q <= 0) continue;
+        const float *L = G->lt[i]; arc_v3 v = arc_v3_sub(arc_v3_make(L[0], L[1], L[2]), p); float d2 = arc_v3_dot(v, v), q = arc__lt_fade(d2, L[3]); if (q <= 0) continue;
         float d = sqrtf(arc_maxf(d2, 1e-12f)); v = arc_v3_scale(v, 1 / d); nl = arc_v3_dot(n, v); if (nl <= 0) continue;
-        float s = arc_clampf((-(v.x * L[8] + v.y * L[9] + v.z * L[10]) - L[11]) / (L[7] - L[11]), 0, 1), w = q * q * s * s * (3 - 2 * s) * nl; if (w <= 1e-5f) continue;
+        float s = arc_clampf((-(v.x * L[8] + v.y * L[9] + v.z * L[10]) - L[11]) / (L[7] - L[11]), 0, 1), w = q * s * s * (3 - 2 * s) * nl; if (w <= 1e-5f) continue;
         float t = d * 0.98f; if (lg_trace(G, o, v, &t, true) >= 0) continue;   /* (short of the lamp: its own bulb doesn't shade it) */
         for (int k = 0; k < 3; k++) out[k] += L[4 + k] * w;
     }

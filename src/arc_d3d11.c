@@ -62,7 +62,7 @@ static const char *HLSL =
     "  float ws = 2.0 * t * z0 * tx; float3 q = d + n * (1.5 * ws); float z = dot(q, F); if (z <= zn) return 1.0;\n"
     "  float u = dot(q, R) / (z * t) * 0.5 + 0.5, v = dot(q, U) / (z * t) * 0.5 + 0.5;\n"
     "  if (spot && (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0)) return 1.0;\n"
-    "  float zf = 1.0 / sqrt(a.w), zr = max(z - ws, zn), rf = zf / (zf - zn) * (1.0 - zn / zr);\n"
+    "  float zf = 1.0 / sqrt(abs(a.w)), zr = max(z - ws, zn), rf = zf / (zf - zn) * (1.0 - zn / zr);\n"
     "  u = clamp(u, 1.5 * tx, 1.0 - 1.5 * tx); v = clamp(v, 1.5 * tx, 1.0 - 1.5 * tx);\n"
     "  float2 at = float2((face + u) / 6.0, 1.0 - (s.x + v) / 4.0), dt = float2(tx / 6.0, tx / 4.0); float acc = 0.0;\n"
     "  [unroll] for (int j = -1; j <= 1; j++) [unroll] for (int k = -1; k <= 1; k++) acc += lshadow_tex.SampleCmpLevelZero(shadow_smp, at + float2(k, -j) * dt, rf);\n"
@@ -77,12 +77,12 @@ static const char *HLSL =
     "    if (k >= cnt) break;\n"
     "    int at = first + k, li = (int)lidx.Load(int3(at & 255, at >> 8, 0));\n"
     "    float4 a = ltex.Load(int3(0, li, 0)), b = ltex.Load(int3(1, li, 0)), c = ltex.Load(int3(2, li, 0));\n"
-    "    float3 Lv = a.xyz - wp; float d2 = dot(Lv, Lv), q = saturate(1.0 - d2 * a.w);\n"
+    "    float3 Lv = a.xyz - wp; float d2 = dot(Lv, Lv), x = d2 * abs(a.w), q = saturate(1.0 - (a.w < 0.0 ? x * x : x));\n"
     "    if (q <= 0.0) continue;\n"
     "    float3 L = Lv / sqrt(max(d2, 1e-12)); float NdotL = max(dot(n, L), 0.0);\n"
     "    if (NdotL <= 0.0) continue;\n"
     "    float t = saturate((-dot(L, c.xyz) - c.w) / (b.w - c.w));\n"
-    "    float w = q * q * t * t * (3.0 - 2.0 * t);\n"
+    "    float w = q * q * t * t * (3.0 - 2.0 * t); if (a.w < 0.0) w /= d2 + 0.04;\n"   /* 0.10.47 arc__lt_fade */
     "    if (nlt.y > 0.5) { float4 s4 = ltex.Load(int3(3, li, 0)); if (s4.x >= 0.0 && s4.x + 0.5 < nlt.y) { w *= lsh_vis(a, b, c, s4, wp, n); if (w <= 0.0) continue; } }\n"
     "    float3 lcol = b.rgb * w;\n"
     "    acc += kd * lcol * NdotL; if (pbr) acc += ggx(n, V, L, NdotL, NdotV, rough, F0) * lcol;\n"
@@ -308,6 +308,7 @@ static const char *HLSL =
     "  if (ln) { eb = toL(base * i.t.w); base = toL(base); }\n"
     "  float3 am = mamb.rgb; if (em[0].x > 0.5 && em[0].z > 0.0 && e_unlit < 0.5) { float3 q = em_tile(em_turned(n), 6.0); if (ln) q = toL(q); am = lerp(am, q * em[0].y, em[0].z); }\n"
     "  if (lg[0].w > 0.5 && e_unlit < 0.5) { float4 q = lg_at(i.wp, n); if (ln) q.rgb = toL(q.rgb); am = lerp(am, q.rgb * lg[1].w, q.a); }\n"
+    "  float3 ap = float3(0, 0, 0);\n"   /* 0.10.47: the ambient part (ARC__POST_SSAO_AMB) */
     "  if (e_unlit > 0.5) lit = base * (1.0 + i.t.w);\n"
     "  else if (m0.z > 0.5) {\n"   /* pbr: GGX highlight from the sun, Fresnel-weighted environment */
     "    float metal = saturate(m1.x * orm.b), rough = clamp(m1.y * orm.g, 0.045, 1.0);\n"
@@ -319,9 +320,9 @@ static const char *HLSL =
     "    e = e + (avg - e) * rough;\n"
     "    float3 envs = e * (F0 + (max(float3(1.0 - rough, 1.0 - rough, 1.0 - rough), F0) - F0) * pow5(1.0 - NdotV)) * ao * menvt.w;\n"
     "    if (em[0].x > 0.5) { float mr = saturate(m1.y * orm.g); float2 ab = em_fit(mr, NdotV); e = em_reflect(i.wp, 2.0 * NdotV * n - V, mr); if (ln) e = toL(e); envs = e * (F0 * ab.x + ab.y) * ao * em[0].y; }\n"
-    "    lit = base * (1.0 - metal) * (am * ao + mlc.rgb * diff * vis) + spec + envs + base * tw + rc0;\n"
+    "    lit = base * (1.0 - metal) * (am * ao + mlc.rgb * diff * vis) + spec + envs + base * tw + rc0; ap = base * (1.0 - metal) * am * ao + envs;\n"
     "  } else {\n"
-    "    lit = base * (am * ao + mlc.rgb * diff * vis + tw) + rc0;\n"
+    "    lit = base * (am * ao + mlc.rgb * diff * vis + tw) + rc0; ap = base * am * ao;\n"
     "    if (nlt.x > 0.5) lit += local_lights(i.wp, n, base, false, n, 1.0, 1.0, base);\n"
     "  }\n"
     "  if (ln) lit += eb;\n"
@@ -333,13 +334,16 @@ static const char *HLSL =
     "    float rr = m0.z > 0.5 ? saturate(m1.y * orm.g) : 0.0;\n"
     "    float3 rc = rtex.SampleLevel(smp3, i.pos.xy * rpar.zw + 0.03 * float2(n.x, n.z), min(6.0 * rr, rpar.y)).rgb;\n"
     "    if (ln) rc = toL(rc);\n"
-    "    lit = lerp(lit, rc, rpar.x * m6.x * i.c.a * F);\n"
+    "    lit = lerp(lit, rc, rpar.x * m6.x * i.c.a * F); ap *= 1.0 - rpar.x * m6.x * i.c.a * F;\n"
     "  }\n"
+    "  const float3 LW = float3(0.2126, 0.7152, 0.0722); float shr = saturate(dot(ap, LW) / max(dot(lit, LW), 1e-6));\n"
     "  if (ln) lit = toE(lit);\n"
+    "  shr *= dot(lit, LW) * (1.0 - i.par.y) * wmv;\n"
     "  lit = lerp(lit, float3(1, 1, 1), i.par.y);\n"
     "  float f = fog_f(d);\n"
     "  if (wmv < 1.0) lit = lerp(wm1.rgb, lit, wmv);\n"
     "  float4 oc = float4(e_addfog > 0.5 ? lit * (1.0 - f) : lerp(lit, fc.rgb, f), misc.x > 0.5 ? 1.0 : tx.a * i.par.w * i.c.a);\n"
+    "  if (misc.x > 1.5) oc.a = saturate(shr * (1.0 - f) / max(dot(oc.rgb, LW), 1e-6));\n"
     "  if (i.fx0.z > 0.0) {\n"   /* hologram (additive) */
     "    float fr = 1.0 - abs(dot(n, normalize(eye.xyz - i.wp))); fr *= fr;\n"
     "    float scan = 0.5 + 0.5 * sin(60.0 * i.wp.y - 6.0 * tm.x);\n"   /* not 'line': a reserved word in HLSL */
@@ -587,7 +591,7 @@ static const char *HLSL =
     "  if (pe.x > 0.0) { float2 o = 0.02 * pe.x * (q - 0.5); s.r = S(q + o).r; s.b = S(q - o).b; }\n"
     "  if (pc.x > 0.0) s = lerp(s, tex2.Sample(smp0, q).rgb * pc.w, pc.x * smoothstep(0.0, 1.0, saturate((abs(q.y - pc.y) - pc.z) / 0.2)));\n"
     "  bool ln = pa.z > 1.5; if (ln) s = toL(s);\n"   /* 0.10.44: pa.z = tonemap + 2 x linear light */
-    "  if (pd.x > 0.0) s *= lerp(1.0, ao(q), pd.x);\n"
+    "  if (pd.x > 0.0) s *= pd.x > 1.5 ? 1.0 + (ao(q) - 1.0) * (pd.x - 2.0) * (badf(tex0.SampleLevel(smp0, q, 0).a) ? 1.0 : tex0.SampleLevel(smp0, q, 0).a) : lerp(1.0, ao(q), pd.x);\n"
     "  float3 bl = tex1.Sample(smp0, q).rgb * pa.x; if (ln) bl = toL(bl);\n"
     "  float3 c = s * pa.y + bl;\n"
     "  if (ln ? pa.z > 2.5 : pa.z > 0.5) { c = max(c, 0.0); c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14); }\n"
@@ -640,6 +644,7 @@ static struct {
         ID3D11ShaderResourceView *scene_dsrv, *scene_ms_dsrv; d3d_rt depthc, aort;   /* ssao */
     } ps[1 + ARC__PSET_MAX];
     uint32_t ps_id[1 + ARC__PSET_MAX];
+    bool share;
     ID3D11PixelShader *ps_ssao, *ps_dcopy, *ps_dcopy_ms, *ps_water; ID3D11Buffer *cb_water; ID3D11BlendState *bs_premul;   /* 0.10.37 water */
 } D;
 typedef struct d3d_pset d3d_pset;
@@ -1083,7 +1088,7 @@ static void d3d_pass_cb(const arc__pass *P, int pw, int ph, bool opaque) {
     memcpy(cb.rim, P->rim, 16);
     memcpy(cb.mlc, P->mlight, 16); memcpy(cb.mamb, P->mamb, 16); memcpy(cb.menv, P->menv, sizeof cb.menv); memcpy(cb.em, P->em, sizeof cb.em); memcpy(cb.lg, P->lg, sizeof cb.lg);   /* 0.10.44 */
     cb.screen[0] = (float)pw; cb.screen[1] = (float)ph; cb.screen[2] = cb.screen[3] = 0;
-    cb.misc[0] = opaque ? 1.0f : 0.0f; cb.misc[1] = cb.misc[2] = cb.misc[3] = 0;
+    cb.misc[0] = opaque ? (D.share ? 2.0f : 1.0f) : 0.0f; cb.misc[1] = cb.misc[2] = cb.misc[3] = 0;
     if (D.zrev && P->zrev) cb.misc[1] = 1;   /* 0.7.2: the matrix is reversed-Z, already 0..1 */
     memcpy(cb.svp, P->shadow_vp, sizeof cb.svp); memcpy(cb.sh, P->shadow, sizeof cb.sh); memcpy(cb.env, P->env, sizeof cb.env);
     bool lon = P->nlights > 0 && P->lt_tiles >= 0 && D.cur_frame && D.cur_frame->light_tiles;
@@ -1416,7 +1421,7 @@ static void d3d_post(const float *post, const arc__pass *P, ID3D11RenderTargetVi
     bool ssao = post[ARC__POST_SSAO] > 0 && P && D.ps_ssao && PS->aort.srv && (PS->scene_samples ? PS->scene_ms_dsrv && D.ps_dcopy_ms : PS->scene_dsrv != NULL);
     uint32_t lut = post[ARC__POST_LUT] > 0 ? (uint32_t)post[ARC__POST_LUT] : 0; if (lut && (!arc__textures[lut].used || !D.texs[lut].srv)) lut = 0;
     memset(g_post_x, 0, sizeof g_post_x);
-    g_post_x[0] = ssao ? post[ARC__POST_SSAO] : 0; g_post_x[1] = post[ARC__POST_FXAA]; g_post_x[2] = post[ARC__POST_CRT]; g_post_x[3] = post[ARC__POST_PIXELATE];
+    g_post_x[0] = ssao ? post[ARC__POST_SSAO] + 2.0f * post[ARC__POST_SSAO_AMB] : 0; g_post_x[1] = post[ARC__POST_FXAA]; g_post_x[2] = post[ARC__POST_CRT]; g_post_x[3] = post[ARC__POST_PIXELATE];
     g_post_x[4] = post[ARC__POST_ABERRATION]; g_post_x[5] = post[ARC__POST_SCANLINES]; g_post_x[6] = lut ? post[ARC__POST_LUT_STRENGTH] : 0; g_post_x[7] = post[ARC__POST_LUT_N];
     g_post_x[8] = (float)w; g_post_x[9] = (float)h; g_post_x[10] = 1.0f / (float)w; g_post_x[11] = 1.0f / (float)h;
     if (P) {
@@ -1579,6 +1584,7 @@ static void d3d_render(const arc__frame_data *f) {
             PS = tps; if (!d3d_post_ready_s(tt->w, tt->h, 0)) tps = NULL;
             PS = &D.ps[0];
         }
+        D.share = (to_scene || tps) && P->post[ARC__POST_SSAO] > 0 && P->post[ARC__POST_SSAO_AMB] > 0;   /* 0.10.47: opaque pixels store their ambient share in the scene buffer's alpha */
         ID3D11RenderTargetView *rtv = tps ? tps->scene.rtv : tt ? tt->rtv : to_scene ? (PS->scene_samples ? PS->scene_ms_rtv : PS->scene.rtv) : screen_rtv;
         ID3D11DepthStencilView *dsv = tps ? tps->scene_dsv : tt ? tt->dsv : to_scene ? (PS->scene_samples ? PS->scene_ms_dsv : PS->scene_dsv) : (D.msaa ? D.ms_dsv : D.dsv);
         if (!tt) screen_drawn = true;

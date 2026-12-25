@@ -926,6 +926,16 @@ ARC_API int arc_light_count(void);    // lights added so far this frame
 
 ```c
 #define ARC_LIGHT_SHADOW 1
+```
+
+0.10.47: how the lights added from here on fade (kept until changed; off by default). Off: gently, down to nothing at
+   the range, whatever the size of it. On: as real lamps do, with the square of the distance: intensity is the brightness on
+   a surface 1 unit away, a quarter of it at 2, a sixteenth at 4; the range only says where it is cut off (smoothly).
+   So: bright next to the lamp, dim further out. Use higher intensities (about range^2 / 6 times the old one looks alike
+   halfway out), with tonemap, bloom and arc_set_linear_light.
+
+```c
+ARC_API void arc_set_real_falloff(bool on);
 ARC_API void arc_light_point_ex(arc_v3 pos, uint32_t rgb, float intensity, float range, int flags);
 ARC_API void arc_light_spot_ex(arc_v3 pos, arc_v3 dir, uint32_t rgb, float intensity, float range, float inner, float outer, int flags);
 ARC_API void arc_set_light_shadow_resolution(int res);    // each face's size: 128, 256, 512 (default) or 1024
@@ -1013,7 +1023,7 @@ Post-processing of the 3D picture (2D drawing stays untouched on top). Zero mean
    colours off smoothly instead of clipping them. NULL turns it all off. Kept until changed.
 
 ```c
-typedef struct { float bloom; float bloom_threshold; float bloom_radius; float exposure; bool tonemap; float desaturate; float contrast; float vignette; float tilt_shift; float tilt_focus; float tilt_width; float ssao; float ssao_radius; bool fxaa; arc_texture lut; float lut_strength; float scanlines; float crt_curve; float pixelate; float aberration; } arc_post;
+typedef struct { float bloom; float bloom_threshold; float bloom_radius; float exposure; bool tonemap; float desaturate; float contrast; float vignette; float tilt_shift; float tilt_focus; float tilt_width; float ssao; float ssao_radius; bool fxaa; arc_texture lut; float lut_strength; float scanlines; float crt_curve; float pixelate; float aberration; bool ssao_ambient; } arc_post;
 ```
 
 A colour-grading table for arc_post.lut: fn maps each colour (0..1, in place) to its graded colour, sampled on a

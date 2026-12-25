@@ -44,6 +44,7 @@ enum { L_PLAIN, L_SSAO, L_FXAA, L_LUT_ID, L_LUT_INV, L_CRT, L_PIX, L_SCAN, L_ABE
        L_LINOFF, L_LIN, L_LINAMB, L_LINPOST,         /* 0.10.44 linear light: half light on quads with it off, on, with ambient, with the tonemap */
        L_ENVPIC, L_ENVCAP, L_ENVAMB,                /* 0.10.45 environment maps: a panorama, a captured room, ambient light from a map */
        L_LGSKY, L_LGROOM, L_LGBOUNCE,               /* 0.10.46 light grids: open sky, two rooms and a thin wall, bounces between grey walls */
+       L_AOREF, L_AOAMB, L_AOSUN, L_AOMIX, L_AOFOG, L_FADE,   /* 0.10.47 ssao on ambient light only; real falloff */
        L_COUNT };
 static const arc_camera SCAM = { { 0, 3.0f, 6 }, { 0, 0, -12 }, { 0, 1, 0 }, 0.9f, 0, 0.1f, 100 };   /* the shadow looks */
 static uint8_t *img[L_COUNT]; static arc_texture lut_id, lut_inv, nine; static arc_mesh cube, ball, twobox;
@@ -534,10 +535,12 @@ static void v1045_draw(int look);
 static void v1045_check(void);
 static void v1046_draw(int look);
 static void v1046_check(void);
+static void v1047_draw(int look);
+static void v1047_check(void);
 static void finish(void) {
     bool all = true; for (int i = 0; i < L_COUNT; i++) if (!img[i]) all = false;
     CHECK(all);
-    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
+    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); v1047_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
     printf("ARC test %s %d/%d post and shadow checks passed\n", fails ? "FAILED" : "OK", checks - fails, checks); exit(fails ? 1 : 0);
 }
 /* ---- 0.7.2 the tile editor: a 4 x 2 grid in the 2D view at 20 px a cell. ARC draws it over the frame (after draw()):
@@ -1272,6 +1275,7 @@ static void draw(float alpha) {
     if (look == L_CTEX) { ct_draw(); char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path); return; }
     if (look == L_EDIT) { v072p_draw(); return; }
     if (look == L_LOBBY) { v080p_draw(); return; }
+    if (look >= L_AOREF) { v1047_draw(look); return; }
     if (look >= L_LGSKY) { v1046_draw(look); return; }
     if (look >= L_ENVPIC) { v1045_draw(look); return; }
     if (look >= L_LINOFF) { v1044_draw(look); return; }
@@ -1937,6 +1941,39 @@ static void v1046_check(void) {
     for (int i = 0; i < 6; i++) CHECK(v1046_is(L_LGSKY, i, 0x6080A0, 2));
     for (int i = 0; i < 6; i++) CHECK(v1046_is(L_LGROOM, i, i < 3 ? 0xC82828 : 0x283CDC, 4));
     for (int i = 0; i < 6; i++) CHECK(v1046_is(L_LGBOUNCE, i, 0x9E9E9E, 4));
+}
+/* ---- 0.10.47 ssao on the ambient light only, and real falloff. A white wall facing the camera with a box standing out of it.
+   L_AOREF: half ambient light, ssao over everything; L_AOAMB: the same with ssao_ambient: the same picture; L_AOSUN: half
+   sunlight and no ambient: no darkening at all; L_AOMIX: a quarter of each: half of L_AOREF's darkening of a wall as bright.
+   L_AOFOG: L_AOAMB in even fog of half strength: half the darkening. L_FADE: a lamp 1 unit off the wall. ---- */
+static void v1047_draw(int look) {
+    static arc_mesh box; if (!box.id) box = arc_mesh_cube(0xFFFFFF);
+    arc_set_linear_light(false); arc_set_fog(0, 0, 0); arc_set_rim(0, 3); arc_set_environment_map(NULL); arc_set_light_grid((arc_light_grid){ 0 }, 1);
+    arc_reflection_plane(0, 0, 0); arc_set_shadows(arc_v3_make(0, 0, 0), 0, 0); arc_set_sky_ex(0, 0, 0);
+    arc_camera front = { { 0, 0, 10 }, { 0, 0, 0 }, { 0, 1, 0 }, 0, 4.0f, 0.1f, 50 }; arc_set_camera(&front);
+    bool amb = look == L_AOREF || look == L_AOAMB || look == L_AOFOG;
+    arc_set_light(arc_v3_make(0, 0, 1), look == L_AOSUN ? 0x808080 : look == L_AOMIX ? 0x404040 : 0, amb ? 0x808080 : look == L_AOMIX ? 0x404040 : 0);
+    if (look == L_AOFOG) arc_set_fog(0x808080, 0, 20);
+    arc_post p; memset(&p, 0, sizeof p); p.ssao = look == L_FADE ? 0 : 1; p.ssao_radius = 0.8f; p.ssao_ambient = look != L_AOREF; arc_set_post(&p);
+    if (look == L_FADE) { arc_set_real_falloff(true); arc_light_point(arc_v3_make(0, 0, 1), 0xFFFFFF, 0.5f, 4); arc_set_real_falloff(false); }
+    arc_draw_mesh(box, arc_m4_mul(arc_m4_translate(arc_v3_make(0, 0, -0.5f)), arc_m4_scale(arc_v3_make(20, 20, 1))), 0xFFFFFF);
+    if (look != L_FADE) arc_draw_mesh(box, arc_m4_translate(arc_v3_make(0, 0, 0.5f)), 0xFFFFFF);
+    char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path);
+}
+static void v1047_check(void) {
+    int deepest = 0, worst_amb = 0, worst_sun = 0, worst_mix = 0, worst_fog = 0, worst_fade = 0;
+    for (int y = 40; y < 88; y++) for (int x = 60; x < 132; x++) {
+        int r = px(L_AOREF, x, y)[0], dark = 128 - r; deepest = dark > deepest ? dark : deepest;
+        worst_amb = arc_maxi(worst_amb, abs(px(L_AOAMB, x, y)[0] - r)); worst_sun = arc_maxi(worst_sun, abs(px(L_AOSUN, x, y)[0] - 128));
+        worst_mix = arc_maxi(worst_mix, abs(px(L_AOMIX, x, y)[0] - (128 - dark / 2)));
+    }
+    for (int y = 40; y < 88; y++) for (int x = 60; x < 76; x++) worst_fog = arc_maxi(worst_fog, abs(px(L_AOFOG, x, y)[0] - (128 - (128 - px(L_AOREF, x, y)[0]) / 2)));   /* the wall: 10 from the camera */
+    for (int x = 4; x < 188; x += 6) {
+        float wx = ((float)x + 0.5f - 96) / 32, wy = -0.5f / 32, d2 = wx * wx + wy * wy + 1, k = 1 - (d2 / 16) * (d2 / 16);
+        float want = 0.5f * k * k / (d2 + 0.04f) / sqrtf(d2) * 255; worst_fade = arc_maxi(worst_fade, abs((int)(want + 0.5f) - px(L_FADE, x, 64)[0]));
+    }
+    printf("ARC note ambient ssao: darkest %d; off by: ambient %d, sun %d, half %d, fog %d; real falloff off by %d\n", deepest, worst_amb, worst_sun, worst_mix, worst_fog, worst_fade);
+    CHECK(deepest > 15); CHECK(worst_amb <= 1); CHECK(worst_sun <= 1); CHECK(worst_mix <= 2); CHECK(worst_fog <= 3); CHECK(worst_fade <= 2);
 }
 static void v101_draw(int look) {
     if (look == L_GLOW) { v115_draw(); return; }

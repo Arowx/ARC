@@ -42,7 +42,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Colours, meshes and materials](api/graphics-meshes.md) - 43 names
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
-- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 65 names
+- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 66 names
 - [Drawing meshes and mesh styles](api/graphics-drawing.md) - 37 names
 - [Skeletal animation](api/graphics-animation.md) - 48 names
 - [Particles, trails, decals and stamps](api/graphics-effects.md) - 34 names
@@ -403,6 +403,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_light_spot`
 - `arc_light_count` - lights added so far this frame
 - `ARC_LIGHT_SHADOW` _(macro)_ - 0.9.5: the same with flags.
+- `arc_set_real_falloff` - 0.10.47: how the lights added from here on fade (kept until changed; off by default).
 - `arc_light_point_ex`
 - `arc_light_spot_ex`
 - `arc_set_light_shadow_resolution` - each face's size: 128, 256, 512 (default) or 1024

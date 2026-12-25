@@ -9,6 +9,7 @@ static struct {
     float *tdepth[ARC__MAX_TEXTURES]; int tdw[ARC__MAX_TEXTURES], tdh[ARC__MAX_TEXTURES];   /* depth for targets */
     /* the buffers being drawn into now */
     int cw, ch; uint8_t *color; float *depth;
+    bool share;                                         /* 0.10.47: the HDR buffer's alpha takes the ambient share */
     float *fcolor;                                      /* drawing 3D into the HDR screen (post-processing on) */
     int blend; bool clip; int x0, y0, x1, y1;   /* clip box, exclusive max */
     float sdf2d;                                /* 0.10.1: the 2D batch is distance-field text */
@@ -168,6 +169,7 @@ typedef struct {                       /* what stays the same over one instance 
     int bplane;                        /* 0.8.8 the same for a world-mapped colour texture (-1 = mesh uv) */
     const arc__tex_rec *rt; float ramt;   /* 0.8.7 the pass's reflection and this mesh's amount (NULL / 0 = none) */
     int px, py;                        /* the pixel being shaded (reflections) */
+    float share;                       /* 0.10.47: its ambient share (ARC__POST_SSAO_AMB), for opaque ones */
     bool cut, back, flipw;             /* 0.9.9 cutaway on this mesh; the triangle being drawn faces away; winding flipped */
     const arc__tex_rec *pt; float pt2[4], pt3[4]; bool pt3on;   /* 0.8.8 the batch's paint mask and second colour (NULL = none) */
     const arc__tex_rec *gt; float gc[3][4];   /* 0.10.15 the batch's glow mask (NULL = none) and its groups' colour x strength */
@@ -390,7 +392,7 @@ static float lsh_vis(const float *L8, arc_v3 wp, arc_v3 n) {
     float z = arc_v3_dot(q, F); if (z <= zn) return 1.0f;
     float u = arc_v3_dot(q, Rt) / (z * t) * 0.5f + 0.5f, v = arc_v3_dot(q, U) / (z * t) * 0.5f + 0.5f;
     if (spot && (u < 0 || u > 1 || v < 0 || v > 1)) return 1.0f;
-    float zf = 1.0f / sqrtf(L8[3]), zr = arc_maxf(z - ws, zn), ref = zf / (zf - zn) * (1.0f - zn / zr);
+    float zf = 1.0f / sqrtf(fabsf(L8[3])), zr = arc_maxf(z - ws, zn), ref = zf / (zf - zn) * (1.0f - zn / zr);
     u = arc_clampf(u, 1.5f * tx, 1 - 1.5f * tx); v = arc_clampf(v, 1.5f * tx, 1 - 1.5f * tx);
     float au = ((float)face + u) / 6.0f, av = (L8[12] + v) / 4.0f, du = tx / 6.0f, dv = tx / 4.0f, acc = 0;
     for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++) acc += lsh_cmp(au + (float)k * du, av + (float)j * dv, ref);
@@ -411,14 +413,14 @@ static void local_lights(const arc__pass *P, arc_v3 wp, arc_v3 n, const float kd
     for (int k = 0; k < (int)(e & 255u); k++) {
         const float *L8 = g_sf->lights + (size_t)idx[k] * ARC__LT_FLOATS;
         arc_v3 Lv = arc_v3_make(L8[0] - wp.x, L8[1] - wp.y, L8[2] - wp.z);
-        float d2 = arc_v3_dot(Lv, Lv), q = arc_clampf(1.0f - d2 * L8[3], 0, 1);
+        float d2 = arc_v3_dot(Lv, Lv), q = arc__lt_fade(d2, L8[3]);
         if (q <= 0) continue;
         arc_v3 L = arc_v3_scale(Lv, 1.0f / sqrtf(arc_maxf(d2, 1e-12f)));
         float NdotL = arc_maxf(arc_v3_dot(n, L), 0);
         if (NdotL <= 0) continue;
         float sd = -(L.x * L8[8] + L.y * L8[9] + L.z * L8[10]);
         float t = arc_clampf((sd - L8[11]) / (L8[7] - L8[11]), 0, 1), cone = t * t * (3 - 2 * t);
-        float w = q * q * cone, fw = 0;
+        float w = q * cone, fw = 0;
         if (L8[12] >= 0 && (int)L8[12] < P->lsh_n && P->mb_count && S.lmap) { w *= lsh_vis(L8, wp, n); if (w <= 0) continue; }
         float sp = pbr ? ggx(n, V, L, NdotL, NdotV, rough, &fw) : 0;
         for (int ch = 0; ch < 3; ch++) {
@@ -647,6 +649,7 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
         if (lf > 0) { sample_lod(C->rt, l0 + 1, u, v, a1); for (int q = 0; q < 3; q++) a0[q] += (a1[q] - a0[q]) * lf; }
         memcpy(rc, a0, sizeof rc);
     }
+    static const float LW[3] = { 0.2126f, 0.7152f, 0.0722f }; float la = 0, ls = 0, le = 0, lo = 0;   /* 0.10.47 ambient share (ARC__POST_SSAO_AMB) */
     for (int ch = 0; ch < 3; ch++) {
         float base = bc[ch];
         float lit;
@@ -658,10 +661,17 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
         else if (mat) { float g = mat[ARC__MAT_ER + ch] * em[ch]; lit += ln ? arc__to_linear(g) : g; }
         if (glow > 0) { int e = (int)fx[6]; float g = (float)((e >> (8 * ch)) & 0xFF) / 255.0f * glow; lit += ln ? arc__to_linear(g) : g; }
         if (rw > 0) lit += ((ln ? arc__to_linear(rc[ch]) : rc[ch]) - lit) * rw;
+        if (!arc__ext_unlit(in->extra)) la += LW[ch] * (base * (1.0f - metal) * amb[ch] * ao + envs[ch]) * (1.0f - rw);
+        ls += LW[ch] * lit;
         if (ln) lit = arc__from_linear(lit);
+        le += LW[ch] * lit;
         lit += (1.0f - lit) * in->params[1];
         if (wmv < 1.0f) lit = P->wm[4 + ch] + (lit - P->wm[4 + ch]) * wmv;   /* 0.9.9 world mask */
         out[ch] = arc__ext_addfog(in->extra) ? lit * (1.0f - fog) : lit + (P->fog_col[ch] - lit) * fog;
+        lo += LW[ch] * out[ch];
+    }
+    if (C->blend == ARC__MB_OPAQUE) {
+        ((shade_ctx *)C)->share = arc_clampf(la / arc_maxf(ls, 1e-6f), 0, 1) * arc_clampf(le * (1.0f - in->params[1]) * wmv * (1.0f - fog) / arc_maxf(lo, 1e-6f), 0, 1);
     }
     out[3] = tx[3] * in->params[3] * (C->blend == ARC__MB_OPAQUE ? 1.0f : at[A_A]);   /* see-through: vertex alpha too */
     if (fx[2] > 0) {   /* hologram (additive) */
@@ -736,13 +746,13 @@ static void raster3d(const v3 *a, const v3 *b, const v3 *c, const shade_ctx *C) 
             for (int q = 0; q < S.na; q++) at[q] = (w0 * a->at[q] + w1 * b->at[q] + w2 * c->at[q]) * k;
             float col[4]; bool discard;
             ((shade_ctx *)C)->px = x; ((shade_ctx *)C)->py = y;
-            shade(C, at, lod, uv_ratio, dlod, mlod, blod, col, &discard);
+            ((shade_ctx *)C)->share = 1; shade(C, at, lod, uv_ratio, dlod, mlod, blod, col, &discard);
             if (discard) continue;
             if (C->soft > 0) col[3] *= soft_fade(C->P, x, y, S.depth[i], at, C->soft);
             if (S.fcolor) {                                  /* HDR screen: no clamping (bloom wants > 1) */
                 float *o = S.fcolor + i * 4;
                 if (C->zw) S.depth[i] = z;
-                if (C->blend == ARC__MB_OPAQUE) { o[0] = col[0]; o[1] = col[1]; o[2] = col[2]; o[3] = 1; }
+                if (C->blend == ARC__MB_OPAQUE) { o[0] = col[0]; o[1] = col[1]; o[2] = col[2]; o[3] = S.share ? C->share : 1; }
                 else if (C->blend == ARC__MB_ADD) { float al = col[3]; if (al > 0) for (int ch = 0; ch < 3; ch++) o[ch] += col[ch] * al; }
                 else { float al = col[3]; if (al > 0) { for (int ch = 0; ch < 3; ch++) o[ch] = col[ch] * al + o[ch] * (1 - al); o[3] = al + o[3] * (1 - al); } }
                 continue;
@@ -814,7 +824,7 @@ static void sky_fill(const arc__pass *p, float *hdr, uint8_t *c8, float *depth, 
     }
 }
 static void bind_pass(const arc__frame_data *f, const arc__pass *p) {
-    g_sf = f;
+    g_sf = f; S.share = p->post[ARC__POST_ON] > 0 && p->post[ARC__POST_SSAO] > 0 && p->post[ARC__POST_SSAO_AMB] > 0;
     if (p->target) {
         arc__tex_rec *t = &arc__textures[p->target];
         if (!S.tdepth[p->target] || S.tdw[p->target] != t->w || S.tdh[p->target] != t->h) {
@@ -1045,7 +1055,7 @@ static void ltri_fill(const arc__pass *P, ltv v[3]) {
         float a = b0 * v[0].c[3] + b1 * v[1].c[3] + b2 * v[2].c[3], g = b0 * v[0].g + b1 * v[1].g + b2 * v[2].g;
         if (a <= 0.0f) continue;
         float rgb[3]; for (int q = 0; q < 3; q++) rgb[q] = (b0 * v[0].c[q] + b1 * v[1].c[q] + b2 * v[2].c[q]) * g;
-        if (S.fcolor) { float *o = S.fcolor + k * 4; for (int q = 0; q < 3; q++) o[q] = o[q] * (1.0f - a) + rgb[q] * a; o[3] = 1; continue; }
+        if (S.fcolor) { float *o = S.fcolor + k * 4; for (int q = 0; q < 3; q++) o[q] = o[q] * (1.0f - a) + rgb[q] * a; o[3] = o[3] * (1.0f - a) + a; continue; }
         uint8_t *o = S.color + k * 4;
         for (int q = 0; q < 3; q++) {   /* (an 8-bit target clamps the colour before blending, as GPUs do) */
             float vq = (float)o[q] * (1.0f - a) + arc_minf(rgb[q], 1.0f) * 255.0f * a; o[q] = (uint8_t)(vq > 255.0f ? 255.0f : vq + 0.5f);
@@ -1639,7 +1649,11 @@ static void soft_post(const float *post, const arc__pass *P) {
         }
         bool ln = post[ARC__POST_LINEAR] > 0.5f;   /* 0.10.44: ssao, exposure, bloom and the tonemap in linear light */
         if (ln) for (int k = 0; k < 3; k++) { s3[k] = arc__to_linear(s3[k]); b[k] = arc__to_linear(b[k] * post[ARC__POST_BLOOM] / ARC__BLOOM_LEVELS); }
-        if (ssao) { float a = 1.0f + (soft_ao_at(u, v) - 1.0f) * post[ARC__POST_SSAO]; for (int k = 0; k < 3; k++) s3[k] *= a; }
+        if (ssao) {
+            float a = (soft_ao_at(u, v) - 1.0f) * post[ARC__POST_SSAO];
+            if (post[ARC__POST_SSAO_AMB] > 0) { float s4[4]; bilin(S.hdr, w, h, u, v, s4); a *= isfinite(s4[3]) ? s4[3] : 1.0f; }   /* 0.10.47 */
+            a += 1.0f; for (int k = 0; k < 3; k++) s3[k] *= a;
+        }
         for (int k = 0; k < 3; k++) c[k] = s3[k] * post[ARC__POST_EXPOSURE] + (ln ? b[k] : b[k] * post[ARC__POST_BLOOM] / ARC__BLOOM_LEVELS);
         if (post[ARC__POST_TONEMAP] > 0) for (int k = 0; k < 3; k++) { float q = arc_maxf(c[k], 0); c[k] = (q * (2.51f * q + 0.03f)) / (q * (2.43f * q + 0.59f) + 0.14f); }
         if (ln) for (int k = 0; k < 3; k++) c[k] = arc__from_linear(c[k]);
