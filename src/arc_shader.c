@@ -124,14 +124,14 @@ static bool sh_run(const sh_ins *code, int pc, float *R) {
         case OP_MOD: EACH(A - B * floorf(A / B));
         case OP_NEG: EACH(-A);
         case OP_NOT: d[0] = a[0] != 0 ? 0.0f : 1.0f; break;
-        case OP_LT: d[0] = a[0] < b[0]; break;
-        case OP_LE: d[0] = a[0] <= b[0]; break;
-        case OP_GT: d[0] = a[0] > b[0]; break;
-        case OP_GE: d[0] = a[0] >= b[0]; break;
-        case OP_EQ: d[0] = a[0] == b[0]; break;
-        case OP_NE: d[0] = a[0] != b[0]; break;
-        case OP_AND: d[0] = a[0] != 0 && b[0] != 0; break;
-        case OP_OR: d[0] = a[0] != 0 || b[0] != 0; break;
+        case OP_LT: d[0] = (a[0] < b[0]) ? 1.0f : 0.0f; break;
+        case OP_LE: d[0] = (a[0] <= b[0]) ? 1.0f : 0.0f; break;
+        case OP_GT: d[0] = (a[0] > b[0]) ? 1.0f : 0.0f; break;
+        case OP_GE: d[0] = (a[0] >= b[0]) ? 1.0f : 0.0f; break;
+        case OP_EQ: d[0] = (a[0] == b[0]) ? 1.0f : 0.0f; break;
+        case OP_NE: d[0] = (a[0] != b[0]) ? 1.0f : 0.0f; break;
+        case OP_AND: d[0] = (a[0] != 0 && b[0] != 0) ? 1.0f : 0.0f; break;
+        case OP_OR: d[0] = (a[0] != 0 || b[0] != 0) ? 1.0f : 0.0f; break;
         case OP_SEL: { const float *s = a[0] != 0 ? b : c; int st = a[0] != 0 ? I->sb : I->sc; for (int i = 0; i < n; i++) d[i] = s[i * st]; break; }
         case OP_JZ: if (a[0] == 0) pc = I->d; break;
         case OP_JMP: pc = I->d; break;
