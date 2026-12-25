@@ -1,0 +1,12 @@
+// A see-through gem: colour runs with the angle it is seen at.
+param float hue = 0.55;
+blend alpha;
+
+void surface() {
+    float f = fresnel(1.5);
+    float inner = fbm(world_pos * 4 + view * 2);
+    base = hsv(vec3(hue + f * 0.25 + inner * 0.1, 0.7, 1));
+    emissive = base * (pow(inner, 3) * 1.5 + f * 0.5);
+    alpha = 0.35 + f * 0.6;
+    roughness = 0.08;
+}

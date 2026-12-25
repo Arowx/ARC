@@ -1,0 +1,15 @@
+// Tufts that lean in the wind; origin makes every copy different at no cost.
+param float wind = 1;
+param color low = #2E5A20;
+param color high = #A8D050;
+
+void vertex() {
+    float h = local_pos.y;
+    float gust = sin(time * 1.7 * wind + origin.x * 0.9 + origin.z * 0.6) + 0.5 * sin(time * 4.1 * wind + origin.x * 3);
+    position.x += gust * h * h * 0.35;
+    position.z += cos(time * 2.3 * wind + origin.z * 2) * h * h * 0.12;
+    normal = vec3(0, 1, 0);
+}
+void surface() {
+    base = mix(low, high, saturate(local_pos.y)) * (0.75 + 0.5 * hash(origin.xz * 40));
+}

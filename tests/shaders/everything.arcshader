@@ -1,0 +1,60 @@
+// Every word of the language once: each patch of the surface shows one answer, so renderers can be compared.
+param float one = 1;
+param vec2 two = vec2(0.25, 0.75);
+param vec3 three = vec3(0.1, 0.5, 0.9);
+param vec4 four = vec4(0.2, 0.4, 0.6, 0.8);
+param color paint = #FF8020;
+const float HALF = 1 / 2;
+const vec3 GREY = vec3(HALF);
+texture pic;
+texture pic2;
+
+float tri(float x) { return abs(fract(x) * 2 - 1); }
+vec3 pick(float k, vec3 a, vec3 b) { if (k < 0.5) { return a; } return b; }
+vec2 twice(vec2 p) { p *= 2; return p; }
+bool inside(vec2 p, float r) { return length(p) < r && p.x > -r; }
+
+vec3 patch0(float i, vec2 q) {
+    float x = q.x * 4 - 2, y = q.y * 4 - 2;
+    vec3 v = vec3(x, y, 0.7), w = vec3(0.3, -x, y);
+    if (i < 1) return vec3(sin(x), cos(y), tan(x * 0.5)) * 0.5 + 0.5;
+    if (i < 2) return vec3(asin(x) / PI + 0.5, acos(y) / PI, atan(x) / PI + 0.5);
+    if (i < 3) return vec3(atan(y, x) / PI * 0.5 + 0.5, exp(x) * 0.13, exp2(y) * 0.24);
+    if (i < 4) return vec3(log(q.x + 0.01) * 0.2 + 1, log2(q.y + 0.01) * 0.14 + 1, sqrt(q.x));
+    if (i < 5) return vec3(abs(x) * 0.5, sign(x) * 0.5 + 0.5, floor(y) * 0.25 + 0.5);
+    if (i < 6) return vec3(ceil(x) * 0.25 + 0.5, round(y) * 0.25 + 0.5, fract(x));
+    if (i < 7) return vec3(saturate(x), min(x, y) * 0.25 + 0.5, max(x, y) * 0.25 + 0.5);
+    if (i < 8) return vec3(mod(x, 0.7), x % 0.4 * 2, pow(q.x, 2.2));
+    if (i < 9) return vec3(step(0.3, x), clamp(y, 0.2, 0.8), mix(0.2, 0.9, q.x));
+    if (i < 10) return vec3(smoothstep(-1, 1, x), length(v) * 0.3, distance(v, w) * 0.2);
+    if (i < 11) return vec3(dot(v, w) * 0.2 + 0.5, 0, 0) + cross(v, w) * 0.1 + 0.3;
+    if (i < 12) return normalize(v) * 0.5 + reflect(v, normalize(w)) * 0.1 + 0.3;
+    if (i < 13) return vec3(noise(q * 6), noise(v * 2), fbm(q * 5));
+    if (i < 14) return vec3(fbm(v), hash(floor(q.x * 8)), hash(floor(q * 6)));
+    if (i < 15) return vec3(hash(floor(v * 3)), rotate(q, 0.6));
+    if (i < 16) return hsv(vec3(q.x, 1, q.y));
+    if (i < 17) return vec3(luma(vec3(q, 0.3)), fresnel(2), tri(q.x * 3));
+    if (i < 18) return tex(pic, q * 2).rgb;
+    if (i < 19) return tex(pic2, twice(q)).bgr;
+    if (i < 20) {
+        float s = 0;
+        for (int k = 0; k < 4; k++) { for (float j = 1; j >= 0; j -= 0.5) s += sin(x * (k + 1) + j) * 0.05; }
+        return vec3(s + 0.5, args.x, args.y);
+    }
+    if (i < 21) return pick(q.x > 0.5 ? 1 : 0, paint, GREY * one);
+    if (i < 22) { vec4 f = four; f.wx = f.xw * q.x * 2; f.yz += two; return f.zyx * 0.6; }
+    if (i < 23) return inside(q - 0.5, 0.4) || !(q.x < 0.9) ? three : three.zyx;
+    if (i < 24) return fract(world_pos) * 0.5 + fract(local_pos) * 0.3 + fract(origin) * 0.1;
+    vec3 c = view * 0.3 + 0.4;
+    c -= 0.1; c /= 1.2;
+    return c * tint * vcolor.rgb + float(q.x > 0.5) * 0.1 + fract(camera_pos) * 0.1 + fract(time) * 0.05;
+}
+void vertex() {
+    position += normal * sin(local_pos.x * 9 + time) * 0.02;
+}
+void surface() {
+    vec2 g = vec2(uv.x * 5, uv.y * 5), c = floor(g);
+    unlit = 1;
+    base = saturate(patch0(clamp(c.x, 0, 4) + clamp(c.y, 0, 4) * 5, fract(g)));
+    if (length(uv - 0.5) < 0.01) discard;
+}

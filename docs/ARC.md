@@ -200,6 +200,7 @@ All of the API is in `include/arc.h`, with comments. The groups:
 | Textures | `arc_texture_create(_ex)/update/load(_ex)` (PNG, QOI, baseline JPEG; `ARC_TEX_SMOOTH/REPEAT/MIPMAPS`) |
 | Animation | `arc_anim_load` (`.arca`), `arc_anim_find`, `arc_anim_joint`, `arc_anim_pose` (blend layers), `arc_pose_joint`, `arc_draw_mesh_posed` |
 | Particles | `arc_fx` descriptions, `arc_fx_burst`, `arc_emitter_create/move/set_rate/destroy`, `arc_draw_particles` |
+| Custom shaders | `arc_shader_load/create/destroy/error`, `arc_shader_set(_vec/_color/_texture)`, `arc_mesh_set_shader`, `arc_mesh_style.shader`, `.shader_args` |
 | Shadows / post | `arc_set_shadows`, `arc_set_shadow_strength`, `arc_mesh_set_cast_shadow`, `arc_set_post` (bloom, exposure, tonemap, desaturate, contrast, vignette, tilt-shift), `arc_set_sky(_ex)` |
 | Billboards | `arc_draw_billboard(_ex)`, `arc_draw_billboard_text(_font)` (depth tested; world or pixel size; upright; speech-bubble box) |
 | Mesh builder | `arc_mb_begin`, `arc_mb_tri/quad/box/lathe/extrude`, `arc_mb_color/transform`, `arc_mb_finish` (auto winding, flat or smooth normals) |
@@ -324,22 +325,20 @@ are decoded whole when loaded; music stays compressed in memory and is decoded a
 
 ## Limits and roadmap
 
-Version 0.6 does not yet include:
+As of 0.10.52 ARC does not have:
 
-- several textures or materials per mesh (one texture and one material each; `mesh2arcm.py` packs several into one);
-- shadows from point and spot lights, or more than 16 of them lighting one pass;
-- rigid-body physics (ARC has collision queries and a character controller; dynamics are the game's);
-- more than one gamepad, or rumble;
+- macOS, iOS, Android, consoles or VR (Windows, Linux and the web only), and one render backend each: no Vulkan, Metal or D3D12;
+- several textures or materials per mesh (one of each; `mesh2arcm.py` packs several into one);
+- custom shaders for the whole screen, 2D, particles, water or terrain (meshes have them, 0.10.52);
+- light shafts, volumetric fog, temporal anti-aliasing, motion blur, real depth of field, live bounced light
+  (`arc_light_grid` is baked), occlusion culling;
+- blend shapes, root motion, retargeting;
+- physics shapes beyond spheres, boxes, capsules and static triangles; vehicles, cloth, soft bodies, 2D physics;
+- controller rumble, video playback;
 - IME / compose text input on the web (keys that type a character directly work);
 - an AudioWorklet on the web (it still uses the deprecated ScriptProcessorNode, which every browser runs);
 - OGG Vorbis (convert with `tools/audio_convert.py`);
 - hot reload on the web (desktop only: assets with `--hot`, code with the `hot` builds);
-- multithreaded job system;
-- macOS.
-
-Suggested next steps:
-
-1. Multiplayer (0.7): a relay server (UDP desktop, WebSocket web, room codes), command relay for turn-based games,
-   rollback for real-time ones on top of `save_state`/`load_state`, determinism hardening, loopback tests for agents.
-2. Job system for `tick` and the instance build.
-3. Shadows from spot lights.
+- a job system for the game's own code (loading, light grids and shader compiling use threads of ARC's own);
+- matchmaking, voice chat, or client-server netcode for more than 16 players;
+- a scene editor or visual scripting (there is a tile and level editor).

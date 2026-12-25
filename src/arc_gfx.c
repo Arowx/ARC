@@ -9,7 +9,7 @@ enum { TEX_WHITE = 1, TEX_FONT = 2, TEX_FIRST_USER = 3 };
 #define ARC__MAX_BATCHES3D (ARC__MAX_MESHES * 2 + 65536)   /* solid batches (one per mesh and pass) + see-through runs */
 
 /* key = mesh*2 + mirrored; slot: where in the pass (SL_*); z: the batch depth state (ARC__Z_*); order: inside the slot */
-typedef struct { uint32_t key; int blend; float depth; int slot, z, order; uint32_t paint, paint2, paint3; int pat, glw; arc__instance inst; } raw_instance;   /* 0.10.15 glw: index + 1 in R.glows */   /* 0.10.1 pat: see arc__mesh_batch */
+typedef struct { uint32_t key; int blend; float depth; int slot, z, order; uint32_t paint, paint2, paint3; int pat, glw, shd; arc__instance inst; } raw_instance;   /* 0.10.15 glw: index + 1 in R.glows */   /* 0.10.1 pat: see arc__mesh_batch */
 /* slots, in drawing order. SL_FAST: solid, usual depth, order 0 - counting-sorted by mesh (the common case).
    x-ray: the silhouettes (SL_XRAY) come after every other solid mesh and before the meshes they belong to (SL_XOBJ),
    so they are tested against the scene without their own mesh (a mesh never x-rays its own hidden parts) */
@@ -61,6 +61,7 @@ static struct {
     int w, h;                                   /* screen */
     float sdf2d;                                /* 0.10.1: distance-field text being drawn (see arc__batch2d.sdf) */
     arc__pattern pats[ARC__MAX_PATTERNS]; int npats;   /* 0.10.1 this frame's paint patterns */
+    arc__shad shads[ARC__MAX_SHADS]; int nshads;      /* 0.10.52 this frame's shader draws (shader and args) */
     arc__glow glows[ARC__MAX_GLOWS]; int nglows;       /* 0.10.15 this frame's glow schemes */
     uint32_t clear;
     /* current camera + lights (copied into each pass) */
@@ -923,6 +924,7 @@ bool arc__mesh_reload(arc_mesh old, const char *path) {
     free(o->v); free(o->idx); free(o->skin);
     *o = *f;                                   /* the new data, now under the old id */
     if (keep_glow) { o->glow_tex = game_glow; o->glow_owned = false; }
+    o->shader = game_mat.shader;   /* 0.10.52 */
     o->no_shadow = no_shadow; o->double_sided = o->double_sided || dbl; o->reflect = refl; o->unreflected = unrefl;
     if (keep_tex) { o->texture = game_tex; o->owns_texture = false; }
     if (keep_mat) { o->has_mat = true; o->mat_owns = 0; memcpy(o->mat_tex, game_mat.mat_tex, sizeof o->mat_tex); memcpy(o->mat, game_mat.mat, sizeof o->mat); }
@@ -1213,6 +1215,7 @@ bool arc__mesh_finish(uint32_t id, uint32_t serial, arc__mesh_data *md, const ch
     }
     if (saved.pend_set & 4) r->double_sided = saved.double_sided;
     if (saved.pend_set & 32) arc_mesh_set_glow_mask(m, (arc_texture){ saved.glow_tex });   /* 0.10.15 */
+    if (saved.pend_set & 64) r->shader = saved.shader;   /* 0.10.52 */
     if (saved.pend_set & 8) r->no_shadow = saved.no_shadow;
     if (saved.pend_set & 16) { r->reflect = saved.reflect; r->unreflected = saved.unreflected; }
     return true;
@@ -2064,7 +2067,7 @@ void arc__gfx_begin(void) {
     g_plain_first = -1; g_plain_n = 0; g_offfix_first = -1; g_offfix_n = 0;
     if (g_off_n) { arc__hint("offset2d-open", "arc_push_offset2d was not popped by the end of the frame: the offset is reset each frame"); g_off_n = 0; }
     g_off_x = g_off_y = 0;
-    R.line_push = 0; R.npats = 0; R.nglows = 0; R.sdf2d = 0;
+    R.line_push = 0; R.npats = 0; R.nglows = 0; R.nshads = 0; R.sdf2d = 0;
     arc__draw_cell = 0; g_culled = g_static_draws = 0; memset(g_lod_n, 0, sizeof g_lod_n);
     R.target_depth = 0; R.target_stack[0] = 0; R.blend = ARC__BLEND_ALPHA; R.clip = false;
     R.vp_cur = -1; R.vp_count = 0;   /* 0.10.2: viewport targets last frame didn't use are let go */
@@ -2096,11 +2099,22 @@ static bool inst_room(int k) {
     return true;
 }
 /* one mesh instance. blend: ARC__MB_*; alpha 1 = opaque look; bone_base < 0 = not posed */
+/* 0.10.52 custom shaders: this frame's table (deduplicated), index + 1; 0 = none (no shader, or it never compiled) */
+static int shad_index(uint32_t shader, const float args[4]) {
+    if (!arc__sh_get(shader)) return 0;
+    arc__shad q; memset(&q, 0, sizeof q); q.shader = shader; if (args) memcpy(q.args, args, sizeof q.args);
+    for (int i = R.nshads - 1; i >= 0; i--) if (!memcmp(&R.shads[i], &q, sizeof q)) return i + 1;
+    if (R.nshads >= ARC__MAX_SHADS) { arc__hint("shader-args-full", "more than 1024 different shader and args pairs in one frame: the rest draw without their shader (use origin in the shader for variety, not args)"); return 0; }
+    R.shads[R.nshads++] = q; return R.nshads;
+}
+static uint32_t g_draw_shader;   /* a style's shader, for the draw_mesh_full it calls */
 static raw_instance *draw_mesh_full(arc_mesh m, arc_m4 model, uint32_t tint, float multiply, float mix, float emissive, float whiten,
                            int blend, float alpha, int bone_base) {
     if (!mesh_ok(m) || !arc__meshes[m.id].vcount) return NULL;   /* vcount 0: still loading (or failed): nothing */
     if (!R.in_frame) { arc__hint("draw-outside", "a mesh was drawn outside draw() (from tick() or init()): nothing shows, because each frame's draw list starts empty. Draw in draw(), or set arc_app.immediate to draw from tick()."); return NULL; }
     if (arc__draw_cell && !scene_cell_drawable(arc__draw_cell)) { g_culled++; return NULL; }   /* 0.7.1 cells */
+    uint32_t shader = g_draw_shader ? g_draw_shader : arc__meshes[m.id].shader;   /* (0.10.52: the full mesh's shader, whichever LOD is drawn) */
+    if (shader && !blend) { const arc__shader_rec *S = arc__sh_get(shader); if (S && S->blend) { blend = S->blend; alpha = 1; } }
     if (g_lod_any) m.id = scene_lod_pick(m.id, model.m);                                       /* 0.7.1 LOD */
     if (!inst_room(1)) { over_limit(LIM_INSTANCES); return NULL; }
     inst_room(3);   /* (room for a styled draw's silhouette and hull too, before any pointer into R.raw is taken) */
@@ -2110,7 +2124,8 @@ static raw_instance *draw_mesh_full(arc_mesh m, arc_m4 model, uint32_t tint, flo
     r->key = m.id * 2u + (det < 0 ? 1u : 0u);
     r->blend = blend;
     r->depth = blend ? arc_v3_dist(arc_v3_make(a[12], a[13], a[14]), R.eye) : 0;
-    r->slot = blend ? SL_TRANS : SL_FAST; r->z = blend ? ARC__Z_NOWRITE : 0; r->order = 0; r->paint = r->paint2 = r->paint3 = 0; r->pat = 0; r->glw = 0;
+    r->slot = blend ? SL_TRANS : SL_FAST; r->z = blend ? ARC__Z_NOWRITE : 0; r->order = 0; r->paint = r->paint2 = r->paint3 = 0; r->pat = 0; r->glw = 0; r->shd = 0;
+    if (shader && (blend || shader != arc__meshes[m.id].shader)) { r->shd = shad_index(shader, NULL); if (r->shd && r->slot == SL_FAST) r->slot = SL_PAINT; }   /* (a mesh's own shader with no args stays in the quick batches: mb->shd below) */
     memcpy(r->inst.model, model.m, sizeof model.m);
     arc__unpack_rgb(tint, r->inst.tint); r->inst.tint[3] = emissive;
     r->inst.params[0] = arc_clampf(mix, 0, 1); r->inst.params[1] = arc_clampf(whiten, 0, 1); r->inst.params[2] = multiply;
@@ -2441,7 +2456,9 @@ void arc_draw_mesh_styled(arc_mesh m, arc_m4 model, const arc_mesh_style *st) {
     int blend = st->additive ? ARC__MB_ADD : st->transparency > 0 ? ARC__MB_ALPHA : ARC__MB_OPAQUE;
     float alpha = st->additive ? 1.0f - arc_clampf(st->transparency, 0, 1) : 1.0f - st->transparency;
     if (st->hologram > 0) { blend = ARC__MB_ADD; alpha = 1; }
+    g_draw_shader = st->shader.id && arc__sh_get(st->shader.id) ? st->shader.id : 0;
     raw_instance *r = draw_mesh_full(m, model, tint, (float)(st->recolour > 0 ? 0 : 1), st->recolour, st->emissive, st->whiten, blend, alpha, pose_bones(m, st->anim, st->pose));
+    uint32_t shader = g_draw_shader ? g_draw_shader : m.id < ARC__MAX_MESHES ? arc__meshes[m.id].shader : 0; g_draw_shader = 0;
     if (!r) return;
     float *fx = r->inst.fx; double t = arc_time();
     if (st->dissolve > 0) {
@@ -2475,6 +2492,8 @@ void arc_draw_mesh_styled(arc_mesh m, arc_m4 model, const arc_mesh_style *st) {
         r->pat = pattern_index(&st->pattern, st->armour_mask && r->paint, st->anim, st->tint2);
         if (r->pat && r->slot == SL_FAST) r->slot = SL_PAINT;
     }
+    if (shader) r->shd = shad_index(shader, st->shader_args);   /* 0.10.52 */
+    if (r->shd && r->slot == SL_FAST) r->slot = SL_PAINT;
     r->glw = glow_index(m, st);   /* 0.10.15 */
     if (r->glw && r->slot == SL_FAST) r->slot = SL_PAINT;
     if (st->xray > 0 && R.raw_count < R.raw_cap) {   /* the silhouette: a hologram of it where something nearer hides it */
@@ -3291,7 +3310,7 @@ static void gfx_end_mode(int mode) {
                     const raw_instance *x = &R.raw[tsort[j]], *y = &R.raw[tsort[i]];   /* take x first only if strictly before y */
                     bool first = x->slot != y->slot ? x->slot < y->slot : x->order != y->order ? x->order < y->order
                                : x->slot == SL_TRANS ? x->depth > y->depth
-                               : x->slot == SL_PAINT && (x->paint != y->paint ? x->paint < y->paint : x->paint2 != y->paint2 ? x->paint2 < y->paint2 : x->paint3 != y->paint3 ? x->paint3 < y->paint3 : x->pat != y->pat ? x->pat < y->pat : x->glw != y->glw ? x->glw < y->glw : x->key < y->key);
+                               : x->slot == SL_PAINT && (x->paint != y->paint ? x->paint < y->paint : x->paint2 != y->paint2 ? x->paint2 < y->paint2 : x->paint3 != y->paint3 ? x->paint3 < y->paint3 : x->shd != y->shd ? x->shd < y->shd : x->pat != y->pat ? x->pat < y->pat : x->glw != y->glw ? x->glw < y->glw : x->key < y->key);
                     tmerge[o++] = first ? tsort[j++] : tsort[i++];
                 }
                 while (i < m) tmerge[o++] = tsort[i++];
@@ -3306,11 +3325,11 @@ static void gfx_end_mode(int mode) {
                 R.sorted[at] = ri->inst; \
                 arc__mesh_batch *last = nb > run0 ? &R.mesh_batches[nb - 1] : NULL; \
                 if (last && last->mesh == (ri->key >> 1) && last->flip == (int)(ri->key & 1) && last->blend == ri->blend && last->depth == ri->z && last->first + last->count == at \
-                    && last->paint_tex == ri->paint && last->tint2 == ri->paint2 && last->tint3 == ri->paint3 && last->pat == ri->pat && last->glow == ri->glw) last->count++; \
+                    && last->paint_tex == ri->paint && last->tint2 == ri->paint2 && last->tint3 == ri->paint3 && last->pat == ri->pat && last->glow == ri->glw && last->shd == ri->shd) last->count++; \
                 else if (nb < ARC__MAX_BATCHES3D) { \
                     arc__mesh_batch *mb = &R.mesh_batches[nb++]; \
                     mb->mesh = ri->key >> 1; mb->flip = (int)(ri->key & 1); mb->blend = ri->blend; mb->depth = ri->z; mb->first = at; mb->count = 1; \
-                    mb->paint_tex = ri->paint; mb->tint2 = ri->paint2; mb->tint3 = ri->paint3; mb->pat = ri->pat; mb->glow = ri->glw; mb->ibuf = mb->btint = 0; \
+                    mb->paint_tex = ri->paint; mb->tint2 = ri->paint2; mb->tint3 = ri->paint3; mb->pat = ri->pat; mb->glow = ri->glw; mb->shd = ri->shd; mb->ibuf = mb->btint = 0; \
                 } \
                 at++; tris += arc__meshes[ri->key >> 1].icount / 3; \
             }
@@ -3321,7 +3340,7 @@ static void gfx_end_mode(int mode) {
             uint32_t key = R.raw[i].key;
             if (R.mesh_counts[key]++ == 0) {
                 batch_key[nb] = key; arc__mesh_batch *mb = &R.mesh_batches[nb++];
-                mb->mesh = key >> 1; mb->flip = (int)(key & 1); mb->count = 0; mb->blend = 0; mb->depth = 0; mb->paint_tex = mb->tint2 = mb->tint3 = 0; mb->pat = 0; mb->glow = 0; mb->ibuf = mb->btint = 0;
+                mb->mesh = key >> 1; mb->flip = (int)(key & 1); mb->count = 0; mb->blend = 0; mb->depth = 0; mb->paint_tex = mb->tint2 = mb->tint3 = 0; mb->pat = 0; mb->glow = 0; mb->ibuf = mb->btint = 0; mb->shd = arc__meshes[key >> 1].shader ? shad_index(arc__meshes[key >> 1].shader, NULL) : 0;
             }
         }
         for (int b = f0; b < nb; b++) { R.mesh_batches[b].first = at; at += R.mesh_counts[batch_key[b]]; R.mesh_counts[batch_key[b]] = R.mesh_batches[b].first; }
@@ -3336,7 +3355,7 @@ static void gfx_end_mode(int mode) {
             if (rd->pass != pi || nb >= ARC__MAX_BATCHES3D || !arc__meshes[rd->mesh].used) continue;
             arc__mesh_batch *mb = &R.mesh_batches[nb++];
             memset(mb, 0, sizeof *mb);
-            mb->mesh = rd->mesh; mb->first = rd->first; mb->count = rd->count; mb->flip = rd->flip; mb->ibuf = rd->buf; mb->btint = rd->tint;
+            mb->mesh = rd->mesh; mb->first = rd->first; mb->count = rd->count; mb->flip = rd->flip; mb->ibuf = rd->buf; mb->btint = rd->tint; mb->shd = arc__meshes[rd->mesh].shader ? shad_index(arc__meshes[rd->mesh].shader, NULL) : 0;
             long long t = (long long)tris + (long long)rd->count * (arc__meshes[rd->mesh].icount / 3);
             tris = t > 2000000000LL ? 2000000000 : (int)t;
         }
@@ -3386,7 +3405,7 @@ static void gfx_end_mode(int mode) {
     f.width = R.w; f.height = R.h;
     f.passes = R.passes; f.pass_count = R.pass_count;
     f.instances = R.sorted; f.instance_count = R.raw_count;
-    f.mesh_batches = R.mesh_batches; f.mesh_batch_count = nb; f.pats = R.pats; f.pat_count = R.npats; f.glows = R.glows; f.glow_count = R.nglows;
+    f.mesh_batches = R.mesh_batches; f.mesh_batch_count = nb; f.pats = R.pats; f.pat_count = R.npats; f.glows = R.glows; f.glow_count = R.nglows; f.shads = R.shads; f.shad_count = R.nshads;
     f.imm = R.imm; f.imm_count = R.imm_count;
     f.lines = R.lines; f.line_vertex_count = R.line_count;
     f.ltris = R.ltris; f.ltri_vertex_count = R.ltri_count;
@@ -3786,6 +3805,7 @@ void arc__frame_json(arc_json *j) {
     arc_json_num_k(j, "tick", (double)arc_tick_count());
     arc_json_arr_k(j, "size"); arc_json_num(j, W); arc_json_num(j, H); arc_json_end(j);
     int targets = 0; for (int pi = 0; pi < R.pass_count; pi++) targets += R.passes[pi].target != 0;
+    arc__sh_frame_json(j);   /* 0.10.52 */
     arc_json_num_k(j, "passes", R.pass_count); arc_json_num_k(j, "target_passes", targets);
     {   /* 0.10.11 lines: thin and thick segments this frame, the widest (pixels) and the brightest glow; dropped draws */
         int thin = 0, tv = 0; for (int pi = 0; pi < R.pass_count; pi++) { thin += R.passes[pi].line_count / 2; tv += R.passes[pi].ltri_count; }

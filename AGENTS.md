@@ -548,6 +548,17 @@ only where the light is ambient. It shows most in shade and indoors, least in fu
 bring it back. `arc_set_real_falloff(true)` before adding lamps makes them fade as real ones do: `intensity` is then the
 brightness 1 unit away, so start from about range^2 / 6 times the old intensity, and turn on `.tonemap`. `samples/shading` shows both.
 
+**Custom shaders (0.10.52):** when a mesh needs a look ARC has no style for (lava, a force field, cartoon light, cloth in the wind,
+something burning away), write `assets/NAME.arcshader`: `param float speed = 1;` lines, then `void surface() { base = ...; emissive =
+...; }` and, to move the shape, `void vertex() { position.y += ...; }`. `s = arc_shader_load("assets/NAME.arcshader")` in `init()`,
+then `arc_mesh_set_shader(mesh, s)`, or `arc_mesh_style.shader` for one draw with `.shader_args` for its own numbers (`args` in the shader).
+The language is ARC's own, close to GLSL (whole list in arc.h, "custom shaders"); every number is a float, there is no `while`, `[ ]` or
+preprocessor. The same file runs on every renderer, headless too, so `shot` shows it: work that way, with `shader check FILE` (says
+FILE:LINE and what is wrong), `shader NAME PARAM VALUE` to try numbers live, and `--hot` to reload on saving. Check
+`frame.shaders[*].ok`. First look for a style that does it already (dissolve, hologram, outline, x-ray, patterns, glow masks): those are
+cheaper. Use `origin` for variety between copies, `args` only for real per-object state, since each different set of args is a
+draw call. Eight worked examples: `samples/looks/assets/`.
+
 ## Terrain (0.9.6)
 
 `arc_terrain_create` from a height grid (noise with `arc_noise_fbm2`, or a heightmap image's grey values) with up to 4

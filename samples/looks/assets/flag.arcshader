@@ -1,0 +1,18 @@
+// Cloth in the wind: the pole side (uv.x = 0) stays put, the shadow waves too.
+param float wind = 1;
+param color a = #C83030;
+param color b = #F0E8D8;
+
+float wave(float x, float y) { return sin(x * 7 - time * 5 * wind + y * 1.5) * 0.12 * x + sin(x * 13 - time * 8 * wind) * 0.03 * x; }
+void vertex() {
+    float x = uv.x, d = 0.02;
+    float w = wave(x, uv.y), slope = (wave(x + d, uv.y) - w) / (d * 1.2);
+    position.z += w;
+    normal = normalize(vec3(-slope, 0, 1)) * sign(normal.z + 0.001);
+}
+void surface() {
+    base = floor(mod(uv.y * 5, 2)) > 0.5 ? a : b;
+    vec2 q = uv - vec2(0.22, 0.5);
+    q.x *= 1.5;
+    if (length(q) < 0.2) { base = b * 0.98; if (length(q) < 0.14) base = #305088; }
+}

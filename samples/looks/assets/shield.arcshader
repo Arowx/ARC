@@ -1,0 +1,23 @@
+// A force field: bright at the edge, hexagon cells, a ripple where it is hit (args.x: seconds since the hit, args.y: 1 = hit).
+param color glow = #40B0FF;
+blend add;
+
+float hexes(vec2 p) {
+    p.x *= 1.1547;
+    p.y += mod(floor(p.x), 2) * 0.5;
+    p = abs(fract(p) - 0.5);
+    return abs(max(p.x * 1.5 + p.y, p.y * 2) - 1);
+}
+void surface() {
+    unlit = 1;
+    vec2 q = vec2(atan(local_pos.x, local_pos.z) / PI * 9, local_pos.y * 9);
+    float cell = 1 - smoothstep(0.03, 0.12, hexes(q));
+    float ring = 0;
+    if (args.y > 0.5) {
+        float d = distance(normalize(local_pos), normalize(vec3(0.3, 0.4, 1)));
+        ring = (1 - smoothstep(0, 0.25, abs(d - args.x * 1.6))) * saturate(1 - args.x);
+    }
+    base = glow;
+    emissive = glow * ring * 2;
+    alpha = saturate(fresnel(2.5) * 0.9 + cell * (0.12 + ring) + ring * 0.5);
+}

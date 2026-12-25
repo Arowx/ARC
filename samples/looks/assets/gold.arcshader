@@ -1,0 +1,13 @@
+// Hammered metal: small dents bend the normal, so it needs no texture.
+param float size = 9;
+param float depth = 0.35;
+param color metal = #FFC860;
+
+float dent(vec3 p) { return noise(p * size) * 0.7 + noise(p * size * 2.1) * 0.3; }
+void surface() {
+    vec3 p = local_pos;
+    float e = 0.01, d = dent(p);
+    vec3 g = vec3(dent(p + vec3(e, 0, 0)) - d, dent(p + vec3(0, e, 0)) - d, dent(p + vec3(0, 0, e)) - d) / e;
+    normal = normalize(normal - (g - normal * dot(g, normal)) * depth * 0.1);
+    base = metal; metallic = 1; roughness = 0.22;
+}

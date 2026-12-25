@@ -101,7 +101,7 @@ typedef struct { int kind; uint32_t rgb; float scale, width, angle, offset; bool
 
 ```c
 ARC_API void arc_paint_parts_rule(const char *pattern, int part);
-typedef struct { uint32_t tint; float recolour; float emissive; float whiten; float transparency; bool additive; arc_anim anim; const arc_pose *pose; float dissolve; uint32_t dissolve_rgb; float dissolve_glow; float dissolve_width; float hologram; float scroll_u, scroll_v; float outline; uint32_t outline_rgb; int depth; float depth_pull; int layer; int order; float xray; uint32_t xray_rgb; float uv_rotate, uv_scale; arc_v2 uv_offset; bool uv_mirror; arc_texture paint_mask; uint32_t tint2; uint32_t tint3; int tex_layer; float darken; float charred; bool no_world_mask; arc_paint_pattern pattern; bool armour_mask; arc_texture emissive_mask; uint32_t glow_rgb[3]; float glow[3]; } arc_mesh_style;
+typedef struct { uint32_t tint; float recolour; float emissive; float whiten; float transparency; bool additive; arc_anim anim; const arc_pose *pose; float dissolve; uint32_t dissolve_rgb; float dissolve_glow; float dissolve_width; float hologram; float scroll_u, scroll_v; float outline; uint32_t outline_rgb; int depth; float depth_pull; int layer; int order; float xray; uint32_t xray_rgb; float uv_rotate, uv_scale; arc_v2 uv_offset; bool uv_mirror; arc_texture paint_mask; uint32_t tint2; uint32_t tint3; int tex_layer; float darken; float charred; bool no_world_mask; arc_paint_pattern pattern; bool armour_mask; arc_texture emissive_mask; uint32_t glow_rgb[3]; float glow[3]; arc_shader shader; float shader_args[4]; } arc_mesh_style;
 ```
 
 0.10.15 a mesh's own glow mask, used when a draw's arc_mesh_style.emissive_mask is {0} (a style's mask replaces it).
@@ -111,6 +111,63 @@ typedef struct { uint32_t tint; float recolour; float emissive; float whiten; fl
 ```c
 ARC_API void arc_mesh_set_glow_mask(arc_mesh m, arc_texture mask);
 ARC_API arc_texture arc_mesh_glow_mask(arc_mesh m);
+```
+
+---- 0.10.52 custom shaders: the game's own looks for its meshes ----
+   One small language, compiled by ARC for every renderer (Direct3D 11, OpenGL, WebGL2 and the software one, so headless
+   screenshots show them too). A shader changes what goes INTO ARC's lighting, so sun, lamps, shadows, fog, reflections and
+   post effects keep working on it. It is a text file (NAME.arcshader), reloaded when saved with --hot:
+
+       param float speed = 1;             // the game sets it: arc_shader_set(s, "speed", 2)
+       param color hot = #FF7020;
+       void surface() {                   // every pixel
+           float n = fbm(world_pos * 2 + vec3(0, -time * speed, 0));
+           base = mix(base, #201010, n);
+           emissive = hot * smoothstep(0.55, 0.7, n) * 3;
+           roughness = 0.4;
+       }
+       void vertex() {                    // every corner, in the world; shadows follow
+           position.y += sin(position.x * 2 + time) * 0.1;
+       }
+
+       G.lava = arc_shader_load("assets/lava.arcshader");
+       arc_mesh_set_shader(G.rock, G.lava);                      // or arc_mesh_style.shader for one draw
+
+   At the top:  param float|vec2|vec3|vec4|color NAME = VALUE;  (up to 8)   const TYPE NAME = VALUE;
+                texture NAME;  (up to 2, arc_shader_set_texture)   blend alpha;  or  blend add;  (see-through; `alpha` then counts)
+                functions of your own, above where they are used:  float ring(vec2 p, float r) { return ...; }
+   To read:     time (seconds)  uv  world_pos  local_pos (the model's own, posed)  origin (where the model stands: different
+                for every copy)  view (unit, to the camera)  camera_pos  tint  vcolor (vertex colour)  args (arc_mesh_style.shader_args)
+   surface() changes: base (colour x texture x tint already in it)  normal (world)  emissive (added, above 1 blooms)
+                metallic  roughness (setting either makes the mesh use arc_material.pbr's lighting)  occlusion
+                alpha (1; solid meshes are cut out below 0.5)  unlit (1 = no lighting);  discard; leaves the pixel out
+   vertex() changes: position  normal
+   Functions:   sin cos tan asin acos atan(x) atan(y, x) exp exp2 log log2 sqrt abs sign floor ceil round fract saturate
+                min max mod pow step clamp mix smoothstep length distance dot cross normalize reflect
+                noise(vec2|vec3) 0..1  fbm(vec2|vec3) four layers of it  hash(float|vec2|vec3) 0..1, one value a whole number
+                rotate(vec2, angle)  hsv(vec3)  luma(vec3)  fresnel(power) 0 facing .. 1 at the edge  tex(NAME, uv)  PI
+   Statements:  if / else, for (int i = 0; i < 4; i++) with constant bounds (64 rounds), return, = += -= *= /=, ? :, #RRGGBB
+   Every number is a float (1 / 2 is 0.5). Colours are as on screen (sRGB), like tints.
+   Good to know: a mistake is reported as "ARC error shader FILE:LINE: what" (also `shader check FILE`), and the old version stays;
+   the first drawn frame after a load compiles it for the GPU (load at the start); a mesh with a shader has no
+   arc_material detail map; shadows and light grids see vertex() and the mesh, not surface()'s holes and colours;
+   sprites, particles, water, terrain and immediate shapes do not take shaders.
+
+```c
+ARC_API arc_shader arc_shader_load(const char *path);    // {0}: no such file. One with a mistake still gets a handle (drawn plain)
+ARC_API arc_shader arc_shader_create(const char *name, const char *source);    // from a string; {0} with a mistake
+ARC_API void arc_shader_destroy(arc_shader s);
+ARC_API const char *arc_shader_error(arc_shader s);    // NULL: fine; {0}: the last one that failed
+```
+
+a param's value from now on, for every draw of the shader this frame (the last value counts); false: no such param
+
+```c
+ARC_API bool arc_shader_set(arc_shader s, const char *param, float v);
+ARC_API bool arc_shader_set_vec(arc_shader s, const char *param, float x, float y, float z, float w);
+ARC_API bool arc_shader_set_color(arc_shader s, const char *param, uint32_t rgb);
+ARC_API bool arc_shader_set_texture(arc_shader s, const char *name, arc_texture t);    // its own flags count (ARC_TEX_REPEAT, _SMOOTH); {0}: white
+ARC_API void arc_mesh_set_shader(arc_mesh m, arc_shader s);    // every draw of the mesh; {0}: none
 ```
 
 0.9.9: a mesh takes its colour from a texture array (arc_texture_array) instead of its texture, at the layer each draw

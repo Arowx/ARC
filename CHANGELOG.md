@@ -2,6 +2,21 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.52 — 25 Dec 2026: custom shaders
+
+- **A game can write its own shaders for its meshes:** a small text file, `NAME.arcshader`, with `surface()` (colour, glow, metal,
+  roughness, normal, see-through, holes) and `vertex()` (move the shape; sun and lamp shadows follow). ARC's lighting, shadows, fog,
+  reflections and post effects keep working on it. `arc_shader_load`, `arc_mesh_set_shader`, `arc_mesh_style.shader` and `.shader_args`,
+  `arc_shader_set`, `_set_vec`, `_set_color`, `_set_texture`. `ARC_HAS_SHADERS`.
+- **One file for every renderer:** ARC compiles it itself, for Direct3D 11, OpenGL, WebGL2 and the software renderer, so headless
+  screenshots show it. Mistakes are reported by ARC with the file and line, the same everywhere.
+- **Reloads when saved** with `--hot`; a mistake keeps the version before. Commands `shader`, `shader check FILE`, `shader NAME PARAM VALUE`;
+  `frame.shaders` in the dump.
+- Up to 8 params and 2 textures a shader, 63 shaders a game. On Windows each takes about a second to compile the first time a game
+  starts (all at once, on threads) and nothing after that: the result is kept in the save folder.
+- **`samples/looks`:** lava, a force field, cartoon light, a flag, burning away, hammered gold, a gem, grass.
+- docs/ARC.md's list of limits was from 0.6 and is now right.
+
 ## 0.10.51 — 25 Dec 2026: the FPS template juiced up
 
 - **Scrap Yard (`--template fps`) has power-ups:** triple shot, blast rounds, rapid fire and a rail gun that goes through a whole line, for a

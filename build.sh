@@ -93,6 +93,8 @@ case "$target" in
             ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY samples/water/water.c src/arc.c -o build/water_headless -lm   # 0.10.37 water (Tidepunk)
             python3 tools/arc_check.py tests/water_island_check.md --exe build/water_headless > build/water_island_check.txt || { cat build/water_island_check.txt; exit 1; }; tail -1 build/water_island_check.txt
             python3 tools/arc_check.py tests/water_style_check.md --exe build/water_headless > build/water_style_check.txt || { cat build/water_style_check.txt; exit 1; }; tail -1 build/water_style_check.txt
+            ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY samples/looks/looks.c src/arc.c -o build/looks_headless -lm   # 0.10.52 custom shaders
+            python3 tools/arc_check.py tests/looks_check.md --exe build/looks_headless > build/looks_check.txt || { cat build/looks_check.txt; exit 1; }; tail -1 build/looks_check.txt
             ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY tests/review_game.c src/arc.c -o build/review_headless -lm   # 0.10.1 review sheets, UI layout
             python3 tools/arc_check.py tests/review_check.md --exe build/review_headless > build/review_check.txt || { cat build/review_check.txt; exit 1; }; tail -1 build/review_check.txt
             python3 tools/arc_check.py tests/card_check.md --exe build/review_headless > build/card_check.txt || { cat build/card_check.txt; exit 1; }; tail -1 build/card_check.txt   # 0.10.6 landscape card, SDF UI font

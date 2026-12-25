@@ -45,6 +45,7 @@ enum { L_PLAIN, L_SSAO, L_FXAA, L_LUT_ID, L_LUT_INV, L_CRT, L_PIX, L_SCAN, L_ABE
        L_ENVPIC, L_ENVCAP, L_ENVAMB,                /* 0.10.45 environment maps: a panorama, a captured room, ambient light from a map */
        L_LGSKY, L_LGROOM, L_LGBOUNCE,               /* 0.10.46 light grids: open sky, two rooms and a thin wall, bounces between grey walls */
        L_AOREF, L_AOAMB, L_AOSUN, L_AOMIX, L_AOFOG, L_FADE,   /* 0.10.47 ssao on ambient light only; real falloff */
+       L_SHREF, L_SHSAME, L_SHPAT,                  /* 0.10.52 custom shaders: ARC's own looks, the same made with shaders, known colours */
        L_COUNT };
 static const arc_camera SCAM = { { 0, 3.0f, 6 }, { 0, 0, -12 }, { 0, 1, 0 }, 0.9f, 0, 0.1f, 100 };   /* the shadow looks */
 static uint8_t *img[L_COUNT]; static arc_texture lut_id, lut_inv, nine; static arc_mesh cube, ball, twobox;
@@ -537,10 +538,12 @@ static void v1046_draw(int look);
 static void v1046_check(void);
 static void v1047_draw(int look);
 static void v1047_check(void);
+static void v1052_draw(int look);
+static void v1052_check(void);
 static void finish(void) {
     bool all = true; for (int i = 0; i < L_COUNT; i++) if (!img[i]) all = false;
     CHECK(all);
-    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); v1047_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
+    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); v1047_check(); v1052_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
     printf("ARC test %s %d/%d post and shadow checks passed\n", fails ? "FAILED" : "OK", checks - fails, checks); exit(fails ? 1 : 0);
 }
 /* ---- 0.7.2 the tile editor: a 4 x 2 grid in the 2D view at 20 px a cell. ARC draws it over the frame (after draw()):
@@ -1275,6 +1278,7 @@ static void draw(float alpha) {
     if (look == L_CTEX) { ct_draw(); char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path); return; }
     if (look == L_EDIT) { v072p_draw(); return; }
     if (look == L_LOBBY) { v080p_draw(); return; }
+    if (look >= L_SHREF) { v1052_draw(look); return; }
     if (look >= L_AOREF) { v1047_draw(look); return; }
     if (look >= L_LGSKY) { v1046_draw(look); return; }
     if (look >= L_ENVPIC) { v1045_draw(look); return; }
@@ -1974,6 +1978,54 @@ static void v1047_check(void) {
     }
     printf("ARC note ambient ssao: darkest %d; off by: ambient %d, sun %d, half %d, fog %d; real falloff off by %d\n", deepest, worst_amb, worst_sun, worst_mix, worst_fog, worst_fade);
     CHECK(deepest > 15); CHECK(worst_amb <= 1); CHECK(worst_sun <= 1); CHECK(worst_mix <= 2); CHECK(worst_fog <= 3); CHECK(worst_fade <= 2);
+}
+/* ---- 0.10.52 custom shaders. L_SHREF: a metal ball, a box standing 0.8 to the right with its sun and lamp shadows, a see-through
+   box and a textured glowing one, drawn with ARC's own materials and styles; L_SHSAME: all of it done by shaders instead, with a
+   plain box drawn between them: the same picture. L_SHPAT: six slabs whose colours are known. ---- */
+static arc_shader v1052_s[5]; static arc_texture v1052_tex; static arc_mesh v1052_m[5];
+static void v1052_init(void) {
+    static uint8_t px4[16 * 16 * 4]; for (int i = 0; i < 256; i++) { px4[i * 4] = (uint8_t)((i % 16) * 16); px4[i * 4 + 1] = (uint8_t)((i / 16) * 16); px4[i * 4 + 2] = 90; px4[i * 4 + 3] = 255; }
+    v1052_tex = arc_texture_create_ex(16, 16, px4, ARC_TEX_REPEAT);
+    v1052_s[0] = arc_shader_create("metal", "param color c = #C08040;\nvoid surface() { base = c * tint; metallic = 0.7; roughness = 0.35; }");
+    v1052_s[1] = arc_shader_create("moved", "param float by = 0;\nvoid vertex() { position.x += by; }");
+    v1052_s[2] = arc_shader_create("glassy", "blend alpha;\nvoid surface() { base = #40C0FF; alpha = args.w; }");
+    v1052_s[3] = arc_shader_create("textured", "texture t;\nvoid surface() { base = tex(t, uv).rgb; emissive = vec3(0.25, 0, 0.125); normal = normalize(normal); }");
+    v1052_s[4] = arc_shader_create("known",
+        "param vec3 c = vec3(0);\ntexture t;\nfloat steps(float n) { float s = 0; for (int i = 0; i < 4; i++) { if (i < n) s += 0.25; } return s; }\n"
+        "void surface() {\n unlit = 1;\n if (args.x < 1) base = c;\n else if (args.x < 2) base = vec3(args.y, args.z, args.w);\n else if (args.x < 3) base = tint * vec3(1, 0.5, 1);\n"
+        " else if (args.x < 4) base = vec3(steps(3), steps(1), steps(0));\n else if (args.x < 5) { base = tex(t, vec2(0.53125, 0.28125)).rgb; }\n else { base = vec3(1); if (local_pos.x > 0) discard; }\n}");
+    for (int i = 0; i < 5; i++) { v1052_m[i] = i == 0 ? arc_mesh_sphere(0xFFFFFF, 32) : arc_mesh_cube(0xFFFFFF); CHECK(v1052_s[i].id != 0); }
+    CHECK(arc_shader_set(v1052_s[1], "by", 0.8f) && arc_shader_set_texture(v1052_s[3], "t", v1052_tex) && arc_shader_set_texture(v1052_s[4], "t", v1052_tex) && arc_shader_set_color(v1052_s[4], "c", 0x3366CC));
+}
+static void v1052_draw(int look) {
+    if (!v1052_s[0].id) v1052_init();
+    arc_set_linear_light(look != L_SHPAT); arc_set_fog(0, 0, 0); arc_set_rim(0, 3); arc_set_environment_map(NULL); arc_set_light_grid((arc_light_grid){ 0 }, 1); arc_reflection_plane(0, 0, 0); arc_set_sky_ex(0x305080, 0x8090A0, 0x202020); arc_set_post(NULL);
+    arc_camera front = { { 0, 0, 10 }, { 0, 0, 0 }, { 0, 1, 0 }, 0, 4.0f, 0.1f, 50 }; arc_set_camera(&front);
+    arc_mesh wall = v1052_m[4]; char path[64]; look_path(path, sizeof path, look); arc_mesh_style st; memset(&st, 0, sizeof st);
+    if (look == L_SHPAT) {
+        arc_set_shadows(arc_v3_make(0, 0, 0), 0, 0); arc_set_light(arc_v3_make(0, 0, 1), 0xFFFFFF, 0x404040);
+        for (int i = 0; i < 6; i++) { st.shader = v1052_s[4]; st.tint = i == 2 ? 0x80FF40 : 0; st.shader_args[0] = (float)i; st.shader_args[1] = 0.2f; st.shader_args[2] = 0.4f; st.shader_args[3] = 0.8f; arc_draw_mesh_styled(wall, arc_m4_trs_y(arc_v3_make((float)i - 2.5f, 0, 0), 0, arc_v3_make(0.75f, 2, 0.5f)), &st); }
+        arc_screenshot_after_frame(path); return;
+    }
+    bool own = look == L_SHSAME; arc_set_light(arc_v3_make(-0.4f, 0.5f, 1), 0xE0D8C8, 0x405060); arc_set_shadows(arc_v3_make(0, 0, 0), 4, 1024); arc_set_fog(0x8090A0, 6, 30);
+    arc_light_point_ex(arc_v3_make(0.9f, 1.4f, 2.0f), 0xFFA040, 0.8f, 5, ARC_LIGHT_SHADOW);
+    arc_draw_mesh(wall, arc_m4_trs_y(arc_v3_make(0, 0, -1), 0, arc_v3_make(8, 6, 0.2f)), 0xB0B0B0);
+    arc_material mt; memset(&mt, 0, sizeof mt); mt.pbr = true; mt.metallic = 0.7f; mt.roughness = 0.35f; arc_mesh_set_material(v1052_m[0], own ? NULL : &mt); arc_mesh_set_shader(v1052_m[0], own ? v1052_s[0] : (arc_shader){ 0 });
+    arc_draw_mesh(v1052_m[0], arc_m4_trs_y(arc_v3_make(-2, 0.6f, 0), 0, arc_v3_make(1.3f, 1.3f, 1.3f)), own ? 0xFFFFFF : 0xC08040);
+    st.tint = 0x60C060; if (own) st.shader = v1052_s[1]; arc_draw_mesh_styled(v1052_m[1], arc_m4_trs_y(arc_v3_make(own ? -0.4f : 0.4f, 0.5f, 0), 0.4f, arc_v3_make(0.7f, 1, 0.7f)), &st);
+    arc_draw_mesh(v1052_m[1], arc_m4_trs_y(arc_v3_make(-0.6f, -1.2f, 0), 0.7f, arc_v3_make(0.6f, 0.6f, 0.6f)), 0xC04040);   /* no shader, the same mesh, between the others */
+    memset(&st, 0, sizeof st); if (own) { st.shader = v1052_s[2]; st.shader_args[3] = 0.4f; } else { st.tint = 0x40C0FF; st.transparency = 0.6f; }
+    arc_draw_mesh_styled(v1052_m[2], arc_m4_trs_y(arc_v3_make(1.9f, 0.8f, 0.3f), 0.5f, arc_v3_make(1, 1, 1)), &st);
+    memset(&mt, 0, sizeof mt); mt.emissive_rgb[0] = 0.25f; mt.emissive_rgb[2] = 0.125f; arc_mesh_set_material(v1052_m[3], own ? NULL : &mt); arc_mesh_set_texture(v1052_m[3], own ? (arc_texture){ 0 } : v1052_tex);
+    memset(&st, 0, sizeof st); if (own) st.shader = v1052_s[3]; arc_draw_mesh_styled(v1052_m[3], arc_m4_trs_y(arc_v3_make(1.6f, -1.1f, 0.2f), 0.3f, arc_v3_make(1, 1, 1)), &st);
+    arc_screenshot_after_frame(path);
+}
+static void v1052_check(void) {
+    int n = 0, mx = 0, at = 0; for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { int d = diff(L_SHREF, L_SHSAME, x, y); if (d > mx) { mx = d; at = y * W + x; } if (d > 3) n++; }
+    printf("ARC note shaders against ARC's own looks: %d pixels differ by more than 3 (most %d, at %d, %d)\n", n, mx, at % W, at / W); CHECK(n <= 12);
+    static const uint32_t want[7] = { 0x3366CC, 0x3366CC, 0x80803F, 0xBF4000, 0x80405A, 0xFFFFFF, 0 };
+    for (int i = 0; i < 6; i++) { const uint8_t *q = px(L_SHPAT, 16 + 32 * i - (i == 5 ? 5 : 0), 64); uint32_t w = want[i]; bool ok = abs(q[0] - (int)(w >> 16)) <= 1 && abs(q[1] - (int)((w >> 8) & 255)) <= 1 && abs(q[2] - (int)(w & 255)) <= 1; if (!ok) printf("ARC note shader slab %d: %02X%02X%02X, not %06X\n", i, q[0], q[1], q[2], w); CHECK(ok); }
+    const uint8_t *q = px(L_SHPAT, 16 + 32 * 5 + 5, 64); CHECK(q[0] < 0xC0);   /* the half it left out: the sky */
 }
 static void v101_draw(int look) {
     if (look == L_GLOW) { v115_draw(); return; }

@@ -14,6 +14,7 @@ uint32_t arc_rgba(uint32_t rgb, float a);
 #define ARC_BLACK 0x000000
 typedef struct { uint32_t id; } arc_mesh;    // 0 = none
 typedef struct { uint32_t id; } arc_texture;    // 0 = none (white)
+typedef struct { uint32_t id; } arc_shader;    // 0 = none (0.10.52, see custom shaders)
 typedef struct { float px, py, pz; float nx, ny, nz; uint32_t color; float u, v; } arc_vertex;
 uint32_t arc_vcol(uint32_t rgb);
 ```

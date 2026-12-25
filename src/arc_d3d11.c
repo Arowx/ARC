@@ -9,6 +9,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 
+typedef HRESULT (WINAPI *pD3DCompile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
 static const char *HLSL =
     "cbuffer F : register(b0) { column_major float4x4 vp; float4 eye, ld, lc, amb, fc, fog, rim, screen, misc; column_major float4x4 svp; float4 sh; float4 envt, envh, envb; float4 nlt; float4 tm; column_major float4x4 cvp[3]; float4 cp[3]; float4 shc; column_major float4x4 ivp; float4 soft; float4 clipp, rpar; float4 wm0, wm1, cut0, cut1, cut2, cut3; float4 mlc, mamb, menvt, menvh, menvb; float4 em[5]; float4 lg[4]; };\n"   /* 0.10.44 m...: arc__pass.mlight and so on */
     "float3 toL(float3 c) { c = max(c, 0.0); return float3(c.r < 1.0 ? pow(c.r, 2.2) : c.r, c.g < 1.0 ? pow(c.g, 2.2) : c.g, c.b < 1.0 ? pow(c.b, 2.2) : c.b); }\n"
@@ -177,10 +178,13 @@ static const char *HLSL =
     "            float4 fx0 : TEXCOORD8; float4 fx1 : TEXCOORD9; float4 uvx : TEXCOORD10; };\n"
     "struct VM { float4 pos : SV_Position; float4 c : COLOR; float2 uv : TEXCOORD0; float3 wp : TEXCOORD1; float3 n : TEXCOORD2;\n"
     "            nointerpolation float4 t : TEXCOORD3; nointerpolation float4 par : TEXCOORD4; nointerpolation float4 ext : TEXCOORD5;\n"
-    "            float3 op : TEXCOORD6; nointerpolation float4 fx0 : TEXCOORD7; nointerpolation float4 fx1 : TEXCOORD8; float3 bp : TEXCOORD9; float pm : TEXCOORD10; };\n"
+    "            float3 op : TEXCOORD6; nointerpolation float4 fx0 : TEXCOORD7; nointerpolation float4 fx1 : TEXCOORD8; float3 bp : TEXCOORD9; float pm : TEXCOORD10;\n"
+    "#ifdef ARC_USER\n  nointerpolation float3 org : TEXCOORD11;\n#endif\n};\n"
     "struct VO { float4 pos : SV_Position; float4 c : COLOR; float2 uv : TEXCOORD0; };\n"
     "float4 fix_z(float4 p) { if (misc.y < 0.5) p.z = (p.z + p.w) * 0.5; return p; }\n"   /* 0.7.2 misc.y: reversed-Z, already 0..1 */
     "float3x4 bone(uint b) { uint x = (b % 512) * 3, y = b / 512; return float3x4(bones.Load(int3(x, y, 0)), bones.Load(int3(x + 1, y, 0)), bones.Load(int3(x + 2, y, 0))); }\n"
+    "SamplerState ul_smp0 : register(s7); SamplerState ul_smp1 : register(s8);\n"
+    "/*USER*/"   /* 0.10.52 a custom shader's text goes in here (see d3d_user_ready) */
     "VM vs_mesh(MI i) {\n"
     "  float3 p = i.p, n = i.n;\n"
     "  if (i.ext.y > 0.5) {\n"
@@ -195,6 +199,10 @@ static const char *HLSL =
     "  if (pat[0].x > 0.5) { o.pm = pat[3].w;\n"
     "    if (i.ext.y > 0.5) { float bw = i.w.x; uint jj = i.j.x; if (i.w.y > bw) { bw = i.w.y; jj = i.j.y; } if (i.w.z > bw) { bw = i.w.z; jj = i.j.z; } if (i.w.w > bw) jj = i.j.w;\n"
     "      uint ji = jj & 127u; o.pm = pjm[ji >> 2][ji & 3u]; } }\n"
+    "#ifdef ARC_USER\n  o.org = i.m3.xyz;\n#endif\n"
+    "#ifdef ARC_USER_V\n"
+    "  ul_common(o.uv, wp, p, i.m3.xyz, o.c, o.t.rgb, ul_norm(o.n)); us_vertex(); wp = ui_position; o.wp = wp; o.n = ui_normal;\n"
+    "#endif\n"
     "  if (i.fx0.w > 0.0) {\n"   /* outline hull: out along the normal bent away from the model's origin */
     "    float3 nn = normalize(o.n), cd = wp - i.m3.xyz; float cl = length(cd); float3 dir = cl > 1e-6 ? nn + cd / cl : nn; float dl = length(dir);\n"
     "    wp += (dl > 1e-4 ? dir / dl : nn) * i.fx0.w; o.wp = wp;\n"
@@ -264,6 +272,7 @@ static const char *HLSL =
     "  if (m10.w > 0.5) tx = layers_tex.Sample(smp2, float3(buv, e_layer));\n"   /* 0.9.9 the colour from this draw's layer of the mesh's array */
     "  if (misc.x > 0.5 && tx.a < 0.5) discard;\n"
     "  float3 c = i.c.rgb * tx.rgb;\n"
+    "#ifndef ARC_USER\n"   /* (a custom shader's two textures sit where the detail map and its mask do) */
     "  if (m3.x > 0.5) {\n"   /* 0.8.4 detail map: colour *= lerp(1, 2 d, strength); world plane from the face normal */
     "    float2 du = i.uv;\n"
     "    if (m3.y > 0.0) { float3 fn = abs(cross(ddx(i.wp), ddy(i.wp)));\n"
@@ -275,6 +284,7 @@ static const char *HLSL =
     "      k *= saturate((mk - m5.y) / m5.z); }\n"
     "    c *= 1.0 + (2.0 * d.rgb - 1.0) * k;\n"
     "  }\n"
+    "#endif\n"
     "  float lum = dot(c, float3(0.3, 0.59, 0.11));\n"
     "  float3 base = c * lerp(float3(1, 1, 1), i.t.rgb, i.par.z);\n"
     "  base = lerp(base, i.t.rgb * (0.35 + lum), i.par.x);\n"
@@ -299,19 +309,26 @@ static const char *HLSL =
     "        n = normalize(T * (nm.x * m0.y) + Bo * (nm.y * m0.y) + n * nm.z); }\n"
     "    }\n"
     "  }\n"
+    "  float4 orm = m1.z > 0.5 ? otex.Sample(smp2, i.uv) : float4(1, 1, 1, 1);\n"
+    "  float ao = m2.w > 0.5 ? 1.0 - m0.w * (1.0 - orm.r) : 1.0, s_met = m1.x * orm.b, s_rgh = m1.y * orm.g, s_al = 1.0; bool s_pbr = m0.z > 0.5; float3 s_em = float3(0, 0, 0);\n"
+    "#ifdef ARC_USER_S\n"   /* 0.10.52 the game's surface() */
+    "  if (m2.w < 0.5) { s_met = 0.0; s_rgh = 1.0; }\n"
+    "  ul_common(i.uv, i.wp, i.op, i.org, i.c, i.t.rgb, n); ui_base = base; ui_metallic = s_met; ui_roughness = s_rgh; ui_occlusion = ao; ui_unlit = e_unlit; us_surface();\n"
+    "  base = max(ui_base, 0.0); n = ul_norm(ui_normal); s_em = max(ui_emissive, 0.0); s_met = ui_metallic; s_rgh = ui_roughness; ao = ui_occlusion; s_al = ui_alpha; e_unlit = ui_unlit > 0.5 ? 1.0 : 0.0;\n"
+    "  if (misc.x > 0.5 && s_al < 0.5) discard;\n"
+    "#ifdef ARC_USER_PBR\n  s_pbr = true;\n#endif\n"
+    "#endif\n"
     "  float diff = max(dot(n, ld.xyz), 0.0), d = length(i.wp - eye.xyz), r = 0.0;\n"
     "  float vis = (e_unlit < 0.5 && diff > 0.0) ? shadow_vis(i.wp, n) : 1.0;\n"
     "  if (rim.r + rim.g + rim.b > 0.0) r = pow(1.0 - max(dot(n, normalize(eye.xyz - i.wp)), 0.0), rim.w);\n"
-    "  float4 orm = m1.z > 0.5 ? otex.Sample(smp2, i.uv) : float4(1, 1, 1, 1);\n"
-    "  float ao = m2.w > 0.5 ? 1.0 - m0.w * (1.0 - orm.r) : 1.0;\n"
     "  float3 lit, eb = float3(0, 0, 0); bool ln = mamb.w > 0.5 && e_unlit < 0.5; float tw = ln ? 0.0 : i.t.w; float3 rc0 = rim.rgb * r; if (ln) rc0 = toL(rc0);\n"
     "  if (ln) { eb = toL(base * i.t.w); base = toL(base); }\n"
     "  float3 am = mamb.rgb; if (em[0].x > 0.5 && em[0].z > 0.0 && e_unlit < 0.5) { float3 q = em_tile(em_turned(n), 6.0); if (ln) q = toL(q); am = lerp(am, q * em[0].y, em[0].z); }\n"
     "  if (lg[0].w > 0.5 && e_unlit < 0.5) { float4 q = lg_at(i.wp, n); if (ln) q.rgb = toL(q.rgb); am = lerp(am, q.rgb * lg[1].w, q.a); }\n"
     "  float3 ap = float3(0, 0, 0);\n"   /* 0.10.47: the ambient part (ARC__POST_SSAO_AMB) */
     "  if (e_unlit > 0.5) lit = base * (1.0 + i.t.w);\n"
-    "  else if (m0.z > 0.5) {\n"   /* pbr: GGX highlight from the sun, Fresnel-weighted environment */
-    "    float metal = saturate(m1.x * orm.b), rough = clamp(m1.y * orm.g, 0.045, 1.0);\n"
+    "  else if (s_pbr) {\n"   /* pbr: GGX highlight from the sun, Fresnel-weighted environment */
+    "    float metal = saturate(s_met), rough = clamp(s_rgh, 0.045, 1.0);\n"
     "    float3 V = normalize(eye.xyz - i.wp); float NdotV = max(dot(n, V), 1e-4);\n"
     "    float3 F0 = lerp(float3(0.04, 0.04, 0.04), base, metal), spec = float3(0, 0, 0);\n"
     "    if (diff > 0.0) spec = ggx(n, V, ld.xyz, diff, NdotV, rough, F0) * mlc.rgb * vis;\n"
@@ -319,19 +336,20 @@ static const char *HLSL =
     "    float3 e = env_col(2.0 * NdotV * n.y - V.y), avg = (menvt.rgb + 2.0 * menvh.rgb + menvb.rgb) * 0.25;\n"
     "    e = e + (avg - e) * rough;\n"
     "    float3 envs = e * (F0 + (max(float3(1.0 - rough, 1.0 - rough, 1.0 - rough), F0) - F0) * pow5(1.0 - NdotV)) * ao * menvt.w;\n"
-    "    if (em[0].x > 0.5) { float mr = saturate(m1.y * orm.g); float2 ab = em_fit(mr, NdotV); e = em_reflect(i.wp, 2.0 * NdotV * n - V, mr); if (ln) e = toL(e); envs = e * (F0 * ab.x + ab.y) * ao * em[0].y; }\n"
+    "    if (em[0].x > 0.5) { float mr = saturate(s_rgh); float2 ab = em_fit(mr, NdotV); e = em_reflect(i.wp, 2.0 * NdotV * n - V, mr); if (ln) e = toL(e); envs = e * (F0 * ab.x + ab.y) * ao * em[0].y; }\n"
     "    lit = base * (1.0 - metal) * (am * ao + mlc.rgb * diff * vis) + spec + envs + base * tw + rc0; ap = base * (1.0 - metal) * am * ao + envs;\n"
     "  } else {\n"
     "    lit = base * (am * ao + mlc.rgb * diff * vis + tw) + rc0; ap = base * am * ao;\n"
     "    if (nlt.x > 0.5) lit += local_lights(i.wp, n, base, false, n, 1.0, 1.0, base);\n"
     "  }\n"
     "  if (ln) lit += eb;\n"
+    "#ifdef ARC_USER_S\n  if (ln) s_em = toL(s_em); lit += s_em;\n#endif\n"
     "  if (glw[0].w > 0.5) { float3 gm = etex.Sample(smp2, i.uv).rgb, g = glw[0].rgb * gm.r + glw[1].rgb * gm.g + glw[2].rgb * gm.b; if (ln) g = toL(g); lit += g; }\n"   /* 0.10.15 */
     "  else if (m2.w > 0.5) { float3 g = m2.rgb * (m1.w > 0.5 ? etex.Sample(smp2, i.uv).rgb : float3(1, 1, 1)); if (ln) g = toL(g); lit += g; }\n"
     "  if (glow > 0.0) { int e = (int)i.fx1.z; float3 g = float3(e & 255, (e >> 8) & 255, (e >> 16) & 255) / 255.0 * glow; if (ln) g = toL(g); lit += g; }\n"
     "  if (rpar.x > 0.0 && m6.x > 0.0) {\n"   /* 0.8.7 planar reflection: the mirror pass's picture at this pixel */
     "    float F = 0.6 + 0.4 * pow5(1.0 - max(dot(n, normalize(eye.xyz - i.wp)), 0.0));\n"
-    "    float rr = m0.z > 0.5 ? saturate(m1.y * orm.g) : 0.0;\n"
+    "    float rr = s_pbr && e_unlit < 0.5 ? saturate(s_rgh) : 0.0;\n"
     "    float3 rc = rtex.SampleLevel(smp3, i.pos.xy * rpar.zw + 0.03 * float2(n.x, n.z), min(6.0 * rr, rpar.y)).rgb;\n"
     "    if (ln) rc = toL(rc);\n"
     "    lit = lerp(lit, rc, rpar.x * m6.x * i.c.a * F); ap *= 1.0 - rpar.x * m6.x * i.c.a * F;\n"
@@ -342,7 +360,7 @@ static const char *HLSL =
     "  lit = lerp(lit, float3(1, 1, 1), i.par.y);\n"
     "  float f = fog_f(d);\n"
     "  if (wmv < 1.0) lit = lerp(wm1.rgb, lit, wmv);\n"
-    "  float4 oc = float4(e_addfog > 0.5 ? lit * (1.0 - f) : lerp(lit, fc.rgb, f), misc.x > 0.5 ? 1.0 : tx.a * i.par.w * i.c.a);\n"
+    "  float4 oc = float4(e_addfog > 0.5 ? lit * (1.0 - f) : lerp(lit, fc.rgb, f), misc.x > 0.5 ? 1.0 : tx.a * s_al * i.par.w * i.c.a);\n"
     "  if (misc.x > 1.5) oc.a = saturate(shr * (1.0 - f) / max(dot(oc.rgb, LW), 1e-6));\n"
     "  if (i.fx0.z > 0.0) {\n"   /* hologram (additive) */
     "    float fr = 1.0 - abs(dot(n, normalize(eye.xyz - i.wp))); fr *= fr;\n"
@@ -617,6 +635,7 @@ static struct {
     ID3D11VertexShader *vs_mesh, *vs_line, *vs_quad; ID3D11PixelShader *ps_mesh, *ps_color, *ps_tex;
     ID3D11InputLayout *il_mesh, *il_line, *il_quad;
     ID3D11Buffer *cb_mat;   /* material constants (b2), per batch */
+    ID3D11Buffer *cb_user; pD3DCompile compiler; struct { ID3D11VertexShader *vs; ID3D11PixelShader *ps; int ver; } ush[ARC__MAX_SHADERS]; uint32_t ush_now; int ush_seen;   /* 0.10.52 custom shaders (u_us in b4) */
     ID3D11Buffer *cb_quad; float quad_sdf;   /* 0.10.1 b3: 2D batch constants (distance-field text) */
     ID3D11Buffer *cb, *inst_vb, *line_vb, *ltri_vb, *quad_vb, *imm_vb, *ident_vb, *noskin_vb; size_t inst_cap, line_cap, ltri_cap, quad_cap, imm_cap;
     ID3D11Texture2D *bone_tex; ID3D11ShaderResourceView *bone_srv;
@@ -682,7 +701,6 @@ void arc__d3d11_resize(int w, int h) {
 }
 void arc__d3d11_present(bool vsync) { IDXGISwapChain_Present(D.swap, vsync ? 1 : 0, 0); }
 
-typedef HRESULT (WINAPI *pD3DCompile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
 /* ---- shader cache (0.6.3): compiled shaders kept in the save folder (arc_shaders.d3d11), so later starts skip
    d3dcompiler. Keyed by a hash of the HLSL and ARC's version: any change compiles them all again. --no-shader-cache
    turns it off. File: "ARCSHC1\0", u64 key, u32 count, then per shader u16 name length, name ("entry/target"),
@@ -823,7 +841,7 @@ static bool d3d_init(void) {
     LARGE_INTEGER qf, q0, q1; QueryPerformanceFrequency(&qf); QueryPerformanceCounter(&q0);
     sc_open();
     HMODULE dc = LoadLibraryA("d3dcompiler_47.dll"); if (!dc) dc = LoadLibraryA("d3dcompiler_43.dll");
-    pD3DCompile fn = dc ? (pD3DCompile)(void *)GetProcAddress(dc, "D3DCompile") : NULL;
+    pD3DCompile fn = dc ? (pD3DCompile)(void *)GetProcAddress(dc, "D3DCompile") : NULL; D.compiler = fn;
     ID3DBlob *b_vm = compile(fn, "vs_mesh", "vs_4_0"), *b_vl = compile(fn, "vs_line", "vs_4_0"), *b_vq = compile(fn, "vs_quad", "vs_4_0");
     ID3DBlob *b_pm = compile(fn, "ps_mesh", "ps_4_0"), *b_pc = compile(fn, "ps_color", "ps_4_0"), *b_pt = compile(fn, "ps_tex", "ps_4_0");
     if (!b_vm || !b_vl || !b_vq || !b_pm || !b_pc || !b_pt) { sc_close(); return false; }
@@ -897,6 +915,7 @@ static bool d3d_init(void) {
 
     D.cb = make_buffer(sizeof(d3d_cb), D3D11_BIND_CONSTANT_BUFFER, 1, NULL);
     D.cb_mat = make_buffer(832, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* (0.10.30: btm, the resident draw tint - 1) */   /* (0.9.9: m11; 0.10.1: pat, pjm; 0.10.15: glw) */
+    D.cb_user = make_buffer(176, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* 0.10.52 */
     D.cb_quad = make_buffer(16, D3D11_BIND_CONSTANT_BUFFER, 1, NULL); D.quad_sdf = -1;
     D.cb_post = make_buffer(368, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);
     D.cb_water = make_buffer(sizeof(float) * (ARC__WATER_N + 36), D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* 0.10.37: wt[17] (0.10.42), wx, wv; 0.10.40: wo[6], wy */
@@ -979,7 +998,9 @@ static void d3d_shutdown(void) {
     for (int i = 0; i < ARC__MAX_MESHES; i++) { REL(D.meshes[i].vb); REL(D.meshes[i].ib); REL(D.meshes[i].sb); }
     for (int i = 0; i < ARC__MAX_TEXTURES; i++) { d3d_tex *t = &D.texs[i]; REL(t->srv); REL(t->tex); REL(t->rtv); REL(t->dsv); REL(t->depth); }
     for (int i = 0; i < ARC__MAX_IBUFS; i++) d3d_ibuf_destroy((uint32_t)i);   /* 0.10.30 */
-    REL(D.cb_mat); REL(D.inst_vb); REL(D.imm_vb); REL(D.ident_vb); REL(D.noskin_vb); REL(D.rs_cull_cw); REL(D.line_vb); REL(D.ltri_vb); REL(D.quad_vb); REL(D.cb);
+    REL(D.cb_mat); REL(D.cb_user); for (int i = 0; i < ARC__MAX_SHADERS; i++) { REL(D.ush[i].vs); REL(D.ush[i].ps); D.ush[i].ver = 0; }
+    D.ush_seen = 0;
+    REL(D.inst_vb); REL(D.imm_vb); REL(D.ident_vb); REL(D.noskin_vb); REL(D.rs_cull_cw); REL(D.line_vb); REL(D.ltri_vb); REL(D.quad_vb); REL(D.cb);
     REL(D.bone_srv); REL(D.bone_tex);
     for (int k = 0; k < 3; k++) { REL(D.lt_srv[k]); REL(D.lt_tex[k]); }
     REL(D.lsh_srv); REL(D.lsh_dsv); REL(D.lsh_tex); REL(D.dummy_arr); REL(D.dummy_arr_tex);
@@ -1192,6 +1213,70 @@ static void d3d_material(const arc__mesh_rec *M) {
     ID3D11DeviceContext_PSSetShaderResources(c, 5, 3, srv);
     ID3D11SamplerState *s2 = D.smp[7]; ID3D11DeviceContext_PSSetSamplers(c, 2, 1, &s2);
 }
+/* ---- 0.10.52 custom shaders: ARC's mesh shaders again with the game's functions in them, one pair per shader. Compiled at the
+   start of the first frame after a load or a change, all at once on threads of their own (Microsoft's compiler wants a second or
+   so for each), and kept in the save folder (arc_user_HASH.vso and .pso) so later starts are quick. One the compiler turns down (it should
+   not happen: ARC checked it) draws plain ---- */
+typedef struct { const char *src, *name; char path[2][400]; ID3DBlob *code[2], *err; HANDLE th; uint32_t id; bool old[2]; } d3d_ujob;
+static DWORD WINAPI d3d_user_work(LPVOID p) {
+    static const char *const E[2][2] = { { "vs_mesh", "vs_4_0" }, { "ps_mesh", "ps_4_0" } }; d3d_ujob *J = (d3d_ujob *)p;
+    for (int k = 0; k < 2; k++) {
+        if (J->code[k]) continue;
+        if (!D.compiler || FAILED(D.compiler(J->src, strlen(J->src), J->name, NULL, NULL, E[k][0], E[k][1], D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &J->code[k], &J->err))) { J->code[k] = NULL; return 0; }
+        REL(J->err);
+    }
+    return 0;
+}
+static ID3DBlob *d3d_user_cached(const char *path) {
+    FILE *fp = SC.on ? fopen(path, "rb") : NULL; if (!fp) return NULL;
+    fseek(fp, 0, SEEK_END); long n = ftell(fp); fseek(fp, 0, SEEK_SET); uint8_t *d = n > 32 && n < (16 << 20) ? (uint8_t *)malloc((size_t)n) : NULL;
+    size_t got = d ? fread(d, 1, (size_t)n, fp) : 0; fclose(fp); ID3DBlob *b = got && got == (size_t)n && !memcmp(d, "DXBC", 4) ? mem_blob_make(d, got) : NULL; free(d); return b;
+}
+static void d3d_user_prepare(void) {   /* every shader that is new or changed, whether drawn yet or not */
+    int top = 0; for (int i = 1; i < ARC__MAX_SHADERS; i++) if (arc__shaders[i].used && arc__shaders[i].ok && arc__shaders[i].ver > top) top = arc__shaders[i].ver;
+    if (top <= D.ush_seen) return;
+    D.ush_seen = top; LARGE_INTEGER qf, q0, q1; QueryPerformanceFrequency(&qf); QueryPerformanceCounter(&q0);
+    d3d_ujob *J = (d3d_ujob *)calloc(ARC__MAX_SHADERS, sizeof *J); int n = 0, fresh = 0; if (!J) return;
+    for (uint32_t id = 1; id < ARC__MAX_SHADERS; id++) {
+        const arc__shader_rec *S = &arc__shaders[id]; if (!S->used || !S->ok || D.ush[id].ver == S->ver) continue;
+        char *u = arc__sh_text(S, 2, true); const char *at = strstr(HLSL, "/*USER*/"); size_t a = (size_t)(at - HLSL), l = strlen(u); char *src = (char *)arc__xalloc(strlen(HLSL) + l + 64);
+        strcpy(src, "#define ARC_USER 1\n"); size_t k = strlen(src); memcpy(src + k, HLSL, a); memcpy(src + k + a, u, l); strcpy(src + k + a + l, at); free(u);
+        uint64_t h = 1469598103934665603ull; for (const char *p = src; *p; p++) { h ^= (uint8_t)*p; h *= 1099511628211ull; }
+        d3d_ujob *q = &J[n++]; q->src = src; q->name = S->name; q->id = id;
+        for (int e = 0; e < 2; e++) { snprintf(q->path[e], sizeof q->path[e], "%s/arc_user_%016llx.%cso", arc__save_dir(), (unsigned long long)h, e ? 'p' : 'v'); q->code[e] = d3d_user_cached(q->path[e]); q->old[e] = q->code[e] != NULL; }
+        if (!q->old[0] || !q->old[1]) { fresh++; q->th = CreateThread(NULL, 0, d3d_user_work, q, 0, NULL); if (!q->th) d3d_user_work(q); }
+    }
+    for (int i = 0; i < n; i++) {
+        d3d_ujob *q = &J[i]; uint32_t id = q->id; if (q->th) { WaitForSingleObject(q->th, INFINITE); CloseHandle(q->th); }
+        bool first = !D.ush[id].ver;   /* (an edit reloaded by --hot is not kept on disk) */
+        REL(D.ush[id].vs); REL(D.ush[id].ps); D.ush[id].ver = arc__shaders[id].ver;
+        if (q->code[0] && q->code[1]) {
+            ID3D11Device_CreateVertexShader(D.dev, ID3D10Blob_GetBufferPointer(q->code[0]), ID3D10Blob_GetBufferSize(q->code[0]), NULL, &D.ush[id].vs);
+            ID3D11Device_CreatePixelShader(D.dev, ID3D10Blob_GetBufferPointer(q->code[1]), ID3D10Blob_GetBufferSize(q->code[1]), NULL, &D.ush[id].ps);
+        }
+        if (!D.ush[id].vs || !D.ush[id].ps) fprintf(stderr, "ARC error shader %s: Direct3D turned it down (drawn plain): %s\n", q->name, q->err ? (const char *)ID3D10Blob_GetBufferPointer(q->err) : "?");
+        for (int e = 0; e < 2; e++) { if (first && q->code[e] && !q->old[e] && SC.on) arc_file_write(q->path[e], ID3D10Blob_GetBufferPointer(q->code[e]), ID3D10Blob_GetBufferSize(q->code[e])); REL(q->code[e]); }
+        REL(q->err); free((void *)(uintptr_t)q->src);
+    }
+    free(J); QueryPerformanceCounter(&q1);
+    if (n) arc_log("custom shaders: %d ready, %d compiled (%.0f ms)", n, fresh, (double)(q1.QuadPart - q0.QuadPart) * 1000.0 / (double)qf.QuadPart);
+}
+static bool d3d_user_ready(uint32_t id, const arc__shader_rec *S) { return D.ush[id].ver == S->ver && D.ush[id].vs && D.ush[id].ps; }
+/* the shaders for a batch (NULL: ARC's own), with its numbers and textures; depth: a shadow map, where only a vertex() matters */
+static void d3d_user_use(const arc__frame_data *f, const arc__pass *P, const arc__mesh_batch *mb, bool depth) {
+    ID3D11DeviceContext *c = D.ctx; const arc__shad *sd = mb && mb->shd > 0 && mb->shd <= f->shad_count ? &f->shads[mb->shd - 1] : NULL; const arc__shader_rec *S = sd ? arc__sh_get(sd->shader) : NULL;
+    if (S && ((depth && !S->has_vertex) || !d3d_user_ready(sd->shader, S))) S = NULL;
+    uint32_t id = S ? sd->shader : 0;
+    if (id != D.ush_now) { D.ush_now = id; ID3D11DeviceContext_VSSetShader(c, id ? D.ush[id].vs : D.vs_mesh, NULL, 0); if (!depth) ID3D11DeviceContext_PSSetShader(c, id ? D.ush[id].ps : D.ps_mesh, NULL, 0); }
+    if (!S) return;
+    float us[44]; arc__sh_uniforms(S, sd->args, P, false, us); D3D11_MAPPED_SUBRESOURCE m;
+    if (SUCCEEDED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)D.cb_user, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, us, sizeof us); ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)D.cb_user, 0); }
+    ID3D11DeviceContext_VSSetConstantBuffers(c, 4, 1, &D.cb_user); if (depth) return;
+    ID3D11DeviceContext_PSSetConstantBuffers(c, 4, 1, &D.cb_user);
+    ID3D11ShaderResourceView *sv[ARC__SH_TEXTURES]; ID3D11SamplerState *sm[ARC__SH_TEXTURES];
+    for (int i = 0; i < ARC__SH_TEXTURES; i++) { d3d_tex *t = &D.texs[S->tex[i] && D.texs[S->tex[i]].srv && !D.arr[S->tex[i]] ? S->tex[i] : 1]; sv[i] = t->srv; sm[i] = d3d_sampler(t); }
+    ID3D11DeviceContext_PSSetShaderResources(c, 10, ARC__SH_TEXTURES, sv); ID3D11DeviceContext_PSSetSamplers(c, 7, ARC__SH_TEXTURES, sm);
+}
 static void d3d_scissor(int x0, int y0, int x1, int y1) { D3D11_RECT r = { x0, y0, x1, y1 }; ID3D11DeviceContext_RSSetScissorRects(D.ctx, 1, &r); }
 /* each batch sets its own blend, depth state and opaque flag (0.6.3); left as the solid defaults afterwards */
 static void d3d_draw_batches(const arc__frame_data *f, int first, int count, const arc__pass *P, int pw, int ph) {
@@ -1209,7 +1294,7 @@ static void d3d_draw_batches(const arc__frame_data *f, int first, int count, con
         ID3D11Buffer *ivb = d3d_batch_insts(mb); if (!ivb) continue;
         if (M->mat2[ARC__MAT2_BMODE] > 0.5f) smp = D.smp[((t->flags & ARC_TEX_SMOOTH) ? 1 : 0) | 2 | ((t->flags & ARC_TEX_MIPMAPS) && !t->rtv ? 4 : 0)];   /* 0.8.8: hex / world colour repeats */
         ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &smp);
-        d3d_material(M);
+        d3d_material(M); d3d_user_use(f, P, mb, false);
         if (state != (mb->blend << 4 | mb->depth)) {
             state = mb->blend << 4 | mb->depth;
             ID3D11DeviceContext_OMSetBlendState(c, mb->blend == ARC__MB_ADD ? D.bs_mesh_add : mb->blend ? D.bs[ARC__BLEND_ALPHA] : D.bs[ARC__BLEND_NONE], bf, 0xFFFFFFFF);
@@ -1224,6 +1309,7 @@ static void d3d_draw_batches(const arc__frame_data *f, int first, int count, con
         ID3D11DeviceContext_RSSetState(c, (M->double_sided || (D.cut_on && M->cutaway) || mb->flip == 2) ? D.rs_none : ((mb->flip == 1) ^ (P->mirror != 0)) ? D.rs_cull_cw : D.rs_cull);   /* (0.8.7 mirror passes wind the other way; 0.9.9 cut meshes show their backs: the cap; 0.10.30 flip 2: mixed windings) */
         ID3D11DeviceContext_DrawIndexedInstanced(c, (UINT)dm->icount, (UINT)mb->count, 0, 0, (UINT)mb->first);
     }
+    d3d_user_use(f, P, NULL, false);
     ID3D11DeviceContext_RSSetState(c, D.rs_cull); g_paint.paint_tex = g_paint.tint2 = g_paint.tint3 = 0; g_paint.pat = NULL; g_paint.glow = NULL; g_paint.btint = 0;
     ID3D11DeviceContext_OMSetBlendState(c, D.bs[ARC__BLEND_NONE], bf, 0xFFFFFFFF); ID3D11DeviceContext_OMSetDepthStencilState(c, D.ds_on, 0);
     if (opaque == 0) d3d_pass_cb(P, pw, ph, true);
@@ -1272,8 +1358,10 @@ static void d3d_shadow_pass(const arc__frame_data *f, const arc__pass *P) {
         UINT strides[3] = { sizeof(arc_vertex), dm->sb ? 8u : 0u, sizeof(arc__instance) }, offs[3] = { 0, 0, 0 };
         ID3D11DeviceContext_IASetVertexBuffers(c, 0, 3, vbs, strides, offs);
         ID3D11DeviceContext_IASetIndexBuffer(c, dm->ib, DXGI_FORMAT_R32_UINT, 0);
+        if (mb->shd || D.ush_now) d3d_user_use(f, P, mb, true);   /* 0.10.52 */
         ID3D11DeviceContext_DrawIndexedInstanced(c, (UINT)dm->icount, (UINT)mb->count, 0, 0, (UINT)mb->first);
     }
+    d3d_user_use(f, P, NULL, true);
     }
     ID3D11DeviceContext_RSSetState(c, D.rs_cull);
 }
@@ -1321,8 +1409,10 @@ static void d3d_lshadow_pass(const arc__frame_data *f, const arc__pass *P) {
             UINT strides[3] = { sizeof(arc_vertex), dm->sb ? 8u : 0u, sizeof(arc__instance) }, offs[3] = { 0, 0, 0 };
             ID3D11DeviceContext_IASetVertexBuffers(c, 0, 3, vbs, strides, offs);
             ID3D11DeviceContext_IASetIndexBuffer(c, dm->ib, DXGI_FORMAT_R32_UINT, 0);
+            if (mb->shd || D.ush_now) d3d_user_use(f, P, mb, true);   /* 0.10.52 */
             ID3D11DeviceContext_DrawIndexedInstanced(c, (UINT)dm->icount, (UINT)mb->count, 0, 0, (UINT)mb->first);
         }
+        d3d_user_use(f, P, NULL, true);
     }
     ID3D11DeviceContext_RSSetState(c, D.rs_cull);
     D.lsh_ok = true;
@@ -1550,7 +1640,7 @@ static void d3d_target_post(const arc__frame_data *f, int pi) {
 }
 static void d3d_render(const arc__frame_data *f) {
     if (f->width != D.w || f->height != D.h) arc__d3d11_resize(f->width, f->height);
-    ID3D11DeviceContext *c = D.ctx;
+    ID3D11DeviceContext *c = D.ctx; d3d_user_prepare();   /* 0.10.52 */
     if (f->instance_count) upload(&D.inst_vb, &D.inst_cap, D3D11_BIND_VERTEX_BUFFER, f->instances, sizeof(arc__instance) * (size_t)f->instance_count);
     if (f->imm_count) upload(&D.imm_vb, &D.imm_cap, D3D11_BIND_VERTEX_BUFFER, f->imm, sizeof(arc_vertex) * (size_t)f->imm_count);
     if (f->line_vertex_count) upload(&D.line_vb, &D.line_cap, D3D11_BIND_VERTEX_BUFFER, f->lines, sizeof(arc__line_vertex) * (size_t)f->line_vertex_count);

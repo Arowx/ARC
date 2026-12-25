@@ -274,6 +274,7 @@ static int hot_check(bool force) {
         else if (h->kind == ARC__HOT_MESH) ok = arc__mesh_reload((arc_mesh){ h->id }, h->path);
         else if (h->kind == ARC__HOT_SOUND) ok = arc__sound_reload((arc_sound){ h->id }, h->path);
         else if (h->kind == ARC__HOT_LEVEL) ok = arc__level_hot_reload(h->id, h->path);   /* 0.10.8 */
+        else if (h->kind == ARC__HOT_SHADER) ok = arc__shader_reload(h->id, h->path);   /* 0.10.52 */
         else if (h->kind == ARC__HOT_ANIM) {
             g_hot_on = false; arc_anim f = arc_anim_load(h->path); g_hot_on = true;
             ok = f.id && arc__anim_replace((arc_anim){ h->id }, f);
@@ -1639,6 +1640,8 @@ static void print_help(void) {
          "ARC help   inspector [on|off]      the tunables panel (also the ` key with --dev)\n"
          "ARC help   fps [on|off]            the FPS overlay (also --fps, or F3 with --dev)\n"
          "ARC help   fullscreen [on|off]     full screen or window (also Alt+Enter, F11, --fullscreen)\n"
+         "ARC help   shader                  list the custom shaders and their params; shader check FILE compiles one and says what is wrong;\n"
+         "ARC help   shader NAME PARAM V..   set a param now (V: 1 to 4 numbers or #RRGGBB)\n"
          "ARC help   reload                  reload every asset loaded from disk (with --hot they reload when saved)\n"
          "ARC help   gif FILE.gif N [EVERY] [MAXW]   record N frames (every 2 ticks, at most 480 px wide)\n"
          "ARC help   shots PREFIX N [EVERY]  PNG frames PREFIX_00000.png ...\n"
@@ -2246,6 +2249,7 @@ static bool run_command(const char *line) {
         else printf("ARC frame %s\n", j.buf ? j.buf : "{}");
         fflush(stdout); free(j.buf); return false;
     }
+    if (!strcmp(c, "shader")) { arc__sh_command(argc, argv); return false; }   /* 0.10.52 */
     if (!strcmp(c, "reload")) {                       /* reload every watched asset now (needs --hot) */
         if (!g_hot_on) { printf("ARC error reload needs --hot (or arc_app.hot_reload)\n"); fflush(stdout); return false; }
         int n = hot_check(true); printf("ARC ok reload %d files\n", n); fflush(stdout); return false;

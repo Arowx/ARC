@@ -39,11 +39,11 @@ arc_app arc_main(int argc, char **argv) {
 - [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 36 names
 - [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md) - 4 names
 - [JSON writer (for dump() and tools)](api/json-writer.md) - 14 names
-- [Colours, meshes and materials](api/graphics-meshes.md) - 43 names
+- [Colours, meshes and materials](api/graphics-meshes.md) - 44 names
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
 - [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 66 names
-- [Drawing meshes and mesh styles](api/graphics-drawing.md) - 37 names
+- [Drawing meshes and mesh styles](api/graphics-drawing.md) - 46 names
 - [Skeletal animation](api/graphics-animation.md) - 48 names
 - [Particles, trails, decals and stamps](api/graphics-effects.md) - 34 names
 - [Immediate geometry, quick shapes and 3D lines](api/graphics-shapes.md) - 16 names
@@ -290,6 +290,7 @@ arc_app arc_main(int argc, char **argv) {
 - `ARC_BLACK` _(macro)_
 - `arc_mesh` _(type)_ - 0 = none
 - `arc_texture` _(type)_ - 0 = none (white)
+- `arc_shader` _(type)_ - 0 = none (0.10.52, see custom shaders)
 - `arc_vertex` _(type)_
 - `arc_vcol`
 - `arc_mesh_create` - Upload a mesh to the GPU once; draw it thousands of times per frame (instanced).
@@ -456,6 +457,15 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_mesh_style` _(type)_
 - `arc_mesh_set_glow_mask` - 0.10.15 a mesh's own glow mask, used when a draw's arc_mesh_style.emissive_mask is {0} (a…
 - `arc_mesh_glow_mask`
+- `arc_shader_load` - {0}: no such file.
+- `arc_shader_create` - from a string; {0} with a mistake
+- `arc_shader_destroy`
+- `arc_shader_error` - NULL: fine; {0}: the last one that failed
+- `arc_shader_set` - a param's value from now on, for every draw of the shader this frame (the last value coun…
+- `arc_shader_set_vec`
+- `arc_shader_set_color`
+- `arc_shader_set_texture` - its own flags count (ARC_TEX_REPEAT, _SMOOTH); {0}: white
+- `arc_mesh_set_shader` - every draw of the mesh; {0}: none
 - `arc_mesh_set_texture_array` - 0.9.9: a mesh takes its colour from a texture array (arc_texture_array) instead of its te…
 - `arc_draw_mesh_layer`
 - `arc_tile_cell` _(type)_
