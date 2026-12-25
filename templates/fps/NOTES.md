@@ -34,9 +34,20 @@
   next starts. Score: walker 100 x wave (+50 x wave for a head-shot kill), drone 50 x wave.
 - **Juice:** the gun is drawn in the camera's frame (`draw_gun`: bob, sway from looking, kick, a reload dip, pulled
   back when a wall is within a metre so it never pokes through); `G.kick` lifts the view and opens the crosshair;
-  hit ticks (white) and kill ticks (red) on the crosshair; `arc_popup_text` for scores and HEADSHOT; a red arrow
+  hit ticks (white) and kill ticks (red) on the crosshair; `add_pop` for damage numbers, scores and HEADSHOT; a red arrow
   points at whoever hit you (`G.hurt_dir`); the screen flashes red; shake through the rig; death sinks the camera.
-  Walkers flash white when hit, glow while aiming, and char as they die.
+  Walkers flash white when hit, glow while aiming, char as they die, and blow up.
+  0.10.51: `add_flash` (a light that dies away, with a ring on the floor), `G.punch` (field of view kick), `G.roll` (lean into a
+  sidestep), `G.dip` (landing), `G.hit_stop` (robots hold still for 4 ticks after a head shot, a combo kill or a barrel; you never
+  do), `G.hurt_fx` (colour fringes), flying cases, dust, a heartbeat at 25 health. All of it lives in `G`, so rewinding shows the same.
+- **Power-ups** (`POWERS[]`: name, title, colour, ticks): triple shot, blast rounds, rapid fire and rail gun run for 12 to 15 s of a wave and
+  stack; DAMAGE +25% (up to 6) and MAGAZINE +6 (up to 4) last the run. Every 4th kill drops a timed one (`DROP_EVERY`); after a
+  wave an upgrade falls from the sky, the two in turn. A new one: a row in `POWERS`, and its effect in `fire()`,
+  `shot_damage()` or `tick_hits()`; the drop, the beam, the HUD timer and the gun's glow come from the row.
+- **Combo:** kills within 3 s of each other score x2, x3 ... x5 (`COMBO_TICKS`).
+- **HUD:** `draw_hud`; `hud(x, y, px, ...)` takes sizes for a 720-line window and scales them, so it looks the same in full screen. The font
+  is Chakra Petch Bold (OFL, `assets/fonts/OFL.txt`; keep that file with it), baked with `tools/font_bake.py TTF assets/fonts --sizes 48
+  --sdf --name chakra`. Another font: bake it and change the one `arc_font_load`.
 - **Light** (0.10.48; all four are engine features you can use in any game):
   - `arc_set_linear_light` adds light up as real light adds up; `.exposure` in `arc_set_post` is the brightness knob.
   - `arc_set_real_falloff`: lamps fade with the square of the distance, so intensities are higher than before (a wall lamp 11, the
@@ -64,8 +75,8 @@
   `assets/manifest.json` records every file; `arc_import.py --manifest --game .` re-imports the models from `art/`.
 - **Agent commands:** `look YAW [PITCH]` (degrees), `fire`, `reload_gun` (`reload` is ARC's own asset reload), `tp X Z`, `spawn_at X Z [walker|drone]`
   (awake at once), `barrel X Z`, `wave N`, `clear`, `health N`, `ammo MAG [RESERVE]`, `freeze` (enemies hold still),
-  `god`, `restart`. Mouse look only works while the mouse is captured, so `look` holds in scripted runs.
+  `power KIND` (take it), `drop KIND X Z [HEIGHT]`, `god`, `restart`. KIND: triple, blast, rapid, rail, damage, mag. Mouse look only works while the mouse is captured, so `look` holds in scripted runs.
 - **Tunables:** `speed`, `sensitivity`, `fov` (degrees), `damage`, `fire_rate`, `enemy_speed`.
 - **High score:** kept with `arc_save("best")`.
-- **Tests:** `tests/acceptance.md` has eight blocks: light, mouse look, moving, shooting, ammo, robots fighting back and death, barrels
+- **Tests:** `tests/acceptance.md` has ten blocks: power-ups, drops, light, mouse look, moving, shooting, ammo, robots fighting back and death, barrels
   and pickups, waves and `state_check`.
