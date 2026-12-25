@@ -1,0 +1,13 @@
+// Flat bands of light, as a cartoon has them. sun: the way to the light.
+param vec3 sun = vec3(0.4, 0.8, 0.45);
+param float bands = 3;
+
+void surface() {
+    unlit = 1;
+    float l = dot(normal, normalize(sun)) * 0.5 + 0.5;
+    l = floor(l * bands) / (bands - 1);
+    base = base * mix(vec3(0.45, 0.42, 0.62), vec3(1.05, 1.0, 0.92), saturate(l));
+    float shine = pow(saturate(dot(reflect(-view, normal), normalize(sun))), 40);
+    base += step(0.5, shine) * 0.5;
+    base *= 1 - step(0.72, fresnel(1)) * 0.85;     // an ink line at the edge
+}

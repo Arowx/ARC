@@ -25,6 +25,7 @@
 #include "arc_gfx.c"
 #include "arc_env.c"      /* 0.10.45 */
 #include "arc_lightgrid.c" /* 0.10.46 */
+#include "arc_shader.c"    /* 0.10.52 */
 #include "arc_marker.c"
 #include "arc_scene.c"
 #include "arc_anim.c"

@@ -106,6 +106,9 @@ rem 0.10.37: water (samples\water, Tidepunk)
 cl %CFLAGS% /DARC_HEADLESS_ONLY samples\water\water.c src\arc.c /Fo:build\ /Fe:build\water_headless.exe || exit /b 1
 python tools\arc_check.py tests\water_island_check.md --exe build\water_headless.exe || exit /b 1
 python tools\arc_check.py tests\water_style_check.md --exe build\water_headless.exe || exit /b 1
+rem 0.10.52: custom shaders (samples\looks)
+cl %CFLAGS% /DARC_HEADLESS_ONLY samples\looks\looks.c src\arc.c /Fo:build\ /Fe:build\looks_headless.exe || exit /b 1
+python tools\arc_check.py tests\looks_check.md --exe build\looks_headless.exe || exit /b 1
 rem 0.10.1: review sheets and UI layout (tests\review_game.c)
 cl %CFLAGS% /DARC_HEADLESS_ONLY tests\review_game.c src\arc.c /Fo:build\ /Fe:build\review_headless.exe || exit /b 1
 python tools\arc_check.py tests\review_check.md --exe build\review_headless.exe || exit /b 1

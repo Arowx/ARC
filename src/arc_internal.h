@@ -57,7 +57,7 @@ enum { ARC__MB_OPAQUE = 0, ARC__MB_ALPHA = 1, ARC__MB_ADD = 2 };
    Shadow maps take only batches with blend 0 and depth 0. */
 enum { ARC__Z_LESS = 0, ARC__Z_ALWAYS = 1, ARC__Z_GREATER = 2, ARC__Z_FUNC = 3, ARC__Z_NOWRITE = 4 };
 typedef struct { uint32_t mesh; int first, count; int flip; int blend; int depth;
-                 uint32_t paint_tex, tint2, tint3; int pat; int glow;
+                 uint32_t paint_tex, tint2, tint3; int pat; int glow; int shd;
                  uint32_t ibuf, btint; } arc__mesh_batch;
 /* 0.10.30 ibuf: 0 = the copies are the frame's instances[first .. first + count - 1]; else a GPU-resident buffer
    (arc_instances id) and first / count index into it (the backend's own copy, see arc__backend.ibuf_*); such
@@ -67,6 +67,21 @@ typedef struct { uint32_t mesh; int first, count; int flip; int blend; int depth
 /* 0.10.15 a glow scheme (arc_mesh_style.emissive_mask): the mask texture and each channel's colour x strength (c[i][3] unused) */
 #define ARC__MAX_GLOWS 256
 typedef struct { uint32_t tex; float c[3][4]; } arc__glow;
+/* 0.10.52 custom shaders (arc_shader.c). A batch's shader is index + 1 in arc__frame_data.shads: which shader and its args */
+#define ARC__MAX_SHADERS 64
+#define ARC__MAX_SHADS   1024
+#define ARC__SH_PARAMS   8
+#define ARC__SH_TEXTURES 2     /* they sit where the detail map and its mask do (a mesh with a shader has no detail map): the GL shader has no sampler to spare */
+typedef struct { uint32_t shader; float args[4]; } arc__shad;
+typedef struct { char name[40]; int type; bool color, set; float def[4], v[4]; } arc__sh_param;   /* type: how many numbers */
+typedef struct {
+    bool used, ok, has_surface, has_vertex, pbr, uses_alpha, tex_in_helper; int blend;   /* pbr: it sets metallic or roughness */
+    char name[200], err[480];
+    int ver, nparam, ntex; arc__sh_param param[ARC__SH_PARAMS]; char tname[ARC__SH_TEXTURES][40]; uint32_t tex[ARC__SH_TEXTURES];
+    void *code; int ncode, pc_surface, pc_vertex; float *regs;                           /* the CPU's program */
+    char *t_common, *t_surface, *t_vertex;                                               /* the GPU's text */
+} arc__shader_rec;
+typedef struct { float uv[2], world[3], local[3], origin[3], vcolor[4], tint[3], normal[3], base[3], emissive[3], metallic, roughness, occlusion, alpha, unlit; } arc__sh_point;
 /* 0.10.1 a paint pattern as the shaders take it (see arc_paint_pattern): p[0] kind, 1/scale, width, offset; p[1] cos, sin
    of the angle, cross, armour; p[2] colour, w unused; p[3] noise offset xyz, w: a static mesh is in the part mask.
    jm[j]: joint j's part is in the mask (1) or not (0). */
@@ -272,6 +287,7 @@ typedef struct {
     const uint32_t *light_tiles; const uint8_t *light_index;   /* per-pass tile tables and light lists (see arc__pass) */
     const float *lsh_vp; const int *lsh_faces; int lsh_count, lsh_res;   /* 0.9.5 light shadow faces (see arc__pass.lsh_n) */
     const arc__pattern *pats; int pat_count; /* 0.10.1 paint patterns (arc__mesh_batch.pat) */
+    const arc__shad *shads; int shad_count;  /* 0.10.52 custom shaders (arc__mesh_batch.shd) */
     const arc__glow *glows; int glow_count;  /* 0.10.15 glow schemes (arc__mesh_batch.glow) */
     bool targets_only;                       /* run passes into render targets, leave the screen alone */
     bool screen_only;                        /* the reverse: targets already hold this frame's drawing */
@@ -351,10 +367,11 @@ typedef struct {
     uint32_t layers_tex; float mat3[8];   /* 0.9.6 splat: a texture array (never owned) and ARC__MAT3_* (layers_tex 0 = off) */
     uint8_t layers_mode;                  /* 0.9.9: 0 splat; 1 the colour from layers_tex at each instance's layer (arc_mesh_set_texture_array) */
     /* 0.7.1 background loading: pending = the loader's serial while the mesh is queued (vcount 0: draws nothing);
-       pend_set: settings the game made meanwhile (1 texture, 2 material, 4 double-sided, 8 shadow, 32 glow mask), kept at the end */
+       pend_set: settings the game made meanwhile (1 texture, 2 material, 4 double-sided, 8 shadow, 32 glow mask, 64 shader), kept at the end */
     uint32_t pending; uint8_t pend_set;   /* (0.8.7: 16 reflection settings) */
     float reflect; bool unreflected;       /* 0.8.7 planar reflections: amount 0..1; left out of the mirror pass */
     bool cutaway;                          /* 0.9.9 cut by arc_set_cutaway */
+    uint32_t shader;                       /* 0.10.52 arc_mesh_set_shader (0 = none) */
     uint32_t glow_tex; bool glow_owned;    /* 0.10.15 the mesh's own glow mask (arc_mesh_set_glow_mask; owned when loaded from the .arcm) */
 } arc__mesh_rec;
 /* mat[]: has normal map, normal scale, pbr, occlusion | metallic, roughness, has orm, has emissive map | emissive rgb, 0.
@@ -696,7 +713,18 @@ void arc__gif_frame(arc__gif *g, const uint8_t *rgba);
 bool arc__gif_end(arc__gif *g);
 
 /* hot reload of assets (arc_core.c watches, the loaders reload in place) */
-enum { ARC__HOT_TEXTURE = 1, ARC__HOT_MESH, ARC__HOT_ANIM, ARC__HOT_SOUND, ARC__HOT_LEVEL };
+extern arc__shader_rec arc__shaders[ARC__MAX_SHADERS];   /* 0.10.52 */
+arc__shader_rec *arc__sh_get(uint32_t id);               /* NULL: gone or never compiled */
+void arc__sh_uniforms(const arc__shader_rec *S, const float args[4], const arc__pass *P, bool gl, float out[44]);
+char *arc__sh_text(const arc__shader_rec *S, int stage, bool hlsl);
+void arc__sh_bind(arc__shader_rec *S, const float args[4], const arc__pass *P, void (*tex)(const arc__tex_rec *, float, float, float, float *));
+void arc__sh_vertex(arc__shader_rec *S, arc__sh_point *q);
+bool arc__sh_surface(arc__shader_rec *S, arc__sh_point *q, float uv_ratio);
+bool arc__sh_compile(arc__shader_rec *S, const char *src, char *err, size_t errn);
+bool arc__shader_reload(uint32_t id, const char *path);
+void arc__sh_frame_json(arc_json *j);
+void arc__sh_command(int argc, const char **argv);
+enum { ARC__HOT_TEXTURE = 1, ARC__HOT_MESH, ARC__HOT_ANIM, ARC__HOT_SOUND, ARC__HOT_LEVEL, ARC__HOT_SHADER };
 void arc__hot_watch(int kind, uint32_t id, const char *path);
 void arc__hot_watch_ex(int kind, uint32_t id, const char *path, bool from_pack);   /* 0.7.1: a file the loader read */
 /* 0.7.1: thread-safe reads for the loader (packs first, like arc_file_read): malloc'd, NUL-terminated */

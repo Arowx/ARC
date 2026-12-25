@@ -4,6 +4,7 @@
 *.sh text eol=lf
 *.py text eol=lf
 *.arclvl text eol=lf
+*.arcshader text eol=lf
 # Binary assets
 *.png binary
 *.jpg binary

@@ -1,0 +1,10 @@
+// Eaten away from the top, with a burning edge. args.x: how far, 0 to 1.
+param color ember = #FF9030;
+
+void surface() {
+    float h = 0.5 - local_pos.y + (noise(local_pos * 9) - 0.5) * 0.35;     // 0 at the top .. 1
+    float left = h - args.x * 1.4 + 0.2;
+    if (left < 0) discard;
+    emissive = ember * (1 - smoothstep(0, 0.07, left)) * 4;
+    base = mix(base * 0.2, base, smoothstep(0.03, 0.25, left));
+}

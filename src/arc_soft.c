@@ -173,6 +173,7 @@ typedef struct {                       /* what stays the same over one instance 
     bool cut, back, flipw;             /* 0.9.9 cutaway on this mesh; the triangle being drawn faces away; winding flipped */
     const arc__tex_rec *pt; float pt2[4], pt3[4]; bool pt3on;   /* 0.8.8 the batch's paint mask and second colour (NULL = none) */
     const arc__tex_rec *gt; float gc[3][4];   /* 0.10.15 the batch's glow mask (NULL = none) and its groups' colour x strength */
+    arc__shader_rec *sh;                 /* 0.10.52 the batch's custom shader with a surface() (NULL = none) */
     const arc__pattern *pat; int paxis;   /* 0.10.1 the batch's paint pattern (NULL = none); this triangle's face axis (bind pose) */
     const arc__tex_rec *sl[ARC__MAX_LAYERS]; const float *m3; int nsl;   /* 0.9.6 splat layers (CPU copies), ARC__MAT3_*, count (0 = off) */
 } shade_ctx;
@@ -468,6 +469,7 @@ static float wmask_m(const arc__pass *P, float wx, float wz) {
     float m01 = px[((size_t)z1 * t->w + x0) * 4] / 255.0f, m11 = px[((size_t)z1 * t->w + x1) * 4] / 255.0f;
     float a = m00 + (m10 - m00) * fx, b = m01 + (m11 - m01) * fx; return a + (b - a) * fz;
 }
+static void soft_sh_tex(const arc__tex_rec *t, float uvr, float u, float v, float out[4]) { sample_lod(t, lod_for(t, uvr), u, v, out); }   /* 0.10.52 */
 static const float g_bayer4[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, int dlod, int mlod, int blod, float out[4], bool *discard) {
     const arc__pass *P = C->P; const arc__instance *in = C->in; const float *mat = C->mat;
@@ -572,10 +574,22 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
             n = arc_v3_norm(arc_v3_add(arc_v3_add(arc_v3_scale(T, tx3), arc_v3_scale(Bo, ty3)), arc_v3_scale(n, tz3)));
         }
     }
-    float diff = arc_maxf(n.x * P->light_dir[0] + n.y * P->light_dir[1] + n.z * P->light_dir[2], 0.0f);
     arc_v3 wp = arc_v3_make(at[A_WX], at[A_WY], at[A_WZ]);
+    float orm[4] = { 1, 1, 1, 1 }; if (mat && C->mt[1]) sample_lod(C->mt[1], lod_for(C->mt[1], uv_ratio), at[A_U], at[A_V], orm);
+    float ao = mat ? 1.0f - mat[ARC__MAT_OCC] * (1.0f - orm[0]) : 1.0f, s_met = mat ? mat[ARC__MAT_METAL] * orm[2] : 0.0f, s_rgh = mat ? mat[ARC__MAT_ROUGH] * orm[1] : 1.0f, s_al = 1.0f, s_em[3] = { 0, 0, 0 };
+    bool pbr = mat && mat[ARC__MAT_PBR] > 0.5f, unl = arc__ext_unlit(in->extra);
+    if (C->sh) {   /* 0.10.52 the game's surface() */
+        arc__sh_point q; q.uv[0] = at[A_U]; q.uv[1] = at[A_V]; memcpy(q.world, at + A_WX, 12); memcpy(q.local, at + A_OX, 12); memcpy(q.origin, in->model + 12, 12);
+        memcpy(q.vcolor, at + A_R, 16); memcpy(q.tint, in->tint, 12); q.normal[0] = n.x; q.normal[1] = n.y; q.normal[2] = n.z; memcpy(q.base, bc, 12);
+        q.metallic = s_met; q.roughness = s_rgh; q.occlusion = ao; q.unlit = unl ? 1.0f : 0.0f;
+        if (!arc__sh_surface(C->sh, &q, uv_ratio) || (C->blend == ARC__MB_OPAQUE && q.alpha < 0.5f)) { *discard = true; return; }
+        memcpy(bc, q.base, 12); for (int ch = 0; ch < 3; ch++) bc[ch] = arc_maxf(bc[ch], 0); n = arc_v3_norm(arc_v3_make(q.normal[0], q.normal[1], q.normal[2])); memcpy(s_em, q.emissive, 12);
+        s_met = q.metallic; s_rgh = q.roughness; ao = q.occlusion; s_al = q.alpha; unl = q.unlit > 0.5f; if (C->sh->pbr) pbr = true;
+    }
+    if (unl) pbr = false;
+    float diff = arc_maxf(n.x * P->light_dir[0] + n.y * P->light_dir[1] + n.z * P->light_dir[2], 0.0f);
     float dist = arc_v3_dist(wp, P->eye), rim = 0;
-    float vis = (!arc__ext_unlit(in->extra) && diff > 0) ? shadow_vis(P, wp, n) : 1.0f;
+    float vis = (!unl && diff > 0) ? shadow_vis(P, wp, n) : 1.0f;
     if (P->rim[0] > 0 || P->rim[1] > 0 || P->rim[2] > 0) {
         arc_v3 V = arc_v3_norm(arc_v3_sub(P->eye, wp));
         rim = powf(1.0f - arc_maxf(arc_v3_dot(n, V), 0.0f), P->rim[3]);
@@ -585,19 +599,16 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
         if (P->fog[3] > 0) { float k = P->fog[3] * dist; fog = 1.0f - expf(-k * k); }
         else fog = arc_clampf((dist - P->fog[0]) * P->fog[1], 0, 1);
     }
-    float orm[4] = { 1, 1, 1, 1 }, em[4] = { 1, 1, 1, 1 };
-    if (mat && C->mt[1]) sample_lod(C->mt[1], lod_for(C->mt[1], uv_ratio), at[A_U], at[A_V], orm);
+    float em[4] = { 1, 1, 1, 1 };
     if (mat && C->mt[2]) sample_lod(C->mt[2], lod_for(C->mt[2], uv_ratio), at[A_U], at[A_V], em);
     float gm[4] = { 0, 0, 0, 0 };
     if (C->gt) sample_lod(C->gt, lod_for(C->gt, uv_ratio), at[A_U], at[A_V], gm);   /* 0.10.15 */
-    float ao = mat ? 1.0f - mat[ARC__MAT_OCC] * (1.0f - orm[0]) : 1.0f;
-    bool pbr = mat && mat[ARC__MAT_PBR] > 0.5f && !arc__ext_unlit(in->extra);
-    bool ln = P->mamb[3] > 0.5f && !arc__ext_unlit(in->extra); float eb[3] = { 0, 0, 0 }, tw = ln ? 0.0f : in->tint[3];   /* 0.10.44 linear light (see arc__pass.mamb) */
+    bool ln = P->mamb[3] > 0.5f && !unl; float eb[3] = { 0, 0, 0 }, tw = ln ? 0.0f : in->tint[3];   /* 0.10.44 linear light (see arc__pass.mamb) */
     if (ln) for (int ch = 0; ch < 3; ch++) { eb[ch] = in->tint[3] > 0 ? arc__to_linear(bc[ch] * in->tint[3]) : 0.0f; bc[ch] = arc__to_linear(bc[ch]); }
     float spec[3] = { 0, 0, 0 }, envs[3] = { 0, 0, 0 }, metal = 0;
     if (pbr) {                               /* GGX highlight from the sun, Fresnel-weighted environment */
-        metal = arc_clampf(mat[ARC__MAT_METAL] * orm[2], 0, 1);
-        float rough = arc_clampf(mat[ARC__MAT_ROUGH] * orm[1], 0.045f, 1.0f);
+        metal = arc_clampf(s_met, 0, 1);
+        float rough = arc_clampf(s_rgh, 0.045f, 1.0f);
         arc_v3 V = arc_v3_norm(arc_v3_sub(P->eye, wp));
         float NdotV = arc_maxf(arc_v3_dot(n, V), 1e-4f);
         float base0[3];
@@ -617,23 +628,23 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
             envs[ch] = ec * (F0[ch] + (mx - F0[ch]) * fr) * ao * P->menv[3];
         }
         if (P->em[0] > 0.5f) {   /* 0.10.45 */
-            float mr = arc_clampf(mat[ARC__MAT_ROUGH] * orm[1], 0, 1), A, B, q[3]; em_fit(mr, NdotV, &A, &B);
+            float mr = arc_clampf(s_rgh, 0, 1), A, B, q[3]; em_fit(mr, NdotV, &A, &B);
             em_reflect(P, wp, arc_v3_sub(arc_v3_scale(n, 2 * NdotV), V), mr, q);
             for (int ch = 0; ch < 3; ch++) envs[ch] = (ln ? arc__to_linear(q[ch]) : q[ch]) * (F0[ch] * A + B) * ao * P->em[1];
         }
     }
     float pl[3] = { 0, 0, 0 };   /* plain materials: point and spot lights, diffuse only */
-    if (!pbr && P->nlights && !arc__ext_unlit(in->extra)) {
+    if (!pbr && P->nlights && !unl) {
         float kd[3];
         for (int ch = 0; ch < 3; ch++) kd[ch] = bc[ch];
         local_lights(P, wp, n, kd, false, n, 1, 1, kd, pl);
     }
     float amb[3] = { P->mamb[0], P->mamb[1], P->mamb[2] };
-    if (P->em[0] > 0.5f && P->em[2] > 0 && !arc__ext_unlit(in->extra)) {   /* 0.10.45 ambient from the map */
+    if (P->em[0] > 0.5f && P->em[2] > 0 && !unl) {   /* 0.10.45 ambient from the map */
         float q[3]; em_tile(P, em_turned(P, n), 6, q);
         for (int ch = 0; ch < 3; ch++) amb[ch] += ((ln ? arc__to_linear(q[ch]) : q[ch]) * P->em[1] - amb[ch]) * P->em[2];
     }
-    if (P->lgrid && !arc__ext_unlit(in->extra)) {   /* 0.10.46 bounced light */
+    if (P->lgrid && !unl) {   /* 0.10.46 bounced light */
         float q[3], a = arc__lg_sample(P->lg, arc__textures[P->lgrid].rgba, wp, n, q);
         if (a > 0) for (int ch = 0; ch < 3; ch++) amb[ch] += ((ln ? arc__to_linear(q[ch]) : q[ch]) * P->lg[7] - amb[ch]) * a;
     }
@@ -642,7 +653,7 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
         arc_v3 V = arc_v3_norm(arc_v3_sub(P->eye, wp));
         float nv = 1.0f - arc_maxf(arc_v3_dot(n, V), 0.0f), F = 0.6f + 0.4f * pow5(nv);
         rw = P->refl[0] * C->ramt * at[A_A] * F;
-        float rough = pbr ? arc_clampf(mat[ARC__MAT_ROUGH] * orm[1], 0, 1) : 0.0f, lod = arc_minf(6.0f * rough, P->refl[1]);
+        float rough = pbr ? arc_clampf(s_rgh, 0, 1) : 0.0f, lod = arc_minf(6.0f * rough, P->refl[1]);
         float u = ((float)C->px + 0.5f) * P->refl[2] + 0.03f * n.x, v = ((float)C->py + 0.5f) * P->refl[3] + 0.03f * n.z;
         int l0 = (int)lod; float lf = lod - (float)l0, a0[4], a1[4];
         sample_lod(C->rt, l0, u, v, a0);
@@ -653,15 +664,16 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
     for (int ch = 0; ch < 3; ch++) {
         float base = bc[ch];
         float lit;
-        if (arc__ext_unlit(in->extra)) lit = base * (1.0f + in->tint[3]);
+        if (unl) lit = base * (1.0f + in->tint[3]);
         else if (pbr) lit = base * (1.0f - metal) * (amb[ch] * ao + P->mlight[ch] * diff * vis) + spec[ch] + envs[ch] + base * tw + (ln ? 0.0f : P->rim[ch] * rim);
         else lit = base * (amb[ch] * ao + P->mlight[ch] * diff * vis + tw) + pl[ch] + (ln ? 0.0f : P->rim[ch] * rim);
         if (ln) lit += eb[ch] + arc__to_linear(P->rim[ch] * rim);
         if (C->gt) { float g = C->gc[0][ch] * gm[0] + C->gc[1][ch] * gm[1] + C->gc[2][ch] * gm[2]; lit += ln ? arc__to_linear(g) : g; }   /* 0.10.15: in place of the emissive map */
         else if (mat) { float g = mat[ARC__MAT_ER + ch] * em[ch]; lit += ln ? arc__to_linear(g) : g; }
+        if (C->sh && s_em[ch] > 0) lit += ln ? arc__to_linear(s_em[ch]) : s_em[ch];   /* 0.10.52 */
         if (glow > 0) { int e = (int)fx[6]; float g = (float)((e >> (8 * ch)) & 0xFF) / 255.0f * glow; lit += ln ? arc__to_linear(g) : g; }
         if (rw > 0) lit += ((ln ? arc__to_linear(rc[ch]) : rc[ch]) - lit) * rw;
-        if (!arc__ext_unlit(in->extra)) la += LW[ch] * (base * (1.0f - metal) * amb[ch] * ao + envs[ch]) * (1.0f - rw);
+        if (!unl) la += LW[ch] * (base * (1.0f - metal) * amb[ch] * ao + envs[ch]) * (1.0f - rw);
         ls += LW[ch] * lit;
         if (ln) lit = arc__from_linear(lit);
         le += LW[ch] * lit;
@@ -673,7 +685,7 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
     if (C->blend == ARC__MB_OPAQUE) {
         ((shade_ctx *)C)->share = arc_clampf(la / arc_maxf(ls, 1e-6f), 0, 1) * arc_clampf(le * (1.0f - in->params[1]) * wmv * (1.0f - fog) / arc_maxf(lo, 1e-6f), 0, 1);
     }
-    out[3] = tx[3] * in->params[3] * (C->blend == ARC__MB_OPAQUE ? 1.0f : at[A_A]);   /* see-through: vertex alpha too */
+    out[3] = tx[3] * s_al * in->params[3] * (C->blend == ARC__MB_OPAQUE ? 1.0f : at[A_A]);   /* see-through: vertex alpha too */
     if (fx[2] > 0) {   /* hologram (additive) */
         arc_v3 V = arc_v3_norm(arc_v3_sub(P->eye, wp)); float fr = 1.0f - fabsf(arc_v3_dot(n, V)); fr *= fr;
         float line = 0.5f + 0.5f * sinf(60.0f * wp.y - 6.0f * P->time), k = (0.6f + 0.8f * fr) * (0.7f + 0.3f * line);
@@ -874,6 +886,24 @@ static const arc__instance *soft_batch_base(const arc__frame_data *f, const arc_
     struct sib_fwd *b = soft_sib(mb->ibuf);
     return b && b->d && mb->first + mb->count <= b->cap ? b->d + mb->first : NULL;
 }
+/* 0.10.52 a vertex through the game's vertex(): wp and n (world) in and out */
+static void soft_sh_vertex(arc__shader_rec *sh, const arc_vertex *v, const arc__instance *in, arc_v3 p, arc_v3 *wp, arc_v3 *n) {
+    arc__sh_point q; q.world[0] = wp->x; q.world[1] = wp->y; q.world[2] = wp->z; q.normal[0] = n->x; q.normal[1] = n->y; q.normal[2] = n->z; q.local[0] = p.x; q.local[1] = p.y; q.local[2] = p.z;
+    q.uv[0] = (1.0f + in->uvx[0]) * v->u + in->uvx[1] * v->v + in->fx[4]; q.uv[1] = in->uvx[2] * v->u + (1.0f + in->uvx[3]) * v->v + in->fx[5];
+    for (int i = 0; i < 4; i++) q.vcolor[i] = (float)((v->color >> (8 * i)) & 0xFF) / 255.0f;
+    memcpy(q.origin, in->model + 12, 12); memcpy(q.tint, in->tint, 12); arc__sh_vertex(sh, &q);
+    *wp = arc_v3_make(q.world[0], q.world[1], q.world[2]); *n = arc_v3_make(q.normal[0], q.normal[1], q.normal[2]);
+}
+static arc__shader_rec *soft_sh_moves(const arc__frame_data *f, const arc__pass *P, const arc__mesh_batch *mb) {   /* a shadow pass's: bound, or NULL when the shape is the mesh's own */
+    const arc__shad *sd = mb->shd > 0 && mb->shd <= f->shad_count ? &f->shads[mb->shd - 1] : NULL; arc__shader_rec *sh = sd ? arc__sh_get(sd->shader) : NULL;
+    if (!sh || !sh->has_vertex) return NULL;
+    arc__sh_bind(sh, sd->args, P, NULL); return sh;
+}
+static arc_v3 soft_sh_shadow(arc__shader_rec *sh, const arc_vertex *v, const arc__instance *in, const arc_m4 *M, arc_v3 p, arc_v3 nn) {   /* the moved vertex, world */
+    arc_v3 wp = arc_m4_mul_point(*M, p); const float *m = M->m;
+    arc_v3 n = arc_v3_norm(arc_v3_make(m[0] * nn.x + m[4] * nn.y + m[8] * nn.z, m[1] * nn.x + m[5] * nn.y + m[9] * nn.z, m[2] * nn.x + m[6] * nn.y + m[10] * nn.z));
+    soft_sh_vertex(sh, v, in, p, &wp, &n); return wp;
+}
 static void draw_batch(const arc__frame_data *f, const arc__pass *P, const arc__mesh_batch *mb, int blend) {
     const arc__instance *base = mb ? soft_batch_base(f, mb) : NULL;
     if (mb && !base) return;
@@ -916,6 +946,9 @@ static void draw_batch(const arc__frame_data *f, const arc__pass *P, const arc__
     }
     C.pat = (mb && mb->pat > 0 && mb->pat <= f->pat_count) ? &f->pats[mb->pat - 1] : NULL; C.paxis = 2;   /* 0.10.1 */
     S.na = C.pat ? A_COUNT : A_BASE;
+    const arc__shad *sd = mb && mb->shd > 0 && mb->shd <= f->shad_count ? &f->shads[mb->shd - 1] : NULL; arc__shader_rec *sh = sd ? arc__sh_get(sd->shader) : NULL;   /* 0.10.52 */
+    if (sh) { arc__sh_bind(sh, sd->args, P, soft_sh_tex); C.dt = C.mk = NULL; }
+    C.sh = sh && sh->has_surface ? sh : NULL;
     if (vcount > tmp_cap) { tmp_cap = vcount; tmp = (v3 *)realloc(tmp, sizeof(v3) * (size_t)tmp_cap); }
     for (int k = 0; k < count; k++) {
         const arc__instance *in = mb ? &base[k] : &ident;
@@ -955,6 +988,9 @@ static void draw_batch(const arc__frame_data *f, const arc__pass *P, const arc__
             arc_v3 n = arc_v3_norm(arc_v3_make(model.m[0] * nn.x + model.m[4] * nn.y + model.m[8] * nn.z,
                                                model.m[1] * nn.x + model.m[5] * nn.y + model.m[9] * nn.z,
                                                model.m[2] * nn.x + model.m[6] * nn.y + model.m[10] * nn.z));
+            if (sh && sh->has_vertex) {   /* 0.10.52 */
+                soft_sh_vertex(sh, v, in, p, &wp, &n); c = arc_m4_mul_v4(P->view_proj, (arc_v4){ wp.x, wp.y, wp.z, 1 }); n = arc_v3_norm(n);
+            }
             if (in->fx[3] > 0) {   /* outline hull: out along the normal bent away from the model's origin (hard-edged meshes open up too) */
                 arc_v3 cd = arc_v3_sub(wp, arc_v3_make(model.m[12], model.m[13], model.m[14])); float cl = arc_v3_len(cd);
                 arc_v3 dir = cl > 1e-6f ? arc_v3_add(n, arc_v3_scale(cd, 1.0f / cl)) : n; float dl = arc_v3_len(dir);
@@ -1340,6 +1376,7 @@ static void shadow_cascade(const arc__frame_data *f, const arc__pass *P, int ci,
         const arc__tex_rec *tex = (M->texture && arc__textures[M->texture].used && !M->layers_tex) ? &arc__textures[M->texture] : NULL;   /* (0.9.6 a splat map is no cut-out) */
         if (M->vcount > tv_cap) { tv_cap = M->vcount; tv = (float *)realloc(tv, sizeof(float) * 8 * (size_t)tv_cap); }
         const arc__instance *base = soft_batch_base(f, mb); if (!base) continue;
+        arc__shader_rec *sh = soft_sh_moves(f, P, mb);   /* 0.10.52 */
         for (int k = 0; k < mb->count; k++) {
             const arc__instance *in = &base[k];
             if (arc__ext_unlit(in->extra) || in->fx[3] > 0) continue;
@@ -1348,7 +1385,7 @@ static void shadow_cascade(const arc__frame_data *f, const arc__pass *P, int ci,
             S.sdis = in->fx[0];
             int bone0 = (M->skin && in->extra[1] > 0.5f) ? (int)in->extra[0] : -1;
             for (int i = 0; i < M->vcount; i++) {
-                const arc_vertex *v = &M->v[i]; arc_v3 p = arc_v3_make(v->px, v->py, v->pz);
+                const arc_vertex *v = &M->v[i]; arc_v3 p = arc_v3_make(v->px, v->py, v->pz), nn = arc_v3_make(v->nx, v->ny, v->nz);
                 if (bone0 >= 0) {
                     const uint8_t *sk = M->skin + (size_t)i * 8; float m[12] = { 0 };
                     for (int j = 0; j < 4; j++) {
@@ -1358,8 +1395,9 @@ static void shadow_cascade(const arc__frame_data *f, const arc__pass *P, int ci,
                         for (int q = 0; q < 12; q++) m[q] += B[q] * w;
                     }
                     p = arc_v3_make(m[0] * p.x + m[1] * p.y + m[2] * p.z + m[3], m[4] * p.x + m[5] * p.y + m[6] * p.z + m[7], m[8] * p.x + m[9] * p.y + m[10] * p.z + m[11]);
+                    nn = arc_v3_make(m[0] * nn.x + m[1] * nn.y + m[2] * nn.z, m[4] * nn.x + m[5] * nn.y + m[6] * nn.z, m[8] * nn.x + m[9] * nn.y + m[10] * nn.z);
                 }
-                arc_v3 c = arc_m4_mul_point(mvp, p);
+                arc_v3 c = sh ? arc_m4_mul_point(svp, soft_sh_shadow(sh, v, in, &model, p, nn)) : arc_m4_mul_point(mvp, p);
                 float *o = tv + (size_t)i * 8;
                 o[0] = (c.x * 0.5f + 0.5f) * (float)n + (float)S.sx0; o[1] = (c.y * 0.5f + 0.5f) * (float)n + (float)S.sy0; o[2] = c.z * 0.5f + 0.5f; o[3] = v->u; o[4] = v->v;
                 o[5] = p.x; o[6] = p.y; o[7] = p.z;
@@ -1402,6 +1440,7 @@ static void lshadow_pass(const arc__frame_data *f, const arc__pass *P) {
             g_lsh_tex = (M->texture && arc__textures[M->texture].used && !M->layers_tex) ? &arc__textures[M->texture] : NULL;
             if (M->vcount > cv_cap) { cv_cap = M->vcount; cv = (float *)realloc(cv, sizeof(float) * 9 * (size_t)cv_cap); }
             const arc__instance *base = soft_batch_base(f, mb); if (!base) continue;
+            arc__shader_rec *sh = soft_sh_moves(f, P, mb);   /* 0.10.52 */
             for (int k = 0; k < mb->count; k++) {
                 const arc__instance *in = &base[k];
                 if (arc__ext_unlit(in->extra) || in->fx[3] > 0) continue;
@@ -1410,7 +1449,7 @@ static void lshadow_pass(const arc__frame_data *f, const arc__pass *P) {
                 S.sdis = in->fx[0];
                 int bone0 = (M->skin && in->extra[1] > 0.5f) ? (int)in->extra[0] : -1;
                 for (int i = 0; i < M->vcount; i++) {
-                    const arc_vertex *v = &M->v[i]; arc_v3 p = arc_v3_make(v->px, v->py, v->pz);
+                    const arc_vertex *v = &M->v[i]; arc_v3 p = arc_v3_make(v->px, v->py, v->pz), nn = arc_v3_make(v->nx, v->ny, v->nz);
                     if (bone0 >= 0) {
                         const uint8_t *sk = M->skin + (size_t)i * 8; float b12[12] = { 0 };
                         for (int j = 0; j < 4; j++) {
@@ -1420,9 +1459,11 @@ static void lshadow_pass(const arc__frame_data *f, const arc__pass *P) {
                             for (int q = 0; q < 12; q++) b12[q] += B[q] * wt;
                         }
                         p = arc_v3_make(b12[0] * p.x + b12[1] * p.y + b12[2] * p.z + b12[3], b12[4] * p.x + b12[5] * p.y + b12[6] * p.z + b12[7], b12[8] * p.x + b12[9] * p.y + b12[10] * p.z + b12[11]);
+                        nn = arc_v3_make(b12[0] * nn.x + b12[1] * nn.y + b12[2] * nn.z, b12[4] * nn.x + b12[5] * nn.y + b12[6] * nn.z, b12[8] * nn.x + b12[9] * nn.y + b12[10] * nn.z);
                     }
-                    float *o = cv + (size_t)i * 9;
-                    for (int c = 0; c < 4; c++) o[c] = m[c] * p.x + m[4 + c] * p.y + m[8 + c] * p.z + m[12 + c];
+                    float *o = cv + (size_t)i * 9; arc_v3 wp = p; const float *mm = m;
+                    if (sh) { wp = soft_sh_shadow(sh, v, in, &model, p, nn); mm = svp.m; }
+                    for (int c = 0; c < 4; c++) o[c] = mm[c] * wp.x + mm[4 + c] * wp.y + mm[8 + c] * wp.z + mm[12 + c];
                     o[4] = v->u; o[5] = v->v; o[6] = p.x; o[7] = p.y; o[8] = p.z;
                 }
                 for (int t = 0; t + 2 < M->icount; t += 3) {

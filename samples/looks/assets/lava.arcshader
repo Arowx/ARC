@@ -1,0 +1,14 @@
+// Cracked rock with slow lava in the cracks.
+param float speed = 0.25;
+param float cracks = 0.52;      // higher: less lava
+param color rock = #2A211E;
+param color hot = #FF5A10;
+
+void surface() {
+    vec3 p = local_pos * 5 + origin;
+    float n = fbm(p + vec3(0, -time * speed, 0));
+    float edge = smoothstep(cracks - 0.06, cracks + 0.05, n);
+    base = rock * (0.6 + 0.8 * fbm(p * 4));
+    emissive = mix(hot, #FFD060, smoothstep(0.6, 0.75, n)) * edge * 2.2;
+    roughness = mix(0.9, 0.4, edge);
+}
