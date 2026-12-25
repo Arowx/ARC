@@ -78,6 +78,8 @@ static struct {
     float post[ARC__POST_COUNT];
     float sky[12];
     bool linear;                                /* 0.10.44 arc_set_linear_light */
+    uint32_t emap; float em[20];                /* 0.10.45 arc_set_environment_map (see arc__pass) */
+    arc_camera last_cam;                        /* the camera set last, as given */
     float env[12]; bool env_set;                /* arc_set_environment (else derived per pass) */
     float refl_y, refl_strength, refl_scale; uint32_t refl_tex;   /* 0.8.7 planar reflection and its target (made on use) */
     float lt[ARC__MAX_FRAME_LIGHTS][ARC__LT_FLOATS]; int lt_count;   /* this frame's point/spot lights (see arc__pass) */
@@ -1097,11 +1099,13 @@ static void tex_destroy_id(uint32_t id) {
     tex_free_now(id);
 }
 void arc_texture_destroy(arc_texture t) { tex_destroy_id(t.id); }
+uint8_t *arc__hdr_read8(const uint8_t *d, size_t n, int *w, int *h);   /* arc_env.c */
 uint8_t *arc_image_decode(const uint8_t *d, size_t n, int *w, int *h) {
     uint8_t *out = NULL;   /* decoded straight to the heap: a big atlas would not fit the frame arena */
     if (d && n > 8 && !memcmp(d, "qoif", 4)) out = arc__qoi_read(d, n, w, h, NULL);
     else if (d && n > 8 && !memcmp(d, "\x89PNG", 4)) out = arc__png_read(d, n, w, h, NULL);
     else if (d && n > 4 && d[0] == 0xFF && d[1] == 0xD8) out = arc__jpeg_read(d, n, w, h);
+    else if (d && n > 10 && !memcmp(d, "#?", 2)) out = arc__hdr_read8(d, n, w, h);   /* 0.10.45 Radiance .hdr */
     else if (d && n >= 32 && !memcmp(d, "ARCT", 4)) {   /* block-compressed: the first level, decoded */
         arc__ctex c; if (arc__ctex_open(d, n, &c)) { out = arc__ctex_decode(&c, 0); if (out) { *w = c.w; *h = c.h; } arc__ctex_free(&c); }
     }
@@ -1311,6 +1315,8 @@ static void pass_copy_view(arc__pass *p) {
         for (int k = 0; k < 3; k++) p->menv[k * 4 + i] = arc__to_linear(p->menv[k * 4 + i]);
     }
     p->mamb[3] = R.linear ? 1.0f : 0.0f;
+    p->emap = R.emap && tex_ok((arc_texture){ R.emap }) && arc__textures[R.emap].emap ? R.emap : 0;   /* 0.10.45 */
+    memcpy(p->em, R.em, sizeof p->em); if (!p->emap) p->em[0] = 0;
 }
 /* 0.9.5 tiled lights (see arc__pass): which of the first n lights can reach each screen tile. 0.10.2: only lights
    added outside viewports (owner 0) and those added inside viewport owner - 1 (owner = its index + 1) */
@@ -1910,6 +1916,7 @@ void arc__camera_command(int argc, const char **argv) {
 }
 void arc__cam_command(int argc, const char **argv) { arc__rig_command(argc, argv, CAMO.have_game ? &CAMO.game : NULL); }   /* 0.10.0 */
 void arc_set_camera(const arc_camera *c) {
+    R.last_cam = *c;
     if (R.target_depth == 0 && R.in_frame) { CAMO.game = *c; CAMO.have_game = true; c = arc__rig_override(c); if (CAMO.on) c = &CAMO.c; }   /* (0.10.0: `cam rig`) */
     R.eye = c->eye; R.view_fwd = arc_v3_norm(arc_v3_sub(c->target, c->eye)); R.view_persp = c->fov_y > 0;
     camera_matrices(c, (float)arc_target_width(), (float)arc_target_height(), &R.view, &R.proj);
@@ -3166,6 +3173,7 @@ float arc_font_wrapped_height(arc_font f, float width, float scale, const char *
 
 static void gfx_end_mode(int mode);   /* 0 nothing, 1 targets only, 2 everything */
 /* immediate mode: show the last built frame again (its data stays put until the next arc__gfx_begin) */
+static int g_cap_n; static void env_capture_finish(void); static void env_capture_drop(void);   /* 0.10.45 arc_env.c */
 static bool g_last_targets_done;   /* 0.9.8: the last frame's render targets were drawn (not when --draw-last skipped them) */
 bool arc__gfx_render_last(void) {
     if (!g_last_valid || R.in_frame) return false;
@@ -3380,6 +3388,7 @@ static void gfx_end_mode(int mode) {
     g_last_frame = f; g_last_frame.targets_only = false; g_last_valid = true;
     g_last_targets_done = mode != 0;
     if (mode) { int pr = arc_prof_begin("gfx.submit"); arc__gfx->render(&f); arc_prof_end(pr); if (mode == 2) R.has_frame = true; }
+    if (g_cap_n) { if (mode) env_capture_finish(); else env_capture_drop(); }   /* 0.10.45 */
     if (dead) { for (int i = 0; i < g_dead_count; i++) tex_free_now(g_dead_tex[i]); g_dead_count = 0; g_last_valid = false; }
 
     int passes_drawn = 0;
@@ -3886,6 +3895,10 @@ void arc__frame_json(arc_json *j) {
         arc_json_arr_k(j, "dir"); for (int q = 0; q < 3; q++) arc_json_num(j, R.light_dir[q]); arc_json_end(j);
         { char hx[8]; fr_hex(hx, fr_pack(R.light_col)); arc_json_str_k(j, "rgb", hx); fr_hex(hx, fr_pack(R.ambient)); arc_json_str_k(j, "ambient", hx); }
         if (R.linear) arc_json_bool_k(j, "linear", true);   /* 0.10.44 */
+        if (R.emap) {   /* 0.10.45 */
+            arc_json_obj_k(j, "environment"); arc_json_str_k(j, "map", arc_texture_name((arc_texture){ R.emap })); arc_json_int_k(j, "size", (long long)R.em[3]);
+            arc_json_num_k(j, "intensity", R.em[1]); arc_json_num_k(j, "ambient", R.em[2]); arc_json_bool_k(j, "box", R.em[6] > 0.5f); arc_json_end(j);
+        }
         arc_json_end(j);
         for (int l = 0; l < R.lt_count && l < 64; l++) {
             const float *L = R.lt[l]; arc_json_obj(j);

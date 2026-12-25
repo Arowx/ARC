@@ -520,6 +520,13 @@ that overlap without burning out, better metal. Off by default. Use it for new 3
 about 1.2; `samples/linear/linear.c` is a starting point. For a finished game try `--linear-light` first and compare a `shot`:
 dark ground may need exposure 1.2 to 1.35 and contrast 0, point lights a shorter range.
 
+**Reflections (0.10.45):** give shiny (`arc_material.pbr`) things a real picture to reflect. Outdoors: `map = arc_environment_load(
+"assets/sky.hdr", 0)` in `init()`, `arc_set_environment_map(&(arc_environment){ .map = map, .ambient = 0.8f })`, and
+`arc_draw_sky_image(tex, 0)` in `draw()` for the matching background. Indoors: from `draw()`, once per level, `map =
+arc_environment_capture(map, centre, 0, draw_room, NULL)`, with `center`, `box_min` and `box_max` set to the room. Not every frame:
+a capture draws the scene six times and takes about 0.1 s. Check `frame.lights[0].environment` and a `shot`; `samples/reflections` shows
+both. `ambient` tints every lit mesh, so lower it if the scene changes too much.
+
 ## Terrain (0.9.6)
 
 `arc_terrain_create` from a height grid (noise with `arc_noise_fbm2`, or a heightmap image's grey values) with up to 4

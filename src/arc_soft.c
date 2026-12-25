@@ -195,6 +195,34 @@ static void env_col(const arc__pass *P, float t, float out[3]) {
     const float *to = t >= 0 ? P->menv : P->menv + 8; float k = fminf(fabsf(t), 1.0f);
     for (int i = 0; i < 3; i++) out[i] = P->menv[4 + i] + (to[i] - P->menv[4 + i]) * k;
 }
+/* 0.10.45 environment map lookups (layout: arc_env.c; this is the reference for the GPU shaders) */
+static void em_tile(const arc__pass *P, arc_v3 d, int tile, float out[3]) {
+    const arc__tex_rec *t = &arc__textures[P->emap]; float s = fabsf(d.x) + fabsf(d.y) + fabsf(d.z), x = d.x / s, z = d.z / s, T = P->em[3];
+    if (d.y < 0) { float ox = x; x = (1 - fabsf(z)) * (ox >= 0 ? 1.0f : -1.0f); z = (1 - fabsf(ox)) * (z >= 0 ? 1.0f : -1.0f); }
+    float fx = (x * 0.5f + 0.5f) * T + 0.5f, fy = (float)tile * (T + 2) + (z * 0.5f + 0.5f) * T + 0.5f; int ix = (int)floorf(fx), iy = (int)floorf(fy); float ax = fx - (float)ix, ay = fy - (float)iy;
+    float c[4] = { 0, 0, 0, 0 };
+    for (int k = 0; k < 4; k++) {
+        const uint8_t *q = t->rgba + ((size_t)arc_clampi(iy + (k >> 1), 0, t->h - 1) * (size_t)t->w + (size_t)arc_clampi(ix + (k & 1), 0, t->w - 1)) * 4; float w = ((k & 1) ? ax : 1 - ax) * ((k >> 1) ? ay : 1 - ay) / 255.0f;
+        for (int i = 0; i < 4; i++) c[i] += (float)q[i] * w;
+    }
+    for (int i = 0; i < 3; i++) out[i] = c[i] * c[3] * 16.0f;
+}
+static arc_v3 em_turned(const arc__pass *P, arc_v3 d) { float c = P->em[4], s = P->em[5]; return arc_v3_make(c * d.x - s * d.z, d.y, s * d.x + c * d.z); }
+static void em_reflect(const arc__pass *P, arc_v3 wp, arc_v3 r, float rough, float out[3]) {
+    const float *m = P->em;
+    if (m[6] > 0.5f && wp.x > m[8] && wp.y > m[9] && wp.z > m[10] && wp.x < m[12] && wp.y < m[13] && wp.z < m[14]) {
+        float rx = fabsf(r.x) < 1e-6f ? 1e-6f : r.x, ry = fabsf(r.y) < 1e-6f ? 1e-6f : r.y, rz = fabsf(r.z) < 1e-6f ? 1e-6f : r.z;
+        float t = arc_minf(((rx > 0 ? m[12] : m[8]) - wp.x) / rx, arc_minf(((ry > 0 ? m[13] : m[9]) - wp.y) / ry, ((rz > 0 ? m[14] : m[10]) - wp.z) / rz));
+        r = arc_v3_sub(arc_v3_madd(wp, r, t), arc_v3_make(m[16], m[17], m[18]));
+    }
+    r = em_turned(P, r);
+    float l = 5.0f * powf(rough, 2.0f / 3.0f), lo = floorf(arc_minf(l, 4.0f)), f = l - lo, b[3];
+    em_tile(P, r, (int)lo, out); em_tile(P, r, (int)lo + 1, b); for (int i = 0; i < 3; i++) out[i] += (b[i] - out[i]) * f;
+}
+static void em_fit(float rough, float nv, float *A, float *B) {   /* the GGX integral's usual fit (Karis, mobile) */
+    float x = 1 - rough, y = 0.0425f - 0.0275f * rough, z = 1.04f - 0.572f * rough, w = 0.022f * rough - 0.04f;
+    float a = arc_minf(x * x, powf(2.0f, -9.28f * nv)) * x + y; *A = -1.04f * a + z; *B = 1.04f * a + w;
+}
 static inline float pow5(float x) { float x2 = x * x; return x2 * x2 * x; }
 
 /* shadow lookup, exactly as a GL sampler2DShadow with linear filtering: compare 4 texels, blend the results;
@@ -586,12 +614,22 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
             float ec = e[ch] + (avg[ch] - e[ch]) * rough, mx = arc_maxf(1.0f - rough, F0[ch]);
             envs[ch] = ec * (F0[ch] + (mx - F0[ch]) * fr) * ao * P->menv[3];
         }
+        if (P->em[0] > 0.5f) {   /* 0.10.45 */
+            float mr = arc_clampf(mat[ARC__MAT_ROUGH] * orm[1], 0, 1), A, B, q[3]; em_fit(mr, NdotV, &A, &B);
+            em_reflect(P, wp, arc_v3_sub(arc_v3_scale(n, 2 * NdotV), V), mr, q);
+            for (int ch = 0; ch < 3; ch++) envs[ch] = (ln ? arc__to_linear(q[ch]) : q[ch]) * (F0[ch] * A + B) * ao * P->em[1];
+        }
     }
     float pl[3] = { 0, 0, 0 };   /* plain materials: point and spot lights, diffuse only */
     if (!pbr && P->nlights && !arc__ext_unlit(in->extra)) {
         float kd[3];
         for (int ch = 0; ch < 3; ch++) kd[ch] = bc[ch];
         local_lights(P, wp, n, kd, false, n, 1, 1, kd, pl);
+    }
+    float amb[3] = { P->mamb[0], P->mamb[1], P->mamb[2] };
+    if (P->em[0] > 0.5f && P->em[2] > 0 && !arc__ext_unlit(in->extra)) {   /* 0.10.45 ambient from the map */
+        float q[3]; em_tile(P, em_turned(P, n), 6, q);
+        for (int ch = 0; ch < 3; ch++) amb[ch] += ((ln ? arc__to_linear(q[ch]) : q[ch]) * P->em[1] - amb[ch]) * P->em[2];
     }
     float rw = 0, rc[4] = { 0, 0, 0, 0 };
     if (C->rt) {   /* 0.8.7 planar reflection: the mirror pass's picture at this pixel, blurred by roughness */
@@ -609,8 +647,8 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
         float base = bc[ch];
         float lit;
         if (arc__ext_unlit(in->extra)) lit = base * (1.0f + in->tint[3]);
-        else if (pbr) lit = base * (1.0f - metal) * (P->mamb[ch] * ao + P->mlight[ch] * diff * vis) + spec[ch] + envs[ch] + base * tw + (ln ? 0.0f : P->rim[ch] * rim);
-        else lit = base * (P->mamb[ch] * ao + P->mlight[ch] * diff * vis + tw) + pl[ch] + (ln ? 0.0f : P->rim[ch] * rim);
+        else if (pbr) lit = base * (1.0f - metal) * (amb[ch] * ao + P->mlight[ch] * diff * vis) + spec[ch] + envs[ch] + base * tw + (ln ? 0.0f : P->rim[ch] * rim);
+        else lit = base * (amb[ch] * ao + P->mlight[ch] * diff * vis + tw) + pl[ch] + (ln ? 0.0f : P->rim[ch] * rim);
         if (ln) lit += eb[ch] + arc__to_linear(P->rim[ch] * rim);
         if (C->gt) { float g = C->gc[0][ch] * gm[0] + C->gc[1][ch] * gm[1] + C->gc[2][ch] * gm[2]; lit += ln ? arc__to_linear(g) : g; }   /* 0.10.15: in place of the emissive map */
         else if (mat) { float g = mat[ARC__MAT_ER + ch] * em[ch]; lit += ln ? arc__to_linear(g) : g; }
@@ -1677,6 +1715,10 @@ static bool soft_read(uint8_t *rgba, int w, int h) {
 /* 0.10.30 GPU-resident instance buffers: here, plain CPU arrays */
 static struct sib_fwd g_sib[ARC__MAX_IBUFS];
 static struct sib_fwd *soft_sib(uint32_t id) { return id < ARC__MAX_IBUFS ? &g_sib[id] : NULL; }
+static bool soft_tex_read(uint32_t id, uint8_t *rgba, int w, int h) {   /* 0.10.45 */
+    const arc__tex_rec *t = &arc__textures[id]; if (!t->rgba || t->w != w || t->h != h) return false;
+    memcpy(rgba, t->rgba, (size_t)w * (size_t)h * 4); return true;
+}
 static bool soft_ibuf_create(uint32_t id, int cap) {
     if (id >= ARC__MAX_IBUFS || cap < 1) return false;
     free(g_sib[id].d); g_sib[id].d = (arc__instance *)calloc((size_t)cap, sizeof(arc__instance)); g_sib[id].cap = g_sib[id].d ? cap : 0;
@@ -1689,4 +1731,4 @@ static void soft_ibuf_update(uint32_t id, int first, const arc__instance *inst, 
 static void soft_ibuf_destroy(uint32_t id) { if (id < ARC__MAX_IBUFS) { free(g_sib[id].d); g_sib[id].d = NULL; g_sib[id].cap = 0; } }
 const arc__backend arc__backend_soft = { "soft", soft_init, soft_shutdown, soft_mesh_create, soft_mesh_update, soft_mesh_destroy, soft_tex_create,
     soft_target_create, soft_tex_destroy, soft_tex_set_smooth, soft_tex_update, soft_render, soft_read, NULL, NULL, NULL, NULL,
-    soft_ibuf_create, soft_ibuf_update, soft_ibuf_destroy };   /* compressed: decoded on the CPU; arrays: the layers sampled */
+    soft_ibuf_create, soft_ibuf_update, soft_ibuf_destroy, soft_tex_read };   /* compressed: decoded on the CPU; arrays: the layers sampled */

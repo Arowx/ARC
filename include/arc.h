@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.44"
-#define ARC_VERSION_NUM 1044  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.45"
+#define ARC_VERSION_NUM 1045  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -122,6 +122,7 @@ extern "C" {
 #define ARC_HAS_CAUSTIC_BLUR   1042  /* arc_water.caustic_blur: caustics that go out of focus with depth */
 #define ARC_HAS_WEB_ROLLBACK   1043  /* rollback matches online in the web build (over the room's WebSocket); --net-no-udp */
 #define ARC_HAS_LINEAR_LIGHT   1044  /* arc_set_linear_light, --linear-light, the `linear on|off` command */
+#define ARC_HAS_ENV_MAP        1045  /* arc_environment_load / _capture, arc_set_environment_map, arc_draw_sky_image, .hdr pictures */
 #define ARC_HAS_WATER_STYLE    1041  /* arc_water: mid colour and bands, glint shape, wind, foam map, shore foam lines (arc_water_shore_bake) */
 #define ARC_HAS_WATERS         1040  /* several arc_draw_water surfaces a pass, circles, water under arc_set_world_mask */
 #define ARC_HAS_FLOW_NEXT_TO   1039  /* arc_flow_field: a goal inside a blocked area means "next to it", on every side */
@@ -927,6 +928,34 @@ ARC_API void   arc_set_rim(uint32_t rgb, float power);
    Default: the sky when it is on, else a dim version of the ambient and light colours. intensity 0 turns
    reflections off; arc_set_environment(0, 0, 0, -1) goes back to the default. */
 ARC_API void   arc_set_environment(uint32_t top_rgb, uint32_t horizon_rgb, uint32_t below_rgb, float intensity);
+/* 0.10.45 environment maps: shiny (pbr) materials reflect a real picture instead of that gradient, sharp on smooth
+   surfaces and blurred by roughness, and (ambient > 0) every lit mesh can take its ambient light from it: blue from the
+   sky above, warm from the ground below. Best with arc_set_linear_light. The map is made once, from:
+   - a panorama (2:1, all round and top to bottom; the middle looks to -z): .hdr keeps the brightness of lamps and sky
+     (up to 16 x white), .png / .jpg / .qoi stop at white. Rendered or photographed, or from an image generator;
+   - a captured room: arc_environment_capture from draw(), below.
+   size: 64..512 a side for the mirror-smooth level (0 = 256; 512 only for big mirrors); making one takes a fraction of
+   a second, so make them while loading. Free with arc_texture_destroy. Water keeps the gradient. */
+typedef struct {
+    arc_texture map;                     /* from arc_environment_load, _from_image or _capture; {0} = none */
+    float intensity;                     /* brightness (0 = 1) */
+    float ambient;                       /* 0..1: how much of the ambient light comes from the map instead of arc_set_light's */
+    float turn;                          /* radians round y (as arc_draw_sky_image's) */
+    arc_v3 center, box_min, box_max;     /* a room: where it was captured and its walls, so reflections line up with them
+                                            (a box of no size = far away, as a sky) */
+} arc_environment;
+ARC_API arc_texture arc_environment_load(const char *path, int size);
+ARC_API arc_texture arc_environment_from_image(const uint8_t *rgba, int w, int h, int size);
+/* Captures what `scene` draws, seen all round from pos, into map ({0} = a new one; returned) when this frame has been
+   drawn. Call it from draw(), after the lights: once when a level starts, or when a door opens or a lamp goes out, not
+   every frame (it draws the scene 6 times). scene(user) should draw only what the room is made of, without setting a
+   camera; the sky colours show where it draws nothing. At most 4 a frame. */
+ARC_API arc_texture arc_environment_capture(arc_texture map, arc_v3 pos, int size, void (*scene)(void *user), void *user);
+ARC_API bool   arc_environment_capturing(void);   /* true while scene() is being called for a capture */
+ARC_API void   arc_set_environment_map(const arc_environment *e);   /* NULL = off (the gradient again). Kept until changed */
+/* The panorama as the background, behind everything (call it after arc_set_camera). The texture is an ordinary one:
+   arc_texture_load_ex(path, ARC_TEX_SMOOTH); .hdr pictures load too, clipped at white. */
+ARC_API void   arc_draw_sky_image(arc_texture panorama, float turn);
 /* Point and spot lights (0.6). Added each frame like drawing: call them from draw() (they light the pass being
    drawn and every pass after it this frame). 0.9.5: up to 256 a frame (tiled: each pixel only pays for the lights
    that reach it; up to 64 may overlap one 16th x 9th of the screen, the strongest near the camera winning there),

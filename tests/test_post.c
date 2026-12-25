@@ -42,6 +42,7 @@ enum { L_PLAIN, L_SSAO, L_FXAA, L_LUT_ID, L_LUT_INV, L_CRT, L_PIX, L_SCAN, L_ABE
        L_PATARM,                                     /* 0.10.6 stripes on the arms only: the mech, and pads on LeftShoulder, clavicle_r and a game-ruled *Pauldron* joint */
        L_GLOW,                                       /* 0.10.15 glow masks: one mesh and mask, red group on / blue group on / all off; a mesh's own mask */
        L_LINOFF, L_LIN, L_LINAMB, L_LINPOST,         /* 0.10.44 linear light: half light on quads with it off, on, with ambient, with the tonemap */
+       L_ENVPIC, L_ENVCAP, L_ENVAMB,                /* 0.10.45 environment maps: a panorama, a captured room, ambient light from a map */
        L_COUNT };
 static const arc_camera SCAM = { { 0, 3.0f, 6 }, { 0, 0, -12 }, { 0, 1, 0 }, 0.9f, 0, 0.1f, 100 };   /* the shadow looks */
 static uint8_t *img[L_COUNT]; static arc_texture lut_id, lut_inv, nine; static arc_mesh cube, ball, twobox;
@@ -528,10 +529,12 @@ static void check_all(void) {
 }
 static void v1044_draw(int look);
 static void v1044_check(void);
+static void v1045_draw(int look);
+static void v1045_check(void);
 static void finish(void) {
     bool all = true; for (int i = 0; i < L_COUNT; i++) if (!img[i]) all = false;
     CHECK(all);
-    if (all) { check_all(); v1044_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
+    if (all) { check_all(); v1044_check(); v1045_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
     printf("ARC test %s %d/%d post and shadow checks passed\n", fails ? "FAILED" : "OK", checks - fails, checks); exit(fails ? 1 : 0);
 }
 /* ---- 0.7.2 the tile editor: a 4 x 2 grid in the 2D view at 20 px a cell. ARC draws it over the frame (after draw()):
@@ -1266,6 +1269,7 @@ static void draw(float alpha) {
     if (look == L_CTEX) { ct_draw(); char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path); return; }
     if (look == L_EDIT) { v072p_draw(); return; }
     if (look == L_LOBBY) { v080p_draw(); return; }
+    if (look >= L_ENVPIC) { v1045_draw(look); return; }
     if (look >= L_LINOFF) { v1044_draw(look); return; }
     if (look == L_LOBBY_ON) { v085p_draw(); return; }
     arc_set_world_mask((arc_texture){ 0 }, arc_v3_make(0, 0, 0), 1, 0, 0); arc_set_cutaway(arc_v3_make(0, 0, 0), arc_v3_make(0, 0, 0), 0, 0, ARC_CUTAWAY_OFF);   /* 0.9.9 */
@@ -1819,6 +1823,63 @@ static void v1044_check(void) {
     CHECK(v1044_is(L_LIN, 3, 0, 128));
     CHECK(v1044_is(L_LINAMB, 0, 0, 220));    /* half light and grey ambient together: not yet white... */
     CHECK(v1044_is(L_LINPOST, 0, 0, 205));   /* the tonemap in linear light */
+}
+/* ---- 0.10.45 environment maps: five mirror quads turned so that each reflects one direction (+z, +x, -x, +y, -y) of a room
+   with a colour a side: from a panorama (ENVPIC), captured from flat walls (ENVCAP); ENVAMB: plain white quads lit only by
+   the panorama's ambient light (+z, +x, -x). ---- */
+static const uint8_t V1045_C[6][3] = { { 200, 40, 40 }, { 40, 200, 40 }, { 60, 60, 220 }, { 210, 200, 40 }, { 200, 40, 200 }, { 40, 200, 200 } };   /* +x -x +y -y +z -z */
+static arc_texture v1045_pic, v1045_cap; static arc_mesh v1045_mirror, v1045_white;
+static int v1045_side(float x, float y, float z) { float a = fabsf(x), b = fabsf(y), c = fabsf(z); return a >= b && a >= c ? (x > 0 ? 0 : 1) : b >= c ? (y > 0 ? 2 : 3) : (z > 0 ? 4 : 5); }
+static void v1045_room(void *user) {
+    (void)user; CHECK(arc_environment_capturing());
+    for (int f = 0; f < 6; f++) {
+        const uint8_t *q = V1045_C[f]; float s = (f & 1) ? -5.0f : 5.0f; arc_v3 p = { f < 2 ? s : 0, f == 2 || f == 3 ? s : 0, f > 3 ? s : 0 };
+        arc_v3 h = { f < 2 ? 0.01f : 5, f == 2 || f == 3 ? 0.01f : 5, f > 3 ? 0.01f : 5 };
+        arc_mesh_style st; memset(&st, 0, sizeof st); static arc_mesh black; if (!black.id) black = arc_mesh_cube(0x000000);
+        st.emissive_mask = v1044_mask; st.glow_rgb[0] = ((uint32_t)q[0] << 16) | ((uint32_t)q[1] << 8) | q[2]; st.glow[0] = 1;   /* a colour of its own, whatever the light */
+        arc_draw_mesh_styled(black, arc_m4_mul(arc_m4_translate(arc_v3_make(p.x + 3, p.y + 1, p.z - 2)), arc_m4_scale(arc_v3_scale(h, 2))), &st);
+    }
+}
+static void v1045_draw(int look) {
+    if (!v1045_pic.id) {
+        static uint8_t p[256 * 128 * 4];
+        for (int y = 0; y < 128; y++) for (int x = 0; x < 256; x++) {
+            float a = ((float)x + 0.5f) / 256.0f * 2 * ARC_PI - ARC_PI, b = ((float)y + 0.5f) / 128.0f * ARC_PI; int f = v1045_side(sinf(a) * sinf(b), cosf(b), -cosf(a) * sinf(b));
+            uint8_t *q = p + (y * 256 + x) * 4; memcpy(q, V1045_C[f], 3); q[3] = 255;
+        }
+        v1045_pic = arc_environment_from_image(p, 256, 128, 128);
+        uint8_t w[4 * 4 * 4]; memset(w, 255, sizeof w); arc_texture wt = arc_texture_create_ex(4, 4, w, 0);
+        v1045_white = ct_quad(); arc_mesh_set_texture(v1045_white, wt); v1045_mirror = ct_quad(); arc_mesh_set_texture(v1045_mirror, wt);
+        arc_material m; memset(&m, 0, sizeof m); m.pbr = true; m.metallic = 1; m.roughness = 0; arc_mesh_set_material(v1045_mirror, &m);
+    }
+    arc_set_linear_light(true); arc_set_fog(0, 0, 0); arc_set_rim(0, 3); arc_set_light(arc_v3_make(0, 0, -1), 0x000000, 0x000000);
+    arc_reflection_plane(0, 0, 0); arc_set_sky_ex(0x000000, 0x000000, 0x000000); arc_set_shadows(arc_v3_make(0, 0, 0), 0, 0); arc_set_post(NULL);
+    arc_camera front = { { 0, 0, 10 }, { 0, 0, 0 }, { 0, 1, 0 }, 0, 4.0f, 0.1f, 50 }; arc_set_camera(&front);
+    if (!v1045_cap.id) { v1045_cap = arc_environment_capture(v1045_cap, arc_v3_make(3, 1, -2), 128, v1045_room, NULL); CHECK(v1045_cap.id != 0 && !arc_environment_capturing()); }
+    arc_environment e; memset(&e, 0, sizeof e); e.map = look == L_ENVCAP ? v1045_cap : v1045_pic; e.ambient = look == L_ENVAMB ? 1.0f : 0;
+    arc_set_environment_map(&e);
+    static const float yaw[5] = { 0, 1, -1, 0, 0 }, pitch[5] = { 0, 0, 0, -1, 1 };
+    for (int i = 0; i < 5; i++) {
+        if (look == L_ENVAMB && i > 2) break;
+        float k = look == L_ENVAMB ? 0.35f * ARC_PI : ARC_PI * 0.25f;
+        arc_m4 r = arc_m4_mul(arc_m4_rotate_y(yaw[i] * k), arc_m4_rotate_x(pitch[i] * k));
+        arc_draw_mesh(look == L_ENVAMB ? v1045_white : v1045_mirror, arc_m4_mul(arc_m4_translate(arc_v3_make(-2.4f + 1.2f * (float)i, 0, 0)), r), 0xFFFFFF);
+    }
+    char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path);
+}
+static bool v1045_is(int look, int i, int side) {
+    const uint8_t *p = px(look, 19 + (int)(38.4f * (float)i), 64), *c = V1045_C[side]; bool ok = abs(p[0] - c[0]) <= 4 && abs(p[1] - c[1]) <= 4 && abs(p[2] - c[2]) <= 4;
+    if (!ok) printf("ARC note environment: look %d quad %d is %d,%d,%d, wanted %d,%d,%d\n", look, i, p[0], p[1], p[2], c[0], c[1], c[2]);
+    return ok;
+}
+static void v1045_check(void) {
+    static const int side[5] = { 4, 0, 1, 2, 3 };
+    for (int l = L_ENVPIC; l <= L_ENVCAP; l++) for (int i = 0; i < 5; i++) CHECK(v1045_is(l, i, side[i]));
+    const uint8_t *z = px(L_ENVAMB, 19, 64), *x = px(L_ENVAMB, 57, 64), *n = px(L_ENVAMB, 96, 64);
+    printf("ARC note environment ambient: +z %d,%d,%d  +x %d,%d,%d  -x %d,%d,%d\n", z[0], z[1], z[2], x[0], x[1], x[2], n[0], n[1], n[2]);
+    CHECK(z[0] > z[1] + 15 && z[2] > z[1] + 15);      /* facing +z: magenta light mostly */
+    CHECK(x[0] > x[1] + 15 && x[0] > x[2] + 15);      /* toward +x: red */
+    CHECK(n[1] > n[0] + 15 && n[1] > n[2] + 10);      /* toward -x: green */
 }
 static void v101_draw(int look) {
     if (look == L_GLOW) { v115_draw(); return; }

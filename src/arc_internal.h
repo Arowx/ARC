@@ -107,6 +107,14 @@ typedef struct {
        and bloom's input stay as they were; post (ARC__POST_LINEAR) does ssao, exposure, bloom's sum and the tonemap
        between L and E. Water, sky, lines, particles and unlit meshes: unchanged. */
     float mlight[4], mamb[4], menv[12];
+    /* 0.10.45 environment map (arc_set_environment_map; layout and lookup: arc_env.c): emap = its texture (0 = none), em =
+       { on, intensity, ambient 0..1, tile size T }, { cos, sin of its turn, box on, 0 }, { box min, 0 }, { box max, 0 }, { centre, 0 }.
+       Shading: a direction d is first turned back: (c x - s z, y, s x + c z). Reflection of a pbr surface (in place of the
+       menv gradient): R (with the box on and the point inside it: where the ray leaves the box, from the centre), at
+       l = 5 rough^(2/3) between tiles floor(l) and the next, times F0 A + B (the usual fit of the GGX integral), ao and
+       the intensity. ambient > 0, every lit mesh: ambient = mix(mamb, tile 6 towards n x intensity, ambient). With linear
+       light the looked-up colours go through L. Water and the sky gradient don't use it. */
+    uint32_t emap; float em[20];
     /* shadows (directional light): light view-projection, { strength (0 = off), depth bias, normal offset (world), 1 / map size } */
     float shadow_vp[16]; float shadow[4]; int shadow_res;
     /* 0.6: cascades (shadow_n 1 = the classic box above, exactly as before) and softness; a 2x2 atlas of
@@ -298,7 +306,12 @@ typedef struct {
     bool (*ibuf_create)(uint32_t id, int cap);
     void (*ibuf_update)(uint32_t id, int first, const arc__instance *inst, int n);
     void (*ibuf_destroy)(uint32_t id);
+    /* 0.10.45 a render target's picture, top row first, RGBA8 (the target must be w x h) */
+    bool (*tex_read)(uint32_t id, uint8_t *rgba, int w, int h);
 } arc__backend;
+#define ARC__LT_ROWS (ARC__LT_TILES * ARC__LT_CAP / 256)   /* the light lists, 256 a row */
+#define ARC__EM_TILES 7   /* tiles of an environment map (arc_env.c) */
+float *arc__hdr_read(const uint8_t *d, size_t n, int *w, int *h);
 #define ARC__MAX_IBUFS 1024   /* 0.10.30 resident instance buffers (ids 1 .. 1023) */
 
 /* ---- CPU-side resource records (kept for the software renderer, bounds, stats) ---- */
@@ -361,7 +374,7 @@ enum { ARC__MAT2_DMODE, ARC__MAT2_DSCALE, ARC__MAT2_DSTR, ARC__MAT2_DROT, ARC__M
 #define ARC__MAX_MIPS 16
 #define ARC__MAX_LAYERS 64   /* 0.9.9: texture arrays up to 64 layers (splat uses the first 4) */
 typedef struct {
-    bool used, smooth, target; int w, h; uint8_t *rgba;   /* target: render target (soft renderer draws into rgba) */
+    bool used, smooth, target, emap; int w, h; uint8_t *rgba;   /* target: render target (soft renderer draws into rgba) */
     int flags;                                            /* ARC_TEX_* */
     int levels; uint8_t *mip[ARC__MAX_MIPS]; int mw[ARC__MAX_MIPS], mh[ARC__MAX_MIPS];   /* mipmaps (level 0 = rgba) */
     /* 0.7.1: fmt = ARC_TEXFMT_* as stored on the GPU (BC*: uploaded compressed, rgba is NULL); gpu_bytes = its size;

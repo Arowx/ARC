@@ -840,6 +840,39 @@ What shiny (pbr) materials reflect: a gradient from straight up (top) through th
 ARC_API void arc_set_environment(uint32_t top_rgb, uint32_t horizon_rgb, uint32_t below_rgb, float intensity);
 ```
 
+0.10.45 environment maps: shiny (pbr) materials reflect a real picture instead of that gradient, sharp on smooth
+   surfaces and blurred by roughness, and (ambient > 0) every lit mesh can take its ambient light from it: blue from the
+   sky above, warm from the ground below. Best with arc_set_linear_light. The map is made once, from:
+   - a panorama (2:1, all round and top to bottom; the middle looks to -z): .hdr keeps the brightness of lamps and sky
+     (up to 16 x white), .png / .jpg / .qoi stop at white. Rendered or photographed, or from an image generator;
+   - a captured room: arc_environment_capture from draw(), below.
+   size: 64..512 a side for the mirror-smooth level (0 = 256; 512 only for big mirrors); making one takes a fraction of
+   a second, so make them while loading. Free with arc_texture_destroy. Water keeps the gradient.
+
+```c
+typedef struct { arc_texture map; float intensity; float ambient; float turn; arc_v3 center, box_min, box_max; } arc_environment;
+ARC_API arc_texture arc_environment_load(const char *path, int size);
+ARC_API arc_texture arc_environment_from_image(const uint8_t *rgba, int w, int h, int size);
+```
+
+Captures what `scene` draws, seen all round from pos, into map ({0} = a new one; returned) when this frame has been
+   drawn. Call it from draw(), after the lights: once when a level starts, or when a door opens or a lamp goes out, not
+   every frame (it draws the scene 6 times). scene(user) should draw only what the room is made of, without setting a
+   camera; the sky colours show where it draws nothing. At most 4 a frame.
+
+```c
+ARC_API arc_texture arc_environment_capture(arc_texture map, arc_v3 pos, int size, void (*scene)(void *user), void *user);
+ARC_API bool arc_environment_capturing(void);    // true while scene() is being called for a capture
+ARC_API void arc_set_environment_map(const arc_environment *e);    // NULL = off (the gradient again). Kept until changed
+```
+
+The panorama as the background, behind everything (call it after arc_set_camera). The texture is an ordinary one:
+   arc_texture_load_ex(path, ARC_TEX_SMOOTH); .hdr pictures load too, clipped at white.
+
+```c
+ARC_API void arc_draw_sky_image(arc_texture panorama, float turn);
+```
+
 Point and spot lights (0.6). Added each frame like drawing: call them from draw() (they light the pass being
    drawn and every pass after it this frame). 0.9.5: up to 256 a frame (tiled: each pixel only pays for the lights
    that reach it; up to 64 may overlap one 16th x 9th of the screen, the strongest near the camera winning there),

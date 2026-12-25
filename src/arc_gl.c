@@ -202,7 +202,7 @@ static const char *MESH_FS =
     "  if (con != 0.5) { float k = log(1.0 - con) / log(0.5); W = vec3(hx_gain(W.x, k), hx_gain(W.y, k), hx_gain(W.z, k)); W /= W.x + W.y + W.z; }\n"
     "  return W.x * col[0] + W.y * col[1] + W.z * col[2];\n"
     "}\n"   /* material (arc__mesh_rec.mat; u_m2.w = has one), environment */
-    "uniform highp sampler2D u_ltex; uniform highp usampler2D u_ltile, u_lidx; uniform int u_nlt; uniform mat4 u_vp;\n"   /* 0.9.5 tiled point / spot lights (see arc__pass) */
+    "uniform highp sampler2D u_ltex; uniform highp usampler2D u_ltile; uniform int u_nlt; uniform mat4 u_vp;\n"   /* 0.9.5 tiled point / spot lights (see arc__pass) */
     "uniform highp sampler2DShadow u_lshadow; uniform int u_lsh;\n"   /* 0.9.5 light shadows (see arc__pass.lsh_n; as the software renderer's lsh_vis) */
     "float lsh_vis(vec4 a, vec4 b, vec4 c, vec4 s, vec3 wp, vec3 n) {\n"
     "  vec3 d = wp - a.xyz, F, up; float face = 0.0; bool spot = b.w > -0.25;\n"
@@ -237,10 +237,10 @@ static const char *MESH_FS =
     "  vec3 acc = vec3(0.0);\n"
     "  vec4 cp = u_vp * vec4(wp, 1.0); int tx = 0, ty = 0;\n"   /* the point's tile: the lights that can reach it, in rising order */
     "  if (cp.w > 0.0) { tx = clamp(int(floor((cp.x / cp.w * 0.5 + 0.5) * 16.0)), 0, 15); ty = clamp(int(floor((cp.y / cp.w * 0.5 + 0.5) * 9.0)), 0, 8); }\n"
-    "  uint e = texelFetch(u_ltile, ivec2(tx, ty), 0).r; int first = int(e >> 8u), cnt = int(e & 255u);\n"
+    "  uint e = texelFetch(u_ltile, ivec2(ty * 16 + tx, 36), 0).r; int first = int(e >> 8u), cnt = int(e & 255u);\n"
     "  for (int k = 0; k < 64; k++) {\n"
     "    if (k >= cnt) break;\n"
-    "    int at = first + k, li = int(texelFetch(u_lidx, ivec2(at & 255, at >> 8), 0).r);\n"
+    "    int at = first + k, li = int(texelFetch(u_ltile, ivec2(at & 255, at >> 8), 0).r);\n"
     "    vec4 a = texelFetch(u_ltex, ivec2(0, li), 0), b = texelFetch(u_ltex, ivec2(1, li), 0), c = texelFetch(u_ltex, ivec2(2, li), 0);\n"
     "    vec3 Lv = a.xyz - wp; float d2 = dot(Lv, Lv), q = clamp(1.0 - d2 * a.w, 0.0, 1.0);\n"
     "    if (q <= 0.0) continue;\n"
@@ -253,6 +253,25 @@ static const char *MESH_FS =
     "    acc += kd * lc * NdotL; if (pbr) acc += ggx(n, V, L, NdotL, NdotV, rough, F0) * lc;\n"
     "  }\n"
     "  return acc;\n"
+    "}\n"
+    "uniform highp sampler2D u_emap; uniform highp vec4 u_em[5];\n"   /* 0.10.45 environment map (see em_tile and em_reflect in arc_soft.c) */
+    "vec3 em_tile(vec3 d, float tile) {\n"
+    "  d /= abs(d.x) + abs(d.y) + abs(d.z); vec2 p = d.xz; if (d.y < 0.0) p = (1.0 - abs(p.yx)) * vec2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);\n"
+    "  float T = u_em[0].w; vec2 q = (p * 0.5 + 0.5) * T + 1.0;\n"
+    "  vec4 c = textureLod(u_emap, vec2(q.x / (T + 2.0), (tile * (T + 2.0) + q.y) / (7.0 * (T + 2.0))), 0.0); return c.rgb * c.a * 16.0;\n"
+    "}\n"
+    "vec3 em_turned(vec3 d) { return vec3(u_em[1].x * d.x - u_em[1].y * d.z, d.y, u_em[1].y * d.x + u_em[1].x * d.z); }\n"
+    "vec3 em_reflect(vec3 wp, vec3 r, float rough) {\n"
+    "  if (u_em[1].z > 0.5 && all(greaterThan(wp, u_em[2].xyz)) && all(lessThan(wp, u_em[3].xyz))) {\n"
+    "    vec3 s = vec3(abs(r.x) < 1e-6 ? 1e-6 : r.x, abs(r.y) < 1e-6 ? 1e-6 : r.y, abs(r.z) < 1e-6 ? 1e-6 : r.z);\n"
+    "    vec3 t = (vec3(s.x > 0.0 ? u_em[3].x : u_em[2].x, s.y > 0.0 ? u_em[3].y : u_em[2].y, s.z > 0.0 ? u_em[3].z : u_em[2].z) - wp) / s;\n"
+    "    r = wp + r * min(t.x, min(t.y, t.z)) - u_em[4].xyz; }\n"
+    "  r = em_turned(r); float l = 5.0 * pow(rough, 2.0 / 3.0), lo = floor(min(l, 4.0));\n"
+    "  return mix(em_tile(r, lo), em_tile(r, lo + 1.0), l - lo);\n"
+    "}\n"
+    "vec2 em_fit(float rough, float nv) {\n"
+    "  vec4 r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);\n"
+    "  float a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y; return vec2(-1.04, 1.04) * a + r.zw;\n"
     "}\n"
     "vec3 env_col(float t) { return mix(u_env_hor.rgb, t >= 0.0 ? u_env_top.rgb : u_env_bot.rgb, min(abs(t), 1.0)); }\n"
     "uniform mat4 u_cvp[3]; uniform vec4 u_cp[3]; uniform vec4 u_shc;\n"   /* cascades: n, softness, atlas scale */
@@ -375,6 +394,7 @@ static const char *MESH_FS =
     "  float ao = u_m2.w > 0.5 ? 1.0 - u_m0.w * (1.0 - orm.r) : 1.0;\n"
     "  vec3 lit, eb = vec3(0.0); bool ln = u_ambient.w > 0.5 && e_unlit < 0.5; float tw = ln ? 0.0 : v_tint.w; vec3 rc0 = u_rim.rgb * rim; if (ln) rc0 = toL(rc0);\n"
     "  if (ln) { eb = toL(base * v_tint.w); base = toL(base); }\n"
+    "  vec3 am = u_ambient.rgb; if (u_em[0].x > 0.5 && u_em[0].z > 0.0 && e_unlit < 0.5) { vec3 q = em_tile(em_turned(n), 6.0); am = mix(am, (ln ? toL(q) : q) * u_em[0].y, u_em[0].z); }\n"
     "  if (e_unlit > 0.5) lit = base * (1.0 + v_tint.w);\n"
     "  else if (u_m0.z > 0.5) {\n"   /* pbr: GGX highlight from the sun, Fresnel-weighted environment */
     "    float metal = clamp(u_m1.x * orm.b, 0.0, 1.0), rough = clamp(u_m1.y * orm.g, 0.045, 1.0);\n"
@@ -385,9 +405,10 @@ static const char *MESH_FS =
     "    vec3 e = env_col(2.0 * NdotV * n.y - V.y), avg = (u_env_top.rgb + 2.0 * u_env_hor.rgb + u_env_bot.rgb) * 0.25;\n"
     "    e = e + (avg - e) * rough;\n"
     "    vec3 envs = e * (F0 + (max(vec3(1.0 - rough), F0) - F0) * pow5(1.0 - NdotV)) * ao * u_env_top.w;\n"
-    "    lit = base * (1.0 - metal) * (u_ambient.rgb * ao + u_light_col.rgb * diff * vis) + spec + envs + base * tw + rc0;\n"
+    "    if (u_em[0].x > 0.5) { float mr = clamp(u_m1.y * orm.g, 0.0, 1.0); vec2 ab = em_fit(mr, NdotV); e = em_reflect(v_wp, 2.0 * NdotV * n - V, mr); envs = (ln ? toL(e) : e) * (F0 * ab.x + ab.y) * ao * u_em[0].y; }\n"
+    "    lit = base * (1.0 - metal) * (am * ao + u_light_col.rgb * diff * vis) + spec + envs + base * tw + rc0;\n"
     "  } else {\n"
-    "    lit = base * (u_ambient.rgb * ao + u_light_col.rgb * diff * vis + tw) + rc0;\n"
+    "    lit = base * (am * ao + u_light_col.rgb * diff * vis + tw) + rc0;\n"
     "    if (u_nlt > 0) lit += local_lights(v_wp, n, base, false, n, 1.0, 1.0, base);\n"
     "  }\n"
     "  if (ln) lit += eb;\n"
@@ -703,8 +724,9 @@ static struct {
     GLuint mesh_prog, line_prog, quad_prog;
     GLint u_sdepth, u_ivp, u_soft; GLuint soft_tex, soft_fbo; int soft_w, soft_h; GLenum soft_fmt; int soft_win;   /* 0.7 soft particles; soft_win: */
                                                                                                                   /* the window's format (index + 1, -1 = none) */
-    GLint u_layers, u_spl, u_spl2, u_wmask, u_wm0, u_wm1, u_cut0, u_cut1, u_cut2, u_cut3; GLuint dummy_arr; bool cut_on; float cut2[4]; GLint u_ntex, u_otex, u_etex, u_m0, u_m1, u_m2, u_m3, u_m4, u_m5, u_dtex, u_mtex, u_rtex, u_clip, u_rpar, u_ramt, u_m6, u_ptex, u_paint, u_paint3, u_glow, u_pat_fs, u_pat_vs, u_pjm, u_env_top, u_env_hor, u_env_bot, u_ltex, u_ltile, u_lidx, u_nlt, u_time;
-    GLuint lt_tex, ltile_tex, lidx_tex; const arc__frame_data *cur_frame;
+    GLint u_layers, u_spl, u_spl2, u_wmask, u_wm0, u_wm1, u_cut0, u_cut1, u_cut2, u_cut3; GLuint dummy_arr; bool cut_on; float cut2[4]; GLint u_ntex, u_otex, u_etex, u_m0, u_m1, u_m2, u_m3, u_m4, u_m5, u_dtex, u_mtex, u_rtex, u_clip, u_rpar, u_ramt, u_m6, u_ptex, u_paint, u_paint3, u_glow, u_pat_fs, u_pat_vs, u_pjm, u_env_top, u_env_hor, u_env_bot, u_ltex, u_ltile, u_emap, u_em, u_nlt, u_time;
+    GLuint lt_tex, ltile_tex;   /* 0.10.45: ltile_tex holds the lists (rows 0..35) and the tiles (row 36): WebGL2 promises only 16 textures a shader */
+    const arc__frame_data *cur_frame;
     GLuint lsh_tex, lsh_fbo; int lsh_res; bool lsh_ok; GLint u_lshadow, u_lsh;   /* 0.9.5 light shadow atlas (6 x 4 faces of lsh_res); lsh_ok: drawn for the pass now */   /* 0.9.5 tiled lights: data (4 x 256 RGBA32F), a pass's tiles (16 x 9 R32UI), its lists (256 x 36 R8UI) */
     GLint u_btm; GLuint ibuf[ARC__MAX_IBUFS]; int ibuf_cap[ARC__MAX_IBUFS];   /* 0.10.30 resident instances; u_btm: draw tint - 1 */
     GLint u_vp, u_flip, u_eye, u_ld, u_lc, u_amb, u_fc, u_fog, u_rim, u_opaque, u_mflip, u_tex, u_bones, ul_vp, ul_flip, uq_screen, uq_tex, uq_flip, uq_tflip, uq_sdf;
@@ -918,19 +940,18 @@ static bool gl_init(void) {
     GL.u_time = glGetUniformLocation(GL.mesh_prog, "u_time");
     GL.u_sdepth = glGetUniformLocation(GL.mesh_prog, "u_sdepth"); GL.u_ivp = glGetUniformLocation(GL.mesh_prog, "u_ivp"); GL.u_soft = glGetUniformLocation(GL.mesh_prog, "u_soft");
     GL.u_ltex = glGetUniformLocation(GL.mesh_prog, "u_ltex"); GL.u_ltile = glGetUniformLocation(GL.mesh_prog, "u_ltile");
-    GL.u_lidx = glGetUniformLocation(GL.mesh_prog, "u_lidx"); GL.u_nlt = glGetUniformLocation(GL.mesh_prog, "u_nlt");
+    GL.u_emap = glGetUniformLocation(GL.mesh_prog, "u_emap"); GL.u_em = glGetUniformLocation(GL.mesh_prog, "u_em"); GL.u_nlt = glGetUniformLocation(GL.mesh_prog, "u_nlt");
     GL.u_lshadow = glGetUniformLocation(GL.mesh_prog, "u_lshadow"); GL.u_lsh = glGetUniformLocation(GL.mesh_prog, "u_lsh");
     {   /* 0.9.5 the light textures (integer and float ones: nearest only, read with texelFetch) */
-        static float zf[4 * ARC__MAX_FRAME_LIGHTS * 4]; static uint32_t zt[ARC__LT_TILES]; static uint8_t zi[256 * (ARC__LT_TILES * ARC__LT_CAP / 256)];
-        GLuint t[3]; glGenTextures(3, t); GL.lt_tex = t[0]; GL.ltile_tex = t[1]; GL.lidx_tex = t[2];
+        static float zf[4 * ARC__MAX_FRAME_LIGHTS * 4]; static uint32_t zt[256 * (ARC__LT_ROWS + 1)];
+        GLuint t[2]; glGenTextures(2, t); GL.lt_tex = t[0]; GL.ltile_tex = t[1];
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        for (int k = 0; k < 3; k++) {
+        for (int k = 0; k < 2; k++) {
             glBindTexture(GL_TEXTURE_2D, t[k]);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             if (k == 0) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4, ARC__MAX_FRAME_LIGHTS, 0, GL_RGBA, GL_FLOAT, zf);
-            if (k == 1) glTexImage2D(GL_TEXTURE_2D, 0, GL_R32UI, ARC__LT_TX, ARC__LT_TY, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, zt);
-            if (k == 2) glTexImage2D(GL_TEXTURE_2D, 0, GL_R8UI, 256, ARC__LT_TILES * ARC__LT_CAP / 256, 0, GL_RED_INTEGER, GL_UNSIGNED_BYTE, zi);
+            if (k == 1) glTexImage2D(GL_TEXTURE_2D, 0, GL_R32UI, 256, ARC__LT_ROWS + 1, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, zt);
         }
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     }
@@ -1222,16 +1243,17 @@ static void gl_mesh_uniforms(const arc__pass *P, float flip, bool opaque) {
     glActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_2D, GL.tex[1]);
     {   /* 0.9.5 this pass's light tiles and lists (the light data went up with the frame) */
         bool on = P->nlights > 0 && P->lt_tiles >= 0 && GL.cur_frame && GL.cur_frame->light_tiles;
-        glUniform1i(GL.u_nlt, on ? P->nlights : 0); glUniform1i(GL.u_ltex, 11); glUniform1i(GL.u_ltile, 12); glUniform1i(GL.u_lidx, 13);
+        glUniform1i(GL.u_nlt, on ? P->nlights : 0); glUniform1i(GL.u_ltex, 11); glUniform1i(GL.u_ltile, 12); glUniform1i(GL.u_emap, 13);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glActiveTexture(GL_TEXTURE12); glBindTexture(GL_TEXTURE_2D, GL.ltile_tex);
-        if (on) glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ARC__LT_TX, ARC__LT_TY, GL_RED_INTEGER, GL_UNSIGNED_INT, GL.cur_frame->light_tiles + P->lt_tiles);
-        glActiveTexture(GL_TEXTURE13); glBindTexture(GL_TEXTURE_2D, GL.lidx_tex);
+        if (on) glTexSubImage2D(GL_TEXTURE_2D, 0, 0, ARC__LT_ROWS, ARC__LT_TILES, 1, GL_RED_INTEGER, GL_UNSIGNED_INT, GL.cur_frame->light_tiles + P->lt_tiles);
         if (on && P->lt_idx_count) {
-            int full = P->lt_idx_count / 256, rest = P->lt_idx_count % 256; const uint8_t *src = GL.cur_frame->light_index + P->lt_idx;
-            if (full) glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, full, GL_RED_INTEGER, GL_UNSIGNED_BYTE, src);
-            if (rest) glTexSubImage2D(GL_TEXTURE_2D, 0, 0, full, rest, 1, GL_RED_INTEGER, GL_UNSIGNED_BYTE, src + full * 256);
+            static uint32_t wide[256 * ARC__LT_ROWS]; const uint8_t *src = GL.cur_frame->light_index + P->lt_idx; int n = P->lt_idx_count, full = n / 256, rest = n % 256;
+            for (int i = 0; i < n; i++) wide[i] = src[i];
+            if (full) glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, full, GL_RED_INTEGER, GL_UNSIGNED_INT, wide);
+            if (rest) glTexSubImage2D(GL_TEXTURE_2D, 0, 0, full, rest, 1, GL_RED_INTEGER, GL_UNSIGNED_INT, wide + full * 256);
         }
+        glActiveTexture(GL_TEXTURE13); glBindTexture(GL_TEXTURE_2D, GL.tex[P->emap ? P->emap : 1]); glUniform4fv(GL.u_em, 5, P->em);   /* 0.10.45 */
         glActiveTexture(GL_TEXTURE11); glBindTexture(GL_TEXTURE_2D, GL.lt_tex);
         bool lsh = on && P->lsh_n > 0 && P->mb_count && GL.lsh_ok;   /* light shadows drawn for this pass */
         glUniform1i(GL.u_lsh, lsh ? P->lsh_n : 0); glUniform1i(GL.u_lshadow, 14);
@@ -1802,6 +1824,14 @@ static bool gl_read(uint8_t *rgba, int w, int h) {
     for (int y = 0; y < h; y++) memcpy(rgba + (size_t)y * w * 4, tmp + (size_t)(h - 1 - y) * w * 4, (size_t)w * 4);
     free(tmp); return true;
 }
+static bool gl_tex_read(uint32_t id, uint8_t *rgba, int w, int h) {   /* 0.10.45 */
+    if (id >= ARC__MAX_TEXTURES || !GL.fbo[id]) return false;
+    uint8_t *tmp = (uint8_t *)arc__xalloc((size_t)w * (size_t)h * 4);
+    glBindFramebuffer(GL_FRAMEBUFFER, GL.fbo[id]); glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, tmp); glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    for (int y = 0; y < h; y++) memcpy(rgba + (size_t)y * (size_t)w * 4, tmp + (size_t)(h - 1 - y) * (size_t)w * 4, (size_t)w * 4);
+    free(tmp); return true;
+}
 static bool gl_ibuf_create(uint32_t id, int cap) {   /* 0.10.30 */
     if (id >= ARC__MAX_IBUFS || cap < 1) return false;
     while (glGetError() != GL_NO_ERROR) {}
@@ -1833,4 +1863,4 @@ const arc__backend arc__backend_gl = {
 #else
     NULL,
 #endif
-    gl_tex_create_array, gl_ibuf_create, gl_ibuf_update, gl_ibuf_destroy };
+    gl_tex_create_array, gl_ibuf_create, gl_ibuf_update, gl_ibuf_destroy, gl_tex_read };

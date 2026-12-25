@@ -10,7 +10,7 @@
 #include <d3dcompiler.h>
 
 static const char *HLSL =
-    "cbuffer F : register(b0) { column_major float4x4 vp; float4 eye, ld, lc, amb, fc, fog, rim, screen, misc; column_major float4x4 svp; float4 sh; float4 envt, envh, envb; float4 nlt; float4 tm; column_major float4x4 cvp[3]; float4 cp[3]; float4 shc; column_major float4x4 ivp; float4 soft; float4 clipp, rpar; float4 wm0, wm1, cut0, cut1, cut2, cut3; float4 mlc, mamb, menvt, menvh, menvb; };\n"   /* 0.10.44 m...: arc__pass.mlight and so on */
+    "cbuffer F : register(b0) { column_major float4x4 vp; float4 eye, ld, lc, amb, fc, fog, rim, screen, misc; column_major float4x4 svp; float4 sh; float4 envt, envh, envb; float4 nlt; float4 tm; column_major float4x4 cvp[3]; float4 cp[3]; float4 shc; column_major float4x4 ivp; float4 soft; float4 clipp, rpar; float4 wm0, wm1, cut0, cut1, cut2, cut3; float4 mlc, mamb, menvt, menvh, menvb; float4 em[5]; };\n"   /* 0.10.44 m...: arc__pass.mlight and so on */
     "float3 toL(float3 c) { c = max(c, 0.0); return float3(c.r < 1.0 ? pow(c.r, 2.2) : c.r, c.g < 1.0 ? pow(c.g, 2.2) : c.g, c.b < 1.0 ? pow(c.b, 2.2) : c.b); }\n"
     "float3 toE(float3 c) { c = max(c, 0.0); return float3(c.r < 1.0 ? pow(c.r, 1.0 / 2.2) : c.r, c.g < 1.0 ? pow(c.g, 1.0 / 2.2) : c.g, c.b < 1.0 ? pow(c.b, 1.0 / 2.2) : c.b); }\n"
     "cbuffer M : register(b2) { float4 m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11; float4 pat[4]; float4 pjm[32]; float4 glw[3]; float4 btm; };\n"   /* 0.10.15 glw: glow mask groups (colour x strength), glw[0].w on (the mask in etex, t7) */   /* 0.10.1 paint pattern (see arc__pattern) */   /* 0.9.9 m10.w: colour by layer; m11.x: this mesh is cut away */   /* 0.9.6 m9: splat layer scales; m10: sharpness, layers, on */   /* 0.8.9 m8: tint3 rgb, w = blue on */   /* 0.8.8 m7: paint tint2 rgb, w = on (mask t13) */
@@ -88,6 +88,25 @@ static const char *HLSL =
     "    acc += kd * lcol * NdotL; if (pbr) acc += ggx(n, V, L, NdotL, NdotV, rough, F0) * lcol;\n"
     "  }\n"
     "  return acc;\n"
+    "}\n"
+    "Texture2D emap : register(t23); SamplerState smp6 : register(s6);\n"   /* 0.10.45 environment map (see em_tile and em_reflect in arc_soft.c) */
+    "float3 em_tile(float3 d, float tile) {\n"
+    "  d /= abs(d.x) + abs(d.y) + abs(d.z); float2 p = d.xz; if (d.y < 0.0) p = (1.0 - abs(p.yx)) * float2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);\n"
+    "  float T = em[0].w; float2 q = (p * 0.5 + 0.5) * T + 1.0;\n"
+    "  float4 c = emap.SampleLevel(smp6, float2(q.x / (T + 2.0), (tile * (T + 2.0) + q.y) / (7.0 * (T + 2.0))), 0); return c.rgb * c.a * 16.0;\n"
+    "}\n"
+    "float3 em_turned(float3 d) { return float3(em[1].x * d.x - em[1].y * d.z, d.y, em[1].y * d.x + em[1].x * d.z); }\n"
+    "float3 em_reflect(float3 wp, float3 r, float rough) {\n"
+    "  if (em[1].z > 0.5 && all(wp > em[2].xyz) && all(wp < em[3].xyz)) {\n"
+    "    float3 s = float3(abs(r.x) < 1e-6 ? 1e-6 : r.x, abs(r.y) < 1e-6 ? 1e-6 : r.y, abs(r.z) < 1e-6 ? 1e-6 : r.z);\n"
+    "    float3 t = (float3(s.x > 0.0 ? em[3].x : em[2].x, s.y > 0.0 ? em[3].y : em[2].y, s.z > 0.0 ? em[3].z : em[2].z) - wp) / s;\n"
+    "    r = wp + r * min(t.x, min(t.y, t.z)) - em[4].xyz; }\n"
+    "  r = em_turned(r); float l = 5.0 * pow(rough, 2.0 / 3.0), lo = floor(min(l, 4.0));\n"
+    "  return lerp(em_tile(r, lo), em_tile(r, lo + 1.0), l - lo);\n"
+    "}\n"
+    "float2 em_fit(float rough, float nv) {\n"
+    "  float4 r = rough * float4(-1.0, -0.0275, -0.572, 0.022) + float4(1.0, 0.0425, 1.04, -0.04);\n"
+    "  float a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y; return float2(-1.04, 1.04) * a + r.zw;\n"
     "}\n"
     "float3 env_col(float t) { return lerp(menvh.rgb, t >= 0.0 ? menvt.rgb : menvb.rgb, min(abs(t), 1.0)); }\n"
     "cbuffer PP : register(b1) { float4 pa, pb; column_major float4x4 sivp; float4 stop, shor, sbot, pc; float4 pd, pe, pres; column_major float4x4 aivp, avp; float4 ass, pf; };\n"   /* pf.x (0.10.12): post nan on */
@@ -265,6 +284,7 @@ static const char *HLSL =
     "  float ao = m2.w > 0.5 ? 1.0 - m0.w * (1.0 - orm.r) : 1.0;\n"
     "  float3 lit, eb = float3(0, 0, 0); bool ln = mamb.w > 0.5 && e_unlit < 0.5; float tw = ln ? 0.0 : i.t.w; float3 rc0 = rim.rgb * r; if (ln) rc0 = toL(rc0);\n"
     "  if (ln) { eb = toL(base * i.t.w); base = toL(base); }\n"
+    "  float3 am = mamb.rgb; if (em[0].x > 0.5 && em[0].z > 0.0 && e_unlit < 0.5) { float3 q = em_tile(em_turned(n), 6.0); if (ln) q = toL(q); am = lerp(am, q * em[0].y, em[0].z); }\n"
     "  if (e_unlit > 0.5) lit = base * (1.0 + i.t.w);\n"
     "  else if (m0.z > 0.5) {\n"   /* pbr: GGX highlight from the sun, Fresnel-weighted environment */
     "    float metal = saturate(m1.x * orm.b), rough = clamp(m1.y * orm.g, 0.045, 1.0);\n"
@@ -275,9 +295,10 @@ static const char *HLSL =
     "    float3 e = env_col(2.0 * NdotV * n.y - V.y), avg = (menvt.rgb + 2.0 * menvh.rgb + menvb.rgb) * 0.25;\n"
     "    e = e + (avg - e) * rough;\n"
     "    float3 envs = e * (F0 + (max(float3(1.0 - rough, 1.0 - rough, 1.0 - rough), F0) - F0) * pow5(1.0 - NdotV)) * ao * menvt.w;\n"
-    "    lit = base * (1.0 - metal) * (mamb.rgb * ao + mlc.rgb * diff * vis) + spec + envs + base * tw + rc0;\n"
+    "    if (em[0].x > 0.5) { float mr = saturate(m1.y * orm.g); float2 ab = em_fit(mr, NdotV); e = em_reflect(i.wp, 2.0 * NdotV * n - V, mr); if (ln) e = toL(e); envs = e * (F0 * ab.x + ab.y) * ao * em[0].y; }\n"
+    "    lit = base * (1.0 - metal) * (am * ao + mlc.rgb * diff * vis) + spec + envs + base * tw + rc0;\n"
     "  } else {\n"
-    "    lit = base * (mamb.rgb * ao + mlc.rgb * diff * vis + tw) + rc0;\n"
+    "    lit = base * (am * ao + mlc.rgb * diff * vis + tw) + rc0;\n"
     "    if (nlt.x > 0.5) lit += local_lights(i.wp, n, base, false, n, 1.0, 1.0, base);\n"
     "  }\n"
     "  if (ln) lit += eb;\n"
@@ -555,7 +576,7 @@ static const char *HLSL =
     "  return float4(saturate(c), 1.0);\n"
     "}\n";
 
-typedef struct { float vp[16]; float eye[4], ld[4], lc[4], amb[4], fc[4], fog[4], rim[4], screen[4], misc[4]; float svp[16]; float sh[4]; float env[12]; float nlt[4]; float tm[4]; float cvp[48]; float cp[12]; float shc[4]; float ivp[16]; float soft[4]; float clip[4], rpar[4]; float wm0[4], wm1[4], cut0[4], cut1[4], cut2[4], cut3[4]; float mlc[4], mamb[4], menv[12]; } d3d_cb;
+typedef struct { float vp[16]; float eye[4], ld[4], lc[4], amb[4], fc[4], fog[4], rim[4], screen[4], misc[4]; float svp[16]; float sh[4]; float env[12]; float nlt[4]; float tm[4]; float cvp[48]; float cp[12]; float shc[4]; float ivp[16]; float soft[4]; float clip[4], rpar[4]; float wm0[4], wm1[4], cut0[4], cut1[4], cut2[4], cut3[4]; float mlc[4], mamb[4], menv[12]; float em[20]; } d3d_cb;
 typedef struct { ID3D11Texture2D *tex; ID3D11RenderTargetView *rtv; ID3D11ShaderResourceView *srv; int w, h; } d3d_rt;
 typedef struct { ID3D11Buffer *vb, *ib, *sb; int icount; } d3d_mesh;
 typedef struct { ID3D11Texture2D *tex, *depth; ID3D11ShaderResourceView *srv; ID3D11RenderTargetView *rtv; ID3D11DepthStencilView *dsv; int flags; int w, h; ID3D11ShaderResourceView *dsrv; int fmt; } d3d_tex;
@@ -1037,7 +1058,7 @@ static void d3d_pass_cb(const arc__pass *P, int pw, int ph, bool opaque) {
     cb.eye[0] = P->eye.x; cb.eye[1] = P->eye.y; cb.eye[2] = P->eye.z; cb.eye[3] = 0;
     memcpy(cb.ld, P->light_dir, 16); memcpy(cb.lc, P->light_col, 16); memcpy(cb.amb, P->ambient, 16); memcpy(cb.fc, P->fog_col, 16); memcpy(cb.fog, P->fog, 16);
     memcpy(cb.rim, P->rim, 16);
-    memcpy(cb.mlc, P->mlight, 16); memcpy(cb.mamb, P->mamb, 16); memcpy(cb.menv, P->menv, sizeof cb.menv);   /* 0.10.44 */
+    memcpy(cb.mlc, P->mlight, 16); memcpy(cb.mamb, P->mamb, 16); memcpy(cb.menv, P->menv, sizeof cb.menv); memcpy(cb.em, P->em, sizeof cb.em);   /* 0.10.44 */
     cb.screen[0] = (float)pw; cb.screen[1] = (float)ph; cb.screen[2] = cb.screen[3] = 0;
     cb.misc[0] = opaque ? 1.0f : 0.0f; cb.misc[1] = cb.misc[2] = cb.misc[3] = 0;
     if (D.zrev && P->zrev) cb.misc[1] = 1;   /* 0.7.2: the matrix is reversed-Z, already 0..1 */
@@ -1545,6 +1566,10 @@ static void d3d_render(const arc__frame_data *f) {
             ID3D11ShaderResourceView *rsrv = D.texs[rt].srv; ID3D11DeviceContext_PSSetShaderResources(c, 12, 1, &rsrv);
             ID3D11SamplerState *s3 = D.smp[5]; ID3D11DeviceContext_PSSetSamplers(c, 3, 1, &s3);
         }
+        {   /* 0.10.45: the environment map (t23, s6) */
+            ID3D11ShaderResourceView *esrv = D.texs[P->emap && D.texs[P->emap].srv ? P->emap : 1].srv; ID3D11DeviceContext_PSSetShaderResources(c, 23, 1, &esrv);
+            ID3D11SamplerState *s6 = D.smp[1]; ID3D11DeviceContext_PSSetSamplers(c, 6, 1, &s6);
+        }
         ID3D11DeviceContext_OMSetRenderTargets(c, 1, &rtv, dsv);
         ID3D11DeviceContext_PSSetShaderResources(c, 2, 1, P->shadow[0] > 0 && D.sh_res == (P->shadow_n > 1 ? P->shadow_res * 2 : P->shadow_res) ? &D.sh_srv : &nul);
         D3D11_VIEWPORT vp = { 0, 0, (float)pw, (float)ph, 0, 1 }; ID3D11DeviceContext_RSSetViewports(c, 1, &vp);
@@ -1679,12 +1704,11 @@ static void d3d_draw_2d(const arc__frame_data *f, const arc__pass *P, int pw, in
                 ID3D11DeviceContext_Draw(c, (UINT)bt->count, (UINT)bt->first);
             }
 }
-static bool d3d_read(uint8_t *rgba, int w, int h) {
-    ID3D11Texture2D *bb = NULL, *st = NULL;
-    IDXGISwapChain_GetBuffer(D.swap, 0, &IID_ID3D11Texture2D, (void **)&bb); if (!bb) return false;
+static bool d3d_read_tex(ID3D11Texture2D *bb, uint8_t *rgba, int w, int h) {   /* (0.10.45: any RGBA8 texture) */
+    ID3D11Texture2D *st = NULL;
     D3D11_TEXTURE2D_DESC td; ID3D11Texture2D_GetDesc(bb, &td);
     td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ; td.MiscFlags = 0;
-    if (FAILED(ID3D11Device_CreateTexture2D(D.dev, &td, NULL, &st))) { REL(bb); return false; }
+    if (FAILED(ID3D11Device_CreateTexture2D(D.dev, &td, NULL, &st))) return false;
     ID3D11DeviceContext_CopyResource(D.ctx, (ID3D11Resource *)st, (ID3D11Resource *)bb);
     D3D11_MAPPED_SUBRESOURCE m; bool ok = false;
     if (SUCCEEDED(ID3D11DeviceContext_Map(D.ctx, (ID3D11Resource *)st, 0, D3D11_MAP_READ, 0, &m))) {
@@ -1692,8 +1716,15 @@ static bool d3d_read(uint8_t *rgba, int w, int h) {
         for (int y = 0; y < ch; y++) memcpy(rgba + (size_t)y * w * 4, (uint8_t *)m.pData + (size_t)y * m.RowPitch, (size_t)cw * 4);
         ID3D11DeviceContext_Unmap(D.ctx, (ID3D11Resource *)st, 0); ok = true;
     }
-    REL(st); REL(bb); return ok;
+    REL(st); return ok;
+}
+static bool d3d_read(uint8_t *rgba, int w, int h) {
+    ID3D11Texture2D *bb = NULL; IDXGISwapChain_GetBuffer(D.swap, 0, &IID_ID3D11Texture2D, (void **)&bb); if (!bb) return false;
+    bool ok = d3d_read_tex(bb, rgba, w, h); REL(bb); return ok;
+}
+static bool d3d_tex_read(uint32_t id, uint8_t *rgba, int w, int h) {   /* 0.10.45 a render target */
+    return id < ARC__MAX_TEXTURES && D.texs[id].rtv && D.texs[id].tex && D.texs[id].w == w && D.texs[id].h == h && d3d_read_tex(D.texs[id].tex, rgba, w, h);
 }
 const arc__backend arc__backend_d3d11 = { "d3d11", d3d_init, d3d_shutdown, d3d_mesh_create, d3d_mesh_update, d3d_mesh_destroy, d3d_tex_create,
     d3d_target_create, d3d_tex_destroy, d3d_tex_set_smooth, d3d_tex_update, d3d_render, d3d_read, d3d_compressed_formats, d3d_tex_create_compressed, NULL, d3d_tex_create_array,
-    d3d_ibuf_create, d3d_ibuf_update, d3d_ibuf_destroy };
+    d3d_ibuf_create, d3d_ibuf_update, d3d_ibuf_destroy, d3d_tex_read };

@@ -2,6 +2,19 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.45 — 25 Dec 2026: real reflections
+
+- **Environment maps:** shiny materials reflect a picture of the world instead of a three-colour gradient, sharp when smooth
+  and blurred by roughness. Make one from a panorama (`arc_environment_load`: `.hdr`, `.png`, `.jpg`, `.qoi`) or from the
+  game itself (`arc_environment_capture`: draws your room six ways, once), then `arc_set_environment_map`. For a room, give its
+  walls as a box and the reflections line up with them.
+- **Ambient light from the map** (`ambient` 0..1), for every lit mesh: blue from the sky, warm from the ground, red beside a
+  red wall.
+- `arc_draw_sky_image`: the panorama as the background. `.hdr` pictures load as textures too (clipped at white).
+- `frame.lights[0].environment` shows the map in use. `samples/reflections`. `ARC_HAS_ENV_MAP`.
+- Off by default: games that don't set a map draw exactly as before. Water keeps the gradient.
+- OpenGL / web: the two light-list textures became one, so the mesh shader stays within WebGL2's guaranteed 16.
+
 ## 0.10.44 — 25 Dec 2026: linear light
 
 - **`arc_set_linear_light(true)`**: light on meshes adds up as real light does, not in screen colours. Shading falls off more
