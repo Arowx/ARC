@@ -2375,6 +2375,11 @@ static bool run_command(const char *line) {
         printf("ARC ok post nan %s (non-finite scene pixels %s; frame.post.nan_pixels counts them)\n", arc__post_nan ? "on" : "off", arc__post_nan ? "show magenta" : "show black"); fflush(stdout);
         return false;
     }
+    if (!strcmp(c, "linear")) {                      /* 0.10.44: linear on|off (arc_set_linear_light) */
+        if (argc >= 2) arc_set_linear_light(!strcmp(argv[1], "on"));
+        printf("ARC ok linear light %s\n", arc_linear_light() ? "on" : "off"); fflush(stdout);
+        return false;
+    }
     if (!strcmp(c, "live")) {                        /* 0.10.10: window builds driven through --stdin (tools/arc_mcp.py) */
         const char *a = argc >= 2 ? argv[1] : "info";
         if (!strcmp(a, "run")) g_live_run = true;

@@ -224,6 +224,8 @@ static const char *MESH_FS =
     "}\n"
     "uniform highp sampler2D u_sdepth; uniform mat4 u_ivp; uniform vec4 u_soft;\n"   /* 0.7 soft particles: depth so far, w, h, on */
     "out vec4 o_col;\n"
+    "vec3 toL(vec3 c) { c = max(c, 0.0); return mix(c, pow(c, vec3(2.2)), lessThan(c, vec3(1.0))); }\n"   /* 0.10.44 linear light (see arc__pass.mamb) */
+    "vec3 toE(vec3 c) { c = max(c, 0.0); return mix(c, pow(c, vec3(1.0 / 2.2)), lessThan(c, vec3(1.0))); }\n"
     "float pow5(float x) { float x2 = x * x; return x2 * x2 * x; }\n"
     "vec3 ggx(vec3 n, vec3 V, vec3 L, float NdotL, float NdotV, float rough, vec3 F0) {\n"   /* GGX highlight times N.L */
     "  vec3 H = normalize(L + V); float NdotH = max(dot(n, H), 0.0), VdotH = max(dot(V, H), 0.0);\n"
@@ -371,7 +373,8 @@ static const char *MESH_FS =
     "  if (u_rim.r + u_rim.g + u_rim.b > 0.0) rim = pow(1.0 - max(dot(n, normalize(u_eye.xyz - v_wp)), 0.0), u_rim.w);\n"
     "  vec4 orm = u_m1.z > 0.5 ? texture(u_otex, v_uv) : vec4(1.0);\n"
     "  float ao = u_m2.w > 0.5 ? 1.0 - u_m0.w * (1.0 - orm.r) : 1.0;\n"
-    "  vec3 lit;\n"
+    "  vec3 lit, eb = vec3(0.0); bool ln = u_ambient.w > 0.5 && e_unlit < 0.5; float tw = ln ? 0.0 : v_tint.w; vec3 rc0 = u_rim.rgb * rim; if (ln) rc0 = toL(rc0);\n"
+    "  if (ln) { eb = toL(base * v_tint.w); base = toL(base); }\n"
     "  if (e_unlit > 0.5) lit = base * (1.0 + v_tint.w);\n"
     "  else if (u_m0.z > 0.5) {\n"   /* pbr: GGX highlight from the sun, Fresnel-weighted environment */
     "    float metal = clamp(u_m1.x * orm.b, 0.0, 1.0), rough = clamp(u_m1.y * orm.g, 0.045, 1.0);\n"
@@ -382,20 +385,22 @@ static const char *MESH_FS =
     "    vec3 e = env_col(2.0 * NdotV * n.y - V.y), avg = (u_env_top.rgb + 2.0 * u_env_hor.rgb + u_env_bot.rgb) * 0.25;\n"
     "    e = e + (avg - e) * rough;\n"
     "    vec3 envs = e * (F0 + (max(vec3(1.0 - rough), F0) - F0) * pow5(1.0 - NdotV)) * ao * u_env_top.w;\n"
-    "    lit = base * (1.0 - metal) * (u_ambient.rgb * ao + u_light_col.rgb * diff * vis) + spec + envs + base * v_tint.w + u_rim.rgb * rim;\n"
+    "    lit = base * (1.0 - metal) * (u_ambient.rgb * ao + u_light_col.rgb * diff * vis) + spec + envs + base * tw + rc0;\n"
     "  } else {\n"
-    "    lit = base * (u_ambient.rgb * ao + u_light_col.rgb * diff * vis + v_tint.w) + u_rim.rgb * rim;\n"
+    "    lit = base * (u_ambient.rgb * ao + u_light_col.rgb * diff * vis + tw) + rc0;\n"
     "    if (u_nlt > 0) lit += local_lights(v_wp, n, base, false, n, 1.0, 1.0, base);\n"
     "  }\n"
-    "  if (u_glow[0].w > 0.5) { vec3 gm = texture(u_etex, v_uv).rgb; lit += u_glow[0].rgb * gm.r + u_glow[1].rgb * gm.g + u_glow[2].rgb * gm.b; }\n"   /* 0.10.15 */
-    "  else if (u_m2.w > 0.5) lit += u_m2.rgb * (u_m1.w > 0.5 ? texture(u_etex, v_uv).rgb : vec3(1.0));\n"
-    "  if (glow > 0.0) { int e = int(v_fx1.z); lit += vec3(float(e & 255), float((e >> 8) & 255), float((e >> 16) & 255)) / 255.0 * glow; }\n"
+    "  if (ln) lit += eb;\n"
+    "  if (u_glow[0].w > 0.5) { vec3 gm = texture(u_etex, v_uv).rgb, g = u_glow[0].rgb * gm.r + u_glow[1].rgb * gm.g + u_glow[2].rgb * gm.b; lit += ln ? toL(g) : g; }\n"   /* 0.10.15 */
+    "  else if (u_m2.w > 0.5) { vec3 g = u_m2.rgb * (u_m1.w > 0.5 ? texture(u_etex, v_uv).rgb : vec3(1.0)); lit += ln ? toL(g) : g; }\n"
+    "  if (glow > 0.0) { int e = int(v_fx1.z); vec3 g = vec3(float(e & 255), float((e >> 8) & 255), float((e >> 16) & 255)) / 255.0 * glow; lit += ln ? toL(g) : g; }\n"
     "  if (u_rpar.x > 0.0 && u_ramt > 0.0) {\n"   /* the mirror pass's picture at this pixel (rows bottom-up, as gl_FragCoord) */
     "    float F = 0.6 + 0.4 * pow5(1.0 - max(dot(n, normalize(u_eye.xyz - v_wp)), 0.0));\n"
     "    float rr = u_m0.z > 0.5 ? clamp(u_m1.y * orm.g, 0.0, 1.0) : 0.0;\n"
     "    vec3 rc = textureLod(u_rtex, gl_FragCoord.xy * u_rpar.zw + 0.03 * vec2(n.x, -n.z), min(6.0 * rr, u_rpar.y)).rgb;\n"
-    "    lit = mix(lit, rc, u_rpar.x * u_ramt * v_col.a * F);\n"
+    "    lit = mix(lit, ln ? toL(rc) : rc, u_rpar.x * u_ramt * v_col.a * F);\n"
     "  }\n"
+    "  if (ln) lit = toE(lit);\n"
     "  lit = mix(lit, vec3(1.0), v_par.y);\n"
     "  float f = fog_f(d);\n"
     "  if (wmv < 1.0) lit = mix(u_wm1.rgb, lit, wmv);\n"
@@ -609,6 +614,8 @@ static const char *COMP_FS =
        p3: ssao, fxaa, crt, pixelate; p4: aberration, scanlines, lut strength (0 = none), lut size; res: w, h, 1/w, 1/h.
        q: top-down screen uv (as the soft renderer); tc: texture coordinates (bottom-up) */
     "vec3 S(vec2 tc) { return fin(texture(u_scene, tc).rgb); }\n"
+    "vec3 toL(vec3 c) { c = max(c, 0.0); return mix(c, pow(c, vec3(2.2)), lessThan(c, vec3(1.0))); }\n"   /* 0.10.44 */
+    "vec3 toE(vec3 c) { c = max(c, 0.0); return mix(c, pow(c, vec3(1.0 / 2.2)), lessThan(c, vec3(1.0))); }\n"
     "float luma(vec3 c) { return sqrt(dot(clamp(c, 0.0, 1.0), vec3(0.299, 0.587, 0.114))); }\n"
     "float FL(vec2 p) { return luma(S(p)); }\n"
     "vec3 fxaa(vec2 tc) {\n"
@@ -661,9 +668,12 @@ static const char *COMP_FS =
     "  vec3 s = u_p3.y > 0.5 ? fxaa(tc) : S(tc);\n"
     "  if (u_p4.x > 0.0) { vec2 o = 0.02 * u_p4.x * (q - 0.5); o.y = -o.y; s.r = S(tc + o).r; s.b = S(tc - o).b; }\n"
     "  if (u_p2.x > 0.0) s = mix(s, texture(u_tilt, tc).rgb * u_p2.w, u_p2.x * smoothstep(0.0, 1.0, clamp((abs(q.y - u_p2.y) - u_p2.z) / 0.2, 0.0, 1.0)));\n"
+    "  bool ln = u_p0.z > 1.5;\n"   /* 0.10.44: p0.z = tonemap + 2 x linear light */
+    "  if (ln) s = toL(s);\n"
     "  if (u_p3.x > 0.0) s *= mix(1.0, ao(tc), u_p3.x);\n"
-    "  vec3 c = s * u_p0.y + texture(u_bloom, tc).rgb * u_p0.x;\n"
-    "  if (u_p0.z > 0.5) { c = max(c, 0.0); c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14); }\n"
+    "  vec3 bl = texture(u_bloom, tc).rgb * u_p0.x, c = s * u_p0.y + (ln ? toL(bl) : bl);\n"
+    "  if (ln ? u_p0.z > 2.5 : u_p0.z > 0.5) { c = max(c, 0.0); c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14); }\n"
+    "  if (ln) c = toE(c);\n"
     "  float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); c = mix(c, vec3(l), u_p0.w); c = (c - 0.5) * (1.0 + u_p1.x) + 0.5;\n"
     "  if (u_p4.z > 0.0) c = mix(c, lut(c), u_p4.z);\n"
     "  if (u_p1.y > 0.0) { vec2 d = (uv - 0.5) * vec2(u_p1.z, 1.0); float k = smoothstep(0.0, 1.0, clamp((length(d) / sqrt(0.25 * u_p1.z * u_p1.z + 0.25) - 0.45) / 0.55, 0.0, 1.0)); c *= 1.0 - u_p1.y * k; }\n"
@@ -1183,8 +1193,8 @@ static void gl_mesh_uniforms(const arc__pass *P, float flip, bool opaque) {
     glUseProgram(GL.mesh_prog);
     glUniformMatrix4fv(GL.u_vp, 1, GL_FALSE, P->view_proj.m); glUniform1f(GL.u_flip, flip);
     float eye[4] = { P->eye.x, P->eye.y, P->eye.z, 0 };
-    glUniform4fv(GL.u_eye, 1, eye); glUniform4fv(GL.u_ld, 1, P->light_dir); glUniform4fv(GL.u_lc, 1, P->light_col);
-    glUniform4fv(GL.u_amb, 1, P->ambient); glUniform4fv(GL.u_fc, 1, P->fog_col); glUniform4fv(GL.u_fog, 1, P->fog); glUniform4fv(GL.u_rim, 1, P->rim);
+    glUniform4fv(GL.u_eye, 1, eye); glUniform4fv(GL.u_ld, 1, P->light_dir); glUniform4fv(GL.u_lc, 1, P->mlight);
+    glUniform4fv(GL.u_amb, 1, P->mamb); glUniform4fv(GL.u_fc, 1, P->fog_col); glUniform4fv(GL.u_fog, 1, P->fog); glUniform4fv(GL.u_rim, 1, P->rim);
     glUniform1f(GL.u_opaque, opaque ? 1.0f : 0.0f);
     glUniform1i(GL.u_tex, 0); glUniform1i(GL.u_bones, 1); glUniform1i(GL.u_shadow, 2);
     glUniform1i(GL.u_ntex, 3); glUniform1i(GL.u_otex, 4); glUniform1i(GL.u_etex, 5); glUniform1i(GL.u_dtex, 7); glUniform1i(GL.u_mtex, 8);
@@ -1228,7 +1238,7 @@ static void gl_mesh_uniforms(const arc__pass *P, float flip, bool opaque) {
         glActiveTexture(GL_TEXTURE14); glBindTexture(GL_TEXTURE_2D, lsh ? GL.lsh_tex : GL.shadow_dummy);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4); glActiveTexture(GL_TEXTURE0);
     }
-    glUniform4fv(GL.u_env_top, 1, P->env); glUniform4fv(GL.u_env_hor, 1, P->env + 4); glUniform4fv(GL.u_env_bot, 1, P->env + 8);
+    glUniform4fv(GL.u_env_top, 1, P->menv); glUniform4fv(GL.u_env_hor, 1, P->menv + 4); glUniform4fv(GL.u_env_bot, 1, P->menv + 8);
     gl_material(NULL);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, GL.bone_tex);
     int atlas = P->shadow_n > 1 ? P->shadow_res * 2 : P->shadow_res;
@@ -1450,7 +1460,7 @@ static void gl_post(const float *post, const arc__pass *P, GLuint screen, int w,
     uint32_t lut = post[ARC__POST_LUT] > 0 ? (uint32_t)post[ARC__POST_LUT] : 0; if (lut && (!arc__textures[lut].used || !GL.tex[lut])) lut = 0;
     glBindFramebuffer(GL_FRAMEBUFFER, screen); glViewport(0, 0, w, h);
     glUseProgram(GL.comp_prog); glUniform1i(GL.uc_scene, 0); glUniform1i(GL.uc_bloom, 1); glUniform1i(GL.uc_ao, 3); glUniform1i(GL.uc_lut, 4);
-    float p0[4] = { bloom ? post[ARC__POST_BLOOM] / ARC__BLOOM_LEVELS : 0, post[ARC__POST_EXPOSURE], post[ARC__POST_TONEMAP], post[ARC__POST_DESAT] };
+    float p0[4] = { bloom ? post[ARC__POST_BLOOM] / ARC__BLOOM_LEVELS : 0, post[ARC__POST_EXPOSURE], post[ARC__POST_TONEMAP] + 2.0f * post[ARC__POST_LINEAR], post[ARC__POST_DESAT] };
     float p1[4] = { post[ARC__POST_CONTRAST], post[ARC__POST_VIGNETTE], (float)w / (float)h, fmaxf(2.0f, roundf((float)h / 270.0f)) };
     float p3[4] = { ssao ? post[ARC__POST_SSAO] : 0, post[ARC__POST_FXAA], post[ARC__POST_CRT], post[ARC__POST_PIXELATE] };
     float p4[4] = { post[ARC__POST_ABERRATION], post[ARC__POST_SCANLINES], lut ? post[ARC__POST_LUT_STRENGTH] : 0, post[ARC__POST_LUT_N] };

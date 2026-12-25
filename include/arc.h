@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.43"
-#define ARC_VERSION_NUM 1043  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.44"
+#define ARC_VERSION_NUM 1044  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -121,6 +121,7 @@ extern "C" {
 #define ARC_HAS_WATER          1037  /* arc_water, arc_draw_water */
 #define ARC_HAS_CAUSTIC_BLUR   1042  /* arc_water.caustic_blur: caustics that go out of focus with depth */
 #define ARC_HAS_WEB_ROLLBACK   1043  /* rollback matches online in the web build (over the room's WebSocket); --net-no-udp */
+#define ARC_HAS_LINEAR_LIGHT   1044  /* arc_set_linear_light, --linear-light, the `linear on|off` command */
 #define ARC_HAS_WATER_STYLE    1041  /* arc_water: mid colour and bands, glint shape, wind, foam map, shore foam lines (arc_water_shore_bake) */
 #define ARC_HAS_WATERS         1040  /* several arc_draw_water surfaces a pass, circles, water under arc_set_world_mask */
 #define ARC_HAS_FLOW_NEXT_TO   1039  /* arc_flow_field: a goal inside a blocked area means "next to it", on every side */
@@ -889,6 +890,18 @@ ARC_API void   arc_set_camera(const arc_camera *c);
 ARC_API arc_m4 arc_view_proj(void);
 /* Lighting (per pixel): one directional light + ambient, optional rim light, linear or exponential fog. */
 ARC_API void   arc_set_light(arc_v3 dir_to_light, uint32_t light_rgb, uint32_t ambient_rgb);
+/* 0.10.44 linear light: off by default (every picture as before). On, the light on meshes is added up the way real light
+   adds up instead of in screen colours: shading falls off more gently round a curve, two lights together no longer
+   burn out so soon, and shiny (pbr) highlights and reflections look more like metal. Colours are given as before
+   (0xRRGGBB as you see it), and a white light straight on, or ambient alone, gives the same colour either way; what
+   changes is everything in between. ssao, exposure, bloom and the tonemap then work in linear light too; the tonemap
+   gives stronger colours and deeper darks. A scene tuned without it needs a second look: exposure 1.2 to 1.35 and
+   contrast 0 bring dark ground back, a point light's edge reaches further (shorten its range), and dark glossy things
+   show more sky (arc_set_environment with a lower intensity). Unlit meshes, sky, water, lines, particles, fog and 2D
+   are lit as before. Kept until changed: call it from init(), before adding lights; like arc_set_light, the last
+   setting in a pass counts for all of it. Try it on any build: --linear-light, or the command `linear on|off`. */
+ARC_API void   arc_set_linear_light(bool on);
+ARC_API bool   arc_linear_light(void);
 ARC_API void   arc_set_fog(uint32_t rgb, float start, float end);   /* linear; end <= start disables */
 ARC_API void   arc_set_fog_exp(uint32_t rgb, float density);         /* exponential-squared: 1 - exp(-(density*d)^2); 0 disables */
 /* sky: the screen's background becomes a gradient by view direction, from horizon (level) to top (straight up)

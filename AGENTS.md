@@ -101,6 +101,7 @@ Pass commands with `--cmd "a; b"`, `--script file.txt`, or interactively with `-
 | `net input HEX` / `net input off` / `net input P HEX` | this machine's input as bytes, overriding the game's `net_input` (P: another player, in a synctest) |
 | `net stop_at T` / `net stats` / `net synctest N [PLAYERS]` | hold the match at match tick T (inputs still flow) / one `ARC net rollback ...` line / offline check: roll back N ticks every tick and compare the state |
 | `net wait tick N\|confirmed N\|waiting\|resumed\|dropped\|alone` | rollback: match tick N reached / every input before N known here and acknowledged by the others / the match waited, ran again, lost a player, has no one else left |
+| `linear on\|off` | 0.10.44: linear light (`arc_set_linear_light`); `frame.lights[0].linear` is true when it is on |
 | `post nan on\|off` | 0.10.12: NaN / Inf scene pixels show magenta (post effects otherwise turn them black); `frame.post.nan_pixels` counts them |
 | `live` / `live run\|hold` / `live speed X` | 0.10.10: a window build driven through `--stdin` from a program (`tools/arc_mcp.py`) keeps drawing while it waits; `run` lets it tick on its own clock (the person can play), `hold` stops it; X 0.25..64 also sets how fast `step` plays there |
 | `echo TEXT` / `quit` / `help` | — |
@@ -513,6 +514,11 @@ redraws the scene 6 times, so shadow only the lights that matter. Glowing things
 lamps' bulbs) should not cast: `arc_mesh_set_cast_shadow(m, false)`. The `frame` command lists lights (with
 `"shadow":true`); `arc_light_count()` / `arc_light_shadow_count()` are handy in `dump()`. `samples/lights/lights.c`
 shows all of it.
+
+**Linear light (0.10.44):** `arc_set_linear_light(true)` in `init()` adds light up as real light does: gentler shading, lamps
+that overlap without burning out, better metal. Off by default. Use it for new 3D games, with `.tonemap = true` and exposure
+about 1.2; `samples/linear/linear.c` is a starting point. For a finished game try `--linear-light` first and compare a `shot`:
+dark ground may need exposure 1.2 to 1.35 and contrast 0, point lights a shorter range.
 
 ## Terrain (0.9.6)
 

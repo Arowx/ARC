@@ -41,6 +41,7 @@ enum { L_PLAIN, L_SSAO, L_FXAA, L_LUT_ID, L_LUT_INV, L_CRT, L_PIX, L_SCAN, L_ABE
                                                         target, text); the same in one window-sized viewport; two viewports side by side */
        L_PATARM,                                     /* 0.10.6 stripes on the arms only: the mech, and pads on LeftShoulder, clavicle_r and a game-ruled *Pauldron* joint */
        L_GLOW,                                       /* 0.10.15 glow masks: one mesh and mask, red group on / blue group on / all off; a mesh's own mask */
+       L_LINOFF, L_LIN, L_LINAMB, L_LINPOST,         /* 0.10.44 linear light: half light on quads with it off, on, with ambient, with the tonemap */
        L_COUNT };
 static const arc_camera SCAM = { { 0, 3.0f, 6 }, { 0, 0, -12 }, { 0, 1, 0 }, 0.9f, 0, 0.1f, 100 };   /* the shadow looks */
 static uint8_t *img[L_COUNT]; static arc_texture lut_id, lut_inv, nine; static arc_mesh cube, ball, twobox;
@@ -525,10 +526,12 @@ static void check_all(void) {
     }
     CHECK(fr > 10);
 }
+static void v1044_draw(int look);
+static void v1044_check(void);
 static void finish(void) {
     bool all = true; for (int i = 0; i < L_COUNT; i++) if (!img[i]) all = false;
     CHECK(all);
-    if (all) { check_all(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
+    if (all) { check_all(); v1044_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
     printf("ARC test %s %d/%d post and shadow checks passed\n", fails ? "FAILED" : "OK", checks - fails, checks); exit(fails ? 1 : 0);
 }
 /* ---- 0.7.2 the tile editor: a 4 x 2 grid in the 2D view at 20 px a cell. ARC draws it over the frame (after draw()):
@@ -1263,6 +1266,7 @@ static void draw(float alpha) {
     if (look == L_CTEX) { ct_draw(); char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path); return; }
     if (look == L_EDIT) { v072p_draw(); return; }
     if (look == L_LOBBY) { v080p_draw(); return; }
+    if (look >= L_LINOFF) { v1044_draw(look); return; }
     if (look == L_LOBBY_ON) { v085p_draw(); return; }
     arc_set_world_mask((arc_texture){ 0 }, arc_v3_make(0, 0, 0), 1, 0, 0); arc_set_cutaway(arc_v3_make(0, 0, 0), arc_v3_make(0, 0, 0), 0, 0, ARC_CUTAWAY_OFF);   /* 0.9.9 */
     if (look >= L_TILES) { v099_draw(look); return; }
@@ -1775,6 +1779,46 @@ static void v115_check(void) {
     CHECK(r[1][2] > 230 && r[1][2] > r[1][0] + 80 && abs(l[1][0] - g[0]) < 12);        /* blue lit, red off */
     CHECK(abs(r[2][0] - g[0]) < 12 && abs(r[2][2] - g[2]) < 12);                       /* both off: plain */
     CHECK(l[3][0] > 230 && l[3][0] > l[3][1] + 80);                                    /* the mesh's own mask */
+}
+/* ---- 0.10.44 linear light: quads facing the camera, the light 60 degrees off (N.L = 0.5). Left to right: white, grey 0x80,
+   a black one with a half-bright blue glow, a mirror-smooth metal reflecting a grey room. ---- */
+static arc_texture v1044_mask; static arc_mesh v1044_q[4];
+static void v1044_draw(int look) {
+    if (!v1044_q[0].id) {
+        uint8_t w[4 * 4 * 4]; memset(w, 255, sizeof w); v1044_mask = arc_texture_create_ex(4, 4, w, 0);
+        static const uint8_t base[4] = { 255, 128, 0, 255 };
+        for (int i = 0; i < 4; i++) {
+            uint8_t t[4 * 4 * 4]; for (int k = 0; k < 64; k++) t[k] = (k % 4 == 3) ? 255 : base[i];
+            v1044_q[i] = ct_quad(); arc_mesh_set_texture(v1044_q[i], arc_texture_create_ex(4, 4, t, 0));
+        }
+        arc_material m; memset(&m, 0, sizeof m); m.pbr = true; m.metallic = 1; m.roughness = 0; arc_mesh_set_material(v1044_q[3], &m);
+    }
+    arc_camera front = { { 0, 0, 10 }, { 0, 0, 0 }, { 0, 1, 0 }, 0, 4.0f, 0.1f, 50 }; arc_set_camera(&front);
+    arc_set_linear_light(look != L_LINOFF);
+    arc_reflection_plane(0, 0, 0); arc_set_sky_ex(0x000000, 0x000000, 0x000000); arc_set_shadows(arc_v3_make(0, 0, 0), 0, 0);
+    arc_post p; memset(&p, 0, sizeof p); p.tonemap = true; arc_set_post(look == L_LINPOST ? &p : NULL);
+    arc_set_environment(0x808080, 0x808080, 0x808080, 1);
+    arc_set_light(arc_v3_make(sqrtf(0.75f), 0, 0.5f), 0xFFFFFF, look == L_LINAMB ? 0x808080 : 0); arc_set_fog(0, 0, 0); arc_set_rim(0, 3);
+    arc_mesh_style st; memset(&st, 0, sizeof st); st.emissive_mask = v1044_mask; st.glow_rgb[0] = 0x0000FF; st.glow[0] = 0.5f;
+    for (int i = 0; i < 4; i++) {
+        arc_m4 m = arc_m4_mul(arc_m4_translate(arc_v3_make(-2.25f + 1.5f * (float)i, 0, 0)), arc_m4_scale(arc_v3_make(1.3f, 1.3f, 1)));
+        if (i == 2) arc_draw_mesh_styled(v1044_q[i], m, &st); else arc_draw_mesh(v1044_q[i], m, 0xFFFFFF);
+    }
+    char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path);
+}   /* (nothing put back: the last setting in a pass is the one it is drawn with; these are the last looks) */
+static bool v1044_is(int look, int i, int ch, int want) {
+    const uint8_t *p = px(look, 24 + 48 * i, 64); bool ok = abs(p[ch] - want) <= 2;
+    if (!ok) printf("ARC note linear light: look %d quad %d is %d,%d,%d, wanted %d in channel %d\n", look, i, p[0], p[1], p[2], want, ch);
+    return ok;
+}
+static void v1044_check(void) {
+    CHECK(v1044_is(L_LINOFF, 0, 0, 128) && v1044_is(L_LINOFF, 1, 0, 64) && v1044_is(L_LINOFF, 2, 2, 128) && v1044_is(L_LINOFF, 3, 0, 128));
+    CHECK(v1044_is(L_LIN, 0, 0, 186));       /* 0.5^(1/2.2): half the light, not half the number */
+    CHECK(v1044_is(L_LIN, 1, 0, 93));
+    CHECK(v1044_is(L_LIN, 2, 2, 128));       /* a glow or a reflection alone: the colour given, either way */
+    CHECK(v1044_is(L_LIN, 3, 0, 128));
+    CHECK(v1044_is(L_LINAMB, 0, 0, 220));    /* half light and grey ambient together: not yet white... */
+    CHECK(v1044_is(L_LINPOST, 0, 0, 205));   /* the tonemap in linear light */
 }
 static void v101_draw(int look) {
     if (look == L_GLOW) { v115_draw(); return; }

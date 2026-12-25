@@ -2,6 +2,16 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.44 — 25 Dec 2026: linear light
+
+- **`arc_set_linear_light(true)`**: light on meshes adds up as real light does, not in screen colours. Shading falls off more
+  gently, two lamps together no longer burn out so soon, and metal looks more like metal. ssao, exposure, bloom and the
+  tonemap work in linear light too. Off by default: every picture stays as it was. `ARC_HAS_LINEAR_LIGHT`.
+- Colours are given as before. A white light straight on, ambient alone, or a glow gives the same colour either way.
+  Water, sky, lines, particles, fog and 2D are lit as before.
+- Try it on any game without changing it: `--linear-light`, or the agent command `linear on|off`.
+- `samples/linear`: balls from plain to smooth metal under two overlapping lamps; L switches it.
+
 ## 0.10.43 — 23 Dec 2026: real-time matches in the web build (Tidepunk #50)
 
 - **Rollback matches in a browser:** `arc_net_host_online()` and `arc_net_join_online()` now work for

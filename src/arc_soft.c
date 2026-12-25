@@ -192,8 +192,8 @@ static int lod_for(const arc__tex_rec *t, float uv_ratio) {   /* mip level: texe
 }
 /* the environment gradient (pbr reflections), as the sky: t = ray.y */
 static void env_col(const arc__pass *P, float t, float out[3]) {
-    const float *to = t >= 0 ? P->env : P->env + 8; float k = fminf(fabsf(t), 1.0f);
-    for (int i = 0; i < 3; i++) out[i] = P->env[4 + i] + (to[i] - P->env[4 + i]) * k;
+    const float *to = t >= 0 ? P->menv : P->menv + 8; float k = fminf(fabsf(t), 1.0f);
+    for (int i = 0; i < 3; i++) out[i] = P->menv[4 + i] + (to[i] - P->menv[4 + i]) * k;
 }
 static inline float pow5(float x) { float x2 = x * x; return x2 * x2 * x; }
 
@@ -562,6 +562,8 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
     if (C->gt) sample_lod(C->gt, lod_for(C->gt, uv_ratio), at[A_U], at[A_V], gm);   /* 0.10.15 */
     float ao = mat ? 1.0f - mat[ARC__MAT_OCC] * (1.0f - orm[0]) : 1.0f;
     bool pbr = mat && mat[ARC__MAT_PBR] > 0.5f && !arc__ext_unlit(in->extra);
+    bool ln = P->mamb[3] > 0.5f && !arc__ext_unlit(in->extra); float eb[3] = { 0, 0, 0 }, tw = ln ? 0.0f : in->tint[3];   /* 0.10.44 linear light (see arc__pass.mamb) */
+    if (ln) for (int ch = 0; ch < 3; ch++) { eb[ch] = in->tint[3] > 0 ? arc__to_linear(bc[ch] * in->tint[3]) : 0.0f; bc[ch] = arc__to_linear(bc[ch]); }
     float spec[3] = { 0, 0, 0 }, envs[3] = { 0, 0, 0 }, metal = 0;
     if (pbr) {                               /* GGX highlight from the sun, Fresnel-weighted environment */
         metal = arc_clampf(mat[ARC__MAT_METAL] * orm[2], 0, 1);
@@ -573,16 +575,16 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
         float F0[3]; for (int ch = 0; ch < 3; ch++) F0[ch] = 0.04f + (base0[ch] - 0.04f) * metal;
         if (diff > 0) {
             float fw, sp = ggx(n, V, arc_v3_make(P->light_dir[0], P->light_dir[1], P->light_dir[2]), diff, NdotV, rough, &fw);
-            for (int ch = 0; ch < 3; ch++) spec[ch] = sp * (F0[ch] + (1.0f - F0[ch]) * fw) * P->light_col[ch] * vis;
+            for (int ch = 0; ch < 3; ch++) spec[ch] = sp * (F0[ch] + (1.0f - F0[ch]) * fw) * P->mlight[ch] * vis;
         }
         if (P->nlights) { float kd[3]; for (int ch = 0; ch < 3; ch++) kd[ch] = base0[ch] * (1.0f - metal); local_lights(P, wp, n, kd, true, V, NdotV, rough, F0, spec); }
         float Ry = 2.0f * NdotV * n.y - V.y, e[3], avg[3];   /* reflected ray's height */
         env_col(P, Ry, e);
-        for (int ch = 0; ch < 3; ch++) avg[ch] = (P->env[ch] + 2 * P->env[4 + ch] + P->env[8 + ch]) * 0.25f;
+        for (int ch = 0; ch < 3; ch++) avg[ch] = (P->menv[ch] + 2 * P->menv[4 + ch] + P->menv[8 + ch]) * 0.25f;
         float fr = pow5(1.0f - NdotV);
         for (int ch = 0; ch < 3; ch++) {
             float ec = e[ch] + (avg[ch] - e[ch]) * rough, mx = arc_maxf(1.0f - rough, F0[ch]);
-            envs[ch] = ec * (F0[ch] + (mx - F0[ch]) * fr) * ao * P->env[3];
+            envs[ch] = ec * (F0[ch] + (mx - F0[ch]) * fr) * ao * P->menv[3];
         }
     }
     float pl[3] = { 0, 0, 0 };   /* plain materials: point and spot lights, diffuse only */
@@ -607,12 +609,14 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
         float base = bc[ch];
         float lit;
         if (arc__ext_unlit(in->extra)) lit = base * (1.0f + in->tint[3]);
-        else if (pbr) lit = base * (1.0f - metal) * (P->ambient[ch] * ao + P->light_col[ch] * diff * vis) + spec[ch] + envs[ch] + base * in->tint[3] + P->rim[ch] * rim;
-        else lit = base * (P->ambient[ch] * ao + P->light_col[ch] * diff * vis + in->tint[3]) + pl[ch] + P->rim[ch] * rim;
-        if (C->gt) lit += C->gc[0][ch] * gm[0] + C->gc[1][ch] * gm[1] + C->gc[2][ch] * gm[2];   /* 0.10.15: in place of the emissive map */
-        else if (mat) lit += mat[ARC__MAT_ER + ch] * em[ch];
-        if (glow > 0) { int e = (int)fx[6]; lit += (float)((e >> (8 * ch)) & 0xFF) / 255.0f * glow; }
-        if (rw > 0) lit += (rc[ch] - lit) * rw;
+        else if (pbr) lit = base * (1.0f - metal) * (P->mamb[ch] * ao + P->mlight[ch] * diff * vis) + spec[ch] + envs[ch] + base * tw + (ln ? 0.0f : P->rim[ch] * rim);
+        else lit = base * (P->mamb[ch] * ao + P->mlight[ch] * diff * vis + tw) + pl[ch] + (ln ? 0.0f : P->rim[ch] * rim);
+        if (ln) lit += eb[ch] + arc__to_linear(P->rim[ch] * rim);
+        if (C->gt) { float g = C->gc[0][ch] * gm[0] + C->gc[1][ch] * gm[1] + C->gc[2][ch] * gm[2]; lit += ln ? arc__to_linear(g) : g; }   /* 0.10.15: in place of the emissive map */
+        else if (mat) { float g = mat[ARC__MAT_ER + ch] * em[ch]; lit += ln ? arc__to_linear(g) : g; }
+        if (glow > 0) { int e = (int)fx[6]; float g = (float)((e >> (8 * ch)) & 0xFF) / 255.0f * glow; lit += ln ? arc__to_linear(g) : g; }
+        if (rw > 0) lit += ((ln ? arc__to_linear(rc[ch]) : rc[ch]) - lit) * rw;
+        if (ln) lit = arc__from_linear(lit);
         lit += (1.0f - lit) * in->params[1];
         if (wmv < 1.0f) lit = P->wm[4 + ch] + (lit - P->wm[4 + ch]) * wmv;   /* 0.9.9 world mask */
         out[ch] = arc__ext_addfog(in->extra) ? lit * (1.0f - fog) : lit + (P->fog_col[ch] - lit) * fog;
@@ -1591,9 +1595,12 @@ static void soft_post(const float *post, const arc__pass *P) {
             bilin(S.tup[0], S.tw[0], S.th[0], u, v, tb);
             for (int k = 0; k < 3; k++) s3[k] += (tb[k] / ARC__TILT_LEVELS - s3[k]) * tk;   /* the chain sums its levels */
         }
+        bool ln = post[ARC__POST_LINEAR] > 0.5f;   /* 0.10.44: ssao, exposure, bloom and the tonemap in linear light */
+        if (ln) for (int k = 0; k < 3; k++) { s3[k] = arc__to_linear(s3[k]); b[k] = arc__to_linear(b[k] * post[ARC__POST_BLOOM] / ARC__BLOOM_LEVELS); }
         if (ssao) { float a = 1.0f + (soft_ao_at(u, v) - 1.0f) * post[ARC__POST_SSAO]; for (int k = 0; k < 3; k++) s3[k] *= a; }
-        for (int k = 0; k < 3; k++) c[k] = s3[k] * post[ARC__POST_EXPOSURE] + b[k] * post[ARC__POST_BLOOM] / ARC__BLOOM_LEVELS;
+        for (int k = 0; k < 3; k++) c[k] = s3[k] * post[ARC__POST_EXPOSURE] + (ln ? b[k] : b[k] * post[ARC__POST_BLOOM] / ARC__BLOOM_LEVELS);
         if (post[ARC__POST_TONEMAP] > 0) for (int k = 0; k < 3; k++) { float q = arc_maxf(c[k], 0); c[k] = (q * (2.51f * q + 0.03f)) / (q * (2.43f * q + 0.59f) + 0.14f); }
+        if (ln) for (int k = 0; k < 3; k++) c[k] = arc__from_linear(c[k]);
         float lu = c[0] * 0.2126f + c[1] * 0.7152f + c[2] * 0.0722f;
         for (int k = 0; k < 3; k++) { c[k] += (lu - c[k]) * post[ARC__POST_DESAT]; c[k] = (c[k] - 0.5f) * (1.0f + post[ARC__POST_CONTRAST]) + 0.5f; }
         if (lut) soft_lut(post, c);

@@ -10,7 +10,9 @@
 #include <d3dcompiler.h>
 
 static const char *HLSL =
-    "cbuffer F : register(b0) { column_major float4x4 vp; float4 eye, ld, lc, amb, fc, fog, rim, screen, misc; column_major float4x4 svp; float4 sh; float4 envt, envh, envb; float4 nlt; float4 tm; column_major float4x4 cvp[3]; float4 cp[3]; float4 shc; column_major float4x4 ivp; float4 soft; float4 clipp, rpar; float4 wm0, wm1, cut0, cut1, cut2, cut3; };\n"
+    "cbuffer F : register(b0) { column_major float4x4 vp; float4 eye, ld, lc, amb, fc, fog, rim, screen, misc; column_major float4x4 svp; float4 sh; float4 envt, envh, envb; float4 nlt; float4 tm; column_major float4x4 cvp[3]; float4 cp[3]; float4 shc; column_major float4x4 ivp; float4 soft; float4 clipp, rpar; float4 wm0, wm1, cut0, cut1, cut2, cut3; float4 mlc, mamb, menvt, menvh, menvb; };\n"   /* 0.10.44 m...: arc__pass.mlight and so on */
+    "float3 toL(float3 c) { c = max(c, 0.0); return float3(c.r < 1.0 ? pow(c.r, 2.2) : c.r, c.g < 1.0 ? pow(c.g, 2.2) : c.g, c.b < 1.0 ? pow(c.b, 2.2) : c.b); }\n"
+    "float3 toE(float3 c) { c = max(c, 0.0); return float3(c.r < 1.0 ? pow(c.r, 1.0 / 2.2) : c.r, c.g < 1.0 ? pow(c.g, 1.0 / 2.2) : c.g, c.b < 1.0 ? pow(c.b, 1.0 / 2.2) : c.b); }\n"
     "cbuffer M : register(b2) { float4 m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11; float4 pat[4]; float4 pjm[32]; float4 glw[3]; float4 btm; };\n"   /* 0.10.15 glw: glow mask groups (colour x strength), glw[0].w on (the mask in etex, t7) */   /* 0.10.1 paint pattern (see arc__pattern) */   /* 0.9.9 m10.w: colour by layer; m11.x: this mesh is cut away */   /* 0.9.6 m9: splat layer scales; m10: sharpness, layers, on */   /* 0.8.9 m8: tint3 rgb, w = blue on */   /* 0.8.8 m7: paint tint2 rgb, w = on (mask t13) */
     "Texture2D ptex : register(t13); SamplerState smp4 : register(s4);\n"   /* 0.8.7 m6.x: the mesh's reflection amount; 0.8.8 m6.y: colour world scale */
     "Texture2D rtex : register(t12); SamplerState smp3 : register(s3);\n"   /* 0.8.7 the mirror pass's picture (clamped, mips) */   /* material (arc__mesh_rec.mat; m2.w = has one); 0.8.4 m3, m4: as GL's u_m3, u_m4 */
@@ -87,7 +89,7 @@ static const char *HLSL =
     "  }\n"
     "  return acc;\n"
     "}\n"
-    "float3 env_col(float t) { return lerp(envh.rgb, t >= 0.0 ? envt.rgb : envb.rgb, min(abs(t), 1.0)); }\n"
+    "float3 env_col(float t) { return lerp(menvh.rgb, t >= 0.0 ? menvt.rgb : menvb.rgb, min(abs(t), 1.0)); }\n"
     "cbuffer PP : register(b1) { float4 pa, pb; column_major float4x4 sivp; float4 stop, shor, sbot, pc; float4 pd, pe, pres; column_major float4x4 aivp, avp; float4 ass, pf; };\n"   /* pf.x (0.10.12): post nan on */
     "bool badf(float x) { return (asuint(x) & 0x7F800000u) == 0x7F800000u; }\n"   /* 0.10.12: NaN or Inf (bit test) */
     "float3 fin(float3 c) { return float3(badf(c.r) ? 0.0 : max(c.r, 0.0), badf(c.g) ? 0.0 : max(c.g, 0.0), badf(c.b) ? 0.0 : max(c.b, 0.0)); }\n"
@@ -261,31 +263,35 @@ static const char *HLSL =
     "  if (rim.r + rim.g + rim.b > 0.0) r = pow(1.0 - max(dot(n, normalize(eye.xyz - i.wp)), 0.0), rim.w);\n"
     "  float4 orm = m1.z > 0.5 ? otex.Sample(smp2, i.uv) : float4(1, 1, 1, 1);\n"
     "  float ao = m2.w > 0.5 ? 1.0 - m0.w * (1.0 - orm.r) : 1.0;\n"
-    "  float3 lit;\n"
+    "  float3 lit, eb = float3(0, 0, 0); bool ln = mamb.w > 0.5 && e_unlit < 0.5; float tw = ln ? 0.0 : i.t.w; float3 rc0 = rim.rgb * r; if (ln) rc0 = toL(rc0);\n"
+    "  if (ln) { eb = toL(base * i.t.w); base = toL(base); }\n"
     "  if (e_unlit > 0.5) lit = base * (1.0 + i.t.w);\n"
     "  else if (m0.z > 0.5) {\n"   /* pbr: GGX highlight from the sun, Fresnel-weighted environment */
     "    float metal = saturate(m1.x * orm.b), rough = clamp(m1.y * orm.g, 0.045, 1.0);\n"
     "    float3 V = normalize(eye.xyz - i.wp); float NdotV = max(dot(n, V), 1e-4);\n"
     "    float3 F0 = lerp(float3(0.04, 0.04, 0.04), base, metal), spec = float3(0, 0, 0);\n"
-    "    if (diff > 0.0) spec = ggx(n, V, ld.xyz, diff, NdotV, rough, F0) * lc.rgb * vis;\n"
+    "    if (diff > 0.0) spec = ggx(n, V, ld.xyz, diff, NdotV, rough, F0) * mlc.rgb * vis;\n"
     "    if (nlt.x > 0.5) spec += local_lights(i.wp, n, base * (1.0 - metal), true, V, NdotV, rough, F0);\n"
-    "    float3 e = env_col(2.0 * NdotV * n.y - V.y), avg = (envt.rgb + 2.0 * envh.rgb + envb.rgb) * 0.25;\n"
+    "    float3 e = env_col(2.0 * NdotV * n.y - V.y), avg = (menvt.rgb + 2.0 * menvh.rgb + menvb.rgb) * 0.25;\n"
     "    e = e + (avg - e) * rough;\n"
-    "    float3 envs = e * (F0 + (max(float3(1.0 - rough, 1.0 - rough, 1.0 - rough), F0) - F0) * pow5(1.0 - NdotV)) * ao * envt.w;\n"
-    "    lit = base * (1.0 - metal) * (amb.rgb * ao + lc.rgb * diff * vis) + spec + envs + base * i.t.w + rim.rgb * r;\n"
+    "    float3 envs = e * (F0 + (max(float3(1.0 - rough, 1.0 - rough, 1.0 - rough), F0) - F0) * pow5(1.0 - NdotV)) * ao * menvt.w;\n"
+    "    lit = base * (1.0 - metal) * (mamb.rgb * ao + mlc.rgb * diff * vis) + spec + envs + base * tw + rc0;\n"
     "  } else {\n"
-    "    lit = base * (amb.rgb * ao + lc.rgb * diff * vis + i.t.w) + rim.rgb * r;\n"
+    "    lit = base * (mamb.rgb * ao + mlc.rgb * diff * vis + tw) + rc0;\n"
     "    if (nlt.x > 0.5) lit += local_lights(i.wp, n, base, false, n, 1.0, 1.0, base);\n"
     "  }\n"
-    "  if (glw[0].w > 0.5) { float3 gm = etex.Sample(smp2, i.uv).rgb; lit += glw[0].rgb * gm.r + glw[1].rgb * gm.g + glw[2].rgb * gm.b; }\n"   /* 0.10.15 */
-    "  else if (m2.w > 0.5) lit += m2.rgb * (m1.w > 0.5 ? etex.Sample(smp2, i.uv).rgb : float3(1, 1, 1));\n"
-    "  if (glow > 0.0) { int e = (int)i.fx1.z; lit += float3(e & 255, (e >> 8) & 255, (e >> 16) & 255) / 255.0 * glow; }\n"
+    "  if (ln) lit += eb;\n"
+    "  if (glw[0].w > 0.5) { float3 gm = etex.Sample(smp2, i.uv).rgb, g = glw[0].rgb * gm.r + glw[1].rgb * gm.g + glw[2].rgb * gm.b; if (ln) g = toL(g); lit += g; }\n"   /* 0.10.15 */
+    "  else if (m2.w > 0.5) { float3 g = m2.rgb * (m1.w > 0.5 ? etex.Sample(smp2, i.uv).rgb : float3(1, 1, 1)); if (ln) g = toL(g); lit += g; }\n"
+    "  if (glow > 0.0) { int e = (int)i.fx1.z; float3 g = float3(e & 255, (e >> 8) & 255, (e >> 16) & 255) / 255.0 * glow; if (ln) g = toL(g); lit += g; }\n"
     "  if (rpar.x > 0.0 && m6.x > 0.0) {\n"   /* 0.8.7 planar reflection: the mirror pass's picture at this pixel */
     "    float F = 0.6 + 0.4 * pow5(1.0 - max(dot(n, normalize(eye.xyz - i.wp)), 0.0));\n"
     "    float rr = m0.z > 0.5 ? saturate(m1.y * orm.g) : 0.0;\n"
     "    float3 rc = rtex.SampleLevel(smp3, i.pos.xy * rpar.zw + 0.03 * float2(n.x, n.z), min(6.0 * rr, rpar.y)).rgb;\n"
+    "    if (ln) rc = toL(rc);\n"
     "    lit = lerp(lit, rc, rpar.x * m6.x * i.c.a * F);\n"
     "  }\n"
+    "  if (ln) lit = toE(lit);\n"
     "  lit = lerp(lit, float3(1, 1, 1), i.par.y);\n"
     "  float f = fog_f(d);\n"
     "  if (wmv < 1.0) lit = lerp(wm1.rgb, lit, wmv);\n"
@@ -536,9 +542,12 @@ static const char *HLSL =
     "  float3 s = pd.y > 0.5 ? fxaa(q) : S(q);\n"
     "  if (pe.x > 0.0) { float2 o = 0.02 * pe.x * (q - 0.5); s.r = S(q + o).r; s.b = S(q - o).b; }\n"
     "  if (pc.x > 0.0) s = lerp(s, tex2.Sample(smp0, q).rgb * pc.w, pc.x * smoothstep(0.0, 1.0, saturate((abs(q.y - pc.y) - pc.z) / 0.2)));\n"
+    "  bool ln = pa.z > 1.5; if (ln) s = toL(s);\n"   /* 0.10.44: pa.z = tonemap + 2 x linear light */
     "  if (pd.x > 0.0) s *= lerp(1.0, ao(q), pd.x);\n"
-    "  float3 c = s * pa.y + tex1.Sample(smp0, q).rgb * pa.x;\n"
-    "  if (pa.z > 0.5) { c = max(c, 0.0); c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14); }\n"
+    "  float3 bl = tex1.Sample(smp0, q).rgb * pa.x; if (ln) bl = toL(bl);\n"
+    "  float3 c = s * pa.y + bl;\n"
+    "  if (ln ? pa.z > 2.5 : pa.z > 0.5) { c = max(c, 0.0); c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14); }\n"
+    "  if (ln) c = toE(c);\n"
     "  float l = dot(c, float3(0.2126, 0.7152, 0.0722)); c = lerp(c, l.xxx, pa.w); c = (c - 0.5) * (1.0 + pb.x) + 0.5;\n"
     "  if (pe.z > 0.0) c = lerp(c, lut(c), pe.z);\n"
     "  if (pb.y > 0.0) { float2 d = (uv - 0.5) * float2(pb.z, 1.0); float k = smoothstep(0.0, 1.0, saturate((length(d) / sqrt(0.25 * pb.z * pb.z + 0.25) - 0.45) / 0.55)); c *= 1.0 - pb.y * k; }\n"
@@ -546,7 +555,7 @@ static const char *HLSL =
     "  return float4(saturate(c), 1.0);\n"
     "}\n";
 
-typedef struct { float vp[16]; float eye[4], ld[4], lc[4], amb[4], fc[4], fog[4], rim[4], screen[4], misc[4]; float svp[16]; float sh[4]; float env[12]; float nlt[4]; float tm[4]; float cvp[48]; float cp[12]; float shc[4]; float ivp[16]; float soft[4]; float clip[4], rpar[4]; float wm0[4], wm1[4], cut0[4], cut1[4], cut2[4], cut3[4]; } d3d_cb;
+typedef struct { float vp[16]; float eye[4], ld[4], lc[4], amb[4], fc[4], fog[4], rim[4], screen[4], misc[4]; float svp[16]; float sh[4]; float env[12]; float nlt[4]; float tm[4]; float cvp[48]; float cp[12]; float shc[4]; float ivp[16]; float soft[4]; float clip[4], rpar[4]; float wm0[4], wm1[4], cut0[4], cut1[4], cut2[4], cut3[4]; float mlc[4], mamb[4], menv[12]; } d3d_cb;
 typedef struct { ID3D11Texture2D *tex; ID3D11RenderTargetView *rtv; ID3D11ShaderResourceView *srv; int w, h; } d3d_rt;
 typedef struct { ID3D11Buffer *vb, *ib, *sb; int icount; } d3d_mesh;
 typedef struct { ID3D11Texture2D *tex, *depth; ID3D11ShaderResourceView *srv; ID3D11RenderTargetView *rtv; ID3D11DepthStencilView *dsv; int flags; int w, h; ID3D11ShaderResourceView *dsrv; int fmt; } d3d_tex;
@@ -1028,6 +1037,7 @@ static void d3d_pass_cb(const arc__pass *P, int pw, int ph, bool opaque) {
     cb.eye[0] = P->eye.x; cb.eye[1] = P->eye.y; cb.eye[2] = P->eye.z; cb.eye[3] = 0;
     memcpy(cb.ld, P->light_dir, 16); memcpy(cb.lc, P->light_col, 16); memcpy(cb.amb, P->ambient, 16); memcpy(cb.fc, P->fog_col, 16); memcpy(cb.fog, P->fog, 16);
     memcpy(cb.rim, P->rim, 16);
+    memcpy(cb.mlc, P->mlight, 16); memcpy(cb.mamb, P->mamb, 16); memcpy(cb.menv, P->menv, sizeof cb.menv);   /* 0.10.44 */
     cb.screen[0] = (float)pw; cb.screen[1] = (float)ph; cb.screen[2] = cb.screen[3] = 0;
     cb.misc[0] = opaque ? 1.0f : 0.0f; cb.misc[1] = cb.misc[2] = cb.misc[3] = 0;
     if (D.zrev && P->zrev) cb.misc[1] = 1;   /* 0.7.2: the matrix is reversed-Z, already 0..1 */
@@ -1382,7 +1392,7 @@ static void d3d_post(const float *post, const arc__pass *P, ID3D11RenderTargetVi
     if (bloom) d3d_chain(PS->bl, PS->bu, ARC__BLOOM_LEVELS, post[ARC__POST_THRESHOLD], post[ARC__POST_RADIUS]);
     if (tilt) d3d_chain(PS->tl, PS->tu, ARC__TILT_LEVELS, -1.0f, 1.0f);
     g_post_pc[0] = tilt ? post[ARC__POST_TILT] : 0; g_post_pc[1] = post[ARC__POST_TILT_FOCUS]; g_post_pc[2] = post[ARC__POST_TILT_WIDTH]; g_post_pc[3] = 1.0f / ARC__TILT_LEVELS;
-    float a[4] = { bloom ? post[ARC__POST_BLOOM] / ARC__BLOOM_LEVELS : 0, post[ARC__POST_EXPOSURE], post[ARC__POST_TONEMAP], post[ARC__POST_DESAT] };
+    float a[4] = { bloom ? post[ARC__POST_BLOOM] / ARC__BLOOM_LEVELS : 0, post[ARC__POST_EXPOSURE], post[ARC__POST_TONEMAP] + 2.0f * post[ARC__POST_LINEAR], post[ARC__POST_DESAT] };
     float b[4] = { post[ARC__POST_CONTRAST], post[ARC__POST_VIGNETTE], (float)w / (float)h, fmaxf(2.0f, roundf((float)h / 270.0f)) };
     if (ssao) {   /* depth (sample 0 when multisampled) -> R32F, then the AO buffer */
         float z[4] = { 0 }; d3d_post_cb(z, z);
