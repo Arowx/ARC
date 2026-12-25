@@ -1336,7 +1336,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_fmodf`
 - `arc_fabsf`
 - `ARC_NET_PORT` _(macro)_ - ---- Sessions: turn-based multiplayer over a LAN, hosted by a player's own game ---- The…
-- `ARC_NET_MAX_PLAYERS` _(macro)_ - 0.10.31: 16 (was 8) for turn-based sessions, LAN and relay; real-time rollback keeps ARC_…
+- `ARC_NET_MAX_PLAYERS` _(macro)_ - 0.10.31: 16 (was 8) for turn-based sessions, LAN and relay; since 0.10.50 for real-time r…
 - `arc_net_desc` _(type)_
 - `arc_net_setup`
 - `arc_net_host`
@@ -1399,7 +1399,7 @@ arc_app arc_main(int argc, char **argv) {
 - `ARC_NET_NO_DELAY` _(macro)_
 - `ARC_NET_INPUT_MAX` _(macro)_ - bytes of one player's input for one tick
 - `ARC_NET_MAX_ROLLBACK` _(macro)_
-- `ARC_NET_ROLLBACK_PLAYERS` _(macro)_
+- `ARC_NET_ROLLBACK_PLAYERS` _(macro)_ - (4 before 0.10.50)
 - `arc_net_rollback` - a rollback match is running here (live, replayed or synctest)
 - `arc_net_match_tick` - the match tick being simulated (0 at the start); -1 outside a match
 - `arc_net_input` - inside tick(): a player's input for this tick (confirmed, or predicted until it arrives);…

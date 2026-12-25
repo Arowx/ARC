@@ -23,6 +23,8 @@ Scenarios:
   ws_old    a relay from before 0.10.43 (--no-ws-datagrams): it is refused, hosting or joining, with the reason
   ws_queue  the relay alone: a player that stops reading gets the newest datagram, not a queue of old ones, and every room
             command; hundreds of datagrams a second do not count as messages
+0.10.50, more than four (two in a browser's place, without UDP):
+  ten, sixteen, and sixteen_drop (player 7 is killed; the others play on to the end)
   web, web_host  (--web; needs emcc and Playwright) the netarena web build in headless Chromium joins / hosts a desktop build
 Checks: the same final state hash (and game dump) on every machine, no desync, no rollback deeper than the window,
 the path each player used (direct / relay). Exit code 0 when everything passes."""
@@ -58,9 +60,10 @@ class Web(Proc):   # the web build of netarena in headless Chromium (its dump is
                                   stdout=self.log, stderr=subprocess.STDOUT, env=env)
 
 WEB = os.path.join(ROOT, 'build', 'webtest_rb')
-NAMES = ['direct', 'relayed', 'three', 'drop', 'hubdrop', 'ws_both', 'ws_joiner', 'ws_hub', 'ws_three', 'ws_drop', 'ws_stall', 'ws_old', 'ws_queue', 'web', 'web_host']
+NAMES = ['direct', 'relayed', 'three', 'drop', 'hubdrop', 'ws_both', 'ws_joiner', 'ws_hub', 'ws_three', 'ws_drop', 'ws_stall', 'ws_old', 'ws_queue', 'ten', 'sixteen', 'sixteen_drop', 'web', 'web_host']
 # which players have no UDP (0 = the hub), and the path each machine reports to each peer it talks to
-NO_UDP = {'ws_both': (0, 1), 'ws_joiner': (1,), 'ws_hub': (0,), 'ws_three': (2,), 'ws_drop': (1,), 'ws_stall': (1,), 'web': (1,), 'web_host': (0,)}
+SIZE = {'three': 3, 'ws_three': 3, 'ten': 10, 'sixteen': 16, 'sixteen_drop': 16}
+NO_UDP = {'ten': (3,), 'sixteen': (4, 11), 'sixteen_drop': (4,), 'ws_both': (0, 1), 'ws_joiner': (1,), 'ws_hub': (0,), 'ws_three': (2,), 'ws_drop': (1,), 'ws_stall': (1,), 'web': (1,), 'web_host': (0,)}
 PATHS = {'direct': ['direct', 'direct'], 'relayed': ['relay', 'relay'], 'three': ['relay'] * 4,
          'ws_both': ['websocket', 'websocket'], 'ws_joiner': ['relay', 'websocket'], 'ws_hub': ['websocket', 'relay'], 'ws_three': ['direct', 'relay', 'direct', 'websocket'],
          'ws_stall': ['relay', 'websocket'], 'web': ['relay', 'websocket'], 'web_host': ['websocket', 'relay']}
@@ -85,12 +88,12 @@ def scenario(name, a, base):
     relay = subprocess.Popen([a.relay, '--port', str(port), '--seed', '7'] + (['--no-ws-datagrams'] if name == 'ws_old' else []), cwd=cwd, stdout=open(os.path.join(cwd, 'relay.log'), 'w'), stderr=subprocess.STDOUT)
     time.sleep(0.4)
     url = f'ws://127.0.0.1:{port}'; T = a.ticks
-    extra = ['--net-relay', url] + SIM + (['--net-relay-only'] if name in ('relayed', 'three') else [])
+    n = SIZE.get(name, 2)
+    extra = ['--net-relay', url] + SIM + (['--net-relay-only'] if name in ('relayed', 'three') or n > 3 else []) + (['--set', 'netarena.players=16'] if n > 3 else [])
     if name == 'ws_queue': relay_queue(cwd, port); relay.terminate(); relay.wait(); return
     if name == 'ws_old': old_relay(a, cwd, extra); relay.terminate(); relay.wait(); return
     ws = NO_UDP.get(name, ())
     def ex(k): return extra + (['--net-no-udp'] if k in ws and not name.startswith('web') else []) + (['--net-sim', 'stall_at=900,stall_ms=1000'] if name == 'ws_stall' and k == 1 else [])
-    n = 3 if name in ('three', 'ws_three') else 2
     t0 = time.time()
     play = f'net stop_at {T}; net wait confirmed {T} 180'
     if name in ('drop', 'ws_drop'): hub_cmd = 'net wait tick 900 60; net wait dropped 30; net wait tick 1500 60; dump h.json; quit'
@@ -105,9 +108,13 @@ def scenario(name, a, base):
         if name in ('drop', 'ws_drop'): jc = 'net wait tick 900 60; net wait tick 999999 600'
         elif name == 'hubdrop': jc = 'net wait tick 900 60; net wait alone 30; net wait tick 1300 60; dump j1.json; quit'
         else:                   jc = f'{play}; dump{"" if name == "web" else f" j{k}.json"}; net leave; quit'
+        if name == 'sixteen_drop' and k == 7: jc = 'net wait tick 600 90; echo at600; net wait tick 999999 600'
         jc = f'net join_online {code}; net wait started 60; bot {k + 1}; ' + jc
         joins.append(Web(f'j{k}', jc, cwd, port + 100, ex(k)) if name == 'web' else Proc(a.client_exe, f'j{k}', jc, cwd, ex(k)))
-    if name in ('drop', 'ws_drop'):
+    if name == 'sixteen_drop':     # one of sixteen is killed: the others play on to the end, and agree
+        wait_line(cwd, 'j7', 'ARC echo at600'); joins[6].kill(); joins.pop(6)
+        outs = [j.wait() for j in joins] + [hub.wait()]
+    elif name in ('drop', 'ws_drop'):
         wait_line(cwd, 'j1', 'ARC ok net wait tick'); joins[0].kill()
         outs = [hub.wait()]
     elif name == 'hubdrop':
@@ -119,7 +126,7 @@ def scenario(name, a, base):
     secs = time.time() - t0
     rl = open(os.path.join(cwd, 'relay.log')).read()
     if name not in ('drop', 'hubdrop', 'ws_drop'):
-        ds = [dump(cwd, 'web:hub' if name == 'web_host' else 'h.json')] + [dump(cwd, 'web:j1' if name == 'web' else f'j{k}.json') for k in range(1, n)]
+        ds = [dump(cwd, 'web:hub' if name == 'web_host' else 'h.json')] + [dump(cwd, 'web:j1' if name == 'web' else f'j{k}.json') for k in range(1, n) if not (name == 'sixteen_drop' and k == 7)]
         check(all(d for d in ds), f'{name}: every machine wrote its dump')
         if all(d for d in ds):
             rbs = [d['net']['rollback'] for d in ds]
@@ -129,15 +136,20 @@ def scenario(name, a, base):
             check(all(r['desync_tick'] < 0 for r in rbs), f'{name}: no desync (hashes compared every 10 ticks)')
             check(all(r['max_depth'] <= r['max_rollback'] for r in rbs), f'{name}: no rollback deeper than the window ({[r["max_depth"] for r in rbs]} <= {rbs[0]["max_rollback"]}; rollbacks {[r["rollbacks"] for r in rbs]})')
             paths = [p['path'] for r in rbs for p in r.get('online', {}).get('peers', [])]
-            check(paths == PATHS[name], f'{name}: every player reached the others as expected ({", ".join(paths)})')
+            if n > 3:
+                sec = T / 60
+                check(all(r['players'] == n for r in rbs), f'{name}: a match of {n}')
+                if name == 'sixteen_drop': check(all(r['dropped'] >= 1 for r in rbs), f'{name}: every machine saw the drop')
+                print(f'      sent: the hub {rbs[0]["bytes_sent"] / sec / 1024:.0f} KB/s, the others {max(r["bytes_sent"] for r in rbs[1:]) / sec / 1024:.1f} KB/s at most in a second of play (60 ticks)')
+            else: check(paths == PATHS[name], f'{name}: every player reached the others as expected ({", ".join(paths)})')
             if name == 'ws_stall':
                 p = rbs[1]['online']['peers'][0]
                 check('link stalled for 1000 ms' in outs[0], 'ws_stall: the link hung for 1 s')
                 check(all(0 <= r['ping_ms'] < 450 for r in rbs), f'ws_stall: no delay left behind at the end (round trips {[r["ping_ms"] for r in rbs]} ms)')
                 check(p['replaced'] >= 30, f'ws_stall: older datagrams were replaced, not queued ({p["replaced"]} replaced, {p["sent_websocket"]} sent)')
-        udp = len(re.findall(r'UDP from', rl)); link = re.findall(r'player (\d) \(.*?\) datagrams over WebSocket', rl); saw = re.search(r'(\d+) datagrams forwarded', rl)
-        check(saw is not None and udp >= n - len(ws) and len({m for m in re.findall(r'player (\d) \(.*?\) UDP from', rl)}) == n - len(ws), f'{name}: the relay saw UDP from {n - len(ws)} players')
-        check(set(link) >= {str(k) for k in ws}, f'{name}: the relay sent datagrams over WebSocket to players {sorted(ws)}') if ws else None
+        udp = len(re.findall(r'UDP from', rl)); link = re.findall(r'player (\d+) \(.*?\) datagrams over WebSocket', rl); saw = re.search(r'(\d+) datagrams forwarded', rl)
+        check(saw is not None and udp >= n - len(ws) and len({m for m in re.findall(r'player (\d+) \(.*?\) UDP from', rl)}) == n - len(ws), f'{name}: the relay saw UDP from {n - len(ws)} players')
+        check(len(set(link)) >= len(ws) if n > 3 else set(link) >= {str(k) for k in ws}, f'{name}: the relay sent datagrams over WebSocket to players {sorted(ws)}') if ws else None
     elif name in ('drop', 'ws_drop'):
         out = outs[0]; d = dump(cwd, 'h.json')
         check(re.search(r'ARC net dropped 1 j1 at tick \d+', out) is not None, f'{name}: the hub reported the dropped player')

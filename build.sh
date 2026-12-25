@@ -88,6 +88,8 @@ case "$target" in
             python3 tools/arc_check.py tests/action_check.md --exe build/action_headless > build/action_check.txt || { cat build/action_check.txt; exit 1; }; tail -1 build/action_check.txt
             ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY samples/rts/rts.c src/arc.c -o build/rts_headless -lm   # 0.10.34 spatial hash (RTS #35)
             python3 tools/arc_check.py tests/rts_check.md --exe build/rts_headless > build/rts_check.txt || { cat build/rts_check.txt; exit 1; }; tail -1 build/rts_check.txt
+            ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY samples/netarena/netarena.c src/arc.c -o build/netarena_headless -lm   # 0.10.50 16 players in real time (#58)
+            python3 tools/arc_check.py tests/net16_check.md --exe build/netarena_headless > build/net16_check.txt || { cat build/net16_check.txt; exit 1; }; tail -1 build/net16_check.txt
             ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY samples/water/water.c src/arc.c -o build/water_headless -lm   # 0.10.37 water (Tidepunk)
             python3 tools/arc_check.py tests/water_island_check.md --exe build/water_headless > build/water_island_check.txt || { cat build/water_island_check.txt; exit 1; }; tail -1 build/water_island_check.txt
             python3 tools/arc_check.py tests/water_style_check.md --exe build/water_headless > build/water_style_check.txt || { cat build/water_style_check.txt; exit 1; }; tail -1 build/water_style_check.txt

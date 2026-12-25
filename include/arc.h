@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.49"
-#define ARC_VERSION_NUM 1049  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.50"
+#define ARC_VERSION_NUM 1050  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -123,6 +123,7 @@ extern "C" {
 #define ARC_HAS_WEB_ROLLBACK   1043  /* rollback matches online in the web build (over the room's WebSocket); --net-no-udp */
 #define ARC_HAS_LINEAR_LIGHT   1044  /* arc_set_linear_light, --linear-light, the `linear on|off` command */
 #define ARC_HAS_ENV_MAP        1045  /* arc_environment_load / _capture, arc_set_environment_map, arc_draw_sky_image, .hdr pictures */
+#define ARC_HAS_ROLLBACK16      1050  /* ARC_NET_ROLLBACK_PLAYERS 16: real-time matches for up to 16 players */
 #define ARC_HAS_FULLSCREEN_KEYS 1049 /* Alt+Enter and F11 switch full screen, arc_app.no_fullscreen_keys, --fullscreen */
 #define ARC_HAS_REAL_FALLOFF   1047  /* arc_set_real_falloff, arc_post.ssao_ambient */
 #define ARC_HAS_LIGHT_GRID     1046  /* arc_light_grid_create / _bake / _save / _load, arc_set_light_grid: bounced light */
@@ -3571,7 +3572,7 @@ ARC_API float arc_fabsf(float x);
    `dump` gains a "net" object. --net-sim lag=MS,jitter=MS,loss=P,drop_at=TICK,rejoin_at=TICK,timeout=MS,seed=N
    simulates a bad network on this machine's sends (deterministic for a seed). See docs/MULTIPLAYER.md. */
 #define ARC_NET_PORT 47800
-/* 0.10.31: 16 (was 8) for turn-based sessions, LAN and relay; real-time rollback keeps ARC_NET_ROLLBACK_PLAYERS.
+/* 0.10.31: 16 (was 8) for turn-based sessions, LAN and relay; since 0.10.50 for real-time rollback too.
    Builds before 0.10.31 and after cannot play together (network protocol 2: refused with "a different ARC"). */
 #define ARC_NET_MAX_PLAYERS 16
 enum { ARC_NET_OFFLINE, ARC_NET_HOSTING, ARC_NET_JOINING, ARC_NET_CONNECTED, ARC_NET_LOST, ARC_NET_REFUSED, ARC_NET_UNAVAILABLE };
@@ -3581,7 +3582,7 @@ typedef struct {
     const char *name;         /* the session's name in LAN lists (NULL = "<player name>'s game") */
     const char *game;         /* game id; joining another game is refused (NULL = arc_app.title) */
     const char *version;      /* the game's version; a client with another one is refused (NULL = "") */
-    int max_players;          /* 2..16 (0 = 16; 0.10.31, was 8); rollback: 2..ARC_NET_ROLLBACK_PLAYERS */
+    int max_players;          /* 2..16. 0 = 16 (0.10.31, was 8), or 4 with ARC_NET_ROLLBACK (which allows 16 since 0.10.50) */
     uint64_t seed;            /* the match seed (0 = picked when arc_net_start is called) */
     void *user;               /* yours (arc_net_desc_get()->user) */
     /* 0.8.1 real-time rollback (see "Real-time rollback matches" below); zero = turn-based as in 0.8.0 */
@@ -3826,7 +3827,10 @@ ARC_API const char *arc_net_command_card(void);       /* inside command(): the c
        info.json, state.bin at tick T on every machine, dump.json, inputs.txt).
      - A player whose packets stop for 3 s (or whose link closes) is dropped: ARC_NET_EV_DROPPED, and from the tick the
        host decides their input is all zeros everywhere (arc_net_input_dropped). Rejoining a rollback match is not supported.
-     - Up to 4 players (the host relays inputs between clients). --record records every player's confirmed input, so
+     - Up to 16 players (0.10.50; 4 before), the host relaying inputs between clients. For more than 4 keep the input to a few
+       bytes that change rarely (what doesn't change costs almost nothing to send) and use .input_delay 3 or more; every player waits for
+       the slowest one.
+       --record records every player's confirmed input, so
        --replay reproduces the match offline exactly (with seek and the timeline). Offline (no match) arc_net_input(0)
        is this machine's input with no delay, so single-player code needs no branches.
    Agent commands: net mode rollback|turns | net delay N | net rollback N | net input HEX|off | net input P HEX (synctest) |
@@ -3840,7 +3844,7 @@ enum { ARC_NET_TURNS = 0, ARC_NET_ROLLBACK = 1 };
 #define ARC_NET_NO_DELAY (-1)
 #define ARC_NET_INPUT_MAX 64            /* bytes of one player's input for one tick */
 #define ARC_NET_MAX_ROLLBACK 15
-#define ARC_NET_ROLLBACK_PLAYERS 4
+#define ARC_NET_ROLLBACK_PLAYERS 16     /* (4 before 0.10.50) */
 /* arc_app.net_input (optional): pack this machine's input for one tick into buf (at most cap = ARC_NET_INPUT_MAX bytes)
    and return its size. Called once per new tick, before tick(), never while re-simulating; read arc_key_*, arc_mouse,
    arc_pad_axis there. Keep it small and quantised (bits, bytes): it is sent every tick. */

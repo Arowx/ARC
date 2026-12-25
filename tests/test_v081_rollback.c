@@ -24,9 +24,10 @@ typedef struct {                              /* the same layout as arc_rollback
     size_t (*save)(void *buf, size_t cap); bool (*load)(const void *buf, size_t n);
     void (*tick)(void); size_t (*state)(void *buf, size_t cap); size_t (*input)(void *buf, size_t cap); void (*start)(uint64_t seed);
 } v081r_hooks;
-typedef struct { int32_t x[4], y[4], score[4], hits, tick, zeros, sounds; uint32_t rng; } v081r_state;
+typedef struct { int32_t x[16], y[16], score[16], hits, tick, zeros, sounds; uint32_t rng; } v081r_state;
 typedef struct { v081r_state s; int starts, ticks_run, waiting_ev, resumed_ev, dropped_ev, desync_ev; int pattern; } v081r_game;
-#define V081R_M 4
+#define V081R_M 16
+static int v081r_max = 4;
 static v081r_game v081r_g[V081R_M]; static void *v081r_m[V081R_M]; static int v081r_cur; static double v081r_t;
 static bool v081r_paused[V081R_M];
 static size_t v081r_save(void *buf, size_t cap) { if (cap >= sizeof(v081r_state)) memcpy(buf, &v081r_g[v081r_cur].s, sizeof(v081r_state)); return sizeof(v081r_state); }
@@ -36,7 +37,7 @@ static void v081r_start(uint64_t seed) { v081r_game *g = &v081r_g[v081r_cur]; me
 static void v081r_tick_fn(void) {
     v081r_game *g = &v081r_g[v081r_cur]; v081r_state *s = &g->s;
     s->tick++; g->ticks_run++;
-    for (int p = 0; p < 4; p++) {
+    for (int p = 0; p < 16; p++) {
         int n = 0; const uint8_t *in = (const uint8_t *)arc_net_input(p, &n);
         if (!in) continue;
         uint8_t b = n > 0 ? in[0] : 0;
@@ -76,7 +77,7 @@ static void v081r_frames(int n) {
 static void v081r_new(int i, int pattern, const char *sim) {
     v081r_m[i] = arc__net_test_machine(); memset(&v081r_g[i], 0, sizeof v081r_g[i]); v081r_paused[i] = false; v081r_on(i);
     v081r_g[i].pattern = pattern;
-    arc_net_desc d; memset(&d, 0, sizeof d); d.game = "v081r"; d.version = "1"; d.max_players = 4; d.port = 7201; d.mode = ARC_NET_ROLLBACK;
+    arc_net_desc d; memset(&d, 0, sizeof d); d.game = "v081r"; d.version = "1"; d.max_players = v081r_max; d.port = 7201; d.mode = ARC_NET_ROLLBACK;
     arc_net_setup(&d); arc_net_set_name(arc_fmt("M%d", i));
     arc__rb_test_hooks(&v081r_h);
     arc_net_sim(sim);

@@ -824,6 +824,8 @@ For action games (`arc_net_desc.mode = ARC_NET_ROLLBACK`; `samples/netarena` is 
 - **`save_state`/`load_state` must hold everything `tick()` changes** that a later tick reads: ticks are re-run after a
   correction. Prove it with `--net-synctest 8` (it fails at the first tick that differs when run again).
 - **Time is `arc_net_match_tick()`**; `arc_rand_*` is the match's (reseeded at match tick 0); set up in `ARC_NET_EV_START`.
+- **Up to 16 players** (0.10.50; `.max_players = 16`, and 4 when it is 0): keep the input to a few bytes that change rarely, `.input_delay` 3 or more.
+  Test with `--net-synctest 6 --net-synctest-players 16`, then `net max_players 16` and real processes.
 - **Side effects:** ARC plays each sound once and logs each `arc_event` once (when confirmed); skip your own (shake,
   rumble, saves) while `arc_net_resimulating()`.
 

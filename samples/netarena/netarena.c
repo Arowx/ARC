@@ -1,5 +1,5 @@
 /* netarena: a small real-time arena shooter for ARC 0.8.1 rollback multiplayer (and its tests).
-   2-4 ships in a walled arena: turn, thrust, fire. A ship hit three times blows up (a point for the shooter) and comes
+   2-4 ships (up to 16 with --set netarena.players=16, 0.10.50) in a walled arena: turn, thrust, fire. A ship hit three times blows up (a point for the shooter) and comes
    back after 1.5 s at a random spawn point; health pickups appear at random places. Everything random comes from
    arc_rand_* (the match generator), the maths from ARC's deterministic functions (arc_sinf, arc_cosf, arc_sqrtf).
    The rules read nothing but arc_net_input(player): each tick's input is one byte (left, right, thrust, fire) packed by
@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAXS 4
+#define MAXS 16
 #define MAXB 64
 #define MAXP 4
 #define ARENA 20.0f                       /* the arena is -ARENA..ARENA on x and y */
@@ -37,14 +37,16 @@ static struct {                           /* this machine only: sounds, effects,
     int bot; arc_rng bot_rng; int bot_turn_until, bot_dir;
     bool lobby_done;
 } P;
+static float v_players = 4;               /* seats in a session (netarena.players, 2 to 16) */
 static float v_turn = 0.07f, v_accel = 0.018f, v_drag = 0.985f, v_max = 0.45f, v_bullet = 0.9f;
 
-static const float spawn[8][2] = { { -15, -15 }, { 15, 15 }, { 15, -15 }, { -15, 15 }, { 0, -16 }, { 0, 16 }, { -16, 0 }, { 16, 0 } };
+static const float spawn[16][2] = { { -15, -15 }, { 15, 15 }, { 15, -15 }, { -15, 15 }, { 0, -16 }, { 0, 16 }, { -16, 0 }, { 16, 0 },
+    { -8, -15 }, { 8, 15 }, { 8, -15 }, { -8, 15 }, { -15, -8 }, { 15, 8 }, { 15, -8 }, { -15, 8 } };
 
 /* ---------------- rules ---------------- */
 static void place_ship(int i) {
     ship *s = &S.s[i];
-    int k = arc_rand_range(0, 7);
+    int k = arc_rand_range(0, S.players > 8 ? 15 : 7);
     s->x = spawn[k][0]; s->y = spawn[k][1]; s->vx = s->vy = 0;
     s->ang = arc_atan2f(-s->y, -s->x);   /* towards the middle */
     s->hp = 3; s->alive = 1; s->inv = 60; s->respawn = 0; s->cool = 0;
@@ -171,7 +173,7 @@ static size_t net_input(void *buf, size_t cap) {
 /* ---------------- callbacks ---------------- */
 static void net_event(const arc_net_ev *ev) {
     if (ev->type == ARC_NET_EV_START) {   /* match tick 0, on every machine (and again if a correction goes back to it) */
-        arc_net_player ps[8]; int n = arc_net_players(ps, 8), in = 0;
+        arc_net_player ps[ARC_NET_MAX_PLAYERS]; int n = arc_net_players(ps, ARC_NET_MAX_PLAYERS), in = 0;
         for (int i = 0; i < n; i++) in += ps[i].in_match;
         setup_match(in, 0);
     }
@@ -204,8 +206,9 @@ static bool command(const char *name, int argc, const char **argv) {
     return false;
 }
 static void init(void) {
+    arc_var("netarena.players", &v_players, v_players);
     arc_net_desc d; memset(&d, 0, sizeof d);
-    d.game = "netarena"; d.version = "1.0"; d.max_players = 4; d.mode = ARC_NET_ROLLBACK;
+    d.game = "netarena"; d.version = "1.1"; d.max_players = arc_clampi((int)v_players, 2, MAXS); d.mode = ARC_NET_ROLLBACK;
     arc_net_setup(&d);
     arc_sfx shoot = { ARC_WAVE_SQUARE, 880, 220, 0.002f, 0.03f, 0.08f, 0.25f, 0.3f, 0, 0 };
     arc_sfx boom = { ARC_WAVE_NOISE, 300, 40, 0.005f, 0.1f, 0.4f, 0.5f, 0, 0, 0 };
@@ -228,7 +231,8 @@ static void tick(void) {
     }
     rules_tick();
 }
-static const uint32_t ship_col[MAXS] = { 0x40C0FF, 0xFF6040, 0x60FF60, 0xFFE040 };
+static const uint32_t ship_col[MAXS] = { 0x40C0FF, 0xFF6040, 0x60FF60, 0xFFE040, 0xC080FF, 0xFF80C0, 0x40FFE0, 0xFFA030,
+                                         0x8090FF, 0xB0E050, 0xD0A080, 0xFFFFFF, 0x3080D0, 0xB04040, 0x309050, 0x909090 };
 static void draw(float alpha) {
     (void)alpha;
     arc_camera cam = { { 0, 46, 0.01f }, { 0, 0, 0 }, { 0, 1, 0 }, 0.85f, 0, 0.5f, 200 };
@@ -251,7 +255,7 @@ static void draw(float alpha) {
     arc_draw_particles();
     float k = arc_dpi_scale();
     if (S.started) {
-        for (int i = 0; i < S.players; i++) arc_draw_textf(10 * k + (float)i * 230 * k, (float)arc_height() - 30 * k, 2 * k, ship_col[i], "P%d %d  hp %d", i + 1, S.s[i].score, S.s[i].hp);
+        for (int i = 0; i < S.players; i++) arc_draw_textf(10 * k + (float)(i % 4) * 230 * k, (float)arc_height() - (30 + 20 * (float)(i / 4)) * k, 2 * k, ship_col[i], "P%d %d  hp %d", i + 1, S.s[i].score, S.s[i].hp);
         int w = arc_net_waiting_for();
         if (w >= 0) arc_draw_text((float)arc_width() * 0.5f - 160 * k, 40 * k, 2.5f * k, 0xFFE070, arc_fmt("Waiting for player %d...", w + 1));
     }
