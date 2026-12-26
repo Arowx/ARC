@@ -2,6 +2,21 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.64 — 26 Dec 2026: animation extras
+
+- **Characters moved by their own walk**, so their feet stay where they are put down. `arc_anim_root_motion` takes the travel (and turn) out
+  of clips that walk away, or with `ARC_ROOT_FEET` reads it off the planted foot of clips that walk on the spot. `arc_animator.travel`
+  holds each tick's step through blends, fades and loops; `arc_travel_apply` adds it. Same on every machine. `arc_anim_walk_speed` gives
+  the speed that fits a clip, for games that move characters themselves.
+- **One set of moves for every character.** `arc_anim_add_clips(orc, human, "walk, attack", NULL)` puts clips on another skeleton: joints are
+  matched by name (mixamo, Unreal, Blender and like styles, or a list you give), arms-out and arms-down models both work, and the
+  hips move in proportion to the legs.
+- **Faces.** Morph targets (blend shapes, shape keys) come in with `mesh2arcm.py`, by name, sparse ones too: `arc_mesh_set_morph(m, "smile", 0.7f)`.
+  They work with skeletons and several materials, and `arc_mesh_add_morph` makes them in code. `arc_mesh_copy` gives a character a face
+  of its own with the same textures. Weights are set by the game; facial animation clips in a file are not read.
+- `mesh2arcm.py` reads sparse accessors, marks a clip that walks away as looping when its pose comes round, and has `--no-morphs`.
+- `samples/cast`: an orc, a goblin and a knight with no animations of their own share one skeleton's moves, round three toy heads.
+
 ## 0.10.63 — 26 Dec 2026: vehicles
 
 - **Cars, trucks and buggies on sprung wheels.** `arc_physics_add_vehicle` puts 1 to 8 wheels on a body, `arc_physics_drive(w, car, throttle,

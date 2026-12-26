@@ -39,12 +39,12 @@ arc_app arc_main(int argc, char **argv) {
 - [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 41 names
 - [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md) - 4 names
 - [JSON writer (for dump() and tools)](api/json-writer.md) - 14 names
-- [Colours, meshes and materials](api/graphics-meshes.md) - 50 names
+- [Colours, meshes and materials](api/graphics-meshes.md) - 56 names
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
 - [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 69 names
 - [Drawing meshes and mesh styles](api/graphics-drawing.md) - 46 names
-- [Skeletal animation](api/graphics-animation.md) - 48 names
+- [Skeletal animation](api/graphics-animation.md) - 56 names
 - [Particles, trails, decals and stamps](api/graphics-effects.md) - 34 names
 - [Immediate geometry, quick shapes and 3D lines](api/graphics-shapes.md) - 16 names
 - [2D drawing: rects, sprites, nine-slice, blend, clip](api/graphics-2d.md) - 19 names
@@ -308,6 +308,12 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_mesh_create_skinned`
 - `arc_mesh_skinned`
 - `arc_mesh_update` - Replace a mesh's vertices (same count; indices stay).
+- `arc_mesh_morph_count` - 0.10.64 faces: morph targets ("blend shapes", "shape keys").
+- `arc_mesh_morph_name`
+- `arc_mesh_set_morph` - false: no such shape
+- `arc_mesh_morph` - its weight now
+- `arc_mesh_add_morph` - a shape made in code: all the mesh's vertices as they are at weight 1 (normals all zero:…
+- `arc_mesh_copy` - parts, settings and weights too; destroy it like any mesh
 - `arc_mesh_set_texture` - A texture drawn on the mesh (with its vertex colours multiplied in).
 - `arc_mesh_texture`
 - `arc_material` _(type)_ - Materials (0.6): extra maps and surface settings for a mesh.
@@ -510,6 +516,13 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_anim_joint` - -1 if missing
 - `arc_anim_joint_name`
 - `arc_anim_pose` - Blend clips into a pose.
+- `arc_travel` _(type)_ - in the character's own frame (+z is ahead), and radians
+- `arc_anim_root_motion` - clips: "walk, run" or NULL = all; returns how many travel
+- `arc_anim_travel` - between two times of a clip, over loops
+- `arc_travel_apply` - scale 0 = 1
+- `arc_anim_walk_speed` - m/s at which its feet don't slide (0: it doesn't walk)
+- `arc_anim_add_clips` - returns how many were added
+- `arc_anim_match` - what would match: for each joint of `to` the one of `from`, or -1; returns how many
 - `arc_pose_joint` - where a joint is (attach a weapon to a hand: model * arc_pose_joint(&p, hand))
 - `arc_draw_mesh_posed` - Draw a skinned mesh in a pose.
 - `arc_anim_graph` _(type)_ - ---- animation state machines, events, IK (0.9.3) ---------------------------------------…

@@ -34,6 +34,37 @@ Blend clips into a pose. Weights are normalised; no layers (or all weights 0) gi
 ARC_API void arc_anim_pose(arc_anim a, const arc_anim_layer *layers, int count, arc_pose *out);
 ```
 
+0.10.64 root motion: the clip moves the character. A clip that walks away from where it began (or turns) has that taken out of
+   its poses, and the animator reports it instead, so the feet stay where they are put however the clip starts, stops or blends:
+     arc_anim_root_motion(rig, NULL, ARC_ROOT_TURN);                                      // once, after loading
+     arc_animator_update(&G.anim, arc_dt()); arc_travel_apply(G.anim.travel, 1, &G.pos, &G.yaw);   // in tick (scale: the model's)
+   Into walls: give the difference to arc_character_move or a physics body instead of adding it.
+   - Clips that walk on the spot (most libraries' do): ARC_ROOT_FEET reads the speed off the planted foot. Name the clips ("walk, run");
+     with NULL only clips that loop get it.
+   - Or keep moving the character yourself and play the clip to match: speed = v / arc_anim_walk_speed(rig, clip).
+   Travel is flat (x, z and the turn about y); jumps and crouches stay in the poses. Every user of that arc_anim is affected.
+
+```c
+enum { ARC_ROOT_TURN = 1, ARC_ROOT_FEET = 2 };
+typedef struct { arc_v3 move; float turn; } arc_travel;    // in the character's own frame (+z is ahead), and radians
+ARC_API int arc_anim_root_motion(arc_anim a, const char *clips, int flags);    // clips: "walk, run" or NULL = all; returns how many travel
+ARC_API arc_travel arc_anim_travel(arc_anim a, int clip, float from, float to, bool loop);    // between two times of a clip, over loops
+ARC_API void arc_travel_apply(arc_travel t, float scale, arc_v3 *pos, float *yaw);    // scale 0 = 1
+ARC_API float arc_anim_walk_speed(arc_anim a, int clip);    // m/s at which its feet don't slide (0: it doesn't walk)
+```
+
+0.10.64 clips from another skeleton: one walk for every character. Joints are matched by name (mixamo, Unreal, Blender and like
+   styles, and whatever is called the same); the turn of every bone is carried over, for arms-out and arms-down models alike, and the
+   hips move in proportion to the legs. The clips are added after the skeleton's own (find them by name). Do it in init.
+     arc_anim_add_clips(orc, human, "walk, attack", NULL);
+     arc_anim_add_clips(robot, human, NULL, "Hips=base, LeftArm=arm_front");               // theirs=ours, where the names say nothing
+   Both must face +z and be about the same shape: a person's walk makes no sense on a dog.
+
+```c
+ARC_API int arc_anim_add_clips(arc_anim to, arc_anim from, const char *clips, const char *bones);    // returns how many were added
+ARC_API int arc_anim_match(arc_anim to, arc_anim from, const char *bones, int *out);    // what would match: for each joint of `to` the one of `from`, or -1; returns how many
+```
+
 where a joint is (attach a weapon to a hand: model * arc_pose_joint(&p, hand))
 
 ```c
@@ -113,7 +144,7 @@ an event at `time` seconds into a clip; the same name gives the same id (returne
 ```c
 ARC_API int arc_anim_graph_event(arc_anim_graph g, int clip, float time, const char *name);
 ARC_API const char *arc_anim_graph_event_name(arc_anim_graph g, int event);
-typedef struct { arc_anim_graph graph; int state; float time; float state_time; int prev; float prev_time; float fade, fade_len; float param[ARC_ANIM_MAX_PARAMS]; int nevents; int events[ARC_ANIM_MAX_EVENTS]; int changes; } arc_animator;
+typedef struct { arc_anim_graph graph; int state; float time; float state_time; int prev; float prev_time; float fade, fade_len; float param[ARC_ANIM_MAX_PARAMS]; int nevents; int events[ARC_ANIM_MAX_EVENTS]; int changes; arc_travel travel; } arc_animator;
 ARC_API void arc_animator_init(arc_animator *an, arc_anim_graph g, int start_state);
 ARC_API void arc_animator_set(arc_animator *an, int param, float value);
 ARC_API bool arc_animator_setf(arc_animator *an, const char *param, float value);    // by name; false if none

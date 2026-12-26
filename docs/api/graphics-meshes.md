@@ -44,6 +44,23 @@ Replace a mesh's vertices (same count; indices stay). For shapes rebuilt on the 
 ARC_API void arc_mesh_update(arc_mesh m, const arc_vertex *v, int vcount);
 ```
 
+0.10.64 faces: morph targets ("blend shapes", "shape keys"). tools/mesh2arcm.py keeps a model's shapes with their names; each has a
+   weight, 0 = off, 1 = all the way, and they add up:
+     arc_mesh_set_morph(face, "smile", 0.7f); arc_mesh_set_morph(face, "blink", b);      // any time; the names go for all its parts
+   They work with a skeleton too (the shape first, then the bones). Changed faces are mixed on the CPU when drawn (under 0.1 ms for a
+   head of 5,000 vertices with ten shapes on), unchanged ones cost nothing. The weights belong to the mesh: characters that share a mesh share its
+   expression, so give each speaking one a copy (its own vertices, the same textures): arc_mesh_copy, in init. Levels of detail are
+   meshes of their own; far ones rarely need a face.
+
+```c
+ARC_API int arc_mesh_morph_count(arc_mesh m);
+ARC_API const char *arc_mesh_morph_name(arc_mesh m, int i);
+ARC_API bool arc_mesh_set_morph(arc_mesh m, const char *name, float weight);    // false: no such shape
+ARC_API float arc_mesh_morph(arc_mesh m, const char *name);    // its weight now
+ARC_API bool arc_mesh_add_morph(arc_mesh m, const char *name, const arc_vertex *shape, int vcount);    // a shape made in code: all the mesh's vertices as they are at weight 1 (normals all zero: worked out)
+ARC_API arc_mesh arc_mesh_copy(arc_mesh m);    // parts, settings and weights too; destroy it like any mesh
+```
+
 A texture drawn on the mesh (with its vertex colours multiplied in). The texture is not owned by the
    mesh unless it came from the mesh file. Pixels with alpha below 0.5 are cut out (leaves, fences).
 

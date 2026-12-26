@@ -57,6 +57,7 @@ def split_parts(d):
     else: return d, []
     at += tb + mb
     if d[at:at + 4] == b'GLOW': at += 8 + struct.unpack('<I', d[at + 4:at + 8])[0]
+    if d[at:at + 4] == b'MRPH': at += 8 + struct.unpack('<I', d[at + 4:at + 8])[0]
     own, parts = d[:at], []
     while d[at:at + 4] == b'PART':
         n = struct.unpack('<I', d[at + 4:at + 8])[0]
@@ -86,6 +87,20 @@ def decode(d):
     return each_part(d, decode_one)
 
 
+def remap_morphs(rest, skip, remap):
+    """0.10.64: the MRPH block of what follows the geometry, its vertex numbers moved like the vertices"""
+    np, _ = need(); at = skip
+    if rest[at:at + 4] == b'GLOW': at += 8 + struct.unpack('<I', rest[at + 4:at + 8])[0]
+    if rest[at:at + 4] != b'MRPH': return rest
+    size, count = struct.unpack('<2I', rest[at + 4:at + 12]); end = at + 8 + size; q = at + 12; out = rest[at + 8:q]
+    for _ in range(count):
+        head = rest[q:q + 36]; n = struct.unpack('<I', rest[q + 36:q + 40])[0]; q += 40
+        r = np.frombuffer(rest[q:q + 16 * n], np.uint8).reshape(n, 16).copy(); q += 16 * n
+        v = remap[r[:, :4].copy().view('<u4').reshape(-1)]; ok = v != 0xFFFFFFFF; r[:, :4] = v.astype('<u4').reshape(-1, 1).view(np.uint8); r = r[ok]
+        out += head + struct.pack('<I', len(r)) + r.tobytes()
+    return rest[:at] + b'MRPH' + struct.pack('<I', len(out)) + out + rest[end:]
+
+
 def encode_one(d, vertex_version=1):
     np, mo = need()
     if d[:4] == b'ARCM' and struct.unpack('<I', d[4:8])[0] in (1, 2):
@@ -109,7 +124,7 @@ def encode_one(d, vertex_version=1):
     ie = mo.encode_index_buffer(idx.astype(np.uint32), ic, nv)
     pad = lambda b: b + b'\0' * ((4 - len(b) % 4) % 4)
     head = bytearray(m['head']); struct.pack_into('<4I', head, 4, 5, nv, ic, flags & ~4)
-    return bytes(head) + struct.pack('<3I', len(ve), len(se), len(ie)) + pad(ve) + pad(se) + pad(ie) + m['rest']
+    return bytes(head) + struct.pack('<3I', len(ve), len(se), len(ie)) + pad(ve) + pad(se) + pad(ie) + remap_morphs(m['rest'], m['tb'] + m['mb'], remap)
 
 
 def decode_one(d):

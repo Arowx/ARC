@@ -71,6 +71,7 @@ case "$target" in
             python3 tools/mesh2arcm.py tests/pyramid.obj build/pyramid.arcm >/dev/null
             cp tests/toycar.arcm build/toycar.arcm   # made afresh where Pillow is installed, so the converter is tested too
             if python3 -c 'import numpy, PIL' 2>/dev/null; then python3 tools/mesh2arcm.py tests/toycar.glb build/toycar.arcm --png >/dev/null; fi
+            cp tests/toyface.arcm build/toyface.arcm; if python3 -c 'import numpy' 2>/dev/null; then python3 tools/mesh2arcm.py tests/toyface.glb build/toyface.arcm >/dev/null; fi
             python3 tools/mesh2arcm.py tests/pyramid.obj build/pyramid.axm --axm >/dev/null
             python3 tools/mesh2arcm.py tests/pyramid.obj build/pyramid_mat.arcm --metallic 1 --roughness 0.25 >/dev/null
             python3 tools/mesh2arcm.py tests/pyramid.obj build/pyramid_v2.arcm --v2 >/dev/null

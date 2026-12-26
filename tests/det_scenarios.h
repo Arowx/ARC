@@ -343,6 +343,39 @@ static uint64_t dets_vehicles(dets_trace_fn trace) {
     }
     arc_physics_destroy(w); arc_hull_destroy(h); return dets_h;
 }
+/* ---- 10. root motion (0.10.64): a clip that walks a bend, put on a bigger skeleton too; an animator walks both about ---- */
+static uint8_t *dets_p; static void dets_w(const void *d, size_t n) { memcpy(dets_p, d, n); dets_p += n; }
+static arc_anim dets_rig(const char *const name[4], float size, int clips) {
+    static const float at[4][3] = { { 0, 1, 0 }, { 0, 0.4f, 0 }, { 0.1f, -0.5f, 0 }, { -0.1f, -0.5f, 0 } }; static uint8_t buf[16384]; dets_p = buf;
+    uint32_t h[3] = { 1, 4, (uint32_t)clips }; dets_w("ARCA", 4); dets_w(h, 12); arc_m4 m = arc_m4_identity(); dets_w(m.m, 64);
+    for (int j = 0; j < 4; j++) {
+        char n[32] = { 0 }; int32_t pa = j ? 0 : -1; float k[10] = { at[j][0] * size, at[j][1] * size, at[j][2] * size, 0, 0, 0, 1, 1, 1, 1 }; snprintf(n, 32, "%s", name[j]); dets_w(n, 32); dets_w(&pa, 4);
+        m = arc_m4_identity(); m.m[12] = -k[0]; m.m[13] = -k[1] - (j ? size : 0); m.m[14] = -k[2]; dets_w(m.m, 64); dets_w(k, 40);
+    }
+    for (int c = 0; c < clips; c++) {
+        char n[32] = { 0 }; float fps = 30; uint32_t fr[2] = { 25, 1 }; n[0] = c ? 'i' : 'w'; dets_w(n, 32); dets_w(&fps, 4); dets_w(fr, 8);
+        for (int f = 0; f < 25; f++) for (int j = 0; j < 4; j++) {
+            float t = (float)f / 24, s = arc_sinf(t * 2 * ARC_PI), a = j ? (j == 2 ? s : -s) * 0.4f : c ? 0 : 0.7f * t; float k[10] = { at[j][0], at[j][1], at[j][2], 0, 0, 0, arc_cosf(a * 0.5f), 1, 1, 1 }; k[j ? 3 : 4] = arc_sinf(a * 0.5f);
+            if (!j && !c) { k[0] = 1.5f * (1 - arc_cosf(a)); k[1] += 0.03f * s; k[2] = 1.5f * arc_sinf(a); }
+            dets_w(k, 40);
+        }
+    }
+    return arc_anim_from_memory(buf, (size_t)(dets_p - buf));
+}
+static uint64_t dets_travel(dets_trace_fn trace) {
+    static const char *const A[4] = { "Hips", "Spine", "LeftFoot", "RightFoot" }, *const B[4] = { "pelvis", "spine_01", "foot_l", "foot_r" };
+    dets_reset(); arc_anim r[2]; r[0] = dets_rig(A, 1, 2); r[1] = dets_rig(B, 1.7f, 0); arc_anim_root_motion(r[0], NULL, ARC_ROOT_TURN); arc_anim_add_clips(r[1], r[0], NULL, NULL);
+    for (int k = 0; k < 2; k++) {
+        arc_anim_graph g = arc_anim_graph_create(r[k]); int two[2] = { 1, 0 }; float pt[2] = { 0, 1 }; int sp = arc_anim_graph_param(g, "speed", ARC_ANIM_FLOAT), s = arc_anim_graph_blend(g, "move", sp, two, pt, 2, true);
+        arc_animator an; arc_animator_init(&an, g, s); arc_v3 at = { 3, 0, -2 }; float yaw = 0.3f; dets_f(arc_anim_walk_speed(r[k], 0));
+        for (int step = 0; step < 900; step++) {
+            arc_animator_set(&an, sp, 0.5f + 0.5f * arc_sinf((float)step * 0.01f)); arc_animator_update(&an, 1.0f / 60); arc_travel_apply(an.travel, 1.1f, &at, &yaw); dets_v(at); dets_f(yaw);
+            if (trace && step % 60 == 0) trace("travel", k * 900 + step, dets_h);
+        }
+        arc_anim_graph_destroy(g);
+    }
+    arc_anim_destroy(r[0]); arc_anim_destroy(r[1]); return dets_h;
+}
 static const dets_scenario DETS[] = { { "physics", dets_physics }, { "navigation", dets_nav }, { "terrain", dets_terrain }, { "splat", dets_splat }, { "maths", dets_math },
-                                      { "ragdoll", dets_ragdoll }, { "rollback", dets_rollback }, { "hulls", dets_hulls }, { "vehicles", dets_vehicles } };
-#define DETS_N 9
+                                      { "ragdoll", dets_ragdoll }, { "rollback", dets_rollback }, { "hulls", dets_hulls }, { "vehicles", dets_vehicles }, { "travel", dets_travel } };
+#define DETS_N 10

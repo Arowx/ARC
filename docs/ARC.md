@@ -25,7 +25,7 @@ ARC is a small game engine written from scratch in C11, with no external librari
 include/arc.h        the whole public API (read this first)
 src/arc.c            unity build: #includes everything below for the current platform
 src/arc_core.c       math, RNG, arenas, pools, input, vars, JSON, profiler, main loop, agent interface, headless platform
-src/arc_gfx.c        resources, draw lists, camera, text, procedural meshes, PNG/QOI codecs
+src/arc_gfx.c        resources, draw lists, camera, text, procedural meshes, PNG/QOI codecs; src/arc_morph.c (included by it): morph targets, mesh copies
 src/arc_env.c        environment maps (reflections and sky light from a picture)
 src/arc_lightgrid.c  light grids: bounced light baked into probes
 src/arc_soft.c       software renderer (headless screenshots; reference for the GPU paths)
@@ -39,7 +39,7 @@ src/arc_fx.c         particles (effects, bursts, emitters)
 src/arc_collide.c    ray tests, collision world (BVH), capsule character controller
 src/arc_phys.c       rigid bodies, contacts, joints, ragdolls; src/arc_hull.c and arc_vehicle.c (included by it): convex hulls, vehicles
 src/arc_ui.c         immediate-mode UI widgets and the tunables inspector
-src/arc_anim.c       skeletal animation (.arca)
+src/arc_anim.c       skeletal animation (.arca); src/arc_animx.c (included by it): root motion, clips from another skeleton
 src/arc_jpeg.c       baseline JPEG decoder
 src/arc_gif.c        animated GIF writer (agent `gif` command)
 src/arc_turns.c      time-unit scheduler (real-time / roguelike / tactical), tile grid, line of sight, paths
@@ -328,13 +328,13 @@ are decoded whole when loaded; music stays compressed in memory and is decoded a
 
 ## Limits and roadmap
 
-As of 0.10.63 ARC does not have:
+As of 0.10.64 ARC does not have:
 
 - macOS, iOS, Android, consoles or VR (Windows, Linux and the web only), and one render backend each: no Vulkan, Metal or D3D12;
 - custom shaders for single sprites, particles, water or terrain (meshes have them, 0.10.52, and the whole screen, 0.10.58);
 - temporal anti-aliasing, motion blur, real depth of field, live bounced light
   (`arc_light_grid` is baked), occlusion culling;
-- blend shapes, root motion, retargeting;
+- facial animation clips from files (shapes are kept, 0.10.64, but their weights are set by the game), animation compression, motion matching;
 - several shapes in one physics body, tracked vehicles, motorbikes that balance, cloth, soft bodies, 2D physics;
 - video playback;
 - IME / compose text input on the web (keys that type a character directly work);

@@ -502,6 +502,22 @@ on clips); keep an `arc_animator` per character in the game state; `arc_animator
 check them. Transitions are tried in the order they were made: make the urgent ones (jump, hit, death) first.
 `samples/anim/anim.c` shows all of it on a stick figure made in code.
 
+Feet that don't slide (0.10.64): after loading, `arc_anim_root_motion(rig, "walk, run", ARC_ROOT_FEET)` for clips that walk on the spot
+(most libraries'), or `arc_anim_root_motion(rig, NULL, ARC_ROOT_TURN)` for clips that really travel (convert them without `--in-place`).
+In tick, after `arc_animator_update`: `arc_travel_apply(an.travel, SCALE, &pos, &yaw)`, SCALE being the scale the model is drawn at; with
+walls, apply it to a copy and give the difference to `arc_character_move` or the body's speed. Don't also add your own speed. When the
+game must set the speed (players, multiplayer), move as before and set the walk state's speed or the blend points from
+`arc_anim_walk_speed(rig, clip) * SCALE`. Check by looking: a `shot` every few ticks from the side, or the toes' world position.
+
+One set of moves for many characters (0.10.64): `arc_anim_add_clips(orc, human, "walk, attack", NULL)` in init, then
+`arc_anim_find(orc, "walk")` as if it were its own. Call `arc_anim_root_motion` on the source first and the travel comes along. If
+it logs that joints don't match, print `arc_anim_match(to, from, NULL, map)` and name them: `"Hips=base, LeftArm=arm_front"`
+(theirs=ours). Both skeletons must stand upright facing +z. Look at the result: a much fatter body can put its hands inside itself.
+
+Faces (0.10.64): `mesh2arcm.py` keeps a model's shape keys; `arc_mesh_morph_name(m, i)` lists them. Ease weights yourself in tick (keep
+them in the game state if tests look at them) and `arc_mesh_set_morph(m, "smile", w)`. One `arc_mesh_copy(m)` per character that
+speaks. Blink every 2 to 5 s for 0.15 s; talk by moving "jaw_open" with a couple of sines. `samples/cast/cast.c` has all three.
+
 ## Physics (0.9.4)
 
 `arc_physics_create`, static ground (`_add_plane`, `_add_mesh`, `_add_triangles`), bodies with `arc_physics_add`

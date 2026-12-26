@@ -131,6 +131,21 @@ def main():
         fails += diff
         print('meshes: %d load the same as version 5 and back, %d differ' % (same, diff))
 
+        # 0.10.64: the shapes of a face still move the same places once the vertices are in another order
+        def moved(d):
+            own, parts = arcmopt.split_parts(d); out = []
+            for q in [own] + [b for _, b in parts if b]:
+                m = arcmopt.split(q); at = m['tb'] + m['mb']; r = m['rest'][at:]
+                if r[:4] != b'MRPH': out.append(None); continue
+                V = np.frombuffer(m['verts'], np.uint8).reshape(-1, 16); p = 12; got = []
+                for _ in range(struct.unpack('<I', r[8:12])[0]):
+                    n = struct.unpack('<I', r[p + 36:p + 40])[0]; e = np.frombuffer(r[p + 40:p + 40 + 16 * n], np.uint8).reshape(n, 16); ix = e[:, :4].copy().view('<u4').reshape(-1)
+                    got.append((r[p:p + 32], sorted(bytes(V[i]) + bytes(x[4:]) for i, x in zip(ix, e)))); p += 40 + 16 * n
+                out.append(got)
+            return out
+        d = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'toyface.arcm'), 'rb').read(); a = moved(d); ok = a[0] and len(a) == 2 and a == moved(arcmopt.encode(d)) == moved(arcmopt.decode(arcmopt.encode(d)))
+        print('shapes: %s' % ('the same after encoding' if ok else 'FAIL: they differ')); fails += not ok
+
         crashes = 0
         for i in range(fuzz):
             kind = 'v' if i % 2 else 'i'
