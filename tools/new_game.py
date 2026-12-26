@@ -145,7 +145,13 @@ rem ---- Windows: C and C++ compile in separate cl calls (MSVC rejects /std:c11 
 set COMMON=/nologo /O2 /W3 /MT /D_CRT_SECURE_NO_WARNINGS /I"%ARC%\include"
 set OUT=build\{name}.exe
 if /i "%1"=="headless" (set COMMON=%COMMON% /DARC_HEADLESS_ONLY& set OUT=build\{name}_headless.exe)
-cl %COMMON% /std:c11 /c "%ARC%\src\arc.c" %CSRCS% /Fo:build\obj\
+rem (ARC's own tests hand over a compiled engine: ARC_HEADLESS_OBJ, 0.10.65)
+set "READY="
+if /i "%1"=="headless" if defined ARC_HEADLESS_OBJ set "READY=1"
+if defined READY copy /y "%ARC_HEADLESS_OBJ%" build\obj\arc.obj >nul
+if not defined READY cl %COMMON% /std:c11 /c "%ARC%\src\arc.c" /Fo:build\obj\
+if errorlevel 1 exit /b 1
+if defined CSRCS cl %COMMON% /std:c11 /c %CSRCS% /Fo:build\obj\
 if errorlevel 1 exit /b 1
 if "%HASCPP%"=="1" (
   cl %COMMON% /std:c++17 /EHsc /c %CPPSRCS% /Fo:build\obj\
@@ -240,7 +246,8 @@ mkdir -p build
 CS=$(ls src/*.c 2>/dev/null || true); CPPS=$(ls src/*.cpp 2>/dev/null || true)
 copy_assets() {{ [ -d assets ] && rm -rf "$1/assets" && cp -r assets "$1/assets" || true; }}
 native() {{  # $1 = C compiler, $2 = C++ compiler, $3 = output, $4 = extra C flags, $5 = libs
-  $1 -std=c11 -O2 -Wall $4 -I"$ARC/include" -c "$ARC/src/arc.c" -o build/arc.o
+  if [ "$target" = headless ] && [ -f "$ARC_HEADLESS_OBJ" ]; then cp "$ARC_HEADLESS_OBJ" build/arc.o   # (ARC's own tests, 0.10.65)
+  else $1 -std=c11 -O2 -Wall $4 -I"$ARC/include" -c "$ARC/src/arc.c" -o build/arc.o; fi
   if [ -n "$CPPS" ]; then $2 -std=c++17 -O2 -Wall $4 -I"$ARC/include" $CPPS $CS build/arc.o -o "$3" $5
   else $1 -std=c11 -O2 -Wall $4 -I"$ARC/include" $CS build/arc.o -o "$3" $5; fi
 }}

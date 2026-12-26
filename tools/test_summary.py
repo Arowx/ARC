@@ -12,13 +12,13 @@ import re, sys
 # (stage, pass pattern, fail pattern); the first match in the log decides
 STAGES = [
     ('self-test',          r'ARC test OK (\d+)/(\d+) checks passed',               r'ARC test FAILED (\d+)/(\d+) checks passed'),
-    ('acceptance checks',  r'arc_check: (\d+)/(\d+) checks passed',                r'arc_check: (\d+)/(\d+) checks passed.*FAIL|arc_check: .*failed'),
+    ('acceptance checks',  r'ARC ok acceptance checks (\d+)',                       r'ARC error acceptance checks'),
     ('doctor',             r'ARC ok doctor',                                        r'ARC error doctor'),
     ('API docs current',   r'ARC ok api docs',                                      r'ARC error api docs'),
     ('QUICK.md example',   r'ARC ok quick example',                                 r'ARC error quick example'),
     ('asset import',       r'ARC ok import',                                        r'ARC error import'),
     ('release dry run',    r'ARC ok release dry run',                               r'ARC error release dry run'),
-    ('templates',          r'ARC ok templates (\d+)',                               r'ARC error template'),
+    ('templates',          r'ARC ok templates (\d+)',                               r'ARC error templates'),
     ('warnings',           r'ARC ok warnings',                                      r'ARC error warnings'),
     ('headless tools',     r'ARC ok headless tools',                                r'ARC error headless tools'),
     ('MCP server',         r'ARC ok mcp protocol',                                  r'ARC error mcp protocol'),   # 0.10.10
@@ -47,13 +47,15 @@ def main():
             rows.append((name, 'ok', detail)); last_seen = max(last_seen, mo)
         else:
             rows.append((name, 'MISSING', '')); ok_all = False
+    jobs = [l.strip() for l in lines if l.startswith('ARC error job ')]   # 0.10.65 tools/run_tests.py: any job that failed, in a stage above or not
+    if jobs: ok_all = False
     fails = [l.strip() for l in lines if re.match(r'\s*ARC test FAIL ', l)]
     print('')
     print('==== ARC test summary (full log: %s) ====' % path)
     for name, st, detail in rows:
         print('  %-20s %-8s %s' % (name, st, detail))
-    for f in fails[:10]: print('  ' + f)
-    if any(st == 'MISSING' for _, st, _ in rows):
+    for f in fails[:10] + jobs[:15]: print('  ' + f)
+    if not jobs and any(st == 'MISSING' for _, st, _ in rows):
         print('  -- the run stopped after this (last lines of the log):')
         for l in lines[-12:]: print('     ' + l)
     print('==== %s ====' % ('ALL PASSED' if ok_all else 'FAILED'))

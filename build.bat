@@ -9,7 +9,8 @@ rem                                  build.bat fps "fps on; wave 3"
 rem                                A name that is both means the template; samples\deck is the sample. With arguments,
 rem                                build.bat path\game.c starts it too. ARC_NO_LAUNCH=1 only builds.
 rem                                In the game the key left of 1 opens the console (0.10.57).
-rem   build.bat test            -> runs the headless self-tests; full log in build\test.log, summary at the end
+rem   build.bat test [args]     -> all of ARC's tests, on every core (0.10.65); full log in build\test.log, summary at the end
+rem                                -j 4: at most 4 at once; --only water: only those; --list: what there is
 rem   build.bat web [game.c]    -> build\web\game.html (+ .js .wasm), WebGL2 (0.9.6; needs emsdk: emcc on PATH, in EMSDK,
 rem                                C:\emsdk or %USERPROFILE%\emsdk), then asks "Serve ... and open it in the browser now?
 rem                                [Y/N]" (0.10.19; No after 15 s; ARC_NO_LAUNCH=1 never asks): tools\web_serve.py
@@ -43,7 +44,6 @@ where cl >nul 2>nul || (echo cl.exe still not found after vcvars64.bat & exit /b
 set CFLAGS=/nologo /std:c11 /O2 /W3 /MT /D_CRT_SECURE_NO_WARNINGS /Iinclude
 set LIBS=d3d11.lib dxguid.lib winmm.lib user32.lib gdi32.lib
 if /i "%1"=="test" goto testsum
-if /i "%1"=="testrun" goto test
 if /i "%1"=="relay" goto relay
 if /i "%1"=="hot" goto hot
 if /i "%1"=="hot-host" goto hothost
@@ -87,151 +87,11 @@ echo built build\arc_relay.exe
 exit /b 0
 
 :testsum
-rem 0.9.1: the whole run is shown and saved to build\test.log, then one line per stage at the end
-powershell -NoProfile -ExecutionPolicy Bypass -Command "cmd /c 'build.bat testrun 2>&1' | Tee-Object -FilePath build\test.log"
-python tools\test_summary.py build\test.log
+rem 0.10.65: every core, the engine compiled once; the log and the summary are the script's work
+set "ARGS="
+for /f "tokens=1,*" %%A in ("%*") do set ARGS=%%B
+python tools\run_tests.py %ARGS%
 exit /b %ERRORLEVEL%
-
-:test
-python tools\mesh2arcm.py tests\pyramid.obj build\pyramid.arcm >nul
-rem made afresh where Pillow is installed, so the converter is tested too
-copy /y tests\toycar.arcm build\toycar.arcm >nul
-python -c "import numpy, PIL" >nul 2>nul && python tools\mesh2arcm.py tests\toycar.glb build\toycar.arcm --png >nul
-copy /y tests\toyface.arcm build\toyface.arcm >nul
-python -c "import numpy" >nul 2>nul && python tools\mesh2arcm.py tests\toyface.glb build\toyface.arcm >nul
-python tools\mesh2arcm.py tests\pyramid.obj build\pyramid.axm --axm >nul
-python tools\mesh2arcm.py tests\pyramid.obj build\pyramid_mat.arcm --metallic 1 --roughness 0.25 >nul
-python tools\mesh2arcm.py tests\pyramid.obj build\pyramid_v2.arcm --v2 >nul
-if not exist build\packsrc\inpack mkdir build\packsrc\inpack
-copy /y build\pyramid.arcm build\packsrc\inpack\pyr.arcm >nul
-python -c "open(r'build\packsrc\inpack\hello.txt','w').write('hello pack ' * 50)"
-pushd build\packsrc
-python ..\..\tools\arcpak.py ..\test.arcpak inpack >nul
-popd
-if exist build\wpsrc rmdir /s /q build\wpsrc
-mkdir build\wpsrc\assets\first build\wpsrc\assets\lvl
-copy /y build\pyramid.arcm build\wpsrc\assets\lvl\pyr.arcm >nul
-python -c "open(r'build\wpsrc\assets\first\a.txt','w').write('first file'); open(r'build\wpsrc\assets\lvl\hello.txt','w').write('level text ' * 40)"
-pushd build\wpsrc
-python ..\..\tools\web_packs.py assets ..\wpout ..\wpstage --packs lvl >nul
-popd
-cl %CFLAGS% /DARC_HEADLESS_ONLY tests\test_core.c src\arc.c /Fo:build\ /Fe:build\arc_test.exe || exit /b 1
-pushd build
-python ..\tools\run_retry.py arc_test.exe --headless --cmd "step 2; tap A; type hi; axis RX 0.25; release; args a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20; step 3; shot arc_test_shot.png; step 20"
-set RC=%ERRORLEVEL%
-popd
-if not "%RC%"=="0" exit /b %RC%
-rem 0.9.0: acceptance checks (tools\arc_check.py) and the frame command, on a tiny game
-cl %CFLAGS% /DARC_HEADLESS_ONLY tests\check_game.c src\arc.c /Fo:build\ /Fe:build\check_game_headless.exe || exit /b 1
-python tools\arc_check.py tests\check_request.md --exe build\check_game_headless.exe || exit /b 1
-rem 0.9.9: ground markers and arc_board (samples\board)
-cl %CFLAGS% /DARC_HEADLESS_ONLY samples\board\board.c src\arc.c /Fo:build\ /Fe:build\board_headless.exe || exit /b 1
-python tools\arc_check.py tests\board_check.md --exe build\board_headless.exe || exit /b 1
-cl %CFLAGS% /DARC_HEADLESS_ONLY samples\terrain\terrain.c src\arc.c /Fo:build\ /Fe:build\terrain_headless.exe || exit /b 1
-python tools\arc_check.py tests\terrain_colour_check.md --exe build\terrain_headless.exe || exit /b 1
-cl %CFLAGS% /DARC_HEADLESS_ONLY samples\lights\lights.c src\arc.c /Fo:build\ /Fe:build\lights_headless.exe || exit /b 1
-python tools\arc_check.py tests\glow_mask_check.md --exe build\lights_headless.exe || exit /b 1
-rem 0.10.0: brains, senses, shots, camera rigs (samples\action)
-cl %CFLAGS% /DARC_HEADLESS_ONLY samples\action\action.c src\arc.c /Fo:build\ /Fe:build\action_headless.exe || exit /b 1
-python tools\arc_check.py tests\action_check.md --exe build\action_headless.exe || exit /b 1
-rem 0.10.34: the spatial hash (samples\rts, RTS #35)
-cl %CFLAGS% /DARC_HEADLESS_ONLY samples\rts\rts.c src\arc.c /Fo:build\ /Fe:build\rts_headless.exe || exit /b 1
-python tools\arc_check.py tests\rts_check.md --exe build\rts_headless.exe || exit /b 1
-rem 0.10.50: 16 players in real time (#58)
-cl %CFLAGS% /DARC_HEADLESS_ONLY samples\netarena\netarena.c src\arc.c /Fo:build\ /Fe:build\netarena_headless.exe || exit /b 1
-python tools\arc_check.py tests\net16_check.md --exe build\netarena_headless.exe || exit /b 1
-rem 0.10.37: water (samples\water, Tidepunk)
-cl %CFLAGS% /DARC_HEADLESS_ONLY samples\water\water.c src\arc.c /Fo:build\ /Fe:build\water_headless.exe || exit /b 1
-python tools\arc_check.py tests\water_island_check.md --exe build\water_headless.exe || exit /b 1
-python tools\arc_check.py tests\water_style_check.md --exe build\water_headless.exe || exit /b 1
-rem 0.10.58: full-screen shaders (samples\screens)
-cl %CFLAGS% /DARC_HEADLESS_ONLY samples\screens\screens.c src\arc.c /Fo:build\ /Fe:build\screens_headless.exe || exit /b 1
-python tools\arc_check.py tests\screens_check.md --exe build\screens_headless.exe || exit /b 1
-rem 0.10.52: custom shaders (samples\looks)
-cl %CFLAGS% /DARC_HEADLESS_ONLY samples\looks\looks.c src\arc.c /Fo:build\ /Fe:build\looks_headless.exe || exit /b 1
-python tools\arc_check.py tests\looks_check.md --exe build\looks_headless.exe || exit /b 1
-rem 0.10.54: haze (samples\haze)
-cl %CFLAGS% /DARC_HEADLESS_ONLY samples\haze\haze.c src\arc.c /Fo:build\ /Fe:build\haze_headless.exe || exit /b 1
-build\haze_headless.exe --do fps on --frames 2 | findstr /c:"ARC ok fps on" >nul || (echo FAIL --do & exit /b 1)
-python tools\arc_check.py tests\haze_check.md --exe build\haze_headless.exe || exit /b 1
-rem 0.10.1: review sheets and UI layout (tests\review_game.c)
-cl %CFLAGS% /DARC_HEADLESS_ONLY tests\review_game.c src\arc.c /Fo:build\ /Fe:build\review_headless.exe || exit /b 1
-python tools\arc_check.py tests\review_check.md --exe build\review_headless.exe || exit /b 1
-python tools\arc_check.py tests\card_check.md --exe build\review_headless.exe || exit /b 1
-rem 0.10.7: frame lists what is drawn into render targets (tests\target_game.c)
-cl %CFLAGS% /DARC_HEADLESS_ONLY tests\target_game.c src\arc.c /Fo:build\ /Fe:build\target_headless.exe || exit /b 1
-python tools\arc_check.py tests\target_check.md --exe build\target_headless.exe || exit /b 1
-python tools\arc_check.py tests\target_immediate_check.md --exe build\target_headless.exe || exit /b 1
-rem 0.10.8: level files and the deck editor (tests\level_game.c)
-cl %CFLAGS% /DARC_HEADLESS_ONLY tests\level_game.c src\arc.c /Fo:build\ /Fe:build\level_headless.exe || exit /b 1
-python tools\arc_check.py tests\level_check.md --exe build\level_headless.exe || exit /b 1
-python tools\arc_check.py tests\level_launch_check.md --exe build\level_headless.exe || exit /b 1
-rem 0.10.2: split-screen viewports (tests\split_game.c)
-cl %CFLAGS% /DARC_HEADLESS_ONLY tests\split_game.c src\arc.c /Fo:build\ /Fe:build\split_headless.exe || exit /b 1
-python tools\arc_check.py tests\split_check.md --exe build\split_headless.exe || exit /b 1
-rem 0.10.11: thick lines and multi-touch (Vector Trader) on the demo
-cl %CFLAGS% /DARC_HEADLESS_ONLY samples\demo\demo.c src\arc.c /Fo:build\ /Fe:build\demo_headless.exe || exit /b 1
-python tools\arc_check.py tests\line_check.md --exe build\demo_headless.exe || exit /b 1
-python tools\arc_check.py tests\touch_check.md --exe build\demo_headless.exe || exit /b 1
-python tools\arc_check.py tests\nan_check.md --exe build\demo_headless.exe || exit /b 1
-python tools\arc_check.py tests\text_check.md --exe build\demo_headless.exe || exit /b 1
-python tools\arc_check.py tests\save_path_check.md --exe build\demo_headless.exe || exit /b 1
-python tools\arc_check.py tests\command_clash_check.md --exe build\demo_headless.exe || exit /b 1
-python tools\arc_check.py tests\offset2d_check.md --exe build\demo_headless.exe || exit /b 1
-python tools\arc_check.py tests\lines2d_check.md --exe build\demo_headless.exe || exit /b 1
-python tools\arc_check.py tests\music_loop_check.md --exe build\demo_headless.exe || exit /b 1
-python tools\arc_check.py tests\scroll_panel_check.md --exe build\demo_headless.exe || exit /b 1
-python tools\arc_check.py tests\demo_check.md --exe build\demo_headless.exe || exit /b 1
-python tools\arc_check.py tests\water_check.md --exe build\demo_headless.exe || exit /b 1
-python tools\arc_request.py tests\offset2d_check.md --game test --dry-run > NUL || exit /b 1
-python tests\launch_prompt_test.py || exit /b 1
-python tools\arc_check.py tools\tests\two_blocks.md > build\two_blocks.txt
-if not errorlevel 1 (echo ARC error arc_check should fail one block & exit /b 1)
-findstr /c:"2/3 blocks passed" build\two_blocks.txt >nul || (type build\two_blocks.txt & echo ARC error arc_check blocks & exit /b 1)
-python tests\line_width_test.py build\demo_headless.exe || exit /b 1
-python tests\touch_replay_test.py build\demo_headless.exe || exit /b 1
-python tools\arc_doctor.py tests\doctor_fixture > build\doctor.txt
-findstr /c:"missing.png" build\doctor.txt >nul || (echo ARC error doctor & exit /b 1)
-findstr /c:"rand() in game code" build\doctor.txt >nul || (echo ARC error doctor & exit /b 1)
-findstr /c:"comment_only" build\doctor.txt >nul && (echo ARC error doctor false alarm comment_only & exit /b 1)
-findstr /c:"arc_packs.txt" build\doctor.txt >nul && (echo ARC error doctor false alarm arc_packs.txt & exit /b 1)
-findstr /c:"lvl.arcpak" build\doctor.txt >nul && (echo ARC error doctor false alarm lvl.arcpak & exit /b 1)
-findstr /c:"view.png" build\doctor.txt >nul && (echo ARC error doctor false alarm view.png & exit /b 1)
-findstr /c:"notes_out" build\doctor.txt >nul && (echo ARC error doctor false alarm notes_out & exit /b 1)
-findstr /c:"made_at_run_time" build\doctor.txt >nul && (echo ARC error doctor false alarm made_at_run_time & exit /b 1)
-findstr /c:"uses ARC 0.10.6" build\doctor.txt >nul || (echo ARC error doctor version & exit /b 1)
-echo ARC ok doctor
-python tools\gen_api_docs.py --check || exit /b 1
-python -c "import re;s=open('docs/QUICK.md').read();open('build/quick_example.c','w').write(re.search(r'```c\n(.*?)```',s,re.S).group(1))" || exit /b 1
-cl %CFLAGS% /DARC_HEADLESS_ONLY /Iinclude build\quick_example.c src\arc.c /Fo:build\ /Fe:build\quick_example.exe || exit /b 1
-echo ARC ok quick example
-if exist build\import_test rmdir /s /q build\import_test
-python tools\arc_import.py tests\pyramid.obj --game build\import_test --height 2 > build\import.txt || (type build\import.txt & echo ARC error import & exit /b 1)
-findstr /c:"triangles 6" build\import.txt >nul || (type build\import.txt & echo ARC error import & exit /b 1)
-echo ARC ok import
-python tools\arc_release.py --game tests\doctor_fixture --dry-run > build\release.txt
-findstr /c:"doctor  FAIL" build\release.txt >nul || (type build\release.txt & echo ARC error release dry run & exit /b 1)
-echo ARC ok release dry run
-for %%T in (tactics shooter platformer racer cards deck fps rts) do (
-  if exist build\tpl_%%T rmdir /s /q build\tpl_%%T
-  python tools\new_game.py build\tpl_%%T --template %%T --title "Template %%T" >nul || (echo ARC error template %%T & exit /b 1)
-  python tools\arc_check.py build\tpl_%%T\tests\acceptance.md > build\tpl_%%T.txt 2>&1 || (type build\tpl_%%T.txt & echo ARC error template %%T & exit /b 1)
-  echo template %%T passed
-)
-echo ARC ok templates 8
-rem 0.9.8: every program ARC ships compiled with /W3 /WX: any MSVC warning fails the test (file and line printed)
-python tools\warn_check.py --msvc
-rem 0.9.8: --draw-last, --shot-at, --no-assets, reset, arc_batch, arc_import --fit
-cl %CFLAGS% /DARC_HEADLESS_ONLY tests\headless_game.c src\arc.c /Fo:build\ /Fe:build\headless_game.exe || exit /b 1
-python tests\headless_tools_test.py build\headless_game.exe || exit /b 1
-python tests\mcp_test.py build\target_headless.exe || exit /b 1
-python tests\agent_tools_test.py --exe build\board_headless.exe || exit /b 1
-cl %CFLAGS% /DARC_HEADLESS_ONLY tests\test_post.c src\arc.c /Fo:build\ /Fe:build\arc_test_post.exe || exit /b 1
-pushd build
-python ..\tools\run_retry.py arc_test_post.exe --headless --render-all --msaa 0 --frames 300
-set RC=%ERRORLEVEL%
-popd
-exit /b %RC%
 
 :hothost
 if exist build\arc_host.exe del build\arc_host.exe
