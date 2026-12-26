@@ -392,7 +392,9 @@ def build_material(g, parts, atlas, a):
     """normal, orm (occlusion, roughness, metallic) and emissive maps laid out like the colour texture, plus factors.
     Returns None for a plain mesh. glTF factors are baked into the maps when several materials share one mesh."""
     if a.no_material: return None
-    np = need_np(); from PIL import Image
+    np = need_np()
+    try: from PIL import Image
+    except ImportError: Image = None   # only pictures need it, and convert_gltf has asked for it by then
     mats = g.j.get('materials', []) if g else []
     layout = getattr(g, 'arc_layout', None) if g else None
     used = []
