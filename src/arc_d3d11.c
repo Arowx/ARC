@@ -673,6 +673,7 @@ static struct {
         d3d_rt scene, bl[ARC__BLOOM_LEVELS], bu[ARC__BLOOM_LEVELS], tl[ARC__TILT_LEVELS], tu[ARC__TILT_LEVELS];
         ID3D11Texture2D *scene_depth, *scene_ms, *scene_ms_depth; ID3D11DepthStencilView *scene_dsv, *scene_ms_dsv; ID3D11RenderTargetView *scene_ms_rtv; int scene_samples;
         ID3D11ShaderResourceView *scene_dsrv, *scene_ms_dsrv; d3d_rt depthc, aort;   /* ssao */
+        d3d_rt us[2];   /* 0.10.58 the finished picture on its way through the game's full-screen shaders */
     } ps[1 + ARC__PSET_MAX];
     uint32_t ps_id[1 + ARC__PSET_MAX];
     bool share;
@@ -930,7 +931,7 @@ static bool d3d_init(void) {
 
     D.cb = make_buffer(sizeof(d3d_cb), D3D11_BIND_CONSTANT_BUFFER, 1, NULL);
     D.cb_mat = make_buffer(832, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* (0.10.30: btm, the resident draw tint - 1) */   /* (0.9.9: m11; 0.10.1: pat, pjm; 0.10.15: glw) */
-    D.cb_user = make_buffer(176, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* 0.10.52 */
+    D.cb_user = make_buffer(256, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* 0.10.52 */
     D.cb_quad = make_buffer(16, D3D11_BIND_CONSTANT_BUFFER, 1, NULL); D.quad_sdf = -1;
     D.cb_post = make_buffer(368, D3D11_BIND_CONSTANT_BUFFER, 1, NULL);
     D.cb_water = make_buffer(sizeof(float) * (ARC__WATER_N + 36), D3D11_BIND_CONSTANT_BUFFER, 1, NULL);   /* 0.10.37: wt[17] (0.10.42), wx, wv; 0.10.40: wo[6], wy */
@@ -1008,7 +1009,7 @@ static void d3d_post_free(void) {
     d3d_rt_free(&PS->scene); for (int l = 0; l < ARC__BLOOM_LEVELS; l++) { d3d_rt_free(&PS->bl[l]); d3d_rt_free(&PS->bu[l]); }
     for (int l = 0; l < ARC__TILT_LEVELS; l++) { d3d_rt_free(&PS->tl[l]); d3d_rt_free(&PS->tu[l]); }
     REL(PS->scene_dsv); REL(PS->scene_depth); REL(PS->scene_ms_rtv); REL(PS->scene_ms_dsv); REL(PS->scene_ms); REL(PS->scene_ms_depth);
-    REL(PS->scene_dsrv); REL(PS->scene_ms_dsrv); d3d_rt_free(&PS->depthc); d3d_rt_free(&PS->aort);
+    REL(PS->scene_dsrv); REL(PS->scene_ms_dsrv); d3d_rt_free(&PS->depthc); d3d_rt_free(&PS->aort); d3d_rt_free(&PS->us[0]); d3d_rt_free(&PS->us[1]);
 }
 static void d3d_shutdown(void) {
     for (int i = 0; i < ARC__MAX_MESHES; i++) { REL(D.meshes[i].vb); REL(D.meshes[i].ib); REL(D.meshes[i].sb); }
@@ -1235,12 +1236,12 @@ static void d3d_material(const arc__mesh_rec *M) {
    start of the first frame after a load or a change, all at once on threads of their own (Microsoft's compiler wants a second or
    so for each), and kept in the save folder (arc_user_HASH.vso and .pso) so later starts are quick. One the compiler turns down (it should
    not happen: ARC checked it) draws plain ---- */
-typedef struct { const char *src, *name; char path[2][400]; ID3DBlob *code[2], *err; HANDLE th; uint32_t id; bool old[2]; } d3d_ujob;
+typedef struct { const char *src, *name; char path[2][400]; ID3DBlob *code[2], *err; HANDLE th; uint32_t id; bool old[2], screen; } d3d_ujob;   /* screen: 0.10.58 a full-screen shader: a pixel shader alone */
 static DWORD WINAPI d3d_user_work(LPVOID p) {
     static const char *const E[2][2] = { { "vs_mesh", "vs_4_0" }, { "ps_mesh", "ps_4_0" } }; d3d_ujob *J = (d3d_ujob *)p;
-    for (int k = 0; k < 2; k++) {
+    for (int k = J->screen ? 1 : 0; k < 2; k++) {
         if (J->code[k]) continue;
-        if (!D.compiler || FAILED(D.compiler(J->src, strlen(J->src), J->name, NULL, NULL, E[k][0], E[k][1], D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &J->code[k], &J->err))) { J->code[k] = NULL; return 0; }
+        if (!D.compiler || FAILED(D.compiler(J->src, strlen(J->src), J->name, NULL, NULL, J->screen ? "ps_user" : E[k][0], E[k][1], D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &J->code[k], &J->err))) { J->code[k] = NULL; return 0; }
         REL(J->err);
     }
     return 0;
@@ -1257,22 +1258,26 @@ static void d3d_user_prepare(void) {   /* every shader that is new or changed, w
     d3d_ujob *J = (d3d_ujob *)calloc(ARC__MAX_SHADERS, sizeof *J); int n = 0, fresh = 0; if (!J) return;
     for (uint32_t id = 1; id < ARC__MAX_SHADERS; id++) {
         const arc__shader_rec *S = &arc__shaders[id]; if (!S->used || !S->ok || D.ush[id].ver == S->ver) continue;
-        char *u = arc__sh_text(S, 2, true); const char *at = strstr(HLSL, "/*USER*/"); size_t a = (size_t)(at - HLSL), l = strlen(u); char *src = (char *)arc__xalloc(strlen(HLSL) + l + 64);
-        strcpy(src, "#define ARC_USER 1\n"); size_t k = strlen(src); memcpy(src + k, HLSL, a); memcpy(src + k + a, u, l); strcpy(src + k + a + l, at); free(u);
+        char *src;
+        if (S->has_screen) src = arc__sh_screen_text(S, true);
+        else {
+            char *u = arc__sh_text(S, 2, true); const char *at = strstr(HLSL, "/*USER*/"); size_t a = (size_t)(at - HLSL), l = strlen(u); src = (char *)arc__xalloc(strlen(HLSL) + l + 64);
+            strcpy(src, "#define ARC_USER 1\n"); size_t k = strlen(src); memcpy(src + k, HLSL, a); memcpy(src + k + a, u, l); strcpy(src + k + a + l, at); free(u);
+        }
         uint64_t h = 1469598103934665603ull; for (const char *p = src; *p; p++) { h ^= (uint8_t)*p; h *= 1099511628211ull; }
-        d3d_ujob *q = &J[n++]; q->src = src; q->name = S->name; q->id = id;
+        d3d_ujob *q = &J[n++]; q->src = src; q->name = S->name; q->id = id; q->screen = S->has_screen;
         for (int e = 0; e < 2; e++) { snprintf(q->path[e], sizeof q->path[e], "%s/arc_user_%016llx.%cso", arc__save_dir(), (unsigned long long)h, e ? 'p' : 'v'); q->code[e] = d3d_user_cached(q->path[e]); q->old[e] = q->code[e] != NULL; }
-        if (!q->old[0] || !q->old[1]) { fresh++; q->th = CreateThread(NULL, 0, d3d_user_work, q, 0, NULL); if (!q->th) d3d_user_work(q); }
+        if ((!q->old[0] && !q->screen) || !q->old[1]) { fresh++; q->th = CreateThread(NULL, 0, d3d_user_work, q, 0, NULL); if (!q->th) d3d_user_work(q); }
     }
     for (int i = 0; i < n; i++) {
         d3d_ujob *q = &J[i]; uint32_t id = q->id; if (q->th) { WaitForSingleObject(q->th, INFINITE); CloseHandle(q->th); }
         bool first = !D.ush[id].ver;   /* (an edit reloaded by --hot is not kept on disk) */
         REL(D.ush[id].vs); REL(D.ush[id].ps); D.ush[id].ver = arc__shaders[id].ver;
-        if (q->code[0] && q->code[1]) {
-            ID3D11Device_CreateVertexShader(D.dev, ID3D10Blob_GetBufferPointer(q->code[0]), ID3D10Blob_GetBufferSize(q->code[0]), NULL, &D.ush[id].vs);
+        if ((q->code[0] || q->screen) && q->code[1]) {
+            if (!q->screen) ID3D11Device_CreateVertexShader(D.dev, ID3D10Blob_GetBufferPointer(q->code[0]), ID3D10Blob_GetBufferSize(q->code[0]), NULL, &D.ush[id].vs);
             ID3D11Device_CreatePixelShader(D.dev, ID3D10Blob_GetBufferPointer(q->code[1]), ID3D10Blob_GetBufferSize(q->code[1]), NULL, &D.ush[id].ps);
         }
-        if (!D.ush[id].vs || !D.ush[id].ps) fprintf(stderr, "ARC error shader %s: Direct3D turned it down (drawn plain): %s\n", q->name, q->err ? (const char *)ID3D10Blob_GetBufferPointer(q->err) : "?");
+        if ((!D.ush[id].vs && !q->screen) || !D.ush[id].ps) fprintf(stderr, "ARC error shader %s: Direct3D turned it down (%s): %s\n", q->name, q->screen ? "left out" : "drawn plain", q->err ? (const char *)ID3D10Blob_GetBufferPointer(q->err) : "?");
         for (int e = 0; e < 2; e++) { if (first && q->code[e] && !q->old[e] && SC.on) arc_file_write(q->path[e], ID3D10Blob_GetBufferPointer(q->code[e]), ID3D10Blob_GetBufferSize(q->code[e])); REL(q->code[e]); }
         REL(q->err); free((void *)(uintptr_t)q->src);
     }
@@ -1530,8 +1535,43 @@ static void d3d_chain(d3d_rt *down, d3d_rt *up, int levels, float threshold, flo
         d3d_fullscreen(up[l].rtv, up[l].w, up[l].h, D.ps_up, up[l + 1].srv, down[l].srv);
     }
 }
-static void d3d_post(const float *post, const arc__pass *P, ID3D11RenderTargetView *screen, int w, int h) {
+static void d3d_draw_2d(const arc__frame_data *f, const arc__pass *P, int pw, int ph);
+static void d3d_pass_cb(const arc__pass *P, int pw, int ph, bool solid);
+/* the 2D of a surface's passes, up to pass `last`, on top of what its post effects made (target 0: the screen) */
+static void d3d_post_2d(const arc__frame_data *f, uint32_t target, int last, ID3D11RenderTargetView *rtv, int w, int h) {
+    ID3D11DeviceContext *c = D.ctx; ID3D11DeviceContext_OMSetRenderTargets(c, 1, &rtv, NULL);
+    D3D11_VIEWPORT vp = { 0, 0, (float)w, (float)h, 0, 1 }; ID3D11DeviceContext_RSSetViewports(c, 1, &vp);
+    ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &D.cb);
+    for (int k = 0; k <= last; k++) {
+        const arc__pass *q = &f->passes[k];
+        if (q->target != target || (target && q->post[ARC__POST_ON] <= 0) || (!target && f->targets_only) || !q->b2_count) continue;
+        d3d_pass_cb(q, w, h, true);
+        d3d_draw_2d(f, q, w, h);
+    }
+}
+/* 0.10.58 one of the game's full-screen shaders: from picture src into rtv */
+static void d3d_user_screen(uint32_t id, const arc__pass *P, ID3D11ShaderResourceView *src, ID3D11RenderTargetView *rtv, int w, int h) {
+    ID3D11DeviceContext *c = D.ctx; const arc__shader_rec *S = arc__sh_get(id); float us[64], bf[4] = { 0 }; arc__sh_screen_uniforms(S, P, false, w, h, us); D3D11_MAPPED_SUBRESOURCE m;
+    if (SUCCEEDED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)D.cb_user, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, us, sizeof us); ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)D.cb_user, 0); }
+    ID3D11ShaderResourceView *none[2] = { NULL, NULL }, *in[2] = { src, PS->depthc.srv }, *sv[ARC__SH_TEXTURES]; ID3D11SamplerState *sm[ARC__SH_TEXTURES], *lin = D.smp[1];
+    ID3D11DeviceContext_PSSetShaderResources(c, 26, 2, none); ID3D11DeviceContext_OMSetRenderTargets(c, 1, &rtv, NULL);
+    for (int i = 0; i < ARC__SH_TEXTURES; i++) { d3d_tex *t = &D.texs[S->tex[i] && D.texs[S->tex[i]].srv && !D.arr[S->tex[i]] ? S->tex[i] : 1]; sv[i] = t->srv; sm[i] = d3d_sampler(t); }
+    ID3D11DeviceContext_PSSetShaderResources(c, 26, 2, in); ID3D11DeviceContext_PSSetShaderResources(c, 10, ARC__SH_TEXTURES, sv);
+    ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &lin); ID3D11DeviceContext_PSSetSamplers(c, 7, ARC__SH_TEXTURES, sm); ID3D11DeviceContext_PSSetConstantBuffers(c, 4, 1, &D.cb_user);
+    ID3D11DeviceContext_IASetInputLayout(c, NULL); ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_RSSetState(c, D.rs_none); ID3D11DeviceContext_OMSetDepthStencilState(c, D.ds_off, 0); ID3D11DeviceContext_OMSetBlendState(c, D.bs[ARC__BLEND_NONE], bf, 0xFFFFFFFF);
+    ID3D11DeviceContext_VSSetShader(c, D.vs_post, NULL, 0); ID3D11DeviceContext_PSSetShader(c, D.ush[id].ps, NULL, 0);
+    D3D11_VIEWPORT vp = { 0, 0, (float)w, (float)h, 0, 1 }; ID3D11DeviceContext_RSSetViewports(c, 1, &vp); d3d_scissor(0, 0, w, h);
+    ID3D11DeviceContext_Draw(c, 3, 0); ID3D11DeviceContext_PSSetShaderResources(c, 26, 2, none);
+}
+/* post effects from the scene buffer onto `screen`, then the game's full-screen shaders and the 2D of the passes up to `last` */
+static void d3d_post(const arc__frame_data *f, int last, const float *post, const arc__pass *P, ID3D11RenderTargetView *screen, int w, int h) {
     ID3D11DeviceContext *c = D.ctx; float bf[4] = { 0 };
+    uint32_t ids[ARC_POST_SHADERS]; bool dep = false; int nu = arc__sh_screens(post, ids, &dep), nk = 0;   /* 0.10.58 */
+    for (int i = 0; i < nu; i++) if (D.ush[ids[i]].ps) ids[nk++] = ids[i];
+    nu = P ? nk : 0;
+    if (nu && (PS->us[0].w != w || PS->us[0].h != h || !PS->us[1].srv)) { d3d_rt_free(&PS->us[0]); d3d_rt_free(&PS->us[1]); if (!d3d_rt_make(&PS->us[0], w, h, DXGI_FORMAT_R8G8B8A8_UNORM) || !d3d_rt_make(&PS->us[1], w, h, DXGI_FORMAT_R8G8B8A8_UNORM)) nu = 0; }
+    ID3D11RenderTargetView *goal = screen; if (nu) screen = PS->us[0].rtv; else dep = false;
     bool ssao = post[ARC__POST_SSAO] > 0 && P && D.ps_ssao && PS->aort.srv && (PS->scene_samples ? PS->scene_ms_dsrv && D.ps_dcopy_ms : PS->scene_dsrv != NULL);
     uint32_t lut = post[ARC__POST_LUT] > 0 ? (uint32_t)post[ARC__POST_LUT] : 0; if (lut && (!arc__textures[lut].used || !D.texs[lut].srv)) lut = 0;
     memset(g_post_x, 0, sizeof g_post_x);
@@ -1557,12 +1597,12 @@ static void d3d_post(const float *post, const arc__pass *P, ID3D11RenderTargetVi
     g_post_pc[0] = tilt ? post[ARC__POST_TILT] : 0; g_post_pc[1] = post[ARC__POST_TILT_FOCUS]; g_post_pc[2] = post[ARC__POST_TILT_WIDTH]; g_post_pc[3] = 1.0f / ARC__TILT_LEVELS;
     float a[4] = { bloom ? post[ARC__POST_BLOOM] / ARC__BLOOM_LEVELS : 0, post[ARC__POST_EXPOSURE], post[ARC__POST_TONEMAP] + 2.0f * post[ARC__POST_LINEAR], post[ARC__POST_DESAT] };
     float b[4] = { post[ARC__POST_CONTRAST], post[ARC__POST_VIGNETTE], (float)w / (float)h, fmaxf(2.0f, roundf((float)h / 270.0f)) };
-    if (ssao) {   /* depth (sample 0 when multisampled) -> R32F, then the AO buffer */
+    if (ssao || (dep && PS->depthc.srv && (PS->scene_samples ? PS->scene_ms_dsrv && D.ps_dcopy_ms : PS->scene_dsrv && D.ps_dcopy))) {   /* depth (sample 0 when multisampled) -> R32F, then the AO buffer */
         float z[4] = { 0 }; d3d_post_cb(z, z);
         if (PS->scene_samples) { ID3D11DeviceContext_OMSetRenderTargets(c, 1, &PS->depthc.rtv, NULL); ID3D11DeviceContext_PSSetShaderResources(c, 8, 1, &PS->scene_ms_dsrv); }
         d3d_fullscreen(PS->depthc.rtv, w, h, PS->scene_samples ? D.ps_dcopy_ms : D.ps_dcopy, PS->scene_samples ? NULL : PS->scene_dsrv, NULL);
         ID3D11ShaderResourceView *nul8 = NULL; ID3D11DeviceContext_PSSetShaderResources(c, 8, 1, &nul8);
-        d3d_fullscreen(PS->aort.rtv, w, h, D.ps_ssao, PS->depthc.srv, NULL);
+        if (ssao) d3d_fullscreen(PS->aort.rtv, w, h, D.ps_ssao, PS->depthc.srv, NULL);
     }
     ID3D11DeviceContext_OMSetRenderTargets(c, 1, &screen, NULL);   /* the blur's last target must be unbound before it is read */
     ID3D11ShaderResourceView *t2 = tilt ? PS->tu[0].srv : PS->scene.srv; ID3D11DeviceContext_PSSetShaderResources(c, 4, 1, &t2);
@@ -1572,6 +1612,10 @@ static void d3d_post(const float *post, const arc__pass *P, ID3D11RenderTargetVi
     ID3D11ShaderResourceView *nul = NULL, *nul2[2] = { NULL, NULL };
     ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &nul); ID3D11DeviceContext_PSSetShaderResources(c, 3, 1, &nul); ID3D11DeviceContext_PSSetShaderResources(c, 4, 1, &nul);
     ID3D11DeviceContext_PSSetShaderResources(c, 5, 2, nul2);
+    uint32_t target = f->passes[last].target; bool over = nu && post[ARC__POST_SH2D] > 0;   /* 0.10.58 */
+    if (over) d3d_post_2d(f, target, last, screen, w, h);
+    for (int i = 0; i < nu; i++) d3d_user_screen(ids[i], P, PS->us[i & 1].srv, i == nu - 1 ? goal : PS->us[(i + 1) & 1].rtv, w, h);
+    if (!over) d3d_post_2d(f, target, last, goal, w, h);
 }
 /* 0.7 soft particles: the depth drawn so far (sample 0 when multisampled) copied into an R32F texture (t9) that
    the mesh shader reads; the pass's targets are bound again afterwards. false: particles stay hard */
@@ -1662,16 +1706,7 @@ static void d3d_target_post(const arc__frame_data *f, int pi) {
     for (int k = pi; k >= 0; k--) { const arc__pass *q = &f->passes[k]; if (q->target == id && q->post[ARC__POST_ON] > 0 && (q->mb_count || q->imm_count)) { src = q; break; } }
     d3d_pset *ps = d3d_pset_for(id, false); d3d_tex *tt = &D.texs[id]; if (!ps || !tt->rtv) return;
     ID3D11ShaderResourceView *nul2 = NULL; ID3D11DeviceContext_PSSetShaderResources(c, 2, 1, &nul2);
-    PS = ps; d3d_post(P->post, src, tt->rtv, tt->w, tt->h); PS = &D.ps[0];
-    ID3D11DeviceContext_OMSetRenderTargets(c, 1, &tt->rtv, NULL);
-    D3D11_VIEWPORT vp = { 0, 0, (float)tt->w, (float)tt->h, 0, 1 }; ID3D11DeviceContext_RSSetViewports(c, 1, &vp);
-    ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &D.cb);
-    for (int k = 0; k <= pi; k++) {
-        const arc__pass *q = &f->passes[k];
-        if (q->target != id || q->post[ARC__POST_ON] <= 0 || !q->b2_count) continue;
-        d3d_pass_cb(q, tt->w, tt->h, true);
-        d3d_draw_2d(f, q, tt->w, tt->h);
-    }
+    PS = ps; d3d_post(f, pi, P->post, src, tt->rtv, tt->w, tt->h); PS = &D.ps[0];
     ID3D11DeviceContext_PSSetSamplers(c, 1, 1, &D.smp_shadow);
 }
 static void d3d_render(const arc__frame_data *f) {
@@ -1700,7 +1735,7 @@ static void d3d_render(const arc__frame_data *f) {
     }
     ID3D11DeviceContext_VSSetConstantBuffers(c, 0, 1, &D.cb); ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &D.cb);
     ID3D11DeviceContext_VSSetShaderResources(c, 1, 1, &D.bone_srv);
-    float bf[4] = { 0 }; bool screen_drawn = false; const float *post = NULL; const arc__pass *post_pass = NULL;
+    float bf[4] = { 0 }; bool screen_drawn = false; const float *post = NULL; const arc__pass *post_pass = NULL; int post_last = 0;
     ID3D11RenderTargetView *screen_rtv = D.msaa ? D.ms_rtv : D.rtv;
     ID3D11DeviceContext_PSSetSamplers(c, 1, 1, &D.smp_shadow);
     for (int pi = 0; pi < f->pass_count; pi++) {
@@ -1710,7 +1745,7 @@ static void d3d_render(const arc__frame_data *f) {
         if (P->shadow[0] > 0 && P->shadow_res > 0 && P->mb_count) d3d_shadow_pass(f, P);
         D.lsh_ok = false; if (P->lsh_n > 0 && P->mb_count) d3d_lshadow_pass(f, P);
         bool to_scene = !tt && P->post[ARC__POST_ON] > 0 && d3d_post_ready(D.w, D.h);
-        if (to_scene) { post = P->post; if (!post_pass || P->mb_count || P->imm_count) post_pass = P; }
+        if (to_scene) { post_last = pi; post = P->post; if (!post_pass || P->mb_count || P->imm_count) post_pass = P; }
         d3d_pset *tps = NULL;   /* 0.8.2: a target with its own post draws its 3D into its own scene buffer */
         if (tt && P->post[ARC__POST_ON] > 0 && (tps = d3d_pset_for(P->target, true)) != NULL) {
             PS = tps; if (!d3d_post_ready_s(tt->w, tt->h, 0)) tps = NULL;
@@ -1828,16 +1863,7 @@ static void d3d_render(const arc__frame_data *f) {
     }
     ID3D11ShaderResourceView *nul2 = NULL; ID3D11DeviceContext_PSSetShaderResources(c, 2, 1, &nul2);
     if (post) {                                 /* post-process the screen's 3D, then draw the screen's 2D on top */
-        d3d_post(post, post_pass, screen_rtv, D.w, D.h);
-        ID3D11DeviceContext_OMSetRenderTargets(c, 1, &screen_rtv, NULL);
-        D3D11_VIEWPORT vp = { 0, 0, (float)D.w, (float)D.h, 0, 1 }; ID3D11DeviceContext_RSSetViewports(c, 1, &vp);
-        ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &D.cb);
-        for (int pi = 0; pi < f->pass_count; pi++) {
-            const arc__pass *P = &f->passes[pi];
-            if (P->target || f->targets_only || !P->b2_count) continue;
-            d3d_pass_cb(P, D.w, D.h, true);
-            d3d_draw_2d(f, P, D.w, D.h);
-        }
+        d3d_post(f, post_last, post, post_pass, screen_rtv, D.w, D.h);
     }
     ID3D11ShaderResourceView *nul = NULL; ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &nul);
     if (D.msaa && screen_drawn) {               /* resolve the multisampled screen into the back buffer */

@@ -42,7 +42,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Colours, meshes and materials](api/graphics-meshes.md) - 44 names
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
-- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 68 names
+- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 69 names
 - [Drawing meshes and mesh styles](api/graphics-drawing.md) - 46 names
 - [Skeletal animation](api/graphics-animation.md) - 48 names
 - [Particles, trails, decals and stamps](api/graphics-effects.md) - 34 names
@@ -431,6 +431,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_water_default`
 - `arc_draw_water`
 - `arc_water_shore_bake` - 0.10.41: the field shore_sdf wants, from a height grid (w x h samples, row by row, the fi…
+- `ARC_POST_SHADERS` _(macro)_
 - `arc_post` _(type)_ - Post-processing of the 3D picture (2D drawing stays untouched on top).
 - `arc_lut_build` - A colour-grading table for arc_post.lut: fn maps each colour (0..1, in place) to its grad…
 - `arc_set_post`

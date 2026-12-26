@@ -1,0 +1,21 @@
+// A comic page: black lines where the depth jumps or a surface turns, flat colours, and printed dots in the shade.
+param float line = 1.5;       // their width in pixels
+param float dots = 5;         // pixels between the dots
+vec3 flatten(vec3 c) {
+    float l = max(luma(c), 0.02);
+    return saturate(c / l * (floor(l * 5 + 0.5) / 5 + 0.04));
+}
+void screen() {
+    vec2 px = line / screen_size;
+    float d = depth(uv);
+    float l = depth(uv - vec2(px.x, 0)), r = depth(uv + vec2(px.x, 0));
+    float u = depth(uv - vec2(0, px.y)), w = depth(uv + vec2(0, px.y));
+    float bend = abs(l + r - 2 * d) + abs(u + w - 2 * d);                       // 0 on anything flat, however steep
+    float ink = smoothstep(0.015, 0.03, bend / d);
+    vec3 c = flatten(scene(uv));
+    vec2 g = rotate(uv * screen_size, 0.6) / dots;
+    float dot_at = length(fract(g) - 0.5);
+    float shade = saturate(1 - luma(c) * 2.2);
+    c *= 1 - 0.45 * smoothstep(shade * 0.6 + 0.08, shade * 0.6 - 0.08, dot_at) * step(0.05, shade);
+    pixel = mix(saturate(c * 1.35), #101018, ink);
+}

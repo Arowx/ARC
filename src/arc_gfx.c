@@ -1661,8 +1661,11 @@ static void post_pack(const arc_post *q, float *out) {
     if (q) {
         float ex = q->exposure > 0 ? q->exposure : 1.0f;
         bool lut = q->lut.id && q->lut.id < ARC__MAX_TEXTURES && arc__textures[q->lut.id].used && arc__textures[q->lut.id].w == arc__textures[q->lut.id].h * arc__textures[q->lut.id].h;
+        bool shaders = false;   /* 0.10.58 */
+        for (int i = 0; i < ARC_POST_SHADERS; i++) if (q->shaders[i].id && q->shaders[i].id < ARC__MAX_SHADERS && arc__shaders[q->shaders[i].id].used) { shaders = true; out[ARC__POST_SH0 + i] = (float)q->shaders[i].id; }
+        out[ARC__POST_SH2D] = shaders && q->shaders_2d ? 1.0f : 0.0f;
         bool on = q->bloom > 0 || q->tonemap || q->vignette > 0 || q->desaturate != 0 || q->contrast != 0 || ex != 1.0f || q->tilt_shift > 0
-               || q->ssao > 0 || q->fxaa || lut || q->scanlines > 0 || q->crt_curve > 0 || q->pixelate > 1 || q->aberration > 0;
+               || q->ssao > 0 || q->fxaa || lut || shaders || q->scanlines > 0 || q->crt_curve > 0 || q->pixelate > 1 || q->aberration > 0;
         out[ARC__POST_ON] = on ? 1.0f : 0.0f;
         out[ARC__POST_BLOOM] = arc_maxf(q->bloom, 0);
         out[ARC__POST_THRESHOLD] = q->bloom_threshold > 0 ? q->bloom_threshold : 1.0f;
@@ -2133,7 +2136,8 @@ static bool inst_room(int k) {
 /* one mesh instance. blend: ARC__MB_*; alpha 1 = opaque look; bone_base < 0 = not posed */
 /* 0.10.52 custom shaders: this frame's table (deduplicated), index + 1; 0 = none (no shader, or it never compiled) */
 static int shad_index(uint32_t shader, const float args[4]) {
-    if (!arc__sh_get(shader)) return 0;
+    const arc__shader_rec *S = arc__sh_get(shader); if (!S) return 0;
+    if (S->has_screen) { arc__hint("shader-screen-on-mesh", "shader %s has a screen(): it goes in arc_post.shaders, not on a mesh", S->name); return 0; }
     arc__shad q; memset(&q, 0, sizeof q); q.shader = shader; if (args) memcpy(q.args, args, sizeof q.args);
     for (int i = R.nshads - 1; i >= 0; i--) if (!memcmp(&R.shads[i], &q, sizeof q)) return i + 1;
     if (R.nshads >= ARC__MAX_SHADS) { arc__hint("shader-args-full", "more than 1024 different shader and args pairs in one frame: the rest draw without their shader (use origin in the shader for variety, not args)"); return 0; }
@@ -3405,7 +3409,14 @@ static void gfx_end_mode(int mode) {
     if (R.vp_count) {   /* 0.10.2: with viewports and no 3D of the window's own, the window needs no post of its own */
         bool any3d = false;
         for (int pi = 0; pi < R.pass_count; pi++) { const arc__pass *q = &R.passes[pi]; if (!q->target && (q->inst_count || q->imm_count || q->line_count)) any3d = true; }
-        if (!any3d) for (int pi = 0; pi < R.pass_count; pi++) if (!R.passes[pi].target) R.passes[pi].post[ARC__POST_ON] = 0;
+        for (int pi = 0; pi < R.pass_count; pi++) {
+            arc__pass *q = &R.passes[pi]; bool over = q->post[ARC__POST_SH2D] > 0;
+            if (q->vport && over) for (int i = 0; i < ARC_POST_SHADERS; i++) q->post[ARC__POST_SH0 + i] = 0;   /* 0.10.58: once, over the whole window */
+            if (q->target || any3d) continue;
+            if (!over) { q->post[ARC__POST_ON] = 0; continue; }
+            float keep[ARC__POST_COUNT]; memcpy(keep, q->post, sizeof keep); post_pack(NULL, q->post);
+            q->post[ARC__POST_ON] = q->post[ARC__POST_EXPOSURE] = q->post[ARC__POST_SH2D] = 1; q->post[ARC__POST_LINEAR] = 0; memcpy(q->post + ARC__POST_SH0, keep + ARC__POST_SH0, sizeof(float) * ARC_POST_SHADERS);
+        }
     }
     /* a screen pass that clears draws its sky with the camera of the first screen pass that draws 3D (the game
        may set its camera after drawing into a render target); 0.10.2: a viewport's the same, among its own passes */
@@ -3859,7 +3870,10 @@ void arc__frame_json(arc_json *j) {
             int w = 0, h = 0; uint8_t *px = arc__gfx_read_frame(&w, &h); nan_px = 0;
             if (px) { for (size_t k = 0; k < (size_t)w * (size_t)h; k++) { const uint8_t *q = px + k * 4; nan_px += q[0] > 200 && q[1] < 60 && q[2] > 200; } free(px); }
         }
-        arc_json_obj_k(j, "post"); arc_json_bool_k(j, "nan_mode", arc__post_nan); arc_json_int_k(j, "nan_pixels", nan_px); arc_json_end(j);
+        arc_json_obj_k(j, "post"); arc_json_bool_k(j, "nan_mode", arc__post_nan); arc_json_int_k(j, "nan_pixels", nan_px);
+        uint32_t ids[ARC_POST_SHADERS]; bool dep; int ns = arc__sh_screens(R.post, ids, &dep);   /* 0.10.58 */
+        if (ns) { arc_json_arr_k(j, "shaders"); for (int i = 0; i < ns; i++) arc_json_str(j, arc__shaders[ids[i]].name); arc_json_end(j); arc_json_bool_k(j, "shaders_2d", R.post[ARC__POST_SH2D] > 0); }
+        arc_json_end(j);
     }
     if (P) {
         arc_json_obj_k(j, "camera");

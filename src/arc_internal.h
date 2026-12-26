@@ -98,7 +98,7 @@ typedef struct { uint32_t tex; float c[3][4]; } arc__glow;
 typedef struct { uint32_t shader; float args[4]; } arc__shad;
 typedef struct { char name[40]; int type; bool color, set; float def[4], v[4]; } arc__sh_param;   /* type: how many numbers */
 typedef struct {
-    bool used, ok, has_surface, has_vertex, pbr, uses_alpha, tex_in_helper; int blend;   /* pbr: it sets metallic or roughness */
+    bool used, ok, has_surface, has_vertex, has_screen, uses_depth, pbr, uses_alpha, tex_in_helper; int blend;   /* pbr: it sets metallic or roughness */
     char name[200], err[480];
     int ver, nparam, ntex; arc__sh_param param[ARC__SH_PARAMS]; char tname[ARC__SH_TEXTURES][40]; uint32_t tex[ARC__SH_TEXTURES];
     void *code; int ncode, pc_surface, pc_vertex; float *regs;                           /* the CPU's program */
@@ -136,7 +136,8 @@ static inline float arc__from_linear(float x) { return x <= 0 ? 0.0f : x < 1 ? p
 enum { ARC__POST_ON, ARC__POST_BLOOM, ARC__POST_THRESHOLD, ARC__POST_RADIUS, ARC__POST_EXPOSURE, ARC__POST_TONEMAP,
        ARC__POST_DESAT, ARC__POST_CONTRAST, ARC__POST_VIGNETTE, ARC__POST_TILT, ARC__POST_TILT_FOCUS, ARC__POST_TILT_WIDTH,
        ARC__POST_SSAO, ARC__POST_SSAO_RADIUS, ARC__POST_FXAA, ARC__POST_LUT, ARC__POST_LUT_N, ARC__POST_LUT_STRENGTH,
-       ARC__POST_SCANLINES, ARC__POST_CRT, ARC__POST_PIXELATE, ARC__POST_ABERRATION, ARC__POST_LINEAR /* 0.10.44: the pass's linear light */, ARC__POST_SSAO_AMB /* 0.10.47 */, ARC__POST_COUNT };
+       ARC__POST_SCANLINES, ARC__POST_CRT, ARC__POST_PIXELATE, ARC__POST_ABERRATION, ARC__POST_LINEAR /* 0.10.44: the pass's linear light */, ARC__POST_SSAO_AMB /* 0.10.47 */,
+       ARC__POST_SH0 /* 0.10.58 full-screen shaders: ids, in order, 0 = none */, ARC__POST_SH2D = ARC__POST_SH0 + ARC_POST_SHADERS /* they cover the 2D too */, ARC__POST_COUNT };
 #define ARC__WATER_N 68   /* floats in arc__water_surf.w */
 typedef struct { float w[ARC__WATER_N]; uint32_t nmap, fmap, shore; } arc__water_surf;   /* 0.10.40 one water surface (see arc__pass.water) */
 typedef struct {
@@ -831,6 +832,10 @@ extern arc__shader_rec arc__shaders[ARC__MAX_SHADERS];   /* 0.10.52 */
 arc__shader_rec *arc__sh_get(uint32_t id);               /* NULL: gone or never compiled */
 void arc__sh_uniforms(const arc__shader_rec *S, const float args[4], const arc__pass *P, bool gl, float out[44]);
 char *arc__sh_text(const arc__shader_rec *S, int stage, bool hlsl);
+void arc__sh_screen_uniforms(const arc__shader_rec *S, const arc__pass *P, bool gl, int w, int h, float out[64]);   /* 0.10.58 full-screen shaders */
+char *arc__sh_screen_text(const arc__shader_rec *S, bool hlsl);
+void arc__sh_screen_run(arc__shader_rec *S, const arc__pass *P, const uint8_t *src, uint8_t *dst, int w, int h, float (*depth)(int, int), void (*tex)(const arc__tex_rec *, float, float, float, float *));
+int  arc__sh_screens(const float *post, uint32_t ids[ARC_POST_SHADERS], bool *depth);   /* those of a pass that can run */
 void arc__sh_bind(arc__shader_rec *S, const float args[4], const arc__pass *P, void (*tex)(const arc__tex_rec *, float, float, float, float *));
 void arc__sh_vertex(arc__shader_rec *S, arc__sh_point *q);
 bool arc__sh_surface(arc__shader_rec *S, arc__sh_point *q, float uv_ratio);
