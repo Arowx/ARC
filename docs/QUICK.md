@@ -56,7 +56,7 @@ arc_app arc_main(int argc, char **argv) {
 - [UI: immediate-mode widgets (menus, settings, debug panels)](api/ui.md) - 46 names
 - [UX: easing, screen transitions, captions, colour blindness, localisation](api/ux.md) - 42 names
 - [Collision: ray tests, a static collision world, a character controller](api/collision.md) - 18 names
-- [Physics (0.9.4): deterministic rigid bodies](api/physics.md) - 63 names
+- [Physics (0.9.4): deterministic rigid bodies](api/physics.md) - 75 names
 - [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md) - 10 names
 - [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md) - 29 names
 - [Action (0.10.0): AI brains, senses, shots, camera rigs](api/action.md) - 81 names
@@ -986,6 +986,18 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_physics_force` - newtons, for the next step
 - `arc_physics_move_kinematic` - kinematic bodies: reach this pose by the end of the next step (moving at the speed that t…
 - `arc_physics_wake`
+- `ARC_MAX_WHEELS` _(macro)_ - 0.10.63 vehicles: a dynamic body (a hull or a box) on 1 to 8 sprung wheels.
+- `arc_wheel_desc` _(type)_
+- `arc_vehicle_desc` _(type)_
+- `arc_vehicle_state` _(type)_
+- `arc_wheel_state` _(type)_
+- `arc_physics_add_vehicle` - its number, from 1; 0 = failed.
+- `arc_physics_remove_vehicle` - the body stays, as a plain body
+- `arc_physics_drive` - -1..1, -1 left..1 right, 0..1; kept until changed
+- `arc_physics_wheel_grip` - times its own; kept until changed
+- `arc_physics_vehicle`
+- `arc_physics_wheel`
+- `arc_physics_wheel_matrix`
 - `arc_physics_raycast` - the first body or ground along o + d * t, t in 0..max_t (d need not be unit length: t is…
 - `arc_physics_overlap_sphere` - bodies whose shapes overlap a sphere; returns how many (writes up to max)
 - `arc_physics_events` - pairs that started touching in the last step (impacts: for sounds and damage), with the i…

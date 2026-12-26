@@ -75,6 +75,7 @@ typedef struct {
     arc_physics_event *ev; int nev, cev;
     int *order; int *pairs; int npairs, cpairs;
     ph_joint *j; int nj, cj;                /* 0.9.7 joint slots (j[0] unused: joint numbers start at 1) */
+    struct ph_vehicle *v; int nv, cv;       /* 0.10.63 vehicles (arc_vehicle.c; v[0] unused) */
 } ph_world;
 static ph_world g_ph[PH_MAX_WORLDS];
 static ph_world *ph_get(arc_physics h) { return h.id > 0 && h.id <= PH_MAX_WORLDS && g_ph[h.id - 1].used ? &g_ph[h.id - 1] : NULL; }
@@ -163,7 +164,7 @@ arc_physics arc_physics_create(const arc_physics_desc *d) {
 }
 void arc_physics_destroy(arc_physics h) {
     ph_world *w = ph_get(h); if (!w) return;
-    free(w->b); free(w->planes); free(w->tris); free(w->gstart); free(w->gitem); free(w->m); free(w->old); free(w->ev); free(w->order); free(w->pairs); free(w->j);
+    free(w->b); free(w->planes); free(w->tris); free(w->gstart); free(w->gitem); free(w->m); free(w->old); free(w->ev); free(w->order); free(w->pairs); free(w->j); free(w->v);
     memset(w, 0, sizeof *w);
 }
 static bool ph_hull_ok(arc_hull h); static void ph_to_inside(const ph_body *b, arc_v3 *p, arc_quat *q); static float ph_hull_mass(uint32_t id, arc_v3 *i1, float *radius);
@@ -208,11 +209,13 @@ int arc_physics_add(arc_physics h, const arc_body_desc *d) {
     ph_body_bounds(b);
     return i;
 }
+static void ph_vehicles_forget(ph_world *w, int body);
 void arc_physics_remove(arc_physics h, int i) {
     ph_world *w = ph_get(h); ph_body *b = ph_body_get(w, i); if (!b) return;
     memset(b, 0, sizeof *b);
     for (int k = 0; k < w->nold; k++) if (w->old[k].a == i || w->old[k].b == i) w->old[k].np = 0;   /* forget its contacts */
     for (int k = 1; k < w->nj; k++) if (w->j[k].used && (w->j[k].a == i || w->j[k].b == i)) memset(&w->j[k], 0, sizeof w->j[k]);   /* and its joints */
+    ph_vehicles_forget(w, i);
 }
 void arc_physics_add_plane(arc_physics h, arc_v3 n, float d) {
     ph_world *w = ph_get(h); if (!w) return;
@@ -973,6 +976,10 @@ void arc_physics_joint_limits(arc_physics h, int k, bool on, float lower, float 
 }
 float arc_physics_joint_impulse(arc_physics h, int k) { ph_world *w = ph_get(h); ph_joint *J = ph_joint_get(w, k); return J ? ph_vlen(J->jp) : 0; }
 int arc_physics_joint_count(arc_physics h) { ph_world *w = ph_get(h); int n = 0; if (w) for (int k = 1; k < w->nj; k++) n += w->j[k].used; return n; }
+static bool ph_ray_body(const ph_body *b, arc_v3 o, arc_v3 d, float max_t, float *t, arc_v3 *n);
+#include "arc_vehicle.c"
+static void ph_vehicles_forget(ph_world *w, int body) { for (int k = 1; k < w->nv; k++) { if (w->v[k].used && w->v[k].d.body == body) memset(&w->v[k], 0, sizeof w->v[k]); else for (int q = 0; q < w->v[k].nw; q++) if (w->v[k].wh[q].body == body) w->v[k].wh[q].on = false; } }
+#define PH_EACH_VEHICLE(DO) for (int k = 1; k < w->nv; k++) if (w->v[k].used) { ph_vehicle *V = &w->v[k]; DO; }
 void arc_physics_step(arc_physics h, float dt) {
     ph_world *w = ph_get(h); if (!w || dt <= 0) return;
     w->nev = 0;
@@ -1015,15 +1022,19 @@ void arc_physics_step(arc_physics h, float dt) {
         if (ma && B->type == ARC_BODY_DYNAMIC && !B->awake) { B->awake = true; B->sleep_t = 0; }
         if (mb && A->type == ARC_BODY_DYNAMIC && !A->awake) { A->awake = true; A->sleep_t = 0; }
     }
+    PH_EACH_VEHICLE(ph_vehicle_prepare(w, V, dt))
     int nja = 0;
     for (int k = 1; k < w->nj; k++) { ph_joint *J = &w->j[k]; if (J->used && (ph_active(ph_jbody(w, J->a)) || ph_active(ph_jbody(w, J->b)))) { ph_jprepare(w, J, dt); nja++; } }
     for (int k = 0; k < w->nm; k++) ph_prepare(w, &w->m[k], dt);
     for (int k = 1; k < w->nj && nja; k++) { ph_joint *J = &w->j[k]; if (J->used && (ph_active(ph_jbody(w, J->a)) || ph_active(ph_jbody(w, J->b)))) ph_jwarm(w, J); }
     for (int k = 0; k < w->nm; k++) ph_warm(w, &w->m[k]);
+    PH_EACH_VEHICLE(ph_vehicle_warm(w, V))
     for (int it = 0; it < w->iterations; it++) {
         for (int k = 1; k < w->nj && nja; k++) { ph_joint *J = &w->j[k]; if (J->used && (ph_active(ph_jbody(w, J->a)) || ph_active(ph_jbody(w, J->b)))) ph_jsolve(w, J, dt); }
+        PH_EACH_VEHICLE(ph_vehicle_solve(w, V))
         for (int k = 0; k < w->nm; k++) ph_solve(w, &w->m[k]);
     }
+    PH_EACH_VEHICLE(ph_vehicle_after(w, V, dt))
     /* positions */
     for (int i = 1; i < w->max_bodies; i++) {
         ph_body *b = &w->b[i]; if (!b->used || b->type == ARC_BODY_STATIC || !b->awake) continue;
@@ -1109,7 +1120,8 @@ void arc_physics_set_pos(arc_physics h, int i, arc_v3 pos, arc_quat rot) {
     else { b->pos = pos; b->q = (rot.x == 0 && rot.y == 0 && rot.z == 0 && rot.w == 0) ? b->q : ph_qnorm(rot); }
     b->awake = true; b->sleep_t = 0; ph_body_bounds(b);
 }
-void arc_physics_set_vel(arc_physics h, int i, arc_v3 vel, arc_v3 ang) { ph_body *b = ph_body_get(ph_get(h), i); if (!b) return; b->vel = vel; b->w = b->lock_rot ? ph_v3(0, 0, 0) : ang; b->awake = true; b->sleep_t = 0; }
+static void ph_vehicles_roll(ph_world *w, int body);
+void arc_physics_set_vel(arc_physics h, int i, arc_v3 vel, arc_v3 ang) { ph_body *b = ph_body_get(ph_get(h), i); if (!b) return; b->vel = vel; b->w = b->lock_rot ? ph_v3(0, 0, 0) : ang; b->awake = true; b->sleep_t = 0; ph_vehicles_roll(ph_get(h), i); }
 void arc_physics_impulse(arc_physics h, int i, arc_v3 j, arc_v3 at) {
     ph_body *b = ph_body_get(ph_get(h), i); if (!b || b->type != ARC_BODY_DYNAMIC) return;
     b->vel = ph_vadd(b->vel, ph_vmul(j, b->inv_mass)); b->w = ph_vadd(b->w, ph_inv_i_mul(b, ph_vcross(ph_vsub(at, b->pos), j))); b->awake = true; b->sleep_t = 0;
@@ -1192,24 +1204,28 @@ int arc_physics_events(arc_physics h, arc_physics_event *out, int max) {
 
 /* ---- state ---- */
 #define PH_STATE_MAGIC 0x50485334u   /* "PHS4" (0.10.62: hulls, by number; 0.9.7: joints after the contacts; 0.9.8: ball joint cone and twist) */
+#define PH_STATE_VEHICLES 0x50485335u   /* "PHS5": the same with vehicles after the joints */
 size_t arc_physics_save(arc_physics h, void *buf, size_t cap) {
     ph_world *w = ph_get(h); if (!w) return 0;
-    size_t need = 16 + sizeof(ph_body) * (size_t)w->max_bodies + sizeof(ph_manifold) * (size_t)w->nold + sizeof(ph_joint) * (size_t)w->nj;
+    size_t need = 16 + sizeof(ph_body) * (size_t)w->max_bodies + sizeof(ph_manifold) * (size_t)w->nold + sizeof(ph_joint) * (size_t)w->nj + (w->nv > 1 ? 4 + sizeof(ph_vehicle) * (size_t)w->nv : 0);
     if (buf && cap >= need) {
-        uint8_t *p = (uint8_t *)buf; uint32_t hd[4] = { PH_STATE_MAGIC, (uint32_t)w->max_bodies, (uint32_t)w->nold, (uint32_t)w->nj };
+        uint8_t *p = (uint8_t *)buf; uint32_t hd[4] = { w->nv > 1 ? PH_STATE_VEHICLES : PH_STATE_MAGIC, (uint32_t)w->max_bodies, (uint32_t)w->nold, (uint32_t)w->nj };
         memcpy(p, hd, 16); p += 16;
         memcpy(p, w->b, sizeof(ph_body) * (size_t)w->max_bodies); p += sizeof(ph_body) * (size_t)w->max_bodies;
         if (w->nold) memcpy(p, w->old, sizeof(ph_manifold) * (size_t)w->nold);
         p += sizeof(ph_manifold) * (size_t)w->nold;
         if (w->nj) memcpy(p, w->j, sizeof(ph_joint) * (size_t)w->nj);
+        p += sizeof(ph_joint) * (size_t)w->nj;
+        if (w->nv > 1) { uint32_t nv = (uint32_t)w->nv; memcpy(p, &nv, 4); memcpy(p + 4, w->v, sizeof(ph_vehicle) * (size_t)w->nv); }
     }
     return need;
 }
 bool arc_physics_load(arc_physics h, const void *buf, size_t size) {
     ph_world *w = ph_get(h); if (!w || !buf || size < 16) return false;
     uint32_t hd[4]; memcpy(hd, buf, 16);
-    if (hd[0] != PH_STATE_MAGIC || (int)hd[1] != w->max_bodies) return false;
+    if ((hd[0] != PH_STATE_MAGIC && hd[0] != PH_STATE_VEHICLES) || (int)hd[1] != w->max_bodies) return false;
     size_t need = 16 + sizeof(ph_body) * (size_t)w->max_bodies + sizeof(ph_manifold) * (size_t)hd[2] + sizeof(ph_joint) * (size_t)hd[3];
+    uint32_t nv = 0; if (hd[0] == PH_STATE_VEHICLES) { if (size < need + 4) return false; memcpy(&nv, (const uint8_t *)buf + need, 4); if (nv > 65536) return false; need += 4 + sizeof(ph_vehicle) * (size_t)nv; }
     if (size != need) return false;
     const uint8_t *p = (const uint8_t *)buf + 16;
     memcpy(w->b, p, sizeof(ph_body) * (size_t)w->max_bodies); p += sizeof(ph_body) * (size_t)w->max_bodies;
@@ -1218,6 +1234,9 @@ bool arc_physics_load(arc_physics h, const void *buf, size_t size) {
     p += sizeof(ph_manifold) * (size_t)w->nold;
     if ((int)hd[3] > w->cj) { w->cj = (int)hd[3]; w->j = (ph_joint *)realloc(w->j, sizeof(ph_joint) * (size_t)w->cj); }
     w->nj = (int)hd[3]; if (w->nj) memcpy(w->j, p, sizeof(ph_joint) * (size_t)w->nj);
+    p += sizeof(ph_joint) * (size_t)w->nj;
+    if ((int)nv > w->cv) { w->cv = (int)nv; w->v = (ph_vehicle *)realloc(w->v, sizeof(ph_vehicle) * (size_t)w->cv); }
+    w->nv = (int)nv; if (nv) memcpy(w->v, p + 4, sizeof(ph_vehicle) * (size_t)nv);
     w->nm = 0; w->nev = 0;
     return true;
 }
@@ -1269,6 +1288,12 @@ void arc_physics_draw(arc_physics h, uint32_t rgb) {
                 arc_draw_line(p, ph_vadd(p, ph_vmul(ph_vadd(ph_vmul(cA, cs), ph_vmul(r, sn)), L)), 0x905020); }
         }
         arc_draw_line(p, B->pos, 0x806820); if (J->a) arc_draw_line(p, A->pos, 0x806820);
+    }
+    for (int k = 1; k < w->nv; k++) if (w->v[k].used) for (int i = 0; i < w->v[k].nw; i++) {   /* 0.10.63 wheels: the rim, a spoke, the load */
+        const ph_wheel *W = &w->v[k].wh[i]; arc_m4 m = arc_physics_wheel_matrix(h, k, i); float r = W->d.radius; arc_v3 mid = arc_m4_mul_point(m, ph_v3(0, 0, 0)), last = arc_m4_mul_point(m, ph_v3(0, 0, r));
+        arc_draw_line(mid, last, rgb);
+        for (int q = 1; q <= 16; q++) { float a = (float)q * 0.3926991f; arc_v3 p = arc_m4_mul_point(m, ph_v3(0, r * arc_sinf(a), r * arc_cosf(a))); arc_draw_line(last, p, rgb); last = p; }
+        if (W->on) arc_draw_line(W->p, ph_vadd(W->p, ph_vmul(W->n, W->load / (W->mass * 9.81f))), 0xFFD040);
     }
 }
 

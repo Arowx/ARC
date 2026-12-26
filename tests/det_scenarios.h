@@ -321,6 +321,28 @@ static uint64_t dets_hulls(dets_trace_fn trace) {
     arc_physics_destroy(w); for (int k = 0; k < 5; k++) arc_hull_destroy(h[k]);
     return dets_h;
 }
+/* ---- 9. vehicles (0.10.63): two of them over bumps, through crates, with slides ---- */
+static uint64_t dets_vehicles(dets_trace_fn trace) {
+    dets_reset(); arc_v3 p[8]; for (int i = 0; i < 8; i++) p[i] = arc_v3_make(i & 1 ? 0.9f : -0.9f, i & 2 ? 0.6f : 0, i & 4 ? 2.0f : -2.0f);
+    arc_hull h = arc_hull_create(p, 8); arc_physics w = arc_physics_create(NULL); int car[2], body[2];
+    for (int z = -20; z < 20; z++) for (int x = -20; x < 20; x++) {
+        float X = (float)x * 2, Z = (float)z * 2; arc_v3 q[4]; for (int i = 0; i < 4; i++) { float a = X + (float)(i & 1) * 2, b = Z + (float)(i >> 1) * 2; q[i] = arc_v3_make(a, 0.5f * arc_sinf(a * 0.4f) * arc_cosf(b * 0.3f), b); }
+        arc_v3 v[6] = { q[0], q[2], q[1], q[1], q[2], q[3] }; arc_physics_add_triangles(w, v, 6);
+    }
+    for (int k = 0; k < 2; k++) {
+        body[k] = arc_physics_add(w, &(arc_body_desc){ .shape = ARC_SHAPE_HULL, .hull = h, .pos = { -6 + 9 * (float)k, 1.5f, -30 }, .mass = 1000 + 400 * (float)k });
+        arc_vehicle_desc d = { .body = body[k], .wheels = 4, .no_assist = k == 1 }; for (int i = 0; i < 4; i++) d.wheel[i] = (arc_wheel_desc){ .pos = { i & 1 ? -0.8f : 0.8f, 0, i < 2 ? 1.3f : -1.3f }, .radius = 0.36f, .steer = i < 2 ? 1.0f : 0, .drive = i >= 2 || k };
+        car[k] = arc_physics_add_vehicle(w, &d);
+    }
+    for (int i = 0; i < 12; i++) arc_physics_add(w, &(arc_body_desc){ .shape = ARC_SHAPE_BOX, .size = { 0.4f, 0.4f, 0.4f }, .pos = { -8 + (float)i * 1.4f, 1.2f, -10 + (float)(i % 3) }, .mass = 20 });
+    for (int step = 0; step < 420; step++) {
+        for (int k = 0; k < 2; k++) arc_physics_drive(w, car[k], step < 330 ? 1.0f : -1.0f, step % 160 < 60 ? 0.0f : step % 160 < 110 ? 0.7f : -0.7f, step > 200 && step < 240 ? 1.0f : 0.0f);
+        arc_physics_step(w, 1.0f / 60);
+        for (int k = 0; k < 2; k++) { dets_v(arc_physics_pos(w, body[k])); dets_v(arc_physics_vel(w, body[k])); for (int i = 0; i < 4; i++) { arc_wheel_state s; arc_physics_wheel(w, car[k], i, &s); dets_f(s.load); dets_f(s.spin); dets_f(s.steer); dets_f(s.slip); } }
+        if (trace && step % 20 == 0) trace("vehicles", step, dets_h);
+    }
+    arc_physics_destroy(w); arc_hull_destroy(h); return dets_h;
+}
 static const dets_scenario DETS[] = { { "physics", dets_physics }, { "navigation", dets_nav }, { "terrain", dets_terrain }, { "splat", dets_splat }, { "maths", dets_math },
-                                      { "ragdoll", dets_ragdoll }, { "rollback", dets_rollback }, { "hulls", dets_hulls } };
-#define DETS_N 8
+                                      { "ragdoll", dets_ragdoll }, { "rollback", dets_rollback }, { "hulls", dets_hulls }, { "vehicles", dets_vehicles } };
+#define DETS_N 9

@@ -2,6 +2,16 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.63 — 26 Dec 2026: vehicles
+
+- **Cars, trucks and buggies on sprung wheels.** `arc_physics_add_vehicle` puts 1 to 8 wheels on a body, `arc_physics_drive(w, car, throttle,
+  steer, handbrake)` drives it. Springs, engine, brakes and tyres with a limit: it leans, slides, spins on the handbrake, jumps,
+  rolls over kerbs, stands on a slope by itself, and pushes what it hits. Six numbers left at 0 give an easy car.
+- `arc_physics_wheel_matrix` to draw the wheels, `arc_physics_vehicle` (speed, slide, gear and revs for the sound), `arc_physics_wheel`
+  (what each wheel stands on, load, slip), `arc_physics_wheel_grip` (mud, ice).
+- `samples/drive`: a car, a six-wheeled truck and a buggy on hills, a road, grass and ice, with ramps, crates, barrels and rocks.
+- The same bits on every platform; saved by `arc_physics_save`. Worlds without vehicles run and save exactly as in 0.10.62.
+
 ## 0.10.62 — 26 Dec 2026: any convex shape in the physics
 
 - **`ARC_SHAPE_HULL`**: rocks, wedges, ramps, barrels, dice and broken pieces fall, roll, stack and slide by their real shape, against every
