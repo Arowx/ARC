@@ -609,6 +609,7 @@ static const char *save_dir(void) {
         size_t n = strlen(g_save_dir); snprintf(g_save_dir + n, sizeof g_save_dir - n, "/%s", name);
 #endif
     }
+    for (char *q = g_save_dir + 1; g_save_dir[0] && *q; q++) if (*q == '/' || *q == '\\') { char c = *q; *q = 0; ARC__MKDIR(g_save_dir); *q = c; }   /* 0.10.60: the folders above it too (--save-dir a/b, save_folder "Studio/Game") */
     ARC__MKDIR(g_save_dir);
     return g_save_dir;
 }

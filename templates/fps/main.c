@@ -25,6 +25,7 @@
  *   juice            gun bob, sway, kick and flying cases; recoil, a lean, a landing dip and a field of view kick on
  *                    the view; hit markers, damage numbers and combo scores (add_pop); lights and shock rings
  *                    (add_flash); a held breath on big hits (hit_stop); colour fringes when hurt; dust in the air.
+ *   menu             ESC or START: resume, options (kept between runs), restart, quit. See "options" and tick_menu.
  *   lights out       every fourth wave (G.dark): eyes in the dark, and night vision to find. That and the hurt look are full-screen
  *                    shaders, text files in assets/shaders (0.10.58).
  *   HUD              draw_hud: sizes are for a 720-line window and grow with it; the font is Chakra Petch (OFL).
@@ -85,6 +86,7 @@ static const char *MAP[MH] = {
     "####L##########L####",
 };
 enum { PHASE_PLAY, PHASE_BETWEEN, PHASE_DYING, PHASE_OVER };
+enum { MENU_NONE, MENU_PAUSE, MENU_OPTIONS };
 enum { E_WALKER, E_DRONE, E_KINDS };
 enum { PK_HEALTH, PK_AMMO };
 /* power-ups. Night vision falls only in the dark waves (dark_wave). The first four change the blaster for a while (they stack: triple + blast is chaos), the last two are upgrades
@@ -139,6 +141,7 @@ typedef struct {
     int hurt_flash, hit_marker, kill_marker, muzzle, banner;
     float hurt_dir; int hurt_dir_t;                   /* where the last hit came from (world yaw) */
     bool captured, god, freeze;
+    int menu, sure; float menu_t; bool hold_fire;     /* the menu that is open (the game stands still); 1 + the button that asks "sure?"; 0..1 the blur behind it; the click that closed it isn't a shot */
     float shown_score;
     int power[PW_TIMED];                              /* ticks left of each timed power-up */
     int dmg_up, mag_up, supply;                       /* upgrades taken; which one the next supply drop is */
@@ -165,7 +168,8 @@ static arc_navmesh NAV;
 static arc_font font;
 static int fx_sparks, fx_plasma_hit;
 static arc_light_grid light_grid; static bool light_baked;
-static arc_shader sh_night, sh_hurt;
+static arc_shader sh_night, sh_hurt, sh_pause;
+static float opt_shake = 1; static bool opt_invert;   /* options that aren't tunables: see "options" */
 
 /* ---- particles (described once; ARC moves them with its own generator, so replays stay exact) ---- */
 static const arc_fx FX_SPARKS = { .life = 0.3f, .life_var = 0.1f, .speed = 5, .speed_var = 2, .spread = 1.1f, .size = 0.05f,
@@ -230,7 +234,7 @@ static void play_at(arc_sound s, float vol, arc_v3 p) {   /* panned and quieter 
     arc_play_var(s, vol / (1.0f + dist * 0.08f), pan, 0.08f);
 }
 static void rumble(float heavy, float light, float seconds) { arc_pad_rumble(-1, heavy, light, seconds); }   /* the pad in use; nothing on keyboard and mouse */
-static void shake(float amount) { arc_cam_rig_shake(&rig, amount); }
+static void shake(float amount) { if (opt_shake > 0) arc_cam_rig_shake(&rig, amount * opt_shake); }
 static int mag_size(void) { return MAG + 6 * G.mag_up; }
 static int shot_damage(void) { return (int)(*DAMAGE * (1.0f + 0.25f * (float)G.dmg_up) * (G.power[PW_RAIL] > 0 ? 3.0f : 1.0f) + 0.5f); }
 static void add_pop(arc_v3 p, uint32_t rgb, float px, const char *text) {   /* the oldest makes room */
@@ -447,6 +451,7 @@ static void fire_plasma(Enemy *e, int i) {
 }
 
 /* ---- damage ---- */
+static void keep_best(void) { if (G.score > G.best) { G.best = G.score; arc_save("best", &G.best, sizeof G.best); } }
 static void hurt_player(int dmg, arc_v3 from) {
     if (G.god || G.phase >= PHASE_DYING) return;
     G.health -= dmg; G.hurt_flash = 20; G.hurt_fx = 1; shake(0.25f + 0.02f * (float)dmg);
@@ -455,7 +460,7 @@ static void hurt_player(int dmg, arc_v3 from) {
     play_at(s_hurt, 0.7f, G.pos);
     if (G.health <= 0) {
         G.health = 0; G.phase = PHASE_DYING; G.dying = 90; G.reload = 0;
-        if (G.score > G.best) { G.best = G.score; arc_save("best", &G.best, sizeof G.best); }
+        keep_best();
         arc_event("game_over", "\"wave\":%d,\"score\":%d", G.wave, G.score);
     }
 }
@@ -523,6 +528,36 @@ static void explode_barrel(int i) {
 }
 
 /* ---- init ---- */
+/* ---- options: what the menu sets, kept with arc_save. The tunables and ARC hold the values; this is only their list ---- */
+typedef struct { int version, sens, fov, shake, rumble, effects, music; bool invert, haze, fullscreen, vsync; } Options;
+static const Options OPTIONS_DEFAULT = { 1, 100, 75, 100, 100, 100, 100, false, true, false, true };
+static int pct(float v) { return (int)(v * 100 + 0.5f); }
+static Options options_now(void) {
+    return (Options){ 1, pct(*SENS), (int)(*FOV + 0.5f), pct(opt_shake), pct(*RUMBLE), pct(arc_bus_volume(ARC_BUS_SFX)), pct(arc_bus_volume(ARC_BUS_MUSIC)), opt_invert, *HAZE > 0, arc_window_fullscreen(), arc_vsync() };
+}
+static void options_apply(const Options *o) {
+    *SENS = (float)o->sens / 100; *FOV = (float)o->fov; opt_shake = (float)o->shake / 100; *RUMBLE = (float)o->rumble / 100; opt_invert = o->invert;
+    arc_set_bus_volume(ARC_BUS_SFX, (float)o->effects / 100); arc_set_bus_volume(ARC_BUS_MUSIC, (float)o->music / 100);
+    if (o->haze != (*HAZE > 0)) *HAZE = o->haze ? 1.0f : 0.0f;
+    if (o->fullscreen != arc_window_fullscreen()) arc_window_toggle_fullscreen();
+    if (o->vsync != arc_vsync()) arc_set_vsync(o->vsync);
+}
+static void options_save(const Options *o) { arc_save("options", o, sizeof *o); }
+static void options_load(void) {
+    size_t n = 0; uint8_t *d = arc_load("options", arc_frame(), &n); Options o;
+    if (!d || n != sizeof o) return;
+    memcpy(&o, d, sizeof o); if (o.version != 1) return;
+    /* what the command line asks for goes before what was saved: --set sensitivity=2, --fullscreen, --no-vsync */
+    Options now = options_now();
+    if (now.sens != OPTIONS_DEFAULT.sens) o.sens = now.sens;
+    if (now.fov != OPTIONS_DEFAULT.fov) o.fov = now.fov;
+    if (now.rumble != OPTIONS_DEFAULT.rumble) o.rumble = now.rumble;
+    if (!now.haze) o.haze = false;
+    if (now.fullscreen) o.fullscreen = true;
+    if (!now.vsync) o.vsync = false;
+    options_apply(&o);
+}
+
 static void init(void) {
     SPEED = arc_var("speed", &v_speed, 5.0f); SENS = arc_var("sensitivity", &v_sens, 1.0f);
     FOV = arc_var("fov", &v_fov, 75.0f); DAMAGE = arc_var("damage", &v_damage, 20.0f);
@@ -559,7 +594,8 @@ static void init(void) {
     s_beat  = arc_sound_make(&(arc_sfx){ ARC_WAVE_SINE, 72, 40, 0.01f, 0.06f, 0.16f, 0.9f, 0, 0, 0 });
     s_fail  = arc_sound_make(&(arc_sfx){ ARC_WAVE_SAW, 340, 28, 0.01f, 0.25f, 0.9f, 0.6f, 0.1f, 9, 0.6f });
     s_blast = arc_sound_make(&(arc_sfx){ ARC_WAVE_NOISE, 420, 50, 0.002f, 0.06f, 0.32f, 0.6f, 0, 0, 0 });
-    sh_night = arc_shader_load("assets/shaders/night.arcshader"); sh_hurt = arc_shader_load("assets/shaders/hurt.arcshader");   /* the whole picture's (0.10.58) */
+    sh_night = arc_shader_load("assets/shaders/night.arcshader"); sh_hurt = arc_shader_load("assets/shaders/hurt.arcshader"); sh_pause = arc_shader_load("assets/shaders/pause.arcshader");   /* the whole picture's (0.10.58) */
+    options_load(); arc_ui_set_nav(true);   /* menus: mouse, keys or pad */
     font = arc_font_load("assets/fonts/chakra_sdf48.arcf");   /* Chakra Petch Bold (OFL), sharp at any size */
     music = arc_music_load("assets/music/music.opus"); arc_music_set_volume(music, 0.4f); arc_music_play(music, true);
     /* the navmesh, the shots' walls and the camera's walls all come from MAP */
@@ -592,19 +628,18 @@ static void move_axis(float *coord, float delta, bool x_axis) {   /* slide along
     *coord += delta;
 }
 static void tick_player(float dt) {
-    /* look: a click grabs the mouse (not used as a shot), ESC lets go; the right stick looks too */
-    bool grabbed = false;
+    /* look: a click grabs the mouse (not used as a shot), ESC opens the menu and lets go; the right stick looks too */
+    bool grabbed = false; float up = opt_invert ? -1.0f : 1.0f;
     if (!G.captured && arc_key_pressed(ARC_MOUSE_LEFT) && arc_touch_count() == 0) G.captured = grabbed = true;
-    if (G.captured && arc_key_pressed(ARC_KEY_ESCAPE)) G.captured = false;
     arc_mouse_capture(G.captured);
     if (G.captured && !grabbed) {
         arc_v2 md = arc_mouse_delta();
-        G.yaw -= md.x * 0.0028f * *SENS; G.pitch -= md.y * 0.0028f * *SENS;
+        G.yaw -= md.x * 0.0028f * *SENS; G.pitch -= md.y * 0.0028f * *SENS * up;
         G.sway_x = arc_clampf(G.sway_x + md.x * 0.0004f, -0.05f, 0.05f); G.sway_y = arc_clampf(G.sway_y - md.y * 0.0004f, -0.05f, 0.05f);
     }
     float rx = arc_pad_axis(ARC_AXIS_RX), ry = arc_pad_axis(ARC_AXIS_RY);
     if (fabsf(rx) > 0.15f) G.yaw -= rx * 3.0f * *SENS * dt;
-    if (fabsf(ry) > 0.15f) G.pitch -= ry * 2.0f * *SENS * dt;
+    if (fabsf(ry) > 0.15f) G.pitch -= ry * 2.0f * *SENS * dt * up;
     G.yaw = arc_wrap_angle(G.yaw); G.pitch = arc_clampf(G.pitch, -1.45f, 1.45f);
     /* move */
     float ix = (arc_key_down(ARC_KEY_D) ? 1.0f : 0.0f) - (arc_key_down(ARC_KEY_A) ? 1.0f : 0.0f) + arc_pad_axis(ARC_AXIS_LX);
@@ -640,7 +675,8 @@ static void tick_player(float dt) {
     }
     /* fire and reload */
     if (G.cooldown > 0) G.cooldown--;
-    if ((G.captured && !grabbed && arc_key_down(ARC_MOUSE_LEFT)) || arc_pad_axis(ARC_AXIS_RT) > 0.5f) fire();
+    if (!arc_key_down(ARC_MOUSE_LEFT)) G.hold_fire = false;
+    if ((G.captured && !grabbed && !G.hold_fire && arc_key_down(ARC_MOUSE_LEFT)) || arc_pad_axis(ARC_AXIS_RT) > 0.5f) fire();
     if (arc_key_pressed(ARC_KEY_R) || arc_pad_pressed(0, ARC_PAD_X)) start_reload();
     if (G.reload > 0 && --G.reload == 0) { int room = mag_size() - G.mag, take = room < G.reserve ? room : G.reserve; G.mag += take; G.reserve -= take; }
     G.kick *= 0.82f; G.kick_rot *= 0.75f;
@@ -797,8 +833,59 @@ static void tick_world(void) {
     } else if (G.phase == PHASE_BETWEEN && --G.between <= 0) start_wave(G.wave + 1);
 }
 
+/* ---- the menu: ESC or START. The game stands still behind it, since tick() stops here ---- */
+static void menu_open(int menu) {
+    G.menu = menu; G.sure = 0; arc_play_bus(s_empty, ARC_BUS_SFX, 0.35f, 0);
+    if (menu == MENU_NONE) { G.captured = arc_pad_in_use() < 0; G.hold_fire = true; }   /* (a pad needs no mouse) */
+    else G.captured = false;
+    arc_mouse_capture(G.captured);
+}
+static bool sure_button(int k, const char *label, const char *ask) {   /* asks once more: a run is lost with it */
+    if (!arc_ui_button(G.sure == k ? ask : label)) return false;
+    if (G.sure == k) return true;
+    G.sure = k; return false;
+}
+static void tick_menu(void) {
+    arc_ui_scale_auto(1280, 720, 0.75f, 4);
+    if (font.id) arc_ui_set_font(font, 24.0f / (float)arc_font_size(font));
+    arc_ui_theme t = arc_ui_get_theme(); t.panel = 0xD0141210; t.widget = 0xFF2E2822; t.hover = 0xFF4A3A28; t.active = 0xFFC06818; t.accent = 0xFFE08828; t.focus = 0xFFFFC040; t.text = 0xFFF4ECE0; t.spacing = 7; t.padding = 12; t.anim = 0.12f; arc_ui_set_theme(&t);
+    bool back = arc_ui_back_pressed(), start = arc_pad_pressed(0, ARC_PAD_START);
+    if (G.menu == MENU_PAUSE) {
+        arc_ui_begin_anchored("", ARC_ANCHOR_CENTER, 0, 40, 340, 0);
+        if (arc_ui_button("Resume") || back || start) menu_open(MENU_NONE);
+        if (arc_ui_button("Options")) menu_open(MENU_OPTIONS);
+        if (sure_button(1, "Restart", "Restart: lose this run?")) { keep_best(); reset(); menu_open(MENU_NONE); }
+#ifndef __EMSCRIPTEN__
+        if (sure_button(2, "Quit", "Quit: lose this run?")) { keep_best(); arc_quit(); }
+#endif
+        arc_ui_end();
+    } else {
+        Options o = options_now(); bool ch = false;
+        arc_ui_begin_anchored("", ARC_ANCHOR_CENTER, 0, 40, 700, 0); arc_ui_columns(2);
+        ch |= arc_ui_slider_int("Look speed", &o.sens, 20, 300);     ch |= arc_ui_slider_int("Effects volume", &o.effects, 0, 100);
+        ch |= arc_ui_slider_int("Field of view", &o.fov, 60, 110);   ch |= arc_ui_slider_int("Music volume", &o.music, 0, 100);
+        ch |= arc_ui_slider_int("Screen shake", &o.shake, 0, 100);   ch |= arc_ui_slider_int("Rumble", &o.rumble, 0, 100);
+        ch |= arc_ui_toggle("Invert up and down", &o.invert);        ch |= arc_ui_toggle("Full screen", &o.fullscreen);
+        ch |= arc_ui_toggle("Dusty air (off is faster)", &o.haze);
+#ifdef __EMSCRIPTEN__
+        arc_ui_label("");   /* (a browser sets the refresh) */
+#else
+        ch |= arc_ui_toggle("Vsync (no tearing)", &o.vsync);
+#endif
+        if (arc_ui_button("Defaults")) { bool full = o.fullscreen; o = OPTIONS_DEFAULT; o.fullscreen = full; ch = true; }
+        if (arc_ui_button("Back") || back) menu_open(MENU_PAUSE);
+        arc_ui_columns(1); arc_ui_end();
+        if (start) menu_open(MENU_NONE);
+        if (ch) { options_apply(&o); options_save(&o); }
+    }
+}
+
 static void tick(void) {
     float dt = arc_dt(); arc_set_rumble(*RUMBLE);
+    G.menu_t = arc_clampf(G.menu_t + (G.menu ? 0.12f : -0.2f), 0, 1);
+    if (!G.menu && (arc_key_pressed(ARC_KEY_ESCAPE) || (G.phase != PHASE_OVER && arc_pad_pressed(0, ARC_PAD_START)))) {   /* (START begins again on the end screen) */
+        menu_open(MENU_PAUSE); return; }
+    if (G.menu) { tick_menu(); return; }
     G.shown_score += ((float)G.score - G.shown_score) * 0.2f; if (fabsf((float)G.score - G.shown_score) < 1) G.shown_score = (float)G.score;
     if (G.hurt_flash > 0) G.hurt_flash--;
     if (G.hit_marker > 0) G.hit_marker--;
@@ -830,7 +917,7 @@ static void tick(void) {
     tick_drops(dt);
     rig.target = eye_pos(); rig.yaw = G.yaw; rig.pitch = G.pitch + G.kick;
     rig.fov_y = (*FOV + G.punch) * 0.0174533f;
-    rig.look_pending = G.captured ? 0.0028f * *SENS : 0;   /* 0.10.27: the view turns every frame on fast screens */
+    rig.look_pending = G.captured ? 0.0028f * *SENS : 0; rig.look_invert = opt_invert;   /* 0.10.27: the view turns every frame on fast screens */
     arc_cam_rig_update(&rig, dt);
 }
 
@@ -861,7 +948,7 @@ static void draw_flashes(void) {
 static void draw_gun(void) {
     if (G.phase >= PHASE_DYING) return;
     arc_v2 mp = arc_mouse_pending();   /* follow the camera's per-frame turn (rig.look_pending), not just the tick's */
-    float vyaw = G.yaw - mp.x * rig.look_pending, vpitch = arc_clampf(G.pitch + G.kick - mp.y * rig.look_pending, -1.55f, 1.55f);
+    float vyaw = G.yaw - mp.x * rig.look_pending, vpitch = arc_clampf(G.pitch + G.kick - mp.y * rig.look_pending * (opt_invert ? -1.0f : 1.0f), -1.55f, 1.55f);
     float bob = G.bob_w;
     float rel = G.reload > 0 ? arc_sinf(3.14159f * (1.0f - (float)G.reload / 80.0f)) : 0;   /* dips down and turns while reloading */
     arc_v3 local = arc_v3_make(-0.2f + G.sway_x + arc_sinf(G.bob_t) * 0.012f * bob,
@@ -1039,7 +1126,7 @@ static void draw_hud(void) {
         if (sc > 0.1f) hud(cx, SH * 0.2f, 76 * sc, 0xFFC040, C, msg);
         if (t >= 1) hud(cx, SH * 0.2f + 80 * U, 24, 0xFFFFFF, C, G.phase == PHASE_BETWEEN ? (count_drops() ? "SUPPLY DROP IN THE YARD" : dark_wave(G.wave + 1) ? "THE POWER IS FAILING" : "GET READY") : dark_wave(G.wave) ? "LIGHTS OUT - GET THE GOGGLES" : "SCRAP THEM ALL");
     }
-    if (!G.captured && G.phase < PHASE_DYING && !arc_headless()) hud(cx, SH * 0.72f, 26, 0xFFFFFF, C, "CLICK TO PLAY  -  ESC LETS GO OF THE MOUSE");
+    if (!G.captured && G.phase < PHASE_DYING && !arc_headless()) hud(cx, SH * 0.72f, 26, 0xFFFFFF, C, "CLICK TO PLAY  -  ESC FOR THE MENU");
     if (G.phase == PHASE_OVER) {
         arc_draw_rect(0, 0, SW, SH, arc_rgba(0x000000, 0.55f));
         hud(cx, SH * 0.26f, 92, 0xFF6060, C, "SCRAPPED");
@@ -1057,13 +1144,14 @@ static void draw(float alpha) {
     arc_set_camera(&cam);
     {   /* the lens: colour fringes when it hurts, a closing dark edge when you are nearly done */
         float low = G.health <= 25 && G.phase < PHASE_DYING ? 0.5f + 0.5f * arc_cosf((float)(G.banner % 50) * 0.12566f) : 0;
-        /* two full-screen shaders (0.10.58), there only while they do something: the goggles, then the hurt look over them */
-        float hit = (float)G.hurt_flash / 20.0f, on = G.goggles; int left = G.power[PW_NIGHT], n = 0; arc_shader look[2] = { { 0 }, { 0 } };
+        /* full-screen shaders (0.10.58), there only while they do something: the goggles, the hurt look over them, the menu's blur over all */
+        float hit = (float)G.hurt_flash / 20.0f, on = G.goggles; int left = G.power[PW_NIGHT], n = 0; arc_shader look[3] = { { 0 }, { 0 }, { 0 } };
         if (left > 0 && left < 120 && (left / 7) % 3 == 0) on *= 0.55f;   /* the battery going */
         if (on > 0) { arc_shader_set(sh_night, "on", on); look[n++] = sh_night; }
         if (hit > 0 || low > 0) { arc_shader_set(sh_hurt, "hit", hit); arc_shader_set(sh_hurt, "low", low > 0 ? 0.4f + 0.6f * low : 0); look[n++] = sh_hurt; }
+        if (G.menu_t > 0) { arc_shader_set(sh_pause, "on", G.menu_t * G.menu_t * (3 - 2 * G.menu_t)); look[n++] = sh_pause; }   /* out of focus behind the menu */
         float bright = 1.9f * (1 + 15.0f * on * G.dark * (G.muzzle > 0 ? 0.03f : 1));   /* the goggles' tube: far brighter in the dark, less so for a shot's flash */
-        arc_set_post(&(arc_post){ .shaders = { look[0], look[1] }, .bloom = 0.4f, .bloom_threshold = 1.6f, .tonemap = true, .exposure = bright, .vignette = 0.25f + 0.3f * low, .contrast = 0.05f, .fxaa = true,
+        arc_set_post(&(arc_post){ .shaders = { look[0], look[1], look[2] }, .bloom = 0.4f, .bloom_threshold = 1.6f, .tonemap = true, .exposure = bright, .vignette = 0.25f + 0.3f * low, .contrast = 0.05f, .fxaa = true,
                                   .aberration = arc_clampf(G.hurt_fx * 0.8f + 0.15f * low, 0, 1), .ssao = 0.9f, .ssao_radius = 0.5f, .ssao_ambient = true });
     }
     float dk = light_baked ? G.dark * G.dark * (3 - 2 * G.dark) : 0;   /* lights out; the light grid is baked with everything lit, whichever wave it is */
@@ -1112,12 +1200,17 @@ static void draw(float alpha) {
     arc_shots_draw();
     arc_draw_particles();
     draw_gun();
-
-    draw_hud();
+    if (!G.menu) { draw_hud(); return; }
+    U = (float)arc_height() / 720.0f;
+    hud((float)arc_width() / 2, 62 * U, 70, 0xFFC040, ARC_TEXT_CENTER | ARC_TEXT_SHADOW, G.menu == MENU_PAUSE ? "PAUSED" : "OPTIONS");
+    if (G.menu == MENU_PAUSE) hud((float)arc_width() / 2, 142 * U, 24, 0xFFFFFF, ARC_TEXT_CENTER | ARC_TEXT_SHADOW, arc_fmt("WAVE %d    SCORE %d    BEST %d", G.wave, G.score, G.best));
 }
 
 static void dump(arc_json *j) {
     static const char *ph[] = { "play", "between", "dying", "over" };
+    static const char *mn[] = { "none", "pause", "options" };
+    arc_json_str_k(j, "menu", mn[G.menu]); Options o = options_now(); arc_json_obj_k(j, "options"); arc_json_int_k(j, "sens", o.sens); arc_json_int_k(j, "fov", o.fov); arc_json_int_k(j, "shake", o.shake);
+    arc_json_int_k(j, "rumble", o.rumble); arc_json_int_k(j, "effects", o.effects); arc_json_int_k(j, "music", o.music); arc_json_bool_k(j, "invert", o.invert); arc_json_bool_k(j, "haze", o.haze); arc_json_end(j);
     arc_json_str_k(j, "phase", ph[G.phase]); arc_json_int_k(j, "wave", G.wave); arc_json_int_k(j, "score", G.score);
     arc_json_int_k(j, "best", G.best); arc_json_int_k(j, "kills", G.kills); arc_json_int_k(j, "headshots", G.headshots);
     arc_json_int_k(j, "health", G.health); arc_json_int_k(j, "mag", G.mag); arc_json_int_k(j, "reserve", G.reserve);

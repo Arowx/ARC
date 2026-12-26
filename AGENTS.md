@@ -577,6 +577,12 @@ FILE:LINE and what is wrong), `shader NAME PARAM VALUE` to try numbers live, and
 cheaper. Use `origin` for variety between copies, `args` only for real per-object state, since each different set of args is a
 draw call. Eight worked examples: `samples/looks/assets/`.
 
+**Pause and options menu (0.10.60):** copy it from `templates/fps/main.c` (`tick_menu`, `Options`): `tick()` returns early while `G.menu` is open, so
+the game stands still; `arc_ui_begin_anchored` panels with `arc_ui_set_nav(true)` work by mouse, keys and pad; the values live in tunables
+and in ARC (bus volumes, full screen, vsync), one struct lists them for `arc_save`; a button that loses a run asks once more. Let go of the
+mouse (`arc_mouse_capture(false)`) while it is open, and don't let the click that closes it fire. Checks: `ui_click LABEL; step 5` (a click
+takes three ticks), `--save-dir` for what is kept between runs.
+
 **Full-screen shaders (0.10.58):** a look for the whole picture (night vision, underwater, comic, CRT, a scanner's ping) is a
 `.arcshader` with `void screen() { pixel = ...; }` alone in its file, put in `arc_post.shaders[0..2]` (they run in that order) with
 `arc_set_post`, or `arc_target_set_post` for a screen inside the game. `scene(uv)` is the picture, `depth(uv)` how far away what is

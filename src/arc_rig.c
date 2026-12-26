@@ -95,7 +95,7 @@ static arc_camera rig_base(const arc_cam_rig *r) {
         float yaw = r->yaw_now, pitch = r->pitch;
         if (r->look_pending > 0) {   /* 0.10.27: the mouse movement the next tick will see, shown now */
             arc_v2 mp = arc_mouse_pending();
-            yaw -= mp.x * r->look_pending; pitch -= mp.y * r->look_pending;
+            yaw -= mp.x * r->look_pending; pitch -= mp.y * r->look_pending * (r->look_invert ? -1.0f : 1.0f);
             pitch = pitch > 1.55f ? 1.55f : pitch < -1.55f ? -1.55f : pitch;
         }
         float cp = arc_cosf(pitch); c.eye = r->eye_now;

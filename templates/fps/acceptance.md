@@ -280,6 +280,86 @@ do health 100; step 2
 expect frame.post.shaders missing
 ```
 
+## The menu: the game stands still behind it
+
+```arc-check
+game .
+args --save-dir arc_saves/menu_check
+do god; step 60; spawn_at 19 27 walker; step 10; tap ESC; step 5
+expect game.menu == "pause"
+expect game.captured == false
+expect ui[label=Resume].kind == "button"
+expect frame.texts[*].text contains "PAUSED"
+expect frame.post.shaders[0] contains "pause"
+do ui_fit 1280x720 800x450 640x480 2560x1440; step 200
+expect game.list[0].state != "aim"
+expect game.enemies >= 1
+# restarting asks first
+do ui_click Restart; step 5
+expect game.menu == "pause"
+expect ui[*].label contains "Restart: lose this run?"
+do ui_click Restart: lose this run?; step 5
+expect game.menu == "none"
+expect game.enemies == 0
+# ESC opens it, ESC closes it; closing it takes the mouse back, and the click on Resume isn't a shot
+do tap ESC; step 3; tap ESC; step 3
+expect game.menu == "none"
+expect game.captured == true
+do tap ESC; step 3; ui_click Resume; step 6
+expect game.shots == 0
+expect game.captured == true
+```
+
+## Options are kept for the next run
+
+```arc-check
+game .
+args --save-dir arc_saves/menu_check
+do tap ESC; step 3; ui_click Options; step 5
+expect game.menu == "options"
+expect count(ui[*]) == 12
+do ui_click Defaults; step 5
+expect game.options.sens == 100
+expect game.options.invert == false
+do ui_click Invert up and down; step 5; ui_click Look speed; step 5; ui_click Music volume; step 5; ui_click Dusty air (off is faster); step 5
+expect game.options.sens == 160
+expect game.options.music == 50
+expect vars.sensitivity == 1.6
+expect frame.haze missing
+```
+
+```arc-check
+game .
+args --save-dir arc_saves/menu_check
+expect game.options.sens == 160
+expect game.options.music == 50
+expect game.options.invert == true
+expect game.options.haze == false
+expect vars.sensitivity == 1.6
+# inverted: the mouse up looks down
+do tap ESC; step 2; tap ESC; step 2; mouse 640 360; step 1; look 0 0; mouse 640 300; step 1
+expect game.pitch_deg < 0
+do tap ESC; step 3; ui_click Options; step 5; ui_click Defaults; step 5
+expect game.options.sens == 100
+expect game.options.haze == true
+```
+
+## The menu with a gamepad alone
+
+```arc-check
+game .
+args --save-dir arc_saves/menu_check
+do god; pad 0 connect; pad 0 press START; step 2; pad 0 release START; step 4
+expect game.menu == "pause"
+do pad 0 press DOWN; step 2; pad 0 release DOWN; step 2; pad 0 press A; step 2; pad 0 release A; step 4
+expect game.menu == "options"
+do pad 0 press B; step 2; pad 0 release B; step 4
+expect game.menu == "pause"
+do pad 0 press B; step 2; pad 0 release B; step 4
+expect game.menu == "none"
+expect game.captured == false
+```
+
 ## Rumble: only for the pad you play with
 
 ```arc-check

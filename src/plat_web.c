@@ -5,7 +5,7 @@
 #include <emscripten.h>
 #include <emscripten/html5.h>
 
-static struct { EMSCRIPTEN_WEBGL_CONTEXT_HANDLE ctx; bool audio, resizable, hidpi, pads[ARC_MAX_PADS]; int min_w, min_h; long touch_id;  bool cap_want;   /* mouse look (0.6.7) */ } WB;
+static struct { EMSCRIPTEN_WEBGL_CONTEXT_HANDLE ctx; bool audio, resizable, hidpi, pads[ARC_MAX_PADS]; int min_w, min_h; long touch_id;  bool cap_want; double esc_at;   /* mouse look (0.6.7) */ } WB;
 static float web_dpr(void) { double r = WB.hidpi ? emscripten_get_device_pixel_ratio() : 1.0; return r >= 1.0 && r <= 4.0 ? (float)r : 1.0f; }
 
 static const struct { const char *c; arc_key k; } web_codes[] = {
@@ -72,6 +72,7 @@ EM_JS(void, web_expose_api, (void), {
 static bool on_key(int type, const EmscriptenKeyboardEvent *e, void *u) {
     (void)u; arc_key k = map_code(e->code);
     if (!WB.audio && !arc_arg_flag("mute")) { web_audio_start(); WB.audio = true; }
+    if (k == ARC_KEY_ESCAPE && type == EMSCRIPTEN_EVENT_KEYDOWN) WB.esc_at = emscripten_get_now();   /* 0.10.60 */
     if (k) arc__input_key(k, type == EMSCRIPTEN_EVENT_KEYDOWN);
     if (type == EMSCRIPTEN_EVENT_KEYDOWN && !e->ctrlKey && !e->metaKey) {   /* typed text: e.key is one character */
         const char *q = e->key; uint32_t cp = arc_utf8_next(&q);
@@ -260,7 +261,17 @@ static void web_pad_poll(void) {   /* 0.10.5: pad N = the browser's gamepad inde
         if (g.numButtons > 7) { arc__input_pad_axis(s, ARC_AXIS_LT, (float)g.analogButton[6]); arc__input_pad_axis(s, ARC_AXIS_RT, (float)g.analogButton[7]); }
     }
 }
+/* 0.10.60: a browser keeps ESC to itself while the pointer is locked: the page only sees the lock go. The game gets the ESC it would
+   have had on the desktop, unless the key did come through (some send it) or the game let go itself */
+static void web_escape_poll(void) {
+    static bool was; static double lost; double now = emscripten_get_now(); bool is = web_locked();
+    if (was && !is && WB.cap_want) lost = now;
+    was = is;
+    if (lost > 0 && (is || !WB.cap_want || now - WB.esc_at < 1000)) lost = 0;
+    if (lost > 0 && now - lost > 120) { lost = 0; arc__input_key(ARC_KEY_ESCAPE, true); arc__input_key(ARC_KEY_ESCAPE, false); }
+}
 static void web_poll(void) {
+    web_escape_poll();
     web_pad_poll();
     { static int n; if ((n++ % 30) == 0) { extern float arc__safe_insets[4]; float s4[4] = { 0, 0, 0, 0 }; web_safe_insets(s4, (double)arc__dpi); if (!arc_arg_value("safe-area")) memcpy(arc__safe_insets, s4, sizeof s4); } }   /* 0.10.1 */
     if (WB.resizable) {
