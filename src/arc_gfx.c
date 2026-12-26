@@ -492,7 +492,12 @@ arc_mesh arc_mesh_create(const arc_vertex *v, int vcount, const uint32_t *idx, i
 arc_mesh arc_mesh_create_skinned(const arc_vertex *v, int vcount, const uint32_t *idx, int icount, const arc_skin_vertex *skin) {
     return mesh_create(v, vcount, idx, icount, skin);
 }
-bool arc_mesh_skinned(arc_mesh m) { return mesh_ok(m) && arc__meshes[m.id].skin != NULL; }
+bool arc_mesh_skinned(arc_mesh m) {
+    if (!mesh_ok(m)) return false;
+    if (arc__meshes[m.id].skin) return true;
+    for (uint32_t p = arc__mesh_first_part(m.id); p; p = arc__meshes[p].part_next) if (arc__meshes[p].skin) return true;
+    return false;
+}
 void arc_mesh_update(arc_mesh mh, const arc_vertex *v, int vcount) {
     if (!mesh_ok(mh) || !v) return;
     arc__mesh_rec *m = &arc__meshes[mh.id];
@@ -503,8 +508,59 @@ void arc_mesh_update(arc_mesh mh, const arc_vertex *v, int vcount) {
     if (arc__gfx->mesh_update) arc__gfx->mesh_update(mh.id, m->v, vcount);
 }
 static void tex_destroy_id(uint32_t id);
+/* ---- 0.10.61 parts: whole meshes that belong to another and are drawn with it ---- */
+uint32_t arc__mesh_first_part(uint32_t id) { return id && id < ARC__MAX_MESHES && arc__meshes[id].used && !arc__meshes[id].part_of ? arc__meshes[id].part_next : 0; }
+#define EACH_PART(P, BASE) for (uint32_t P = arc__mesh_first_part(BASE); P; P = arc__meshes[P].part_next)
+void arc__mesh_extent(uint32_t id, arc_v3 *lo, arc_v3 *hi) {
+    *lo = arc__meshes[id].lo; *hi = arc__meshes[id].hi;
+    EACH_PART(p, id) {
+        const arc__mesh_rec *q = &arc__meshes[p];
+        lo->x = fminf(lo->x, q->lo.x); lo->y = fminf(lo->y, q->lo.y); lo->z = fminf(lo->z, q->lo.z);
+        hi->x = fmaxf(hi->x, q->hi.x); hi->y = fmaxf(hi->y, q->hi.y); hi->z = fmaxf(hi->z, q->hi.z);
+    }
+}
+static void part_unlink(uint32_t id) {
+    uint32_t b = arc__meshes[id].part_of; if (!b) return;
+    for (uint32_t q = b; q; q = arc__meshes[q].part_next) if (arc__meshes[q].part_next == id) { arc__meshes[q].part_next = arc__meshes[id].part_next; break; }
+    arc__meshes[id].part_of = arc__meshes[id].part_next = 0;
+}
+static void part_append(uint32_t base, uint32_t id) {
+    uint32_t q = base; while (arc__meshes[q].part_next) q = arc__meshes[q].part_next;
+    arc__meshes[q].part_next = id; arc__meshes[id].part_of = base; arc__meshes[id].part_next = 0;
+}
+int arc_mesh_part_count(arc_mesh m) { if (!mesh_ok(m)) return 0; int n = 1; EACH_PART(p, m.id) n++; return n; }
+arc_mesh arc_mesh_part(arc_mesh m, int i) {
+    if (!mesh_ok(m) || i < 0) return (arc_mesh){ 0 };
+    if (i == 0) return m;
+    EACH_PART(p, m.id) if (--i == 0) return (arc_mesh){ p };
+    return (arc_mesh){ 0 };
+}
+int arc_mesh_find_part(arc_mesh m, const char *name) {
+    if (!mesh_ok(m) || !name) return -1;
+    size_t n = strlen(name); int i = 0;
+    for (uint32_t p = m.id; p; p = i++ ? arc__meshes[p].part_next : arc__mesh_first_part(p)) {
+        const char *q = strchr(g_mname[p], ':');   /* "car:glass" (a name may be cut short at 31) */
+        if (q && !strncmp(q + 1, name, n) && (!q[1 + n])) return i;
+        if (q && strlen(g_mname[p]) == 31 && !strncmp(q + 1, name, strlen(q + 1))) return i;
+    }
+    return -1;
+}
+bool arc_mesh_add_part(arc_mesh m, arc_mesh part) {
+    if (!mesh_ok(m) || !mesh_ok(part) || m.id == part.id) return false;
+    if (arc__meshes[m.id].part_of || arc__meshes[part.id].part_of || arc__meshes[part.id].part_next) { arc_log("arc_mesh_add_part: a part belongs to one mesh and has no parts of its own"); return false; }
+    if (arc__meshes[m.id].pending) { arc_log("arc_mesh_add_part: mesh %u is still loading (wait for arc_mesh_ready)", m.id); return false; }
+    part_append(m.id, part.id); return true;
+}
+void arc_mesh_set_opacity(arc_mesh m, float opacity) {
+    if (!mesh_ok(m)) return;
+    arc__meshes[m.id].see = 1.0f - arc_clampf(opacity, 0, 1);
+    if (arc__meshes[m.id].pending) arc__meshes[m.id].pend_set |= 128;
+}
+float arc_mesh_opacity(arc_mesh m) { return mesh_ok(m) ? 1.0f - arc__meshes[m.id].see : 1.0f; }
 void arc_mesh_destroy(arc_mesh mh) {
     if (!mesh_ok(mh)) return;
+    for (uint32_t p; (p = arc__mesh_first_part(mh.id)) != 0;) arc_mesh_destroy((arc_mesh){ p });   /* each unlinks itself */
+    part_unlink(mh.id);
     arc__mesh_rec *m = &arc__meshes[mh.id];
     if (m->owns_texture && m->texture) tex_destroy_id(m->texture);
     for (int i = 0; i < 3; i++) if ((m->mat_owns >> i & 1) && m->mat_tex[i]) tex_destroy_id(m->mat_tex[i]);
@@ -513,7 +569,7 @@ void arc_mesh_destroy(arc_mesh mh) {
     free(m->v); free(m->idx); free(m->skin); memset(m, 0, sizeof(arc__mesh_rec)); g_mname[mh.id][0] = 0;
     if (g_lod_any) scene_lod_forget(mh.id);
 }
-int arc_mesh_triangles(arc_mesh m) { return mesh_ok(m) ? arc__meshes[m.id].icount / 3 : 0; }
+int arc_mesh_triangles(arc_mesh m) { if (!mesh_ok(m)) return 0; int n = arc__meshes[m.id].icount / 3; EACH_PART(p, m.id) n += arc__meshes[p].icount / 3; return n; }
 int arc_mesh_vertex_count(arc_mesh m) { return mesh_ok(m) ? arc__meshes[m.id].vcount : 0; }
 void arc_mesh_set_texture(arc_mesh mh, arc_texture t) {
     if (!mesh_ok(mh)) return;
@@ -708,12 +764,13 @@ static arc_mesh mesh_plane_impl(uint32_t rgb, int tiles, uint32_t rgb2) {
     for (int i = 0; i < b.n; i++) { b.v[i].u = b.v[i].px + 0.5f; b.v[i].v = b.v[i].pz + 0.5f; }   /* one texture across the plane */
     return vb_finish(&b);
 }
-void arc_mesh_set_double_sided(arc_mesh m, bool on) { if (m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used) { arc__meshes[m.id].double_sided = on; if (arc__meshes[m.id].pending) arc__meshes[m.id].pend_set |= 4; } }
+void arc_mesh_set_double_sided(arc_mesh m, bool on) { EACH_PART(p, m.id) arc__meshes[p].double_sided = on; if (m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used) { arc__meshes[m.id].double_sided = on; if (arc__meshes[m.id].pending) arc__meshes[m.id].pend_set |= 4; } }
 void arc_mesh_bounds(arc_mesh m, arc_v3 *lo, arc_v3 *hi) {
     arc_v3 z = { 0, 0, 0 };
     bool ok = m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used;
-    if (lo) *lo = ok ? arc__meshes[m.id].lo : z;
-    if (hi) *hi = ok ? arc__meshes[m.id].hi : z;
+    arc_v3 a = z, b = z; if (ok) arc__mesh_extent(m.id, &a, &b);
+    if (lo) *lo = a;
+    if (hi) *hi = b;
 }
 /* Mesh files.
    .arcm v2: "ARCM" u32 version(2) u32 vcount u32 icount u32 flags u32 texture_bytes u32 0 u32 0      (32-byte header)
@@ -730,6 +787,9 @@ void arc_mesh_bounds(arc_mesh m, arc_v3 *lo, arc_v3 *hi) {
    .arcm v5 (0.10.23): v4 whose vertices, skin weights and indices are meshopt-encoded (src/arc_meshopt.c): after the
              56-byte header, u32 vertex_bytes, skin_bytes, index_bytes, then those three streams (the vertex codec at
              16 and 8 bytes a vertex, the triangle codec; each padded to 4 bytes), then the texture and the rest as v4.
+             0.10.61 after everything (and any GLOW block), parts, in any version from 2: "PART" u32 bytes, then f32 opacity,
+             char name[32] and bytes - 36 bytes of a whole .arcm: the next part. With no .arcm in it (bytes = 36) the
+             block gives the opacity and name of the mesh itself. Older ARC draws the first part only.
    .arcm v1: "ARCM" u32 1 u32 vcount u32 icount, vcount x 28-byte vertices (no u, v), u32[icount]
    .axm (AXE): "AXM2" u32 tris, f32 bmin[3], f32 bmax[3], then tris*3 28-byte vertices */
 static arc_vertex *verts_from28(const uint8_t *d, int n) {
@@ -827,7 +887,8 @@ bool arc__mesh_parse_ex(const uint8_t *d, size_t n, const char *name, arc__mesh_
     at += (ibytes + 3) & ~(size_t)3;
     return mesh_parse_rest(d, n, o, defer, at, tex_bytes, mat_bytes);
 }
-/* texture, material, glow mask: the same after the geometry in every version from 2 */
+/* texture, material, glow mask, parts: the same after the geometry in every version from 2 */
+static void arc__mesh_data_free_keep_err(arc__mesh_data *o) { char e[sizeof o->err]; memcpy(e, o->err, sizeof e); arc__mesh_data_free(o); memcpy(o->err, e, sizeof e); }
 static bool mesh_parse_rest(const uint8_t *d, size_t n, arc__mesh_data *o, bool defer, size_t at, uint32_t tex_bytes, uint32_t mat_bytes) {
     if (tex_bytes) { o->has_tex = true; o->tex_bad = !arc__img_decode_or_defer(d + at, tex_bytes, ARC_TEX_MESH, &o->tex, defer); }
     at += tex_bytes;
@@ -849,17 +910,53 @@ static bool mesh_parse_rest(const uint8_t *d, size_t n, arc__mesh_data *o, bool 
     if (at + 8 <= n && !memcmp(d + at, "GLOW", 4)) {
         uint32_t gb; memcpy(&gb, d + at + 4, 4);
         if (gb && at + 8 + (size_t)gb <= n) { o->has_glow = true; o->glow_bad = !arc__img_decode_or_defer(d + at + 8, gb, ARC_TEX_MESH, &o->glow, defer); }
+        at += 8 + (size_t)gb;
+    }
+    arc__mesh_data *last = o;   /* 0.10.61 parts */
+    for (int k = 0; k <= ARC__MAX_FILE_PARTS && at + 8 <= n && !memcmp(d + at, "PART", 4); k++) {
+        uint32_t pb; memcpy(&pb, d + at + 4, 4);
+        if (pb < 36 || at + 8 + (size_t)pb > n) break;
+        const uint8_t *q = d + at + 8; float op; memcpy(&op, q, 4);
+        arc__mesh_data *t = o;
+        if (pb > 36) {
+            if (pb >= 36 + 8 && !memcmp(q + 36, "ARCM", 4)) {
+                uint32_t v; memcpy(&v, q + 40, 4); if (v < 2) break;
+            }
+            t = (arc__mesh_data *)arc__xalloc(sizeof *t);
+            if (!arc__mesh_parse_ex(q + 36, pb - 36, "(part)", t, defer)) { snprintf(o->err, sizeof o->err, "damaged mesh part %d", k); free(t); arc__mesh_data_free_keep_err(o); return false; }
+            if (t->next) { arc__mesh_data_free(t->next); free(t->next); t->next = NULL; }   /* parts have none of their own */
+            last->next = t; last = t;
+        }
+        t->see = op >= 0 && op < 1 ? 1.0f - op : 0;
+        memcpy(t->part_name, q + 4, 31); t->part_name[31] = 0;
+        at += 8 + (size_t)pb;
     }
     return true;
 }
 void arc__mesh_data_free(arc__mesh_data *o) {
+    for (arc__mesh_data *p = o->next, *q; p; p = q) { q = p->next; p->next = NULL; arc__mesh_data_free(p); free(p); }
     free(o->v); free(o->idx); free(o->skin); arc__img_free(&o->tex);
     for (int i = 0; i < 3; i++) arc__img_free(&o->maps[i]);
     arc__img_free(&o->glow);
     memset(o, 0, sizeof *o);
 }
+static uint32_t mesh_build_one(arc__mesh_data *md, const char *name, uint32_t id);
+static void part_name_set(uint32_t id, const char *path, const char *part) {   /* "car:glass" */
+    char b[32]; name_from_path(b, path); size_t n = strlen(b), k = strlen(part);
+    if (k && n + 1 + k > 31) n = k >= 22 ? 8 < n ? 8 : n : 30 - k;   /* the part's name matters more than the file's */
+    snprintf(g_mname[id], sizeof g_mname[id], "%.*s%s%s", (int)n, b, k ? ":" : "", part);
+}
 /* parsed data -> a mesh (main thread), into slot `id` (0 = a new one); takes the images; returns the mesh id or 0 */
 static uint32_t mesh_build(arc__mesh_data *md, const char *name, uint32_t id) {
+    uint32_t base = mesh_build_one(md, name, id);
+    for (arc__mesh_data *p = md->next; base && p; p = p->next) {
+        uint32_t q = mesh_build_one(p, name, 0);
+        if (!q) { arc_log("mesh %s: part %s could not be made", name, p->part_name); continue; }
+        part_append(base, q); part_name_set(q, name, p->part_name);
+    }
+    return base;
+}
+static uint32_t mesh_build_one(arc__mesh_data *md, const char *name, uint32_t id) {
     if (md->axm) {
         arc_mesh m = mesh_create_at(id, md->v, md->vc, NULL, 0, NULL);
         arc_mesh_set_double_sided(m, true);   /* AXE drew without culling; its baked models rely on that */
@@ -868,6 +965,7 @@ static uint32_t mesh_build(arc__mesh_data *md, const char *name, uint32_t id) {
     arc_mesh m = mesh_create_at(id, md->v, md->vc, md->idx, md->ic, (const arc_skin_vertex *)md->skin);
     if (!m.id) return 0;
     if (md->flags & 2) arc_mesh_set_double_sided(m, true);
+    arc__meshes[m.id].see = md->see;
     if (md->has_tex) {
         uint32_t t = md->tex_bad ? 0 : alloc_tex_id();
         if (md->tex_bad) arc_log("mesh %s: its texture could not be decoded", name);
@@ -893,20 +991,14 @@ static uint32_t mesh_build(arc__mesh_data *md, const char *name, uint32_t id) {
 }
 static arc_mesh mesh_from_memory(const uint8_t *d, size_t n, const char *name) {
     arc__mesh_data md; arc_mesh m = { 0 };
-    if (arc__mesh_parse(d, n, name, &md)) { m.id = mesh_build(&md, name, 0); mesh_name_set(m.id, name); }
+    if (arc__mesh_parse(d, n, name, &md)) { m.id = mesh_build(&md, name, 0); if (m.id) part_name_set(m.id, name, md.part_name); }
     else arc_log("%s", md.err);
     arc__mesh_data_free(&md);
     return m;
 }
 arc_mesh arc_mesh_from_memory(const uint8_t *data, size_t size) { return mesh_from_memory(data, size, "(memory)"); }
-/* hot reload: load `path` again into the same handles */
-bool arc__mesh_reload(arc_mesh old, const char *path) {
-    if (!mesh_ok(old)) return false;
-    size_t mark = arc_arena_mark(arc_frame()), n = 0;
-    uint8_t *d = arc_file_read(path, arc_frame(), &n);
-    arc_mesh fresh = d ? mesh_from_memory(d, n, path) : (arc_mesh){ 0 };
-    arc_arena_pop(arc_frame(), mark);
-    if (!fresh.id) return false;
+/* the new mesh's data under the old one's id (both without looking at their parts); fresh is used up */
+static bool mesh_take(arc_mesh old, arc_mesh fresh) {
     arc__mesh_rec *o = &arc__meshes[old.id], *f = &arc__meshes[fresh.id];
     arc__gfx->mesh_destroy(old.id);
     if (!arc__gfx->mesh_create(old.id, f->v, f->vcount, f->idx, f->icount, f->skin)) {
@@ -917,12 +1009,13 @@ bool arc__mesh_reload(arc_mesh old, const char *path) {
     uint32_t game_tex = o->texture; bool no_shadow = o->no_shadow, dbl = o->double_sided, unrefl = o->unreflected; float refl = o->reflect;
     if (o->owns_texture && o->texture && o->texture != f->texture) tex_destroy_id(o->texture);
     bool keep_mat = o->has_mat && !o->mat_owns && !f->has_mat;    /* a material the game set (no loaded maps) stays */
-    arc__mesh_rec game_mat = *o;
+    arc__mesh_rec game_mat = *o; bool cut = o->cutaway;
     mesh_material_free_owned(o, f->mat_tex);
     bool keep_glow = !o->glow_owned && o->glow_tex && !f->glow_tex; uint32_t game_glow = o->glow_tex;   /* 0.10.15 a mask the game set stays */
     if (o->glow_owned && o->glow_tex && o->glow_tex != f->glow_tex) tex_destroy_id(o->glow_tex);
     free(o->v); free(o->idx); free(o->skin);
     *o = *f;                                   /* the new data, now under the old id */
+    o->part_next = game_mat.part_next; o->part_of = game_mat.part_of; o->cutaway = cut;   /* 0.10.61 */
     if (keep_glow) { o->glow_tex = game_glow; o->glow_owned = false; }
     o->shader = game_mat.shader;   /* 0.10.52 */
     o->no_shadow = no_shadow; o->double_sided = o->double_sided || dbl; o->reflect = refl; o->unreflected = unrefl;
@@ -930,6 +1023,26 @@ bool arc__mesh_reload(arc_mesh old, const char *path) {
     if (keep_mat) { o->has_mat = true; o->mat_owns = 0; memcpy(o->mat_tex, game_mat.mat_tex, sizeof o->mat_tex); memcpy(o->mat, game_mat.mat, sizeof o->mat); }
     arc__gfx->mesh_destroy(fresh.id);
     memset(f, 0, sizeof *f);
+    return true;
+}
+/* hot reload: load `path` again into the same handles (each part into its own, by its place in the file) */
+bool arc__mesh_reload(arc_mesh old, const char *path) {
+    if (!mesh_ok(old)) return false;
+    size_t mark = arc_arena_mark(arc_frame()), n = 0;
+    uint8_t *d = arc_file_read(path, arc_frame(), &n);
+    arc_mesh fresh = d ? mesh_from_memory(d, n, path) : (arc_mesh){ 0 };
+    arc_arena_pop(arc_frame(), mark);
+    if (!fresh.id) return false;
+    uint32_t np[ARC__MAX_FILE_PARTS + 1]; int nn = 0;
+    while (nn <= ARC__MAX_FILE_PARTS && (np[nn] = arc__mesh_first_part(fresh.id)) != 0) part_unlink(np[nn++]);
+    if (!mesh_take(old, fresh)) { for (int i = 0; i < nn; i++) arc_mesh_destroy((arc_mesh){ np[i] }); return false; }
+    int i = 0; uint32_t q = arc__mesh_first_part(old.id), next;
+    for (; q && i < nn; q = next, i++) {
+        next = arc__meshes[q].part_next; char nm[32]; memcpy(nm, g_mname[np[i]], 32);
+        if (mesh_take((arc_mesh){ q }, (arc_mesh){ np[i] })) memcpy(g_mname[q], nm, 32);
+    }
+    for (; q; q = next) { next = arc__meshes[q].part_next; arc_mesh_destroy((arc_mesh){ q }); }   /* fewer parts now */
+    for (; i < nn; i++) part_append(old.id, np[i]);                                              /* or more */
     return true;
 }
 static void tex_release(uint32_t id);
@@ -1202,6 +1315,7 @@ bool arc__mesh_finish(uint32_t id, uint32_t serial, arc__mesh_data *md, const ch
     arc__mesh_rec saved = *r;
     memset(r, 0, sizeof *r);
     if (!mesh_build(md, name, id)) { *r = saved; r->pending = 0; r->pend_set = 0; r->used = true; return false; }
+    if (md->part_name[0]) part_name_set(id, name, md->part_name);
     arc_mesh m = { id };                                           /* settings the game made meanwhile win, as if made after */
     if (saved.pend_set & 1) arc_mesh_set_texture(m, (arc_texture){ saved.texture });
     if (saved.pend_set & 2) {
@@ -1213,11 +1327,13 @@ bool arc__mesh_finish(uint32_t id, uint32_t serial, arc__mesh_data *md, const ch
         material_unpack2(&saved, &q);
         arc_mesh_set_material(m, saved.has_mat ? &q : NULL);
     }
-    if (saved.pend_set & 4) r->double_sided = saved.double_sided;
+    if (saved.pend_set & 128) r->see = saved.see;   /* 0.10.61 */
+    if (saved.pend_set & 4) arc_mesh_set_double_sided(m, saved.double_sided);
     if (saved.pend_set & 32) arc_mesh_set_glow_mask(m, (arc_texture){ saved.glow_tex });   /* 0.10.15 */
-    if (saved.pend_set & 64) r->shader = saved.shader;   /* 0.10.52 */
-    if (saved.pend_set & 8) r->no_shadow = saved.no_shadow;
-    if (saved.pend_set & 16) { r->reflect = saved.reflect; r->unreflected = saved.unreflected; }
+    if (saved.pend_set & 64) { r->shader = saved.shader; EACH_PART(p, id) arc__meshes[p].shader = saved.shader; }   /* 0.10.52 */
+    if (saved.pend_set & 8) arc_mesh_set_cast_shadow(m, !saved.no_shadow);
+    if (saved.pend_set & 16) { arc_mesh_set_reflective(m, saved.reflect); arc_mesh_set_reflected(m, !saved.unreflected); }
+    if (saved.cutaway) arc_mesh_set_cutaway(m, true);
     return true;
 }
 void arc__mesh_fail(uint32_t id, uint32_t serial) { arc__mesh_rec *r = &arc__meshes[id]; if (r->used && r->pending == serial) r->pending = 0; }
@@ -1476,8 +1592,8 @@ void arc_set_shadow_cascades(int count, float distance) {
 }
 void arc_set_shadow_softness(float s) { R.sh_soft = arc_clampf(s, 0, 1); if (R.in_frame && R.pass_count) pass_copy_view(cur_pass()); }
 void arc_set_shadow_strength(float s) { R.sh_strength = arc_clampf(s, 0, 1); if (R.in_frame && R.pass_count) pass_copy_view(cur_pass()); }
-void arc_mesh_set_reflective(arc_mesh m, float amount) { if (m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used) { arc__meshes[m.id].reflect = arc_clampf(amount, 0, 1); if (arc__meshes[m.id].pending) arc__meshes[m.id].pend_set |= 16; } }
-void arc_mesh_set_reflected(arc_mesh m, bool on) { if (m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used) { arc__meshes[m.id].unreflected = !on; if (arc__meshes[m.id].pending) arc__meshes[m.id].pend_set |= 16; } }
+void arc_mesh_set_reflective(arc_mesh m, float amount) { EACH_PART(p, m.id) arc__meshes[p].reflect = arc_clampf(amount, 0, 1); if (m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used) { arc__meshes[m.id].reflect = arc_clampf(amount, 0, 1); if (arc__meshes[m.id].pending) arc__meshes[m.id].pend_set |= 16; } }
+void arc_mesh_set_reflected(arc_mesh m, bool on) { EACH_PART(p, m.id) arc__meshes[p].unreflected = !on; if (m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used) { arc__meshes[m.id].unreflected = !on; if (arc__meshes[m.id].pending) arc__meshes[m.id].pend_set |= 16; } }
 void arc_reflection_plane(float y, float strength, float scale) {   /* 0.8.7 */
     R.refl_y = y; R.refl_strength = arc_clampf(strength, 0, 1); R.refl_scale = scale > 0 ? arc_clampf(scale, 0.1f, 1) : 0.5f;
 }
@@ -1654,7 +1770,7 @@ static void water_json(arc_json *j) {
     for (int i = 0; i < g_water_fr.n; i++) { arc_json_obj(j); water_json_one(j, &g_water_fr.w[i], true); }
     arc_json_end(j);
 }
-void arc_mesh_set_cast_shadow(arc_mesh m, bool on) { if (m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used) { arc__meshes[m.id].no_shadow = !on; if (arc__meshes[m.id].pending) arc__meshes[m.id].pend_set |= 8; } }
+void arc_mesh_set_cast_shadow(arc_mesh m, bool on) { EACH_PART(p, m.id) arc__meshes[p].no_shadow = !on; if (m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used) { arc__meshes[m.id].no_shadow = !on; if (arc__meshes[m.id].pending) arc__meshes[m.id].pend_set |= 8; } }
 static void post_pack(const arc_post *q, float *out) {
     memset(out, 0, sizeof(float) * ARC__POST_COUNT);
     out[ARC__POST_LINEAR] = R.linear ? 1.0f : 0.0f;   /* 0.10.44 */
@@ -2022,7 +2138,7 @@ void arc__view_effects_off(bool off) {
     }
     if (R.in_frame && R.pass_count) pass_copy_view(cur_pass());
 }
-void arc_mesh_set_cutaway(arc_mesh m, bool on) { if (mesh_ok(m)) arc__meshes[m.id].cutaway = on; }
+void arc_mesh_set_cutaway(arc_mesh m, bool on) { if (mesh_ok(m)) { arc__meshes[m.id].cutaway = on; EACH_PART(p, m.id) arc__meshes[p].cutaway = on; } }
 void arc_set_fog(uint32_t rgb, float start, float end) {
     arc__unpack_rgb(rgb, R.fog_col);
     R.fog[0] = start; R.fog[1] = end > start ? 1.0f / (end - start) : 0.0f; R.fog[2] = end > start ? 1.0f : 0.0f; R.fog[3] = 0;
@@ -2144,14 +2260,21 @@ static int shad_index(uint32_t shader, const float args[4]) {
     R.shads[R.nshads++] = q; return R.nshads;
 }
 static uint32_t g_draw_shader;   /* a style's shader, for the draw_mesh_full it calls */
+static uint32_t g_drawn_mesh;    /* 0.10.61 the mesh draw_mesh_full drew last (its LOD level's), 0 = none: whose parts follow */
+static bool g_draw_part;         /* 0.10.61 drawing a part: the LOD level is picked already */
 static raw_instance *draw_mesh_full(arc_mesh m, arc_m4 model, uint32_t tint, float multiply, float mix, float emissive, float whiten,
                            int blend, float alpha, int bone_base) {
+    g_drawn_mesh = 0;
     if (!mesh_ok(m) || !arc__meshes[m.id].vcount) return NULL;   /* vcount 0: still loading (or failed): nothing */
     if (!R.in_frame) { arc__hint("draw-outside", "a mesh was drawn outside draw() (from tick() or init()): nothing shows, because each frame's draw list starts empty. Draw in draw(), or set arc_app.immediate to draw from tick()."); return NULL; }
     if (arc__draw_cell && !scene_cell_drawable(arc__draw_cell)) { g_culled++; return NULL; }   /* 0.7.1 cells */
     uint32_t shader = g_draw_shader ? g_draw_shader : arc__meshes[m.id].shader;   /* (0.10.52: the full mesh's shader, whichever LOD is drawn) */
     if (shader && !blend) { const arc__shader_rec *S = arc__sh_get(shader); if (S && S->blend) { blend = S->blend; alpha = 1; } }
-    if (g_lod_any) m.id = scene_lod_pick(m.id, model.m);                                       /* 0.7.1 LOD */
+    if (g_lod_any && !g_draw_part) m.id = scene_lod_pick(m.id, model.m);                       /* 0.7.1 LOD */
+    if (arc__meshes[m.id].see > 0) {                                                           /* 0.10.61 glass */
+        if (!blend) { blend = ARC__MB_ALPHA; alpha = 1; }
+        alpha *= 1.0f - arc__meshes[m.id].see;
+    }
     if (!inst_room(1)) { over_limit(LIM_INSTANCES); return NULL; }
     inst_room(3);   /* (room for a styled draw's silhouette and hull too, before any pointer into R.raw is taken) */
     const float *a = model.m;   /* mirrored (negative determinant) instances are batched separately and wound the other way */
@@ -2169,22 +2292,34 @@ static raw_instance *draw_mesh_full(arc_mesh m, arc_m4 model, uint32_t tint, flo
     r->inst.extra[0] = bone_base >= 0 ? (float)bone_base : 0; r->inst.extra[1] = bone_base >= 0 ? 1.0f : 0;
     r->inst.extra[2] = 0; r->inst.extra[3] = blend == ARC__MB_ADD ? 1.0f : 0.0f;   /* unlit, additive (fog fades it to black) */
     memset(r->inst.fx, 0, sizeof r->inst.fx); memset(r->inst.uvx, 0, sizeof r->inst.uvx);
+    g_drawn_mesh = m.id;
     return r;
+}
+/* 0.10.61 the mesh and its parts (the picked LOD level's), each with its own texture, material and shader; a shader set
+   on the whole mesh was given to every part, and an LOD level's parts take the full mesh's as the level itself does.
+   A part with no skin in a posed model stays where the model is. */
+static void draw_mesh_parts(arc_mesh m, arc_m4 model, uint32_t tint, float multiply, float mix, float emissive, float whiten, int blend, float alpha, int bone_base) {
+    draw_mesh_full(m, model, tint, multiply, mix, emissive, whiten, blend, alpha, bone_base >= 0 && mesh_ok(m) && !arc__meshes[m.id].skin ? -1 : bone_base);
+    uint32_t id = g_drawn_mesh, p = arc__mesh_first_part(id); if (!p) return;
+    uint32_t keep = g_draw_shader; if (!keep && id != m.id) g_draw_shader = arc__meshes[m.id].shader;
+    g_draw_part = true;
+    for (; p; p = arc__meshes[p].part_next) draw_mesh_full((arc_mesh){ p }, model, tint, multiply, mix, emissive, whiten, blend, alpha, arc__meshes[p].skin ? bone_base : -1);
+    g_draw_part = false; g_draw_shader = keep;
 }
 /* particles: an unlit see-through instance (lit = colour * (1 + glow)); additive ones fade to black in fog */
 void arc__draw_unlit(uint32_t mesh, arc_m4 model, uint32_t tint, float glow, bool additive, float alpha) {
     arc_mesh m = { mesh };
     int before = R.raw_count, cell = arc__draw_cell; arc__draw_cell = 0;   /* effects are never culled by cell */
-    draw_mesh_full(m, model, tint, 1, 0, glow, 0, additive ? ARC__MB_ADD : ARC__MB_ALPHA, alpha, -1);
+    draw_mesh_parts(m, model, tint, 1, 0, glow, 0, additive ? ARC__MB_ADD : ARC__MB_ALPHA, alpha, -1);
     arc__draw_cell = cell;
-    if (R.raw_count > before) { R.raw[before].inst.extra[2] = 1; R.raw[before].inst.extra[3] = additive ? 1.0f : 0.0f; }
+    for (int i = before; i < R.raw_count; i++) { R.raw[i].inst.extra[2] = 1; R.raw[i].inst.extra[3] = additive ? 1.0f : 0.0f; }
 }
 /* 0.7 particles: flipbook frame (uv offset, as scroll_u/v) and soft fade distance (stored as fx[1] = -soft:
    fx[1] is the dissolve edge width only when fx[0] > 0, so a negative value with no dissolve means soft) */
 void arc__draw_unlit_fx(uint32_t mesh, arc_m4 model, uint32_t tint, float glow, bool additive, float alpha, float u, float v, float soft) {
     int before = R.raw_count;
     arc__draw_unlit(mesh, model, tint, glow, additive, alpha);
-    if (R.raw_count > before) { float *fx = R.raw[before].inst.fx; fx[4] = u; fx[5] = v; if (soft > 0) fx[1] = -soft; }
+    for (int i = before; i < R.raw_count; i++) { float *fx = R.raw[i].inst.fx; fx[4] = u; fx[5] = v; if (soft > 0) fx[1] = -soft; }
 }
 static void pull_model(float *mm, float f); static void set_order(raw_instance *r, int depth, int layer, int order);
 /* 0.9.9 ground markers (arc_marker.c): an unlit see-through batch with a given depth mode, sorted by its centre */
@@ -2222,9 +2357,9 @@ void arc_draw_tiles(const arc_tile_cell *cells, int w, int h, float cell, arc_v3
 int arc__gfx_pass_index(void) { return R.in_frame && R.pass_count ? R.pass_count - 1 : -1; }
 arc_v3 arc__camera_eye(void) { return R.eye; }
 arc_v3 arc__camera_axis(int i) { return arc_v3_make(R.view.m[i], R.view.m[4 + i], R.view.m[8 + i]); }
-void arc_draw_mesh_tinted(arc_mesh m, arc_m4 model, uint32_t tint, float mix, float emissive, float whiten) { draw_mesh_full(m, model, tint, 0, mix, emissive, whiten, 0, 1, -1); }
-void arc_draw_mesh_ex(arc_mesh m, arc_m4 model, uint32_t tint, float emissive) { draw_mesh_full(m, model, tint, 1, 0, emissive, 0, 0, 1, -1); }
-void arc_draw_mesh(arc_mesh m, arc_m4 model, uint32_t tint) { draw_mesh_full(m, model, tint, 1, 0, 0, 0, 0, 1, -1); }
+void arc_draw_mesh_tinted(arc_mesh m, arc_m4 model, uint32_t tint, float mix, float emissive, float whiten) { draw_mesh_parts(m, model, tint, 0, mix, emissive, whiten, 0, 1, -1); }
+void arc_draw_mesh_ex(arc_mesh m, arc_m4 model, uint32_t tint, float emissive) { draw_mesh_parts(m, model, tint, 1, 0, emissive, 0, 0, 1, -1); }
+void arc_draw_mesh(arc_mesh m, arc_m4 model, uint32_t tint) { draw_mesh_parts(m, model, tint, 1, 0, 0, 0, 0, 1, -1); }
 /* ---- 0.10.30 GPU-resident instance buffers ----
    The backend keeps the copies (ibuf_*); ARC keeps the size and, to pick the culling for a draw without looking at
    every copy, which copies are mirrored: a bit each, and a count per chunk of 4096. */
@@ -2286,7 +2421,12 @@ void arc_instances_destroy(arc_instances b) {
     memset(&g_ib[b.id], 0, sizeof g_ib[b.id]);
 }
 int arc_instances_count(arc_instances b) { return ib_ok(b) ? g_ib[b.id].n : 0; }
+static void draw_resident(arc_mesh m, arc_instances b, int first, int count, uint32_t tint);
 void arc_draw_instances(arc_mesh m, arc_instances b, int first, int count, uint32_t tint) {
+    draw_resident(m, b, first, count, tint);
+    EACH_PART(p, m.id) draw_resident((arc_mesh){ p }, b, first, count, tint);   /* 0.10.61 (glass too, drawn solid) */
+}
+static void draw_resident(arc_mesh m, arc_instances b, int first, int count, uint32_t tint) {
     if (!R.in_frame || !mesh_ok(m) || !arc__meshes[m.id].vcount || !ib_ok(b)) return;
     ibuf_rec *B = &g_ib[b.id];
     if (first < 0) { count += first; first = 0; }
@@ -2312,12 +2452,19 @@ void arc_draw_instances(arc_mesh m, arc_instances b, int first, int count, uint3
 }
 /* 0.10.29 many copies of one mesh: the same picture as n arc_draw_mesh calls, with the checks done once and the
    records written in one loop (the opaque instances are grouped by mesh with a counting sort, as always) */
+static void draw_instances_one(arc_mesh m, const arc_m4 *models, const uint32_t *tints, int n);
 void arc_draw_mesh_instances(arc_mesh m, const arc_m4 *models, const uint32_t *tints, int n) {
     if (n <= 0 || !models) return;
-    if (g_lod_any || arc__draw_cell) {   /* LODs pick per instance, cells may hide the lot: the one-at-a-time path */
-        for (int i = 0; i < n; i++) draw_mesh_full(m, models[i], tints ? tints[i] : 0xFFFFFFu, 1, 0, 0, 0, 0, 1, -1);
+    bool each = g_lod_any || arc__draw_cell || (mesh_ok(m) && arc__meshes[m.id].see > 0);
+    EACH_PART(p, m.id) if (arc__meshes[p].see > 0) each = true;   /* 0.10.61 glass is sorted copy by copy */
+    if (each) {   /* LODs pick per instance, cells may hide the lot: the one-at-a-time path */
+        for (int i = 0; i < n; i++) draw_mesh_parts(m, models[i], tints ? tints[i] : 0xFFFFFFu, 1, 0, 0, 0, 0, 1, -1);
         return;
     }
+    draw_instances_one(m, models, tints, n);
+    EACH_PART(p, m.id) draw_instances_one((arc_mesh){ p }, models, tints, n);
+}
+static void draw_instances_one(arc_mesh m, const arc_m4 *models, const uint32_t *tints, int n) {
     if (!mesh_ok(m) || !arc__meshes[m.id].vcount) return;
     if (!R.in_frame) { draw_mesh_full(m, models[0], 0xFFFFFFu, 1, 0, 0, 0, 0, 1, -1); return; }   /* (its hint) */
     int fit = n;
@@ -2344,8 +2491,8 @@ void arc_draw_mesh_instances(arc_mesh m, const arc_m4 *models, const uint32_t *t
     }
     R.raw_count += fit;
 }
-void arc_draw_mesh_alpha(arc_mesh m, arc_m4 model, uint32_t tint, float alpha) { draw_mesh_full(m, model, tint, 1, 0, 0, 0, ARC__MB_ALPHA, alpha, -1); }
-void arc_draw_mesh_additive(arc_mesh m, arc_m4 model, uint32_t tint, float intensity) { draw_mesh_full(m, model, tint, 1, 0, 0, 0, ARC__MB_ADD, intensity, -1); }
+void arc_draw_mesh_alpha(arc_mesh m, arc_m4 model, uint32_t tint, float alpha) { draw_mesh_parts(m, model, tint, 1, 0, 0, 0, ARC__MB_ALPHA, alpha, -1); }
+void arc_draw_mesh_additive(arc_mesh m, arc_m4 model, uint32_t tint, float intensity) { draw_mesh_parts(m, model, tint, 1, 0, 0, 0, ARC__MB_ADD, intensity, -1); }
 /* skinning matrices for this frame (3 rows of 4); returns the first index, or -1 when the frame is full */
 int arc__gfx_push_bones(const float *rows, int count) {
     if (count <= 0) return -1;
@@ -2357,18 +2504,21 @@ int arc__gfx_push_bones(const float *rows, int count) {
 }
 int arc__anim_skin_rows(arc_anim a, const arc_pose *p, float *rows);   /* arc_anim.c: pose -> skinning rows; returns the count */
 static int pose_bones(arc_mesh m, arc_anim a, const arc_pose *pose) {
-    if (!pose || !mesh_ok(m) || !arc__meshes[m.id].skin) return -1;
+    if (!pose || !mesh_ok(m)) return -1;
+    bool any = arc__meshes[m.id].skin != NULL; int uses = arc__meshes[m.id].joints;   /* once for the mesh and its parts */
+    EACH_PART(p, m.id) if (arc__meshes[p].skin) { any = true; uses = arc_maxi(uses, arc__meshes[p].joints); }
+    if (!any) return -1;
     static float rows[ARC_MAX_JOINTS * 12];
     int n = arc__anim_skin_rows(a, pose, rows);
-    if (n < arc__meshes[m.id].joints) {
-        static uint32_t warned; if (warned != m.id) { warned = m.id; arc_log("mesh %u uses %d joints but the skeleton has %d: drawn unposed", m.id, arc__meshes[m.id].joints, n); }
+    if (n < uses) {
+        static uint32_t warned; if (warned != m.id) { warned = m.id; arc_log("mesh %u uses %d joints but the skeleton has %d: drawn unposed", m.id, uses, n); }
         return -1;
     }
     return n > 0 ? arc__gfx_push_bones(rows, n) : -1;
 }
 void arc_draw_mesh_posed(arc_mesh m, arc_m4 model, uint32_t tint, arc_anim a, const arc_pose *pose) {
     if (arc__draw_cell && !scene_cell_drawable(arc__draw_cell)) { g_culled++; return; }   /* before its bones are made */
-    draw_mesh_full(m, model, tint, 1, 0, 0, 0, 0, 1, pose_bones(m, a, pose));
+    draw_mesh_parts(m, model, tint, 1, 0, 0, 0, 0, 1, pose_bones(m, a, pose));
 }
 /* depth_pull: the same pixels, nearer the camera (see arc_mesh_style.depth_pull). Perspective: scale about the eye;
    orthographic: p + fwd * f * dot(p - eye, fwd) the other way (as arc_set_line_depth_push), both affine */
@@ -2485,15 +2635,24 @@ arc_texture arc_mesh_glow_mask(arc_mesh m) {
     if (!m.id || m.id >= ARC__MAX_MESHES || !arc__meshes[m.id].used) return (arc_texture){ 0 };
     return (arc_texture){ arc__meshes[m.id].glow_tex };
 }
+static void draw_styled_one(arc_mesh m, arc_m4 model, const arc_mesh_style *st, int bones, uint32_t shader_of);
 void arc_draw_mesh_styled(arc_mesh m, arc_m4 model, const arc_mesh_style *st) {
     arc_mesh_style z; if (!st) { memset(&z, 0, sizeof z); st = &z; }
     if (arc__draw_cell && !scene_cell_drawable(arc__draw_cell)) { g_culled++; return; }   /* before its bones are made */
+    int bones = pose_bones(m, st->anim, st->pose);
+    draw_styled_one(m, model, st, mesh_ok(m) && arc__meshes[m.id].skin ? bones : -1, 0);
+    uint32_t id = g_drawn_mesh, p = arc__mesh_first_part(id), sh = p && id != m.id ? arc__meshes[m.id].shader : 0;   /* 0.10.61 (as draw_mesh_parts) */
+    g_draw_part = p != 0;
+    for (; p; p = arc__meshes[p].part_next) draw_styled_one((arc_mesh){ p }, model, st, arc__meshes[p].skin ? bones : -1, sh);
+    g_draw_part = false;
+}
+static void draw_styled_one(arc_mesh m, arc_m4 model, const arc_mesh_style *st, int bones, uint32_t shader_of) {
     uint32_t tint = st->tint ? st->tint : 0xFFFFFF;
     int blend = st->additive ? ARC__MB_ADD : st->transparency > 0 ? ARC__MB_ALPHA : ARC__MB_OPAQUE;
     float alpha = st->additive ? 1.0f - arc_clampf(st->transparency, 0, 1) : 1.0f - st->transparency;
     if (st->hologram > 0) { blend = ARC__MB_ADD; alpha = 1; }
-    g_draw_shader = st->shader.id && arc__sh_get(st->shader.id) ? st->shader.id : 0;
-    raw_instance *r = draw_mesh_full(m, model, tint, (float)(st->recolour > 0 ? 0 : 1), st->recolour, st->emissive, st->whiten, blend, alpha, pose_bones(m, st->anim, st->pose));
+    g_draw_shader = st->shader.id && arc__sh_get(st->shader.id) ? st->shader.id : shader_of;
+    raw_instance *r = draw_mesh_full(m, model, tint, (float)(st->recolour > 0 ? 0 : 1), st->recolour, st->emissive, st->whiten, blend, alpha, bones);
     uint32_t shader = g_draw_shader ? g_draw_shader : m.id < ARC__MAX_MESHES ? arc__meshes[m.id].shader : 0; g_draw_shader = 0;
     if (!r) return;
     float *fx = r->inst.fx; double t = arc_time();
@@ -2541,7 +2700,7 @@ void arc_draw_mesh_styled(arc_mesh m, arc_m4 model, const arc_mesh_style *st) {
         x->slot = SL_XRAY; x->z = ARC__Z_GREATER | ARC__Z_NOWRITE; x->order = st->order; x->paint = x->paint2 = x->paint3 = 0; x->pat = 0; x->glw = 0;
         if (r->slot < SL_TRANS) r->slot = SL_XOBJ;   /* the solid mesh itself after its silhouette */
     }
-    if (st->outline > 0 && !arc__meshes[m.id].double_sided && R.raw_count < R.raw_cap) {   /* the hull: same mesh, culled the other way */
+    if (st->outline > 0 && !arc__meshes[m.id].double_sided && !(arc__meshes[g_drawn_mesh].see > 0) && R.raw_count < R.raw_cap) {   /* the hull: same mesh, culled the other way */
         raw_instance *o = &R.raw[R.raw_count++]; *o = *r;
         o->key ^= 1u; o->blend = ARC__MB_OPAQUE; o->depth = 0; o->paint = o->paint2 = o->paint3 = 0; o->pat = 0; o->glw = 0;
         set_order(o, st->depth, st->layer, st->order);

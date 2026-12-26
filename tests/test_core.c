@@ -443,7 +443,8 @@ static void check_3d_target(void) {
 #include "test_v1055.c"
 #include "test_v1057.c"
 #include "test_v1058.c"
-static void init(void) { v071s_init(); v07_ui(); v07_audio(); v06_materials(); v051_math_text(); v051_buses(); v051_frame_times(); v051_jpeg(); v05_collision(); v05_audio(); v05_state_io(); v05_pack(); v05_review(); test_v04(); test_math(); test_rng(); test_pool(); test_arena(); test_png(); test_turns(); test_draw_api(); make_test_font(); test_audio(); test_mp3_audio(); test_saves(); v071l_init(); v072t_init(); v080n_init(); v081r_init(); v082_init(); v085r_init(); v092_init(); v093_init(); v094_init(); v095_init(); v096_init(); v097j_init(); v097d_init(); v098r_init(); v099b_init(); v100_init(); v101_init(); v102_init(); v103_init(); v105_init(); v106_init(); v108_init(); v1011_init(); v1012_init(); v1013_init(); v1014_init(); v1015_init(); v1017_init(); v1019_init(); v1020_init(); v1022_init(); v1023_init(); v1024_init(); v1026_init(); v1027_init(); v1028_init(); v1029_init(); v1030_init(); v1031_init(); v1032_init(); v1033_init(); v1034_init(); v1035_init(); v1036_init(); v1037_init(); v1039_init(); v1040_init(); v1041_init(); v1044_init(); v1045_init(); v1046_init(); v1047_init(); v1049_init(); v1050_init(); v1052_init(); v1055_init(); v1057_init(); v1058_init(); }
+#include "test_v1061_parts.c"
+static void init(void) { v071s_init(); v07_ui(); v07_audio(); v06_materials(); v051_math_text(); v051_buses(); v051_frame_times(); v051_jpeg(); v05_collision(); v05_audio(); v05_state_io(); v05_pack(); v05_review(); test_v04(); test_math(); test_rng(); test_pool(); test_arena(); test_png(); test_turns(); test_draw_api(); make_test_font(); test_audio(); test_mp3_audio(); test_saves(); v071l_init(); v072t_init(); v080n_init(); v081r_init(); v082_init(); v085r_init(); v092_init(); v093_init(); v094_init(); v095_init(); v096_init(); v097j_init(); v097d_init(); v098r_init(); v099b_init(); v100_init(); v101_init(); v102_init(); v103_init(); v105_init(); v106_init(); v108_init(); v1011_init(); v1012_init(); v1013_init(); v1014_init(); v1015_init(); v1017_init(); v1019_init(); v1020_init(); v1022_init(); v1023_init(); v1024_init(); v1026_init(); v1027_init(); v1028_init(); v1029_init(); v1030_init(); v1031_init(); v1032_init(); v1033_init(); v1034_init(); v1035_init(); v1036_init(); v1037_init(); v1039_init(); v1040_init(); v1041_init(); v1044_init(); v1045_init(); v1046_init(); v1047_init(); v1049_init(); v1050_init(); v1052_init(); v1055_init(); v1057_init(); v1058_init(); v1061_init(); }
 static arc_texture tgt; static int tw_in = -1, tw_out = -1;
 static const uint8_t *tpx(int x, int y) { return arc__textures[tgt.id].rgba + ((size_t)y * 16 + x) * 4; }
 static void draw_target(void) {   /* 16x16 target: red clear, clipped blue, additive green, untextured triangle */
@@ -461,7 +462,7 @@ static void draw_target(void) {   /* 16x16 target: red clear, clipped blue, addi
 }
 static void tick(void) {
     CHECK(arc_tick_count() == (uint64_t)frame); frame++; v064_tick();
-    v05_tick(frame); v05_ui(frame); v051_ui(frame); v102_tick(frame);
+    v05_tick(frame); v05_ui(frame); v051_ui(frame); v102_tick(frame); v1061_tick(frame);
     if (frame == 3) CHECK(arc_key_down(ARC_KEY_A));       /* scripted input arrives on the right tick */
     if (frame == 3) CHECK(arc_key_pressed(ARC_KEY_A));
     if (frame == 3) CHECK(!strcmp(arc_text_input(), "hi") && feq(arc_pad_axis(ARC_AXIS_RX), 0.25f) && arc_pad_connected());   /* agent: type, axis */
@@ -503,7 +504,7 @@ static void tick(void) {
     if (frame == 10) { printf("ARC test %s %d/%d checks passed\n", fails ? "FAILED" : "OK", checks - fails, checks); exit(fails ? 1 : 0); }
 }
 static void draw(float alpha) {
-    v071s_draw(); v072d_draw(); draw_target(); draw_3d_target(); v05_draw_target(); v05_draw_shadow_target(); v05_draw_post(); v051_draw(); v06_draw(); v06_draw_lights(); v06_draw_fx(); v064_draw(); v07_draw(); v07fx_draw(); v095_draw(); v096_draw();
+    v071s_draw(); v072d_draw(); draw_target(); draw_3d_target(); v05_draw_target(); v05_draw_shadow_target(); v05_draw_post(); v051_draw(); v06_draw(); v06_draw_lights(); v06_draw_fx(); v064_draw(); v07_draw(); v07fx_draw(); v095_draw(); v096_draw(); v1061_draw();
     (void)alpha; arc_draw_cube(arc_v3_make(0, 0, 0), arc_v3_make(1, 1, 1), 0xFF0000); arc_draw_text(4, 4, 1, ARC_WHITE, "TEST");
     arc_draw_box(arc_v3_make(1, 0, 0), arc_v3_make(2, 1, 1), 0x00FF00);
     arc_draw_quad3(arc_v3_make(-2, 0, 0), arc_v3_make(-1, 0, 0), arc_v3_make(-1, 1, 0), arc_v3_make(-2, 1, 0), arc_v3_make(0, 0, 0), 0x0000FF);

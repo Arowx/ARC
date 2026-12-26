@@ -587,13 +587,29 @@ def shrink(img, n):
 def recompress_arcm(src, dst, a, log=print, astc=False):
     d = open(src, 'rb').read()
     if d[:4] != b'ARCM': raise ValueError('%s is not an .arcm' % src)
+    import arcmopt
+    own, parts = arcmopt.split_parts(d)                  # 0.10.61: a mesh with parts: each part's images on their own
+    out, stats = recompress_mesh(own, src, a, astc)
+    done = []
+    for h, b in parts:
+        if b:
+            b, st = recompress_mesh(b, src, a, astc)
+            stats['images'] = stats.get('images', []) + st.get('images', []); stats['changed'] = stats['changed'] or st['changed']
+        done.append((h, b))
+    if parts: out = arcmopt.join_parts(out, done)
+    open(dst, 'wb').write(out)
+    stats['before'] = len(d); stats['after'] = len(out)
+    return stats
+
+
+def recompress_mesh(d, src, a, astc):
     was5 = struct.unpack('<I', d[4:8])[0] == 5          # 0.10.23 meshopt geometry: work on version 4, encode again after
     if was5:
         import arcmopt
         d = arcmopt.decode(d)
     ver, vc, ic, flags, tex_bytes, mat_bytes = struct.unpack('<6I', d[4:28])
     if ver not in (2, 3, 4):
-        open(dst, 'wb').write(d); return dict(changed=False)
+        return d, dict(changed=False, images=[])
     at = 56 if ver >= 3 else 32
     at += vc * (16 if ver >= 3 else 36) + (vc * 8 if flags & 1 else 0)
     ib = ic * (2 if flags & 4 else 4); at += (ib + 3) & ~3
@@ -633,9 +649,7 @@ def recompress_arcm(src, dst, a, log=print, astc=False):
     newver = 4 if stats['changed'] and ver >= 3 else ver
     out = head[:4] + struct.pack('<6I', newver, vc, ic, flags, len(tex2), len(mat2)) + head[28:] + tex2 + mat2 + tail
     if was5: out = arcmopt.encode(out)
-    open(dst, 'wb').write(out)
-    stats['after'] = len(out)
-    return stats
+    return out, stats
 
 
 def main():

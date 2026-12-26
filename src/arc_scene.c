@@ -231,10 +231,12 @@ static void lod_set(arc_mesh base, int level, arc_mesh lod, float thr, bool by_d
     lod_rec *L = &g_lod[base.id];
     L->mesh[level] = lod.id; L->thr[level] = thr; L->by_dist[level] = by_dist ? 1 : 0;
     if (lod.id) {
-        arc__mesh_rec *b = &arc__meshes[base.id], *l = &arc__meshes[lod.id];
-        if (!l->texture && b->texture) { l->texture = b->texture; l->owns_texture = false; }   /* borrowed, never owned */
-        if (!l->has_mat && b->has_mat) { l->has_mat = true; l->mat_owns = 0; memcpy(l->mat_tex, b->mat_tex, sizeof l->mat_tex); memcpy(l->mat, b->mat, sizeof l->mat); l->detail_tex = b->detail_tex; l->mask_tex = b->mask_tex; memcpy(l->mat2, b->mat2, sizeof l->mat2); }
-        l->reflect = b->reflect; l->unreflected = b->unreflected;   /* 0.8.7 */
+        for (uint32_t bi = base.id, li = lod.id; bi && li; bi = bi == base.id ? arc__mesh_first_part(bi) : arc__meshes[bi].part_next, li = li == lod.id ? arc__mesh_first_part(li) : arc__meshes[li].part_next) {   /* 0.10.61 part by part */
+            arc__mesh_rec *b = &arc__meshes[bi], *l = &arc__meshes[li];
+            if (!l->texture && b->texture) { l->texture = b->texture; l->owns_texture = false; }   /* borrowed, never owned */
+            if (!l->has_mat && b->has_mat) { l->has_mat = true; l->mat_owns = 0; memcpy(l->mat_tex, b->mat_tex, sizeof l->mat_tex); memcpy(l->mat, b->mat, sizeof l->mat); l->detail_tex = b->detail_tex; l->mask_tex = b->mask_tex; memcpy(l->mat2, b->mat2, sizeof l->mat2); }
+            l->reflect = b->reflect; l->unreflected = b->unreflected;   /* 0.8.7 */
+        }
         g_lod_any = true;
     }
 }
@@ -252,11 +254,11 @@ static int lod_level(uint32_t base, const float *mm) {
     const lod_rec *L = &g_lod[base];
     if (!L->mesh[1] && !L->mesh[2] && !L->mesh[3]) return -1;
     if (g_lod_force >= 0) { for (int k = g_lod_force; k > 0; k--) if (L->mesh[k] && mesh_ok((arc_mesh){ L->mesh[k] })) return k; return 0; }
-    const arc__mesh_rec *M = &arc__meshes[base];
     arc_m4 m; memcpy(m.m, mm, sizeof m.m);
-    arc_v3 c = arc_m4_mul_point(m, arc_v3_scale(arc_v3_add(M->lo, M->hi), 0.5f));
+    arc_v3 lo, hi; arc__mesh_extent(base, &lo, &hi);   /* (0.10.61: with its parts) */
+    arc_v3 c = arc_m4_mul_point(m, arc_v3_scale(arc_v3_add(lo, hi), 0.5f));
     float sx = arc_v3_len(arc_v3_make(mm[0], mm[1], mm[2])), sy = arc_v3_len(arc_v3_make(mm[4], mm[5], mm[6])), sz = arc_v3_len(arc_v3_make(mm[8], mm[9], mm[10]));
-    float r = arc_v3_len(arc_v3_sub(M->hi, M->lo)) * 0.5f * arc_maxf(sx, arc_maxf(sy, sz));
+    float r = arc_v3_len(arc_v3_sub(hi, lo)) * 0.5f * arc_maxf(sx, arc_maxf(sy, sz));
     float d = arc_v3_dist(c, R.eye), p5 = R.proj.m[5];
     float cov = (R.view_persp ? (d > 1e-6f ? r * p5 / d : 1e30f) : r * p5) * g_lod_bias, dist = d / g_lod_bias;
     int lvl = 0;
@@ -312,12 +314,12 @@ static void static_free_out(st_rec *S) {
     free(S->out); S->out = NULL; S->nout = 0;
 }
 /* the merge key: everything that must match for two draws to share one mesh */
-typedef struct { uint32_t tex; int cell, cx, cz; uint8_t dbl, noshadow, has_mat, unrefl; uint32_t mat_tex[3]; float mat[12]; uint32_t detail_tex, mask_tex; float mat2[16]; float reflect; } st_key;
+typedef struct { uint32_t tex; int cell, cx, cz; uint8_t dbl, noshadow, has_mat, unrefl; uint32_t mat_tex[3]; float mat[12]; uint32_t detail_tex, mask_tex; float mat2[16]; float reflect, see; } st_key;
 static void static_key(const st_item *it, st_key *k) {
     const arc__mesh_rec *M = &arc__meshes[it->mesh];
     memset(k, 0, sizeof *k);
     k->tex = M->texture; k->cell = it->cell; k->cx = it->cx; k->cz = it->cz;
-    k->dbl = M->double_sided; k->noshadow = M->no_shadow; k->has_mat = M->has_mat; k->unrefl = M->unreflected; k->reflect = M->reflect;
+    k->dbl = M->double_sided; k->noshadow = M->no_shadow; k->has_mat = M->has_mat; k->unrefl = M->unreflected; k->reflect = M->reflect; k->see = M->see;
     if (M->has_mat) { memcpy(k->mat_tex, M->mat_tex, sizeof k->mat_tex); memcpy(k->mat, M->mat, sizeof k->mat); k->detail_tex = M->detail_tex; k->mask_tex = M->mask_tex; memcpy(k->mat2, M->mat2, sizeof k->mat2); }
 }
 static st_rec *g_sort_rec;
@@ -358,7 +360,7 @@ static void static_emit(st_rec *S, const int *order, int i0, int i1, int nv, int
     if (!mm.id) return;
     const arc__mesh_rec *src = &arc__meshes[S->items[order[i0]].mesh]; arc__mesh_rec *dst = &arc__meshes[mm.id];
     dst->texture = src->texture; dst->owns_texture = false;   /* shared with the source meshes, never owned */
-    dst->double_sided = src->double_sided; dst->no_shadow = src->no_shadow; dst->reflect = src->reflect; dst->unreflected = src->unreflected;
+    dst->double_sided = src->double_sided; dst->no_shadow = src->no_shadow; dst->reflect = src->reflect; dst->unreflected = src->unreflected; dst->see = src->see;
     if (src->has_mat) { dst->has_mat = true; dst->mat_owns = 0; memcpy(dst->mat_tex, src->mat_tex, sizeof dst->mat_tex); memcpy(dst->mat, src->mat, sizeof dst->mat); dst->detail_tex = src->detail_tex; dst->mask_tex = src->mask_tex; memcpy(dst->mat2, src->mat2, sizeof dst->mat2); }
     S->out = (st_out *)realloc(S->out, sizeof(st_out) * (size_t)(S->nout + 1));
     st_out *o = &S->out[S->nout++]; o->mesh = mm.id; o->cell = S->items[order[i0]].cell; o->lo = dst->lo; o->hi = dst->hi;
@@ -366,6 +368,16 @@ static void static_emit(st_rec *S, const int *order, int i0, int i1, int nv, int
 bool arc_static_build(arc_static s) {
     st_rec *S = static_rec(s); if (!S || !R.ready) return false;
     static_free_out(S);
+    st_item *own = S->items; int own_n = S->n, extra = 0;   /* 0.10.61: each part as an item of its own while this builds (the mesh may have been loading when it was added) */
+    for (int i = 0; i < own_n; i++) if (mesh_ok((arc_mesh){ own[i].mesh })) for (uint32_t p = arc__mesh_first_part(own[i].mesh); p; p = arc__meshes[p].part_next) extra++;
+    if (extra) {
+        st_item *all = (st_item *)arc__xalloc(sizeof(st_item) * (size_t)(own_n + extra)); int k = 0;
+        for (int i = 0; i < own_n; i++) {
+            all[k++] = own[i];
+            if (mesh_ok((arc_mesh){ own[i].mesh })) for (uint32_t p = arc__mesh_first_part(own[i].mesh); p; p = arc__meshes[p].part_next) { all[k] = own[i]; all[k++].mesh = p; }
+        }
+        S->items = all; S->n = k;
+    }
     int n = 0, *order = (int *)arc__xalloc(sizeof(int) * (size_t)(S->n ? S->n : 1));
     for (int i = 0; i < S->n; i++) {
         st_item *it = &S->items[i];
@@ -391,6 +403,7 @@ bool arc_static_build(arc_static s) {
         i0 = i1;
     }
     free(order);
+    if (extra) { free(S->items); S->items = own; S->n = own_n; }
     return true;
 }
 void arc_static_draw(arc_static s) {
@@ -403,7 +416,9 @@ void arc_static_draw(arc_static s) {
         const st_out *o = &S->out[i];
         if (frustum && !planes_aabb(g_planes, o->lo, o->hi)) { g_culled++; continue; }
         arc__draw_cell = o->cell;
-        if (draw_mesh_full((arc_mesh){ o->mesh }, id, 0xFFFFFF, 1, 0, 0, 0, 0, 1, -1)) g_static_draws++;
+        raw_instance *r = draw_mesh_full((arc_mesh){ o->mesh }, id, 0xFFFFFF, 1, 0, 0, 0, 0, 1, -1);
+        if (r) g_static_draws++;
+        if (r && r->blend) r->depth = arc_v3_dist(arc_v3_scale(arc_v3_add(o->lo, o->hi), 0.5f), R.eye);   /* 0.10.61 glass: sorted by its middle */
     }
     arc__draw_cell = saved;
 }

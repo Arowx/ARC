@@ -301,6 +301,18 @@ the line of C that loads each file. `--dry-run` and `--json` for planning.
 smallest of the other scales), `--fit-uniform X Y Z` fits inside a box, `--origin bottom|centre|back` places (0, 0, 0).
 The final bounds are printed and in `--json` (`"bounds": {"min", "max", "size"}`): read them instead of measuring by hand.
 
+## Several materials in one model (0.10.61)
+
+- Import a GLB as always. Each glTF material with a look of its own becomes a part (`mesh2arcm.py` lists them:
+  `part glass ... opacity 0.35`). `arc_draw_mesh*(car, ...)` draws them all; collision, bounds, LODs, poses and the rest take them all.
+- One part: `int g = arc_mesh_find_part(car, "glass"); if (g >= 0) arc_mesh_set_opacity(arc_mesh_part(car, g), 0.3f);` Same for
+  `arc_mesh_set_texture`, `_material`, `_glow_mask`. The on/off settings and `arc_mesh_set_shader` on the mesh go to every part.
+- Each part is a draw call per batch. For something drawn by the hundred, or a model with many small materials, use `--one-material`.
+- See-through comes from the material's alpha *factor* (or transmission). A texture's own alpha still cuts out (leaves, fences).
+- A `paint_mask` or `emissive_mask` in a style is one picture for all the parts, each with its own uvs: for those models use
+  `--one-material`, or draw the parts yourself. `--glow-mask`, `--normal-map` and the like go to the first part.
+- In `frame` the parts are listed as `car:tyre`, `car:glass`.
+
 ## Compression: Zstd (0.10.20)
 
 ARC reads Zstd-compressed `.arct` textures (version 2) and pack files (method 2) itself. The tools write Zstd when

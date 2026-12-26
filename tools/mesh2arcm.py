@@ -44,6 +44,8 @@ Animation (skinned glTF only):
 Materials (ARC 0.6; glTF maps are kept by default):
   normal, metallic-roughness, occlusion and emissive maps (and their factors) are stored with the mesh, laid out
   like the colour texture, so ARC lights it with bumps, metal and roughness highlights and glow.
+  --one-material     pack a model's materials into one (one draw call; textures side by side, no repeating UVs, no glass).
+                     Without it a model gets one part per material that looks different (0.10.61; see arc_mesh_part)
   --no-material      leave them out (the pre-0.6 look)       --no-pbr   keep the maps, plain lighting
   --metallic F / --roughness F               override the factors (0..1); either turns pbr on
   --normal-map IMG   a tangent-space normal map (OpenGL convention: green = up the texture)
@@ -241,6 +243,11 @@ def gather_gltf(g, a):
                 print('  note: material %s: ignored baseColorFactor %s on a textured material (it would darken the texture; '
                       '--keep-color-factor applies it)' % (pr.get('material', 0), [round(float(v), 3) for v in factor[:3]]))
             factor[:3] = 1.0   # textured: trust the texture's colours (keep the factor's alpha)
+        opacity = 1.0
+        if not a.one_material:   # 0.10.61 glass: the factor's alpha of a BLEND material, or its transmission
+            if mat.get('alphaMode') == 'BLEND' and factor[3] < 0.999: opacity = float(factor[3]); factor[3] = 1.0
+            tr = mat.get('extensions', {}).get('KHR_materials_transmission', {}).get('transmissionFactor', 0)
+            if tr > 0 and opacity == 1.0: opacity = 1.0 - 0.75 * float(tr)
         C = C * factor[None, :]
         if mat.get('doubleSided'): out_double = True
         else: out_double = False
@@ -252,8 +259,42 @@ def gather_gltf(g, a):
             if N is not None:
                 nm = np.linalg.inv(W[:3, :3]).T; N = (nm @ N.T).T
             if np.linalg.det(W[:3, :3]) < 0: I = I.reshape(-1, 3)[:, ::-1].reshape(-1)
-        out.append(dict(P=P, N=N, UV=UV, C=C, I=I, tex=tex, J=J, W=Wt, double=out_double, mat=pr.get('material')))
+        out.append(dict(P=P, N=N, UV=UV, C=C, I=I, tex=tex, J=J, W=Wt, double=out_double, mat=pr.get('material'), opacity=round(opacity, 3)))
     return out, (skin_index if skinned else None), skinned_nodes
+
+
+def look_of(g, part, a):
+    """0.10.61: everything of a material that needs a draw of its own (its plain colour does not: that is in the vertices)"""
+    mats = g.j.get('materials', []); i = part.get('mat')
+    m = mats[i] if i is not None and i < len(mats) else {}
+    t = lambda d: (d or {}).get('index')
+    pbr = m.get('pbrMetallicRoughness', {}); ext = m.get('extensions', {})
+    if a.bake_colors or a.color: return (None,) * 3 + (part['opacity'],)
+    maps = () if a.no_material else (t(m.get('normalTexture')), t(m.get('occlusionTexture')), t(m.get('emissiveTexture')), t(pbr.get('metallicRoughnessTexture')),
+            round(m.get('normalTexture', {}).get('scale', 1.0), 3), round(pbr.get('metallicFactor', 1.0), 2), round(pbr.get('roughnessFactor', 1.0), 2),
+            'metallicFactor' in pbr or 'roughnessFactor' in pbr or 'metallicRoughnessTexture' in pbr,
+            tuple(round(v, 3) for v in m.get('emissiveFactor', [0, 0, 0])), ext.get('KHR_materials_emissive_strength', {}).get('emissiveStrength', 1.0))
+    return (part['tex'], maps, m.get('doubleSided', False), part['opacity'])
+
+
+def split_looks(g, parts, a):
+    """-> [[parts that share one look], ...] solid ones first (the biggest first), then the see-through ones"""
+    if a.one_material: return [parts]
+    groups = {}
+    for p in parts: groups.setdefault(look_of(g, p, a), []).append(p)
+    size = lambda ps: sum(len(p['I']) for p in ps)
+    out = sorted(groups.values(), key=lambda ps: (ps[0]['opacity'] < 1, -size(ps)))
+    if len(out) > 64: sys.exit('%s: %d different materials (ARC takes 64 parts); --one-material packs them into one' % (g.path, len(out)))
+    if len(out) > 8: print('  note: %d parts are %d draw calls for each batch of this model; --one-material packs the materials into one' % (len(out), len(out)))
+    return out
+
+
+def look_name(g, parts, used):
+    i = parts[0].get('mat'); mats = g.j.get('materials', [])
+    n = (mats[i].get('name') if i is not None and i < len(mats) else None) or ('material%d' % i if i is not None else 'plain')
+    n = n.encode('utf-8')[:22].decode('utf-8', 'ignore'); base, k = n, 2
+    while n in used: n = '%s%d' % (base[:20], k); k += 1
+    used.append(n); return n
 
 
 def build_texture(g, parts, a):
@@ -268,7 +309,7 @@ def build_texture(g, parts, a):
     g.arc_layout = (texes, [i.size for i in imgs])   # for material maps packed the same way
     if len(imgs) == 1: atlas = imgs[0]; place = {texes[0]: (0, 0, 1, 1)}
     else:
-        print('  note: %d textures packed side by side into one (ARC meshes have one texture)' % len(imgs))
+        print('  note: %d textures packed side by side into one (--one-material)' % len(imgs))
         h = max(i.size[1] for i in imgs); imgs = [i.resize((max(1, round(i.size[0] * h / i.size[1])), h), Image.LANCZOS) for i in imgs]
         Wt = sum(i.size[0] for i in imgs); atlas = Image.new('RGBA', (Wt, h)); x = 0; place = {}
         for t, im in zip(texes, imgs): atlas.paste(im, (x, 0)); place[t] = (x / Wt, 0, im.size[0] / Wt, 1); x += im.size[0]
@@ -520,9 +561,9 @@ def glow_mask_png(a):
     return b.getvalue()
 
 
-def write_arcm(path, P, N, C, UV, I, skin=None, png=None, double=False, compact=None, material=None, glow=None):
+def write_arcm(path, P, N, C, UV, I, skin=None, png=None, double=False, compact=None, material=None, glow=None, quiet=False):
     np = need_np(); n = len(P)
-    if n: print_bounds(np.asarray(P, np.float64))
+    if n and not quiet: print_bounds(np.asarray(P, np.float64))
     compact = COMPACT if compact is None else compact
     flags = (1 if skin is not None else 0) | (2 if double else 0) | (4 if n <= 65535 else 0)
     mblock = material_block(material)
@@ -572,11 +613,20 @@ def convert_gltf(src, dst, a):
     np = need_np()
     g = GLTF(src)
     parts, skin_index, skinned_nodes = gather_gltf(g, a)
-    atlas = build_texture(g, parts, a)
+    groups = split_looks(g, parts, a) if not a.axm else [parts]
+    parts = [p for ps in groups for p in ps]   # each group's vertices and triangles in one run
+    several = len(groups) > 1
+    if several and (a.glow_mask or a.normal_map or a.normal_from_height or a.orm_map or a.emissive_map or a.metallic is not None or a.roughness is not None):
+        print('  note: map and factor options go to the first part of %d (--one-material: to the whole model)' % len(groups))
+    if several:
+        atlas = None
+        for k, ps in enumerate(groups): g.arc_layout = None; ps[0]['atlas'] = build_texture(g, ps, a); ps[0]['layout'] = g.arc_layout
+        atlases = [ps[0]['atlas'] for ps in groups]; any_atlas = any(x is not None for x in atlases)
+    else: atlas = build_texture(g, parts, a); atlases = [atlas]; any_atlas = atlas is not None
     P = np.concatenate([p['P'] for p in parts]); UV = np.concatenate([p['UV'] for p in parts]); C = np.concatenate([p['C'] for p in parts])
     base = 0; Is = []
     for p in parts: Is.append(p['I'] + base); base += len(p['P'])
-    I = np.concatenate(Is)
+    I = np.concatenate(Is); tri_part = np.concatenate([np.full(sum(len(p['I']) for p in ps) // 3, k) for k, ps in enumerate(groups)])
     has_n = all(p['N'] is not None for p in parts)
     N = np.concatenate([p['N'] for p in parts]) if has_n else smooth_normals(P, I)
     if atlas is not None:   # vertices of untextured parts must not pick up the image: point them at a corner pixel? keep colour only
@@ -584,7 +634,7 @@ def convert_gltf(src, dst, a):
         if notex.any():
             print('  note: untextured parts get their texture colour from the image\'s top-left pixel')
             UV[notex] = 0
-    if a.bake_colors or atlas is None and any(p['tex'] is not None for p in parts):
+    if a.bake_colors or not any_atlas and any(p['tex'] is not None for p in parts):
         imgs = {}
         for p in parts:
             if p['tex'] is not None and not a.color:
@@ -656,19 +706,40 @@ def convert_gltf(src, dst, a):
         P, UV, C = P[I], UV[I], C[I]; N = np.repeat(fn, 3, 0)
         if skin is not None: skin = skin[I]
         I = np.arange(len(P))
-    png = None; kind = ''
-    if atlas is not None and not a.bake_colors and not a.color: png, kind = encode_texture(atlas, a)
     if a.axm: return write_axm(dst, P[I], N[I], C[I])
-    mat = build_material(g, parts, atlas, a) if not a.bake_colors and not a.color else None
-    write_arcm(dst, P, N, C, UV, I, skin, png, double, material=mat, glow=glow_mask_png(a))
+    import copy
+    blob = b''; names = []; tmp = dst + '.part'; opts = a
+    for k, ps in enumerate(groups):
+        at_, a = atlases[k], opts
+        if k: a = copy.copy(opts); a.glow_mask = a.normal_map = a.normal_from_height = a.orm_map = a.emissive_map = a.metallic = a.roughness = None
+        png = None; kind = ''
+        if at_ is not None and not a.bake_colors and not a.color: png, kind = encode_texture(at_, a)
+        g.arc_layout = ps[0].get('layout') if several else getattr(g, 'arc_layout', None)
+        mat = build_material(g, ps, at_, a) if not a.bake_colors and not a.color else None
+        Ik = I.reshape(-1, 3)[tri_part == k].reshape(-1); used, Ik = np.unique(Ik, return_inverse=True) if several else (np.arange(len(P)), I)
+        dk = any(p['double'] for p in ps); sk = skin[used] if skin is not None else None
+        write_arcm(tmp if k else dst, P[used], N[used], C[used], UV[used], Ik.reshape(-1), sk, png, dk, material=mat, glow=glow_mask_png(a), quiet=several)
+        op = ps[0]['opacity']
+        if several or op < 1:
+            names.append(look_name(g, ps, names)); d = b''
+            if k:
+                with open(tmp, 'rb') as f: d = f.read()
+                os.remove(tmp)
+            blob += b'PART' + struct.pack('<If', 36 + len(d), op) + names[-1].encode('utf-8').ljust(32, b'\0') + d
+        lo, hi = P[used].min(0), P[used].max(0)
+        if png or mat: texture_report(png, mat, float((hi - lo).max()), a)
+        mdesc = ''
+        if mat:
+            kinds = [kk for kk, m in zip(('normal', 'orm', 'emissive'), mat['maps']) if m]
+            mdesc = 'material %s%s %d KB  ' % ('pbr ' if mat['pbr'] else '', '+'.join(kinds) or 'factors', sum(len(m) for m in mat['maps'] if m) // 1024)
+        tdesc = 'texture %dx%d %s %d KB  ' % (at_.size[0], at_.size[1], kind, len(png) // 1024) if png else ''
+        if several: print('  part %-22s %6d verts %6d tris  %s%s%s' % (names[-1], len(used), len(Ik) // 3, tdesc, mdesc, 'opacity %.2f' % op if op < 1 else ''))
+        else: one = tdesc + mdesc + ('opacity %.2f  ' % op if op < 1 else '')
+    if blob:
+        with open(dst, 'ab') as f: f.write(blob)
+    if several: print_bounds(np.asarray(P, np.float64))
     lo, hi = P.min(0), P.max(0)
-    if png or mat: texture_report(png, mat, float((hi - lo).max()), a)
-    mdesc = ''
-    if mat:
-        kinds = [k for k, m in zip(('normal', 'orm', 'emissive'), mat['maps']) if m]
-        mdesc = 'material %s%s %d KB  ' % ('pbr ' if mat['pbr'] else '', '+'.join(kinds) or 'factors', sum(len(m) for m in mat['maps'] if m) // 1024)
-    print('%-24s %6d verts %6d tris  %s%s%s size %.2f x %.2f x %.2f' % (os.path.basename(dst), len(P), len(I) // 3,
-          'texture %dx%d %s %d KB  ' % (atlas.size[0], atlas.size[1], kind, len(png) // 1024) if png else '', mdesc,
+    print('%-24s %6d verts %6d tris  %s%s size %.2f x %.2f x %.2f' % (os.path.basename(dst), len(P), len(I) // 3, '%d parts  ' % len(groups) if several else one,
           '%d joints  ' % len(arca['names']) if arca else '', *(hi - lo)))
     return arca
 
@@ -905,6 +976,7 @@ def main():
     ap.add_argument('--fps', type=float, default=30); ap.add_argument('--in-place', action='store_true')
     ap.add_argument('--axm', action='store_true')
     ap.add_argument('--v2', action='store_true', help='write .arcm version 2 (36-byte vertices) for ARC 0.4')
+    ap.add_argument('--one-material', action='store_true', help='0.10.61: pack every material into one part (as before 0.10.61: one draw call, textures side by side) instead of a part for each')
     ap.add_argument('--no-material', action='store_true', help='leave out normal/metal-roughness/emissive maps (the pre-0.6 look)')
     ap.add_argument('--no-pbr', action='store_true', help='keep maps but light the mesh the plain way (no metal highlights/reflections)')
     ap.add_argument('--metallic', type=float, default=None); ap.add_argument('--roughness', type=float, default=None)

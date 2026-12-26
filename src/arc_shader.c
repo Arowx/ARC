@@ -934,6 +934,7 @@ bool arc_shader_set_texture(arc_shader s, const char *name, arc_texture t) {
 }
 void arc_mesh_set_shader(arc_mesh m, arc_shader s) {
     if (!m.id || m.id >= ARC__MAX_MESHES || !arc__meshes[m.id].used) return;
+    for (uint32_t p = arc__mesh_first_part(m.id); p; p = arc__meshes[p].part_next) arc__meshes[p].shader = sh_of(s) ? s.id : 0;   /* 0.10.61 */
     arc__meshes[m.id].shader = sh_of(s) ? s.id : 0; if (arc__meshes[m.id].pending) arc__meshes[m.id].pend_set |= 64;
 }
 void arc__sh_frame_json(arc_json *j) {   /* in the frame dump: each shader, its params now */

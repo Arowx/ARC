@@ -557,8 +557,8 @@ Upload a mesh to the GPU once; draw it thousands of times per frame (instanced).
 ```c
 ARC_API arc_mesh arc_mesh_create(const arc_vertex *v, int vcount, const uint32_t *idx, int icount);
 ARC_API void arc_mesh_destroy(arc_mesh m);    // also destroys a texture the mesh file brought with it
-ARC_API int arc_mesh_triangles(arc_mesh m);
-ARC_API int arc_mesh_vertex_count(arc_mesh m);
+ARC_API int arc_mesh_triangles(arc_mesh m);    // with its parts
+ARC_API int arc_mesh_vertex_count(arc_mesh m);    // of this mesh alone (what arc_mesh_update takes)
 ```
 
 Skinned mesh: each vertex follows up to 4 joints of an arc_anim skeleton (weights out of 255, summing to 255).
@@ -600,6 +600,31 @@ typedef struct { arc_texture normal, orm, emissive; float normal_scale; bool pbr
 enum { ARC_TILE_REPEAT = 0, ARC_TILE_HEX = 1 };
 ARC_API void arc_mesh_set_material(arc_mesh m, const arc_material *mat);    // NULL = none (plain shading)
 ARC_API bool arc_mesh_material(arc_mesh m, arc_material *out);    // false if the mesh has none
+```
+
+0.10.61 several materials in one model: a mesh can carry further parts, each a whole mesh with its own texture,
+   material, shader and opacity. Everything that takes the mesh takes its parts with it: every arc_draw_mesh_* call, poses,
+   LODs, static batches, instances, rays, collision, navmeshes, physics, bounds and arc_mesh_destroy.
+   arc_mesh_load makes them from an .arcm with parts (mesh2arcm.py writes one part per glTF material that looks different).
+   - On/off settings of the mesh (double-sided, shadow, reflections, cutaway) and arc_mesh_set_shader go to every part;
+     arc_mesh_set_texture, _material, _opacity, _glow_mask and _texture_array only to the one given. To change one part:
+         int g = arc_mesh_find_part(car, "glass");                       // its glTF material's name
+         if (g >= 0) arc_mesh_set_opacity(arc_mesh_part(car, g), 0.3f);
+   - Every part is a draw call of its own per batch, so keep to a few (each a different surface, not a different colour).
+
+```c
+ARC_API int arc_mesh_part_count(arc_mesh m);    // 1 for an ordinary mesh
+ARC_API arc_mesh arc_mesh_part(arc_mesh m, int i);    // 0 is the mesh itself; {0} past the end. Drawing a later part draws it alone
+ARC_API int arc_mesh_find_part(arc_mesh m, const char *name);    // by name; -1 = none
+ARC_API bool arc_mesh_add_part(arc_mesh m, arc_mesh part);    // `part` belongs to m from now on (destroyed with it)
+```
+
+0..1, 1 = solid (the default). Below 1 every draw of that mesh or part is see-through: sorted, no shadow, no outline;
+   it multiplies a draw's own alpha. (arc_draw_instances' resident copies stay solid.)
+
+```c
+ARC_API void arc_mesh_set_opacity(arc_mesh m, float opacity);
+ARC_API float arc_mesh_opacity(arc_mesh m);
 ```
 
 Procedural meshes — handy for prototyping with no art. Unit sized, centred on the origin.

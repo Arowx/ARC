@@ -229,6 +229,7 @@ void arc_physics_add_mesh(arc_physics h, arc_mesh mesh, arc_m4 model) {
         arc_v3 p[3]; for (int j = 0; j < 3; j++) p[j] = arc_m4_mul_point(model, ph_v3(r->v[k[j]].px, r->v[k[j]].py, r->v[k[j]].pz));
         arc_physics_add_triangles(h, p, 3);
     }
+    for (uint32_t p = arc__mesh_first_part(mesh.id); p; p = arc__meshes[p].part_next) arc_physics_add_mesh(h, (arc_mesh){ p }, model);   /* 0.10.61 */
 }
 static void ph_build_grid(ph_world *w) {
     free(w->gstart); free(w->gitem); w->gstart = w->gitem = NULL; w->grid_dirty = false;
@@ -635,7 +636,7 @@ static void ph_find_contacts(ph_world *w) {
             w->pairs[w->npairs * 2] = ia < ib ? ia : ib; w->pairs[w->npairs * 2 + 1] = ia < ib ? ib : ia; w->npairs++;
         }
     }
-    qsort(w->pairs, (size_t)w->npairs, sizeof(int) * 2, ph_pair_cmp);   /* index order, whatever the sweep found first */
+    if (w->npairs > 1) qsort(w->pairs, (size_t)w->npairs, sizeof(int) * 2, ph_pair_cmp);   /* index order, whatever the sweep found first */
     for (int k = 0; k < w->npairs; k++) {
         int ia = w->pairs[k * 2], ib = w->pairs[k * 2 + 1];
         ph_contact c = { 0 };
@@ -1032,7 +1033,7 @@ void arc_physics_step(arc_physics h, float dt) {
         if (sa && sb) { ph_ensure_m(w, w->nm + 1); w->m[w->nm++] = *o; w->m[w->nm - 1].fresh = false; }   /* asleep together: still touching */
     }
     for (int k = 0; k < w->nm; k++) w->m[k].ord = k;
-    qsort(w->m, (size_t)w->nm, sizeof(ph_manifold), ph_m_cmp);
+    if (w->nm > 1) qsort(w->m, (size_t)w->nm, sizeof(ph_manifold), ph_m_cmp);
     int u = 0; for (int k = 0; k < w->nm; k++) if (!u || ph_key_cmp(&w->m[u - 1], w->m[k].a, w->m[k].b, w->m[k].sub) != 0) w->m[u++] = w->m[k];
     w->nm = u;
     ph_manifold *t = w->old; w->old = w->m; w->m = t; w->nold = w->nm; w->nm = 0;
