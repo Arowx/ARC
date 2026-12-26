@@ -263,7 +263,10 @@ drawing outside `draw()`, `arc_rand_*` called from `draw()`, loading the same fi
 
 ## Engine self-test summary (0.9.1)
 
-`build.sh test` / `build.bat test` print everything and save it in `build/test.log`, then end with one line per stage
+`build.sh test` / `build.bat test` (`tools/run_tests.py`, 0.10.65) run every check on every core, with the engine compiled once. Each job
+prints one line, a failed one its last output; everything is in `build/test.log`. `--only water,haze` runs just those (a word of the
+name; `--list` shows them), `-j 4` at most four at once. A new check is one line in `plan()` there, for Windows and Linux alike;
+it must not write where another job writes. It ends with one line per stage
 (self-test, acceptance checks, doctor, API docs, example, import, release dry run, templates, post test) and
 `ALL PASSED` or `FAILED`. `ARC error` lines above a passing stage are expected: the tests check that mistakes are
 reported.
@@ -542,7 +545,7 @@ stands (so `y` sets the ride height), +x is the left side; its mesh has the axle
 `arc_physics_wheel_matrix`. Start with the zeros and change one number at a time: `top_speed`, `pull` and `power` for the engine, `grip`
 for how much it slides, `spring` and `travel` for soft or hard. Tips over: lower the body shape or widen the wheels first.
 Keep the body's shape clear of the ground and round the wheels. Surfaces: `arc_physics_wheel_grip` per wheel each tick.
-In tests look at `arc_physics_vehicle(...)`: `speed`, `on_ground`, `upright`. For kart racing on flat tracks
+Slides are caught before they become spins (`.stability`, 0.10.65); 0.3 for a drifting game, below 0 for none. In tests look at `arc_physics_vehicle(...)`: `speed`, `on_ground`, `upright`. For kart racing on flat tracks
 `templates/racer` (no physics world) is simpler.
 
 Joints (0.9.7): `arc_physics_add_joint` with `ARC_JOINT_HINGE` (doors, wheels, levers: an axis, optional `limit` and

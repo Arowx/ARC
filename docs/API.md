@@ -2762,7 +2762,8 @@ ARC_API void arc_physics_wake(arc_physics w, int body);
      arc_physics_drive(phys, car, throttle, steer, handbrake);              // every tick, before arc_physics_step
    - The throttle backwards brakes, then reverses. Let go and nearly still, it holds itself on a slope.
    - Everything left at 0 gives an easy car: the engine and the brakes never ask more than the tyres hold (.no_assist lets them:
-     wheelspin and locked wheels), and at speed the front wheels turn no further than is useful. The handbrake breaks the back loose.
+     wheelspin and locked wheels), and at speed the front wheels turn no further than is useful, and a slide
+     is caught (.stability, 0.10.65). The handbrake breaks the back loose.
    - It tips over in bends? Lower the body's shape (its centre of mass), widen the wheels, or lower .roll or .grip.
    - The wheels touch only the ground under them: let the body's shape reach round them, clear of the ground, or they poke into walls.
    - Mud, ice, a kerb of grass: arc_physics_wheel_grip each tick, from where arc_physics_wheel says the wheel stands.
@@ -2770,7 +2771,7 @@ ARC_API void arc_physics_wake(arc_physics w, int body);
 ```c
 #define ARC_MAX_WHEELS 8
 typedef struct { arc_v3 pos; float radius, width; float steer; bool drive; bool handbrake; float grip; } arc_wheel_desc;
-typedef struct { int body; int wheels; arc_wheel_desc wheel[ARC_MAX_WHEELS]; float top_speed; float pull; float power; float brake; float grip; float max_steer; float spring; float damping; float travel; float roll; bool no_assist; uint32_t mask; } arc_vehicle_desc;
+typedef struct { int body; int wheels; arc_wheel_desc wheel[ARC_MAX_WHEELS]; float top_speed; float pull; float power; float brake; float grip; float max_steer; float spring; float damping; float travel; float roll; bool no_assist; uint32_t mask; float stability; } arc_vehicle_desc;
 typedef struct { int body, wheels, on_ground; float speed, slide; float slip; float revs; int gear; float upright; } arc_vehicle_state;
 typedef struct { bool on_ground; int body; arc_v3 point, normal; float slip, load, press; float spin, steer; } arc_wheel_state;
 ARC_API int arc_physics_add_vehicle(arc_physics w, const arc_vehicle_desc *d);    // its number, from 1; 0 = failed. Goes with its body

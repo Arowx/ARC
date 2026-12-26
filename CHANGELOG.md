@@ -2,6 +2,18 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.65 — 27 Dec 2026: faster tests, vehicles that hold the road
+
+- **`build.bat test` and `build.sh test` use every core** and compile the engine once instead of about 28 times: about 20 minutes became
+  under 3 on a two-core machine. A failure no longer hides the checks after it; each job is one line on the screen, and
+  everything goes to `build/test.log`. `--only WORDS`, `-j N`, `--list`. One script for Windows and Linux: `tools/run_tests.py`.
+- **Vehicles no longer spin when you lift off or brake in a bend** (found by driving them). Stability control catches a slide, as in real
+  cars (`arc_vehicle_desc.stability`: 1 by default, less for drifting, below 0 for none; `.no_assist` turns it off too); the
+  handbrake still breaks the back loose. The engine and brakes leave the tyres enough grip for the bend, full steering asks for what the
+  ground under the wheels gives, and it comes on over a fifth of a second. Replays with vehicles from 0.10.63 and 0.10.64 play differently.
+- `samples/drive`: more grip for the car and the buggy.
+- `arc_check.py -j N` plays a file's blocks side by side; `warn_check.py -j N`.
+
 ## 0.10.64 — 26 Dec 2026: animation extras
 
 - **Characters moved by their own walk**, so their feet stay where they are put down. `arc_anim_root_motion` takes the travel (and turn) out

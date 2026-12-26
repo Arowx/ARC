@@ -58,6 +58,7 @@ int arc_physics_add_vehicle(arc_physics h, const arc_vehicle_desc *d) {
     if (q->power <= 0) q->power = 100;
     if (q->brake <= 0) q->brake = 1;
     if (q->roll <= 0) q->roll = 0.4f;
+    if (q->stability == 0) q->stability = 1;
     const ph_hull *H = b->shape == ARC_SHAPE_HULL ? ph_hull_get(b->hull) : NULL; arc_v3 com = H ? H->com : ph_v3(0, 0, 0);
     float zlo = 1e30f, zhi = -1e30f, load[ARC_MAX_WHEELS]; bool any = false, hand = false;
     for (int i = 0; i < v->nw; i++) { v->wh[i].d = d->wheel[i]; any = any || d->wheel[i].drive; hand = hand || d->wheel[i].handbrake; zlo = fminf(zlo, d->wheel[i].pos.z); zhi = fmaxf(zhi, d->wheel[i].pos.z); }
@@ -124,9 +125,11 @@ static void ph_vehicle_prepare(ph_world *w, ph_vehicle *v, float h) {
     float pull = d->pull * mass * 9.81f; if (a > 0.1f) pull = fminf(pull, d->power * mass / a);
     pull *= arc_clampf((top - (drive * vf > 0 ? a : 0)) / (0.05f * top), 0, 1) * drive;
     /* the wheels turn less at speed: a little more than the tyres could follow, plus what a slide needs to be caught */
-    float v2 = vf * vf + vs * vs, lock = d->max_steer;
-    if (v2 > 9) lock = fminf(lock, (1.3f + 2.5f * v->hand) * v->base * d->grip * 9.81f / v2 + (a > 1 && v->steer * vs > 0 ? fabsf(vs) / a : 0));
-    float want = v->steer * lock, rate = d->max_steer * 5 * h;
+    float v2 = vf * vf + vs * vs, lock = d->max_steer, ground = 0, down_n = 0;
+    for (int i = 0; i < v->nw; i++) if (v->wh[i].on) { ground += v->wh[i].grip; down_n += 1; }
+    ground = down_n > 0 ? ground / down_n : 1;
+    if (v2 > 9) lock = fminf(lock, ((d->no_assist ? 1.3f : 1.1f) + 2.5f * v->hand) * v->base * d->grip * (d->no_assist ? 1 : ground) * 9.81f / v2 + (a > 1 && v->steer * vs > 0 ? fabsf(vs) / a : 0));
+    float want = v->steer * lock, rate = (d->no_assist ? d->max_steer : fmaxf(lock, 0.08f * d->max_steer)) * 5 * h;   /* (a fifth of a second to full lock, however little that is at speed: keys are gentle too) */
     for (int i = 0; i < v->nw; i++) {
         ph_wheel *W = &v->wh[i]; float r = W->d.radius;
         if (W->d.steer != 0) { float t = want * W->d.steer; W->steer += arc_clampf(t - W->steer, -rate, rate); }
@@ -165,6 +168,7 @@ static void ph_vehicle_prepare(ph_world *w, ph_vehicle *v, float h) {
         bool fast = false, slow = false;                                          /* spinning faster, or turning slower, than the road goes by */
         if (W->on && !d->no_assist) { float road = W->omega * r + W->roll_gap, lim = 0.5f + 0.06f * fabsf(road), gap = road >= 0 ? -W->roll_gap : W->roll_gap; fast = gap > lim; slow = gap < -lim; }
         float hold = W->mu * load0 * r;                   /* the most torque the tyre can pass on */
+        if (!d->no_assist && W->on && hold > 0) { float side = arc_clampf(fabsf(W->jt) * r / (hold * h), 0, 1); hold *= fmaxf(sqrtf(1 - side * side), 0.35f); }   /* 0.10.65 less while it is busy with a bend */
         float T = W->d.drive ? pull * r / (float)v->ndrive : 0;
         if (!d->no_assist) T = fast && T * W->omega > 0 ? 0 : arc_clampf(T, -0.85f * hold, 0.85f * hold);
         float ot = fmaxf(top, 1) * 1.15f / r; if (T * W->omega > 0 && fabsf(W->omega) > ot) T = 0;
@@ -173,6 +177,18 @@ static void ph_vehicle_prepare(ph_world *w, ph_vehicle *v, float h) {
         if (drive == 0) B = fmaxf(B, 0.08f * 9.81f * W->mass * r);                   /* rolling on */
         if (W->d.handbrake) B += v->hand * 3 * d->grip * 9.81f * W->mass * r;
         W->tb = B * h; W->jb = 0;
+    }
+    /* 0.10.65 stability control, as cars have: when the body turns faster than the steering asks for, or runs sideways, it is
+       turned back, by no more than the tyres on the ground could do it. The handbrake lets go of it. */
+    if (!d->no_assist && d->stability > 0 && vf > 3 && down_n > 0) {
+        float steer = 0, n = 0; for (int i = 0; i < v->nw; i++) if (v->wh[i].d.steer > 0) { steer += v->wh[i].steer / v->wh[i].d.steer; n += 1; }
+        float most = d->grip * ground * 9.81f / a, yaw = ph_vdot(C->w, up), ask = n > 0 ? -arc_clampf(vf * arc_sinf(steer / n) / (v->base * arc_cosf(steer / n)), -most, most) : 0;
+        float beta = arc_atan2f(vs, vf), side = fabsf(beta) > 0.03f ? beta - (beta > 0 ? 0.03f : -0.03f) : 0; ask -= 4 * side;
+        float off = ask - yaw; if (off * yaw > 0 && fabsf(side) < 0.001f) off = 0;      /* turning less than asked is the front tyres' business */
+        arc_v3 turn = ph_inv_i_mul(C, up); float easy = ph_vdot(turn, up); if (easy > 0 && !C->lock_rot && fabsf(off) > 0.03f) {
+            float J = d->stability * 0.7f * d->grip * ground * 9.81f * mass * v->base * 0.5f * (down_n / (float)v->nw) * arc_clampf((vf - 3) / 5, 0, 1) * (1 - v->hand) * h;
+            C->w = ph_vadd(C->w, ph_vmul(turn, arc_clampf(off * fminf(12 * h, 1) / easy, -J, J)));
+        }
     }
     int gears = 5; float t = a / d->top_speed * (float)gears; int gear = 1 + (int)fminf(t, (float)gears - 0.01f);
     if (vf < -0.5f && v->throttle <= 0) v->gear = -1; else if (gear > v->gear || t < (float)(v->gear - 1) - 0.15f || v->gear < 1) v->gear = gear;

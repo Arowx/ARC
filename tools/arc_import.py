@@ -101,6 +101,8 @@ def viewer_exe():
     global _viewer_error
     exe = os.path.join(ARC, 'build', 'arc_view' + ('.exe' if os.name == 'nt' else ''))
     src = [os.path.join(TOOLS, 'arc_view.c'), os.path.join(ARC, 'src', 'arc.c')]
+    ready = os.environ.get('ARC_HEADLESS_OBJ')   # 0.10.65 (tools/run_tests.py) the engine, compiled already
+    if ready and os.path.exists(ready): src[1] = ready
     if os.path.exists(exe) and os.path.getmtime(exe) >= max(os.path.getmtime(s) for s in src): return exe
     os.makedirs(os.path.dirname(exe), exist_ok=True)
     gcc_like = [c for c in [os.environ.get('CC'), 'cc', 'gcc', 'clang'] if c and shutil.which(c)]

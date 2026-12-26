@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.64"
-#define ARC_VERSION_NUM 1064  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.65"
+#define ARC_VERSION_NUM 1065  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_VEHICLE_STABILITY 1065  /* arc_vehicle_desc.stability */
 #define ARC_HAS_ROOT_MOTION    1064  /* arc_anim_root_motion, arc_animator.travel, arc_anim_walk_speed, arc_anim_add_clips */
 #define ARC_HAS_MORPHS         1064  /* arc_mesh_set_morph: faces; arc_mesh_copy */
 #define ARC_HAS_VEHICLES       1063  /* arc_physics_add_vehicle, arc_physics_drive: cars, trucks, buggies on sprung wheels */
@@ -2661,7 +2662,8 @@ ARC_API void arc_physics_wake(arc_physics w, int body);
      arc_physics_drive(phys, car, throttle, steer, handbrake);              // every tick, before arc_physics_step
    - The throttle backwards brakes, then reverses. Let go and nearly still, it holds itself on a slope.
    - Everything left at 0 gives an easy car: the engine and the brakes never ask more than the tyres hold (.no_assist lets them:
-     wheelspin and locked wheels), and at speed the front wheels turn no further than is useful. The handbrake breaks the back loose.
+     wheelspin and locked wheels), and at speed the front wheels turn no further than is useful, and a slide
+     is caught (.stability, 0.10.65). The handbrake breaks the back loose.
    - It tips over in bends? Lower the body's shape (its centre of mass), widen the wheels, or lower .roll or .grip.
    - The wheels touch only the ground under them: let the body's shape reach round them, clear of the ground, or they poke into walls.
    - Mud, ice, a kerb of grass: arc_physics_wheel_grip each tick, from where arc_physics_wheel says the wheel stands. */
@@ -2688,6 +2690,7 @@ typedef struct {
     float roll;               /* how much it leans in bends: 1 = as in life, near 0 = flat (0 = 0.4) */
     bool no_assist;
     uint32_t mask;            /* layers the wheels stand on (0 = all) */
+    float stability;          /* 0.10.65 catches a slide before it becomes a spin, except on the handbrake: 0 = 1, 0.3 for drifting, below 0 = not at all (nor with .no_assist) */
 } arc_vehicle_desc;
 typedef struct {
     int body, wheels, on_ground;   /* on_ground: how many wheels */

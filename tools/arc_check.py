@@ -313,6 +313,7 @@ def main():
     ap.add_argument('--name', help='run only the blocks whose heading contains TEXT')
     ap.add_argument('--fail-fast', action='store_true', help='stop at the first block that fails')
     ap.add_argument('--keep-going', action='store_true', help='(kept for scripts; every check always runs)')
+    ap.add_argument('-j', type=int, default=1, metavar='N', help='0.10.65: play up to N games at once (blocks with file flags such as --save-dir still go one after another)')
     ap.add_argument('-v', '--verbose', action='store_true', help='show the game\'s output')
     a = ap.parse_args()
     blocks = read_blocks(a.checks)
@@ -328,8 +329,8 @@ def main():
         else: groups.append([i])
     built, default_exe, default_args = {}, a.exe, []
     total = failed = blocks_ok = blocks_run = 0
-    n_errors = 0
-    for g in groups:
+    n_errors = 0; runs = []
+    for g in groups:   # plan them all first
         st = {'cmds': [], 'plan': [], 'count': {'dump': 0, 'frame': 0, 'ui': 0, 'sheet': 0}, 'taken': None, 'built': built}
         exe, args, starts = None, None, []
         for i in g:
@@ -340,8 +341,17 @@ def main():
         if args is None: args = default_args
         if not exe: sys.exit('arc_check: no game: give --exe or a `game` / `exe` line')
         default_exe, default_args = exe, args   # later blocks without their own game / args use these
-        snaps, errors, hints = run_group(exe, args, st, a)
-        starts.append(len(st['plan']))
+        starts.append(len(st['plan'])); runs.append((g, exe, args, st, starts))
+    def play(r): return run_group(r[1], r[2], r[3], a)
+    def shares_files(args): return any(x.partition('=')[0] in PATH_FLAGS for x in args)
+    ahead = {}
+    if a.j > 1 and not a.fail_fast and not a.verbose:
+        from concurrent.futures import ThreadPoolExecutor
+        pool = ThreadPoolExecutor(a.j); line = ThreadPoolExecutor(1)   # line: those that may read what another wrote, in order
+        ahead = {id(r): (line if shares_files(r[2]) else pool).submit(play, r) for r in runs}
+    for r in runs:
+        g, exe, args, st, starts = r
+        snaps, errors, hints = ahead[id(r)].result() if ahead else play(r)
         for bi, i in enumerate(g):
             name = blocks[i][0]
             if multi: print('--- block %d%s' % (i + 1, ': ' + name if name else ''))

@@ -29,9 +29,9 @@ enum { T_CRATE, T_BARREL, T_ROCK, T_RAMP, T_CONE, T_KINDS };
 
 typedef struct { const char *name; float mass, radius, width, half_track, wy; float axle[3]; int axles; uint32_t rgb; arc_vehicle_desc d; } Kind;
 static const Kind KIND[NKIND] = {
-    { "car", 1200, 0.35f, 0.26f, 0.82f, 0.0f, { 1.32f, -1.28f }, 2, 0xD83028, { .top_speed = 50, .pull = 0.75f, .power = 120, .grip = 1.2f, .spring = 2.2f } },
+    { "car", 1200, 0.35f, 0.26f, 0.82f, 0.0f, { 1.32f, -1.28f }, 2, 0xD83028, { .top_speed = 50, .pull = 0.75f, .power = 120, .grip = 1.5f, .spring = 2.2f } },
     { "truck", 7000, 0.55f, 0.42f, 1.10f, 0.0f, { 2.5f, -1.3f, -2.55f }, 3, 0x2E6FC8, { .top_speed = 28, .pull = 0.45f, .power = 28, .grip = 1.0f, .spring = 1.7f, .travel = 0.2f, .max_steer = 0.65f } },
-    { "buggy", 650, 0.42f, 0.34f, 0.90f, 0.0f, { 1.15f, -1.05f }, 2, 0xF0B020, { .top_speed = 36, .pull = 0.9f, .power = 110, .grip = 1.0f, .spring = 1.6f, .travel = 0.32f, .damping = 0.45f } },
+    { "buggy", 650, 0.42f, 0.34f, 0.90f, 0.0f, { 1.15f, -1.05f }, 2, 0xF0B020, { .top_speed = 36, .pull = 0.9f, .power = 110, .grip = 1.25f, .spring = 1.6f, .travel = 0.32f, .damping = 0.45f } },
 };
 typedef struct { arc_v3 a, b, c, d; bool on; } Mark;
 typedef struct {
@@ -200,7 +200,7 @@ static void tick(void) {
     car = G.car[G.now]; arc_physics_drive(phys, car, go, turn, hand);
     for (int k = 0; k < NKIND; k++) for (int i = 0; i < KIND[k].axles * 2; i++) {   /* what each wheel stands on */
         arc_wheel_state w; arc_physics_wheel(phys, G.car[k], i, &w); int s = w.on_ground && !w.body ? surface_at(w.point.x, w.point.z) : TARMAC;
-        arc_physics_wheel_grip(phys, G.car[k], i, s == ICE ? 0.12f : s == GRASS ? (k == 2 ? 0.9f : 0.7f) : 1);
+        arc_physics_wheel_grip(phys, G.car[k], i, s == ICE ? 0.12f : s == GRASS ? (k == 2 ? 0.9f : 0.75f) : 1);
     }
     arc_physics_step(phys, dt);
     /* sounds, dust, tyre marks */

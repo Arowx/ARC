@@ -19,13 +19,17 @@ int constant in a ?: assigned to a float, for one): the MSVC stage is the real s
 Prints "ARC ok warnings ..." or "ARC error warnings ..." (exit code 1).
 """
 import glob, os, re, shutil, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
 
 ARC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASELINE = os.path.join(ARC, 'tools', 'warn_baseline.txt')
 CLANG_FLAGS = ['-Wimplicit-int-float-conversion', '-Wimplicit-float-conversion', '-Wfloat-conversion', '-Wshorten-64-to-32']
 
 
-GAME_FILES = [a for a in sys.argv[1:] if not a.startswith('--')]
+ARGS = sys.argv[1:]
+J = os.cpu_count() or 2   # -j N: files at once (0.10.65)
+if '-j' in ARGS: k = ARGS.index('-j'); J = max(1, int(ARGS[k + 1])); del ARGS[k:k + 2]
+GAME_FILES = [a for a in ARGS if not a.startswith('--')]
 
 
 def units():
@@ -43,14 +47,16 @@ def msvc():
     if not shutil.which('cl'):
         print('ARC error warnings: cl not found (run from build.bat, which sets up MSVC)'); return 1
     out_dir = os.path.join(ARC, 'build', 'warn'); os.makedirs(out_dir, exist_ok=True)
-    bad, n = [], 0
-    for src, defs in units():
+    bad, todo = [], units(); n = len(todo)
+    def one(k):
+        src, defs = todo[k]; own = os.path.join(out_dir, str(k)); os.makedirs(own, exist_ok=True)   # (its own folder: eight of them are called main.c)
         cmd = ['cl', '/c', '/nologo', '/std:c11', '/W3', '/WX', '/D_CRT_SECURE_NO_WARNINGS', '/I' + os.path.join(ARC, 'include'),
-               '/Fo' + out_dir + os.sep] + ['/D' + d for d in defs] + [src]
-        p = subprocess.run(cmd, capture_output=True, text=True); n += 1
+               '/Fo' + own + os.sep] + ['/D' + d for d in defs] + [src]
+        p = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
         lines = [l.strip() for l in (p.stdout + p.stderr).splitlines() if re.search(r'\b(warning|error) [A-Z]+\d+', l)]
-        if p.returncode != 0 or lines:
-            bad += lines or ['%s: cl failed (exit %d)' % (src, p.returncode)]
+        return lines or (['%s: cl failed (exit %d)' % (src, p.returncode)] if p.returncode else [])
+    with ThreadPoolExecutor(J) as pool:
+        for lines in pool.map(one, range(n)): bad += lines
     for l in dict.fromkeys(bad): print('  ' + l)
     if bad:
         print('ARC error warnings: %d MSVC warning(s) in %d files (/W3 /WX): fix them (float literals with f, (float) casts on ints)' % (len(set(bad)), n))
@@ -79,8 +85,8 @@ def compared_into_float(cc, src, defs):
 def clang_warnings():
     cc = shutil.which('clang')
     if not cc: return None
-    found = []
-    for src, defs in units():
+    def one(unit):
+        src, defs = unit; found = []
         cmd = [cc, '-std=c11', '-fsyntax-only', '-D_GNU_SOURCE', '-I' + os.path.join(ARC, 'include'), '-I' + os.path.join(ARC, 'src')] + \
               ['-D' + d for d in defs] + CLANG_FLAGS + [src]
         p = subprocess.run(cmd, capture_output=True, text=True)
@@ -93,13 +99,14 @@ def clang_warnings():
             try: text = open(full, encoding='utf-8', errors='replace').read().splitlines()[line - 1].strip()
             except (OSError, IndexError): text = ''
             found.append(('%s | %s | %s' % (rel, flag, re.sub(r'\s+', ' ', text)), '%s:%d %s' % (rel, line, flag)))
-        if src.endswith('arc.c') and defs: continue   # (the same engine again)
+        if src.endswith('arc.c') and defs: return found   # (the same engine again)
         for path, line in compared_into_float(cc, src, defs):
             full = os.path.abspath(path); rel = os.path.relpath(full, ARC).replace(os.sep, '/') if not GAME_FILES else full
             try: text = open(full, encoding='utf-8', errors='replace').read().splitlines()[line - 1].strip()
             except (OSError, IndexError): text = ''
             found.append(('%s | compared-into-float | %s' % (rel, re.sub(r'\s+', ' ', text)), '%s:%d a comparison into a float (write (a < b) ? 1.0f : 0.0f)' % (rel, line)))
-    return found
+        return found
+    with ThreadPoolExecutor(J) as pool: return [f for fs in pool.map(one, units()) for f in fs]
 
 
 def main():
