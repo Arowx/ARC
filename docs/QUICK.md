@@ -56,7 +56,7 @@ arc_app arc_main(int argc, char **argv) {
 - [UI: immediate-mode widgets (menus, settings, debug panels)](api/ui.md) - 46 names
 - [UX: easing, screen transitions, captions, colour blindness, localisation](api/ux.md) - 42 names
 - [Collision: ray tests, a static collision world, a character controller](api/collision.md) - 18 names
-- [Physics (0.9.4): deterministic rigid bodies](api/physics.md) - 53 names
+- [Physics (0.9.4): deterministic rigid bodies](api/physics.md) - 63 names
 - [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md) - 10 names
 - [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md) - 29 names
 - [Action (0.10.0): AI brains, senses, shots, camera rigs](api/action.md) - 81 names
@@ -949,7 +949,16 @@ arc_app arc_main(int argc, char **argv) {
 
 ## [Physics (0.9.4): deterministic rigid bodies](api/physics.md)
 
-- `arc_physics` _(type)_ - Spheres, boxes and capsules that fall, stack, slide, bounce and roll, against each other…
+- `arc_physics` _(type)_ - Spheres, boxes, capsules and (0.10.62) any convex shape that fall, stack, slide, bounce a…
+- `ARC_HULL_MAX_POINTS` _(macro)_ - 0.10.62 a convex hull: the shape a sheet of rubber stretched round the points would take.
+- `arc_hull` _(type)_
+- `arc_hull_create` - {0} and a log line if they are flat
+- `arc_hull_from_mesh` - all its vertices, with its parts; scale {0} = 1
+- `arc_hull_destroy`
+- `arc_hull_points` - its corners; returns how many
+- `arc_hull_volume` - m3
+- `arc_hull_center` - the centre of mass, in the model
+- `arc_hull_mesh` - a flat-shaded mesh of it, to draw
 - `arc_physics_desc` _(type)_
 - `arc_body_desc` _(type)_
 - `arc_physics_hit` _(type)_ - body 0 = static ground
@@ -965,7 +974,8 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_physics_pos`
 - `arc_physics_rot`
 - `arc_physics_matrix` - position and rotation (scale your mesh to the size)
-- `arc_physics_vel`
+- `arc_physics_center` - 0.10.62 the centre of mass (= pos, except for hulls)
+- `arc_physics_vel` - of the centre of mass
 - `arc_physics_ang_vel`
 - `arc_physics_sleeping`
 - `arc_physics_user`

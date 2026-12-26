@@ -37,6 +37,7 @@ src/plat_web.c       Web: Emscripten canvas + WebGL2 + Web Audio
 src/arc_audio.c      synth + 32-voice mixer, positional voices, filters, reverb
 src/arc_fx.c         particles (effects, bursts, emitters)
 src/arc_collide.c    ray tests, collision world (BVH), capsule character controller
+src/arc_phys.c       rigid bodies, contacts, joints, ragdolls; src/arc_hull.c (included by it): convex hulls
 src/arc_ui.c         immediate-mode UI widgets and the tunables inspector
 src/arc_anim.c       skeletal animation (.arca)
 src/arc_jpeg.c       baseline JPEG decoder
@@ -327,14 +328,14 @@ are decoded whole when loaded; music stays compressed in memory and is decoded a
 
 ## Limits and roadmap
 
-As of 0.10.61 ARC does not have:
+As of 0.10.62 ARC does not have:
 
 - macOS, iOS, Android, consoles or VR (Windows, Linux and the web only), and one render backend each: no Vulkan, Metal or D3D12;
 - custom shaders for single sprites, particles, water or terrain (meshes have them, 0.10.52, and the whole screen, 0.10.58);
 - temporal anti-aliasing, motion blur, real depth of field, live bounced light
   (`arc_light_grid` is baked), occlusion culling;
 - blend shapes, root motion, retargeting;
-- physics shapes beyond spheres, boxes, capsules and static triangles; vehicles, cloth, soft bodies, 2D physics;
+- several shapes in one physics body, vehicles, cloth, soft bodies, 2D physics;
 - video playback;
 - IME / compose text input on the web (keys that type a character directly work);
 - an AudioWorklet on the web (it still uses the deprecated ScriptProcessorNode, which every browser runs);

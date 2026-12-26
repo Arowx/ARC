@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.61"
-#define ARC_VERSION_NUM 1061  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.62"
+#define ARC_VERSION_NUM 1062  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_HULLS          1062  /* ARC_SHAPE_HULL, arc_hull_*: convex physics shapes; arc_physics_center */
 #define ARC_HAS_MESH_PARTS     1061  /* arc_mesh_part*, arc_mesh_add_part, arc_mesh_set_opacity: several materials in one model */
 #define ARC_HAS_OPUS           1024  /* .opus sounds and music (Ogg Opus, CELT: tools/audio_convert.py --opus, arc_import.py --opus) */
 #define ARC_HAS_ZSTD           1020  /* Zstd-compressed .arct (version 2) textures and pack entries (method 2, pack version 2) load */
@@ -2517,7 +2518,7 @@ ARC_API void arc_character_move(arc_cworld w, arc_character *c, float dt);
 /* ======================================================================== */
 /* Physics (0.9.4): deterministic rigid bodies                              */
 /* ======================================================================== */
-/* Spheres, boxes and capsules that fall, stack, slide, bounce and roll, against each other and against static
+/* Spheres, boxes, capsules and (0.10.62) any convex shape that fall, stack, slide, bounce and roll, against each other and against static
    ground: planes and triangles (level meshes). Step it in tick() with arc_dt(). Deterministic: the same bodies and the
    same calls give the same bytes on every run and every machine (only + - * / and square roots, fixed iterations,
    everything in index order), so replays, rewind and rollback multiplayer keep working; arc_physics_save/_load copy
@@ -2531,7 +2532,29 @@ ARC_API void arc_character_move(arc_cworld w, arc_character *c, float dt);
    Bodies are numbered from 1 (0 = none / the static world). Units are metres, kilograms and seconds. */
 typedef struct { uint32_t id; } arc_physics;
 enum { ARC_BODY_DYNAMIC = 0, ARC_BODY_STATIC = 1, ARC_BODY_KINEMATIC = 2 };
-enum { ARC_SHAPE_SPHERE = 0, ARC_SHAPE_BOX = 1, ARC_SHAPE_CAPSULE = 2 };
+enum { ARC_SHAPE_SPHERE = 0, ARC_SHAPE_BOX = 1, ARC_SHAPE_CAPSULE = 2, ARC_SHAPE_HULL = 3 };
+/* 0.10.62 a convex hull: the shape a sheet of rubber stretched round the points would take. For rocks, wedges, barrels,
+   ramps, dice, gravestones, broken pieces: give a body .shape = ARC_SHAPE_HULL and .hull. One hull serves any number of
+   bodies. Mass, balance and spin come from the real shape (a wedge is heavy at its thick end).
+     arc_hull rock = arc_hull_from_mesh(m_rock, (arc_v3){ 0 });             // in init, at the mesh's own size
+     int b = arc_physics_add(phys, &(arc_body_desc){ .shape = ARC_SHAPE_HULL, .hull = rock, .pos = { 0, 5, 0 } });
+     arc_draw_mesh(m_rock, arc_physics_matrix(phys, b), 0xFFFFFF);
+   - A body's pos, rot and matrix are the model's own origin and axes, wherever its centre of mass is
+     (arc_physics_center: push it there and it won't turn; .vel is that point's velocity).
+   - Hollows are filled in: a table or an arch wants several hulls, as static bodies or joined ones.
+   - At most ARC_HULL_MAX_POINTS corners: a detailed model is simplified to the 32 that matter most (arc_hull_mesh shows
+     the result). Fewer corners are faster; keep ARC_SHAPE_BOX, _SPHERE and _CAPSULE where they fit.
+   - Hulls are not in arc_physics_save (bodies hold their number): make them in init, in the same order for every player.
+     Destroy one when the level ends; bodies that still use it keep working. */
+#define ARC_HULL_MAX_POINTS 32
+typedef struct { uint32_t id; } arc_hull;
+ARC_API arc_hull arc_hull_create(const arc_v3 *points, int count);          /* {0} and a log line if they are flat */
+ARC_API arc_hull arc_hull_from_mesh(arc_mesh m, arc_v3 scale);             /* all its vertices, with its parts; scale {0} = 1 */
+ARC_API void     arc_hull_destroy(arc_hull h);
+ARC_API int      arc_hull_points(arc_hull h, arc_v3 *out, int max);         /* its corners; returns how many */
+ARC_API float    arc_hull_volume(arc_hull h);                              /* m3 */
+ARC_API arc_v3   arc_hull_center(arc_hull h);                              /* the centre of mass, in the model */
+ARC_API arc_mesh arc_hull_mesh(arc_hull h, uint32_t rgb);                  /* a flat-shaded mesh of it, to draw */
 typedef struct {
     arc_v3 gravity;           /* (0, 0, 0) with no_gravity false = (0, -9.81, 0) */
     bool no_gravity;
@@ -2544,7 +2567,7 @@ typedef struct {
     int shape;                /* ARC_SHAPE_SPHERE: size.x = radius; _BOX: size = half extents;
                                  _CAPSULE: size.x = radius, size.y = half the length of its middle (along its own y) */
     arc_v3 size;
-    arc_v3 pos;               /* the centre */
+    arc_v3 pos;               /* the centre (a hull: its model's origin) */
     arc_quat rot;             /* all zero = no rotation */
     arc_v3 vel, ang_vel;      /* starting velocity (m/s) and spin (radians/s about each axis) */
     float mass;               /* kg (0 = from the volume at 1000 kg/m3, like water); static/kinematic: ignored */
@@ -2555,6 +2578,7 @@ typedef struct {
     uint32_t layer, mask;     /* collides when (a.layer & b.mask) && (b.layer & a.mask); 0 = layer 1 / mask all */
     uint32_t user;            /* yours: an entity index, a tag */
     bool lock_rotation;       /* never turns (characters, pucks) */
+    arc_hull hull;            /* 0.10.62 ARC_SHAPE_HULL: the shape */
 } arc_body_desc;
 typedef struct { int body; float t; arc_v3 point, normal; } arc_physics_hit;   /* body 0 = static ground */
 typedef struct { int a, b; arc_v3 point, normal; float impulse; } arc_physics_event;   /* a < b; b may be 0 (the ground) */
@@ -2573,7 +2597,8 @@ ARC_API void arc_physics_step(arc_physics w, float dt);    /* in tick, with arc_
 ARC_API arc_v3   arc_physics_pos(arc_physics w, int body);
 ARC_API arc_quat arc_physics_rot(arc_physics w, int body);
 ARC_API arc_m4   arc_physics_matrix(arc_physics w, int body);   /* position and rotation (scale your mesh to the size) */
-ARC_API arc_v3   arc_physics_vel(arc_physics w, int body);
+ARC_API arc_v3   arc_physics_center(arc_physics w, int body);   /* 0.10.62 the centre of mass (= pos, except for hulls) */
+ARC_API arc_v3   arc_physics_vel(arc_physics w, int body);      /* of the centre of mass */
 ARC_API arc_v3   arc_physics_ang_vel(arc_physics w, int body);
 ARC_API bool     arc_physics_sleeping(arc_physics w, int body);
 ARC_API uint32_t arc_physics_user(arc_physics w, int body);
