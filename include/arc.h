@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.56"
-#define ARC_VERSION_NUM 1056  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.57"
+#define ARC_VERSION_NUM 1057  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -124,6 +124,7 @@ extern "C" {
 #define ARC_HAS_LINEAR_LIGHT   1044  /* arc_set_linear_light, --linear-light, the `linear on|off` command */
 #define ARC_HAS_ENV_MAP        1045  /* arc_environment_load / _capture, arc_set_environment_map, arc_draw_sky_image, .hdr pictures */
 #define ARC_HAS_ROLLBACK16      1050  /* ARC_NET_ROLLBACK_PLAYERS 16: real-time matches for up to 16 players */
+#define ARC_HAS_CONSOLE        1057  /* the in-game console: arc_app.console, command_list, --console, arc_console_open */
 #define ARC_HAS_RUMBLE         1055  /* arc_pad_rumble, arc_set_rumble, arc_pad_in_use */
 #define ARC_HAS_HAZE           1054  /* arc_set_haze: light shafts, lit fog, ground mist */
 #define ARC_HAS_SHADERS        1052  /* custom shaders: arc_shader_load, arc_mesh_set_shader, arc_mesh_style.shader */
@@ -467,6 +468,15 @@ typedef struct {
        in the window, or full screen with --fullscreen). The game doesn't see that Enter. A game that reads
        ARC_KEY_F11 itself keeps F11, and Alt+Enter still works. true = neither key does anything. */
     bool no_fullscreen_keys;
+    /* 0.10.57: the in-game console, for development: the key left of 1 (whatever is printed on it) opens it over the top half
+       of the window. A typed line runs as an agent command, ARC's or the game's own (`command`): set haze 0, fps on, wave 3;
+       `help` lists them. The game holds still meanwhile (an online or immediate-mode game goes on) and gets no keys. ARC's
+       replies and arc_log show in it, a game's own printf doesn't. Also --console; "build.bat NAME" passes that. With --dev or
+       dev_keys the key opens this instead of the inspector (`inspector on` still does). false = no console: players
+       can't cheat with it in a release. */
+    bool console;
+    /* 0.10.57: the game's own commands, for the console's Tab and for `help`: "wave N|god|look YAW [PITCH]" */
+    const char *command_list;
 } arc_app;
 
 ARC_GAME_API arc_app  arc_main(int argc, char **argv);   /* YOU implement this */
@@ -475,6 +485,8 @@ ARC_GAME_API arc_app  arc_main(int argc, char **argv);   /* YOU implement this *
    agents). fields is printf-style JSON members without braces; quote strings yourself. */
 ARC_API void        arc_event(const char *name, const char *fields, ...);
 ARC_API void        arc_bookmark(const char *note);   /* what F8 does: a screenshot + a "bookmark" event (note may be NULL) */
+ARC_API void        arc_console_open(bool open);      /* 0.10.57 the in-game console (arc_app.console), from a menu or a key of your own */
+ARC_API bool        arc_console_is_open(void);
 ARC_API const char *arc_session_dir(void);            /* the folder being written, or NULL */
 
 ARC_API float    arc_dt(void);              /* fixed tick length in seconds */

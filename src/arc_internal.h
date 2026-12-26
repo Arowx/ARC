@@ -6,6 +6,29 @@
 #include <stdlib.h>
 #include <stdarg.h>
 
+/* 0.10.57 what ARC prints also shows in the in-game console (arc_console.c) */
+#if defined(__MINGW32__)
+__attribute__((format(__gnu_printf__, 1, 2)))
+#elif defined(__GNUC__)
+__attribute__((format(__printf__, 1, 2)))
+#endif
+int arc__printf(const char *fmt, ...);
+#define printf arc__printf
+#if defined(_MSC_VER)
+#define ARC__TLS __declspec(thread)
+#else
+#define ARC__TLS _Thread_local
+#endif
+bool arc__con_key(arc_key k, bool down);         /* true: the console took it */
+bool arc__con_char(uint32_t cp);
+bool arc__con_wheel(float steps);
+bool arc__con_enabled(void);
+bool arc__con_hold(void);                        /* open, and the game holds still */
+void arc__con_start(bool on);
+void arc__con_render(void);
+void arc__con_test(const char **in, int *cur, const char **last);
+bool arc__net_in_session(void);
+
 #define ARC__MAX_MESHES    4096
 #define ARC__MAX_TEXTURES  1024
 #define ARC__TPOST_MAX     8      /* 0.8.2: render targets that can have their own post effects at once */

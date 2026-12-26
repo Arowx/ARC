@@ -233,6 +233,7 @@ static void x_poll(void) {
                 arc_key p = arc__key_from_scancode(e.xkey.keycode - 8);
                 if (p) k = p;
             }
+            if (arc__con_enabled() && e.xkey.keycode == 0x29 + 8) k = ARC_KEY_GRAVE;   /* 0.10.57: by place */
             if (k) arc__input_key(k, e.type == KeyPress);
             if (e.type == KeyPress) {                   /* typed text */
                 char buf[64]; KeySym ks; int n;

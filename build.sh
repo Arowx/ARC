@@ -151,5 +151,5 @@ case "$target" in
       shift
       ${CC:-cc} $CFLAGS -D_GNU_SOURCE "$found" src/arc.c -o "build/$leaf" -lX11 -lGL -ldl -lpthread -lm
       echo "built build/$leaf"; [ -n "$ARC_NO_LAUNCH" ] && exit 0
-      exe=$PWD/build/$leaf; cd "$(dirname "$found")"; exec "$exe" --do "$@" ;;
+      exe=$PWD/build/$leaf; cd "$(dirname "$found")"; exec "$exe" --console --do "$@" ;;
 esac

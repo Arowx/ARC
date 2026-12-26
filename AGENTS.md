@@ -551,6 +551,10 @@ brightness 1 unit away, so start from about range^2 / 6 times the old intensity,
 **Try a template or sample (0.10.56):** `build.bat fps`, `build.bat fps fps on`, `build.bat haze --size 1280x720` build it and start it from
 its own folder (`./build.sh fps` on Linux). Any game: `game.exe --do set haze 0 --fps` runs the words as a command.
 
+**In-game console (0.10.57):** with `--console` (or `arc_app.console`) the key left of 1 opens it and a person can type agent commands while
+playing. List the game's own in `arc_app.command_list = "wave N|god"` (Tab and `help` use it) and answer with `arc_log`, which shows there
+(`printf` from the game doesn't). Leave it off in a release.
+
 **Rumble (0.10.55):** `arc_pad_rumble(-1, low, high, seconds)` shakes the pad in use (none on keyboard and mouse), fading out by itself;
 multiplayer: the player's own pad number. Small and short for what happens often (a shot: `0, 0.3f, 0.08f`), the heavy motor for big
 things (a blast: `1, 0.6f, 0.5f`). Give players `arc_set_rumble(0..1)` in the options. Check `pads[].rumble_low` / `rumble_high`.

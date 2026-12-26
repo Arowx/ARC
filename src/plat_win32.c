@@ -83,6 +83,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             arc_key p = arc__key_from_scancode((unsigned)((lp >> 16) & 0xFF));
             if (p) k = p;
         }
+        if (arc__con_enabled() && !(lp & (1 << 24)) && ((lp >> 16) & 0xFF) == 0x29) k = ARC_KEY_GRAVE;   /* 0.10.57: the console's key, by place (UK: another code) */
         if (k == ARC_KEY_ENTER && (lp & (1 << 24))) k = ARC_KEY_KP_ENTER;      /* extended Enter = the keypad one */
         if (k) arc__input_key(k, msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
         if (wp == VK_F4 && (msg == WM_SYSKEYDOWN)) arc__quit_requested = true;

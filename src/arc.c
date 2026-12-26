@@ -19,6 +19,7 @@
 #endif
 #include "arc_internal.h"
 #include "arc_core.c"
+#include "arc_console.c"  /* 0.10.57 */
 #include "arc_texc.c"
 #include "arc_zstd.c"     /* 0.10.20 */
 #include "arc_meshopt.c"  /* 0.10.23 */
