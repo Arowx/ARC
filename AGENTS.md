@@ -548,6 +548,9 @@ only where the light is ambient. It shows most in shade and indoors, least in fu
 bring it back. `arc_set_real_falloff(true)` before adding lamps makes them fade as real ones do: `intensity` is then the
 brightness 1 unit away, so start from about range^2 / 6 times the old intensity, and turn on `.tonemap`. `samples/shading` shows both.
 
+**Try a template or sample (0.10.56):** `build.bat fps`, `build.bat fps fps on`, `build.bat haze --size 1280x720` build it and start it from
+its own folder (`./build.sh fps` on Linux). Any game: `game.exe --do set haze 0 --fps` runs the words as a command.
+
 **Rumble (0.10.55):** `arc_pad_rumble(-1, low, high, seconds)` shakes the pad in use (none on keyboard and mouse), fading out by itself;
 multiplayer: the player's own pad number. Small and short for what happens often (a shot: `0, 0.3f, 0.08f`), the heavy motor for big
 things (a blast: `1, 0.6f, 0.5f`). Give players `arc_set_rumble(0..1)` in the options. Check `pads[].rumble_low` / `rumble_high`.

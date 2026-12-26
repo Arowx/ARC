@@ -2,6 +2,12 @@
 rem ARC build for Windows with Visual Studio (run from a "Developer Command Prompt" or "x64 Native Tools" prompt).
 rem   build.bat                 -> build\demo.exe   (samples\demo\demo.c, Direct3D 11)
 rem   build.bat path\game.c     -> build\game.exe
+rem   build.bat fps [args]      -> builds that template or sample and starts it (0.10.56): templates\fps, build\fps.exe.
+rem                                Words are a command for the game, -- flags are its flags:
+rem                                  build.bat fps fps on       build.bat fps set haze 0 --size 1920x1080 --fps
+rem                                  build.bat fps "fps on; wave 3"
+rem                                A name that is both means the template; samples\deck is the sample. With arguments,
+rem                                build.bat path\game.c starts it too. ARC_NO_LAUNCH=1 only builds.
 rem   build.bat test            -> runs the headless self-tests; full log in build\test.log, summary at the end
 rem   build.bat web [game.c]    -> build\web\game.html (+ .js .wasm), WebGL2 (0.9.6; needs emsdk: emcc on PATH, in EMSDK,
 rem                                C:\emsdk or %USERPROFILE%\emsdk), then asks "Serve ... and open it in the browser now?
@@ -15,6 +21,7 @@ rem                                Start build\arc_host.exe, edit the game, run 
 rem                                running program loads the new code. "build.bat hot-host" rebuilds the host.
 rem No CMake and no libraries: one cl.exe call. Only Windows system libraries are linked.
 setlocal
+set "FOUND="
 cd /d "%~dp0"
 if not exist build mkdir build
 if /i "%1"=="web" goto web
@@ -40,13 +47,38 @@ if /i "%1"=="relay" goto relay
 if /i "%1"=="hot" goto hot
 if /i "%1"=="hot-host" goto hothost
 if /i "%1"=="post-d3d" goto postd3d
-set GAME=%1
+set "GAME=%~1"
+set "RUN="
+set "ARGS="
+for /f "tokens=1,*" %%A in ("%*") do set ARGS=%%B
 if "%GAME%"=="" set GAME=samples\demo\demo.c
-if not exist "%GAME%" (echo "%GAME%" is not a file. Use: build.bat [game.c ^| test ^| web [game.c] ^| post-d3d ^| relay ^| hot [game.c] ^| hot-host] & exit /b 1)
-for %%F in ("%GAME%") do set NAME=%%~nF
+if defined ARGS set RUN=1
+for %%F in ("%GAME%") do set "NAME=%%~nF"
+for %%F in ("%GAME%") do set "LEAF=%%~nxF"
+rem a name (fps) or a folder (samples\deck): that game, built and started
+if exist "%GAME%\%LEAF%.c" set "FOUND=%GAME%\%LEAF%.c"
+if exist "%GAME%\main.c" set "FOUND=%GAME%\main.c"
+if exist "samples\%GAME%\%LEAF%.c" set "FOUND=samples\%GAME%\%LEAF%.c"
+if exist "templates\%GAME%\main.c" set "FOUND=templates\%GAME%\main.c"
+if defined FOUND set "GAME=%FOUND%"
+if defined FOUND set "NAME=%LEAF%"
+if defined FOUND set RUN=1
+if not exist "%GAME%" goto usage
 cl %CFLAGS% "%GAME%" src\arc.c /Fo:build\ /Fe:build\%NAME%.exe /link %LIBS% || exit /b 1
 echo built build\%NAME%.exe
-exit /b 0
+if not defined RUN exit /b 0
+if defined ARC_NO_LAUNCH exit /b 0
+rem from the game's own folder, where its assets are; --do: the words up to the first -- flag are a command
+set "EXE=%CD%\build\%NAME%.exe"
+for %%F in ("%GAME%") do cd /d "%%~dpF"
+"%EXE%" --do %ARGS%
+exit /b %ERRORLEVEL%
+
+:usage
+echo "%GAME%" is not a game or a file. Use: build.bat [name [args] ^| game.c ^| test ^| web [game.c] ^| post-d3d ^| relay ^| hot [game.c] ^| hot-host]
+echo names:
+for %%D in (templates samples) do for /d %%F in (%%D\*) do echo   %%~nxF   (%%F)
+exit /b 1
 
 :relay
 cl /nologo /std:c11 /O2 /W3 /MT /D_CRT_SECURE_NO_WARNINGS /D_WINSOCK_DEPRECATED_NO_WARNINGS tools\arc_relay\arc_relay.c /Fo:build\ /Fe:build\arc_relay.exe /link ws2_32.lib || exit /b 1
@@ -111,6 +143,7 @@ cl %CFLAGS% /DARC_HEADLESS_ONLY samples\looks\looks.c src\arc.c /Fo:build\ /Fe:b
 python tools\arc_check.py tests\looks_check.md --exe build\looks_headless.exe || exit /b 1
 rem 0.10.54: haze (samples\haze)
 cl %CFLAGS% /DARC_HEADLESS_ONLY samples\haze\haze.c src\arc.c /Fo:build\ /Fe:build\haze_headless.exe || exit /b 1
+build\haze_headless.exe --do fps on --frames 2 | findstr /c:"ARC ok fps on" >nul || (echo FAIL --do & exit /b 1)
 python tools\arc_check.py tests\haze_check.md --exe build\haze_headless.exe || exit /b 1
 rem 0.10.1: review sheets and UI layout (tests\review_game.c)
 cl %CFLAGS% /DARC_HEADLESS_ONLY tests\review_game.c src\arc.c /Fo:build\ /Fe:build\review_headless.exe || exit /b 1

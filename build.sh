@@ -1,6 +1,8 @@
 #!/usr/bin/env sh
 # ARC build script (Linux / WSL / macOS shell). No CMake, no libraries: one compiler call per target.
 #   ./build.sh linux    [game.c] [out]   X11 + OpenGL 3.3            -> build/<name>
+#   ./build.sh fps [args]                builds that template or sample and starts it (0.10.56): ./build.sh fps fps on
+#                                        words are a command for the game, -- flags are its flags; ARC_NO_LAUNCH=1 only builds
 #   ./build.sh headless [game.c] [out]   no window code at all        -> build/<name>_headless
 #   ./build.sh win      [game.c] [out]   MinGW cross-compile, D3D11   -> build/<name>.exe
 #   ./build.sh web      [game.c] [out]   Emscripten, WebGL2           -> build/web/<name>.html, then offers to serve it
@@ -96,6 +98,7 @@ case "$target" in
             ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY samples/looks/looks.c src/arc.c -o build/looks_headless -lm   # 0.10.52 custom shaders
             python3 tools/arc_check.py tests/looks_check.md --exe build/looks_headless > build/looks_check.txt || { cat build/looks_check.txt; exit 1; }; tail -1 build/looks_check.txt
             ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY samples/haze/haze.c src/arc.c -o build/haze_headless -lm   # 0.10.54 haze
+            build/haze_headless --do fps on --frames 2 | grep -q "ARC ok fps on" || { echo "FAIL --do"; exit 1; }   # 0.10.56
             python3 tools/arc_check.py tests/haze_check.md --exe build/haze_headless > build/haze_check.txt || { cat build/haze_check.txt; exit 1; }; tail -1 build/haze_check.txt
             ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY tests/review_game.c src/arc.c -o build/review_headless -lm   # 0.10.1 review sheets, UI layout
             python3 tools/arc_check.py tests/review_check.md --exe build/review_headless > build/review_check.txt || { cat build/review_check.txt; exit 1; }; tail -1 build/review_check.txt
@@ -141,5 +144,12 @@ case "$target" in
   all)      "$0" linux "$game" "$name"; "$0" headless "$game" "$name"; "$0" test
             command -v x86_64-w64-mingw32-gcc >/dev/null && "$0" win "$game" "$name" || echo "skip win (no mingw)"
             command -v emcc >/dev/null && "$0" web "$game" "$name" || echo "skip web (no emcc)" ;;
-  *) echo "unknown target: $target"; exit 1 ;;
+  *)  # 0.10.56: a template's or sample's name (or its folder): build it and start it with the rest of the arguments
+      leaf=$(basename "$target"); found=""
+      for f in "templates/$target/main.c" "samples/$target/$leaf.c" "$target/main.c" "$target/$leaf.c"; do [ -z "$found" ] && [ -f "$f" ] && found=$f; done
+      if [ -z "$found" ]; then echo "unknown target: $target. Names: $(ls templates samples | grep -v : | sort -u | tr '\n' ' ')"; exit 1; fi
+      shift
+      ${CC:-cc} $CFLAGS -D_GNU_SOURCE "$found" src/arc.c -o "build/$leaf" -lX11 -lGL -ldl -lpthread -lm
+      echo "built build/$leaf"; [ -n "$ARC_NO_LAUNCH" ] && exit 0
+      exe=$PWD/build/$leaf; cd "$(dirname "$found")"; exec "$exe" --do "$@" ;;
 esac
