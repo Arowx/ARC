@@ -2575,6 +2575,7 @@ static void usage(void) {
          "  --frames N            quit after N ticks\n"
          "  --script FILE         run agent commands from a file (see `help`)\n"
          "  --cmd \"a; b; c\"       run agent commands given inline\n"
+         "  --do WORDS...         the same without quotes: --do set haze 0 (up to the next flag; what build.bat NAME uses)\n"
          "  --stdin               read agent commands from stdin (REPL; prints 'ARC ready' when waiting)\n"
          "  --seed N              seed for arc_rand_*\n"
          "  --save-dir DIR        where arc_save writes (headless default: ./arc_saves)\n"
@@ -2690,6 +2691,13 @@ int arc__startup(int argc, char **argv, const arc__platform *plat) {
     if (!G.app.height) G.app.height = 720;
     if (!G.app.tick_hz) G.app.tick_hz = 60;
     if (!G.app.title) G.app.title = "ARC";
+    if (!strcmp(G.app.title, "{title}")) {   /* 0.10.56: a template started as it is (build.bat fps): the program's name */
+        static char name[64]; const char *a = argc > 0 ? argv[0] : "", *b = a;
+        for (; *a; a++) if (*a == '/' || *a == '\\') b = a + 1;
+        snprintf(name, sizeof name, "%s", b); char *dot = strrchr(name, '.'); if (dot) *dot = 0;
+        if (name[0] >= 'a' && name[0] <= 'z') name[0] = (char)(name[0] - 32);
+        G.app.title = name[0] ? name : "ARC";
+    }
     if (!G.app.perm_mb) G.app.perm_mb = 64;
     if (!G.app.frame_mb) G.app.frame_mb = 16;
     G.tick_hz = G.app.tick_hz;
@@ -2736,6 +2744,13 @@ int arc__startup(int argc, char **argv, const arc__platform *plat) {
         cmd_push_multi((const char *)txt); arc_arena_reset(&g_frame);
     }
     if ((v = arc_arg_value("cmd"))) cmd_push_multi(v);
+    for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--do")) {   /* 0.10.56: the words up to the next flag, as one command line */
+        char line[1024]; size_t n = 0; line[0] = 0;
+        for (i++; i < argc && arg_is_value(argv[i]); i++) n += (size_t)snprintf(line + n, n < sizeof line ? sizeof line - n : 0, "%s%s", n ? " " : "", argv[i]);
+        if (n >= sizeof line) printf("ARC error --do: longer than %d characters\n", (int)sizeof line - 1);
+        else if (n) cmd_push_multi(line);
+        i--;
+    }
     g_stdin_mode = arc_arg_flag("stdin");
     g_live = g_stdin_mode && !G.headless && live_stdin_ok();   /* 0.10.10 */
     if ((v = arc_arg_value("record"))) {

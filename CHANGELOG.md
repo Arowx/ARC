@@ -2,6 +2,15 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.56 — 26 Dec 2026: build.bat fps
+
+- **`build.bat NAME [args]`** (and `./build.sh NAME [args]`) builds a template or sample and starts it from its own folder, so its assets
+  are found: `build.bat fps`, `build.bat haze`, `build.bat rts fps on`. Words are a command for the game, `--` flags are its flags:
+  `build.bat fps set haze 0 --size 1920x1080 --fps`; several commands in quotes: `build.bat fps "fps on; wave 3"`. A name that is both
+  (deck, rts) means the template; `samples\deck` is the sample. An unknown name lists them all. `ARC_NO_LAUNCH=1` only builds.
+- `--do WORDS...` on every game: a command without quotes, up to the next flag.
+- A template started as it is has a proper window title.
+
 ## 0.10.55 — 26 Dec 2026: controller rumble, and haze in the FPS template
 
 - **`arc_pad_rumble(pad, low, high, seconds)`**: the heavy and the light motor, fading out by itself. Several at once: the strongest
