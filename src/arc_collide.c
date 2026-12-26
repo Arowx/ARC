@@ -59,7 +59,18 @@ bool arc_ray_triangle(arc_v3 o, arc_v3 d, arc_v3 a, arc_v3 b, arc_v3 c, float ma
     return true;
 }
 /* any mesh, brute force over its triangles (picking a few objects; use a world for level geometry) */
+static bool ray_mesh_one(arc_mesh m, arc_m4 model, arc_v3 o, arc_v3 d, float max_t, arc_hit *h);
 bool arc_ray_mesh(arc_mesh m, arc_m4 model, arc_v3 o, arc_v3 d, float max_t, arc_hit *h) {
+    uint32_t p = arc__mesh_first_part(m.id); if (!p) return ray_mesh_one(m, model, o, d, max_t, h);
+    bool any = false; arc_hit best, t; int base = 0; memset(&best, 0, sizeof best);   /* 0.10.61 the nearest over the parts; tri counts on through them */
+    for (uint32_t q = m.id; q; q = q == m.id ? p : arc__meshes[q].part_next) {
+        if (ray_mesh_one((arc_mesh){ q }, model, o, d, any ? best.t : max_t, &t)) { any = true; best = t; best.tri += base; }
+        base += arc__meshes[q].idx ? arc__meshes[q].icount / 3 : arc__meshes[q].vcount / 3;
+    }
+    if (any && h) *h = best;
+    return any;
+}
+static bool ray_mesh_one(arc_mesh m, arc_m4 model, arc_v3 o, arc_v3 d, float max_t, arc_hit *h) {
     if (!m.id || m.id >= ARC__MAX_MESHES || !arc__meshes[m.id].used) return false;
     const arc__mesh_rec *r = &arc__meshes[m.id];
     /* quick reject on the transformed bounds' sphere */
@@ -195,6 +206,7 @@ void arc_cworld_add_mesh(arc_cworld w, arc_mesh m, arc_m4 model, uint32_t user) 
         arc_v3 p[3]; for (int j = 0; j < 3; j++) p[j] = arc_m4_mul_point(model, arc_v3_make(r->v[k[j]].px, r->v[k[j]].py, r->v[k[j]].pz));
         cw_push(c, p[0], p[1], p[2], user);
     }
+    for (uint32_t p = arc__mesh_first_part(m.id); p; p = arc__meshes[p].part_next) arc_cworld_add_mesh(w, (arc_mesh){ p }, model, user);   /* 0.10.61 */
 }
 void arc_cworld_add_box(arc_cworld w, arc_v3 lo, arc_v3 hi, uint32_t user) {
     cw_world *c = cw_get(w); if (!c) return;

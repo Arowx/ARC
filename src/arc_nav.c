@@ -70,6 +70,7 @@ void arc_navmesh_add_mesh(arc_navmesh h, arc_mesh mesh, arc_m4 model) {
         arc_v3 p[3]; for (int j = 0; j < 3; j++) p[j] = arc_m4_mul_point(model, arc_v3_make(r->v[k[j]].px, r->v[k[j]].py, r->v[k[j]].pz));
         navm_push(m, p[0], p[1], p[2]);
     }
+    for (uint32_t p = arc__mesh_first_part(mesh.id); p; p = arc__meshes[p].part_next) arc_navmesh_add_mesh(h, (arc_mesh){ p }, model);   /* 0.10.61 */
 }
 void arc_navmesh_add_grid(arc_navmesh h, const arc_grid *g, arc_v3 o, float cell, bool (*walkable)(uint8_t)) {
     navm_mesh *m = navm_get(h); if (!m || !g || !g->cells || cell <= 0) return;

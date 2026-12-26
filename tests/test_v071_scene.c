@@ -211,7 +211,7 @@ static void v071s_check(void) {
     /* this frame's stats: culled draws, LOD counts, static draws */
     arc_gfx_stats st = arc_stats();
     CHECK(st.culled >= 1); CHECK(st.lod_instances[0] >= 1 && st.lod_instances[1] >= 1 && st.lod_instances[2] >= 1);
-    CHECK(st.static_draws == 3);
+    CHECK(st.static_draws == 3 + 5);   /* (5: test_v1061_parts.c's car) */
     arc_frame_budget fb = arc_get_frame_budget();
     CHECK(fb.frame_ms >= 0 && fb.tick_ms >= 0 && fb.draw_ms >= 0 && fb.other_ms >= 0 && fb.zone_count >= 0 && fb.zone_count <= 8);
 }

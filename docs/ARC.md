@@ -266,6 +266,8 @@ Tips:
   the images (PNG or JPEG, laid out like the colour texture). Older ARC skips it.
 - Glow mask (0.10.15, after everything else): `"GLOW"`, `u32` size, then the image (PNG, lossless). Its red, green and
   blue mark three groups of glowing pixels (`arc_mesh_style.glow`); `arc_mesh_glow_mask` reads it. Older ARC never reads that far.
+- Parts (0.10.61, after everything else): for each, `"PART"`, `u32` size, `f32` opacity, `char` name[32], then a whole `.arcm`
+  (version 2 or later). A block of size 36, with no mesh in it, gives the opacity and name of the mesh itself. Older ARC draws the first part only.
 
 Make them with `tools/mesh2arcm.py`. Its glTF/GLB reader is built in (numpy and Pillow): textures (kept as JPEG when
 possible), vertex colours, skins and animations. `--footprint/--height/--size`, `--yaw`, `--flat`, `--texture-size`,
@@ -325,16 +327,15 @@ are decoded whole when loaded; music stays compressed in memory and is decoded a
 
 ## Limits and roadmap
 
-As of 0.10.58 ARC does not have:
+As of 0.10.61 ARC does not have:
 
 - macOS, iOS, Android, consoles or VR (Windows, Linux and the web only), and one render backend each: no Vulkan, Metal or D3D12;
-- several textures or materials per mesh (one of each; `mesh2arcm.py` packs several into one);
 - custom shaders for single sprites, particles, water or terrain (meshes have them, 0.10.52, and the whole screen, 0.10.58);
 - temporal anti-aliasing, motion blur, real depth of field, live bounced light
   (`arc_light_grid` is baked), occlusion culling;
 - blend shapes, root motion, retargeting;
 - physics shapes beyond spheres, boxes, capsules and static triangles; vehicles, cloth, soft bodies, 2D physics;
-- controller rumble, video playback;
+- video playback;
 - IME / compose text input on the web (keys that type a character directly work);
 - an AudioWorklet on the web (it still uses the deprecated ScriptProcessorNode, which every browser runs);
 - OGG Vorbis (convert with `tools/audio_convert.py`);

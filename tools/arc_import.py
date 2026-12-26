@@ -14,6 +14,7 @@ What each kind of file becomes (the folder is under DIR/assets, DIR = --game, de
                                             --compress: block-compressed textures inside (texcompress.py --arcm);
                                             0.10.14 --texture-size N: textures at most N pixels a side (512 for props)
                                             0.10.15 --glow-mask IMG: lamps switched per draw (arc_mesh_style.glow)
+                                            0.10.61 a part for each material (glass see-through); --one-material: one
   .png .jpg .jpeg .qoi .tga .bmp .webp      textures/NAME.png (or .jpg kept as is); larger than --max-size are
                                             shrunk; --compress: textures/NAME.arct (BC1/BC3, mipmapped);
                                             --normal: a normal map (BC5 when compressed); --rdo [L]: smaller
@@ -149,7 +150,7 @@ def import_options(a):
         if v is not None: o += [flag, ('%g' % v) if isinstance(v, float) else str(v)]
     for flag, v in (('--fit', a.fit), ('--fit-uniform', a.fit_uniform)):
         if v: o += [flag] + ['%g' % x for x in v]
-    for flag, v in (('--flat', a.flat), ('--compress', a.compress), ('--astc', a.astc), ('--meshopt', a.meshopt), ('--normal', a.normal), ('--music', a.music)):
+    for flag, v in (('--flat', a.flat), ('--compress', a.compress), ('--astc', a.astc), ('--meshopt', a.meshopt), ('--one-material', a.one_material), ('--normal', a.normal), ('--music', a.music)):
         if v: o.append(flag)
     if a.max_size != 2048: o += ['--max-size', str(a.max_size)]
     if a.rdo: o += ['--rdo', '%g' % a.rdo]
@@ -217,6 +218,7 @@ def main():
     ap.add_argument('--origin', choices=['bottom', 'centre', 'center', 'back'])
     ap.add_argument('--anim', nargs='+', metavar='CLIP')
     ap.add_argument('--compress', action='store_true'); ap.add_argument('--normal', action='store_true')
+    ap.add_argument('--one-material', action='store_true', help='0.10.61: models: pack every material into one part (one draw call) instead of a part for each')
     ap.add_argument('--meshopt', action='store_true', help='0.10.23: models: meshopt-compressed geometry (.arcm version 5; pip install meshoptimizer)')
     ap.add_argument('--astc', action='store_true', help='0.10.22: with --compress, also write the phone copy (x.astc.arct / x.astc.arcm, ASTC 4x4) that ARC loads where the GPU takes ASTC but not BC')
     ap.add_argument('--rdo', type=float, nargs='?', const=1.0, default=0.0, help='0.10.21: with --compress, smaller files for a little accuracy (texcompress.py --rdo; 1 = about 39%% smaller)')
@@ -265,6 +267,7 @@ def main():
             if a.footprint: cmd += ['--footprint', str(a.footprint)]
             if a.yaw: cmd += ['--yaw', str(a.yaw)]
             if a.flat: cmd += ['--flat']
+            if a.one_material: cmd += ['--one-material']
             if a.fit: cmd += ['--fit'] + [str(v) for v in a.fit]
             if a.fit_uniform: cmd += ['--fit-uniform'] + [str(v) for v in a.fit_uniform]
             if a.origin: cmd += ['--origin', a.origin]

@@ -2,6 +2,19 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.61 — 26 Dec 2026: several materials in one model
+
+- **A model keeps its materials.** `mesh2arcm.py` and `arc_import.py` now give a glTF model one *part* for each material that looks
+  different: its own texture (at its own size, repeating as it should), metal, roughness, maps and glow. Before, everything was packed
+  into one. Materials that differ only in plain colour still share a part. `--one-material` packs as before (one draw call).
+- **Glass.** A glTF material set to blend with an alpha below 1, or with transmission, is see-through in the game. Before, it was cut
+  away. In code: `arc_mesh_set_opacity`.
+- **Every part goes along** with everything done to the mesh: all draw calls, animation, LODs, static batches, instances, shadows, rays,
+  collision, navmeshes, physics, bounds, background loading and hot reload. No game code changes.
+- `arc_mesh_part_count`, `arc_mesh_part`, `arc_mesh_find_part(m, "glass")`, `arc_mesh_add_part`, `arc_mesh_opacity`.
+- Models already imported stay as they are; import them again to get their parts. Models with one material convert to the same bytes.
+- An older ARC reading a file with parts draws its first part only.
+
 ## 0.10.60 — 26 Dec 2026: a pause and options menu in the FPS template
 
 - **ESC or START opens a menu** in Scrap Yard, with the game standing still and out of focus behind it: resume, options, restart, quit

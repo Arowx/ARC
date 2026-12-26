@@ -94,6 +94,7 @@ exit /b %ERRORLEVEL%
 
 :test
 python tools\mesh2arcm.py tests\pyramid.obj build\pyramid.arcm >nul
+python tools\mesh2arcm.py tests\toycar.glb build\toycar.arcm --png >nul
 python tools\mesh2arcm.py tests\pyramid.obj build\pyramid.axm --axm >nul
 python tools\mesh2arcm.py tests\pyramid.obj build\pyramid_mat.arcm --metallic 1 --roughness 0.25 >nul
 python tools\mesh2arcm.py tests\pyramid.obj build\pyramid_v2.arcm --v2 >nul

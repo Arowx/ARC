@@ -48,8 +48,45 @@ def split(d):
     return dict(ver=ver, vc=vc, ic=ic, flags=flags, tb=tb, mb=mb, head=d[:HEAD], verts=verts, skin=skin, idx=idx, rest=d[at:])
 
 
+def split_parts(d):
+    """0.10.61: .arcm bytes -> (the mesh without its PART blocks, [(8 + 36 byte block head, the part's .arcm or b'')])"""
+    if d[:4] != b'ARCM': return d, []
+    ver, vc, ic, flags, tb, mb = struct.unpack('<6I', d[4:28])
+    if ver == 5: vb, sb, ib = struct.unpack('<3I', d[HEAD:HEAD + 12]); at = HEAD + 12 + sum((n + 3) & ~3 for n in (vb, sb, ib))
+    elif ver in (2, 3, 4): at = (HEAD if ver > 2 else 32) + vc * (16 if ver > 2 else 36) + (vc * 8 if flags & 1 else 0) + ((ic * (2 if flags & 4 else 4) + 3) & ~3)
+    else: return d, []
+    at += tb + mb
+    if d[at:at + 4] == b'GLOW': at += 8 + struct.unpack('<I', d[at + 4:at + 8])[0]
+    own, parts = d[:at], []
+    while d[at:at + 4] == b'PART':
+        n = struct.unpack('<I', d[at + 4:at + 8])[0]
+        if n < 36 or at + 8 + n > len(d): break
+        parts.append((d[at + 8:at + 44], d[at + 44:at + 8 + n])); at += 8 + n
+    return (own, parts) if parts else (d, [])
+
+
+def join_parts(own, parts):
+    return own + b''.join(b'PART' + struct.pack('<I', len(h) + len(b)) + h + b for h, b in parts)
+
+
+def each_part(d, fn):
+    """fn over the mesh and every part of it, put together again"""
+    own, parts = split_parts(d)
+    if not parts: return fn(d)
+    return join_parts(fn(own), [(h, fn(b) if b else b) for h, b in parts])
+
+
 def encode(d, vertex_version=1):
-    """.arcm bytes (version 3, 4 or 5) -> version 5 bytes"""
+    """.arcm bytes (version 3, 4 or 5) -> version 5 bytes, parts and all"""
+    return each_part(d, lambda b: encode_one(b, vertex_version))
+
+
+def decode(d):
+    """version 5 bytes -> version 4 (or 3 when its images are not block-compressed) bytes, 32-bit indices"""
+    return each_part(d, decode_one)
+
+
+def encode_one(d, vertex_version=1):
     np, mo = need()
     if d[:4] == b'ARCM' and struct.unpack('<I', d[4:8])[0] in (1, 2):
         return d                                                # the old float layouts: kept as they are
@@ -75,8 +112,7 @@ def encode(d, vertex_version=1):
     return bytes(head) + struct.pack('<3I', len(ve), len(se), len(ie)) + pad(ve) + pad(se) + pad(ie) + m['rest']
 
 
-def decode(d):
-    """version 5 bytes -> version 4 (or 3 when its images are not block-compressed) bytes, 32-bit indices"""
+def decode_one(d):
     np, _ = need()
     m = split(d)
     if m['ver'] != 5: return d
@@ -101,7 +137,7 @@ def main():
         d = open(s, 'rb').read()
         out = decode(d) if a.decode else encode(d, 0 if a.v0 else 1)
         open(t, 'wb').write(out)
-        same = out is d
+        same = out == d
         print('%s: %d -> %d bytes%s' % (t, len(d), len(out), '' if a.decode else ' (kept: only versions 3 to 5 are encoded)' if same else ' (meshopt)'))
 
 

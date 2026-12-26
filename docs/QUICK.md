@@ -39,7 +39,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 41 names
 - [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md) - 4 names
 - [JSON writer (for dump() and tools)](api/json-writer.md) - 14 names
-- [Colours, meshes and materials](api/graphics-meshes.md) - 44 names
+- [Colours, meshes and materials](api/graphics-meshes.md) - 50 names
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
 - [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 69 names
@@ -302,8 +302,8 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_vcol`
 - `arc_mesh_create` - Upload a mesh to the GPU once; draw it thousands of times per frame (instanced).
 - `arc_mesh_destroy` - also destroys a texture the mesh file brought with it
-- `arc_mesh_triangles`
-- `arc_mesh_vertex_count`
+- `arc_mesh_triangles` - with its parts
+- `arc_mesh_vertex_count` - of this mesh alone (what arc_mesh_update takes)
 - `arc_skin_vertex` _(type)_ - Skinned mesh: each vertex follows up to 4 joints of an arc_anim skeleton (weights out of…
 - `arc_mesh_create_skinned`
 - `arc_mesh_skinned`
@@ -313,6 +313,12 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_material` _(type)_ - Materials (0.6): extra maps and surface settings for a mesh.
 - `arc_mesh_set_material` - NULL = none (plain shading)
 - `arc_mesh_material` - false if the mesh has none
+- `arc_mesh_part_count` - 1 for an ordinary mesh
+- `arc_mesh_part` - 0 is the mesh itself; {0} past the end.
+- `arc_mesh_find_part` - by name; -1 = none
+- `arc_mesh_add_part` - `part` belongs to m from now on (destroyed with it)
+- `arc_mesh_set_opacity` - 0..1, 1 = solid (the default).
+- `arc_mesh_opacity`
 - `arc_mesh_cube` - 1x1x1
 - `arc_mesh_sphere` - diameter 1
 - `arc_mesh_cylinder` - diameter 1, height 1

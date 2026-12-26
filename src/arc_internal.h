@@ -482,6 +482,8 @@ typedef struct {
     float reflect; bool unreflected;       /* 0.8.7 planar reflections: amount 0..1; left out of the mirror pass */
     bool cutaway;                          /* 0.9.9 cut by arc_set_cutaway */
     uint32_t shader;                       /* 0.10.52 arc_mesh_set_shader (0 = none) */
+    uint32_t part_next, part_of;           /* 0.10.61 parts: a chain of whole meshes drawn with this one (part_of: whose part it is, 0 = nobody's) */
+    float see;                             /* 0.10.61 1 - opacity (0 = solid): arc_mesh_set_opacity */
     uint32_t glow_tex; bool glow_owned;    /* 0.10.15 the mesh's own glow mask (arc_mesh_set_glow_mask; owned when loaded from the .arcm) */
 } arc__mesh_rec;
 /* mat[]: has normal map, normal scale, pbr, occlusion | metallic, roughness, has orm, has emissive map | emissive rgb, 0.
@@ -593,14 +595,19 @@ extern int arc__webimg_stats[4];               /* decoded by the browser, upload
 void arc__img_free(arc__img *o);
 extern bool arc__no_ctex;                     /* --no-compressed-textures: always decode on the CPU */
 /* a parsed .arcm / .axm (thread-safe), built into a mesh on the main thread */
-typedef struct {
+typedef struct arc__mesh_data {
     bool axm; uint32_t flags; int vc, ic;
     arc_vertex *v; uint32_t *idx; uint8_t *skin;
     bool has_tex, tex_bad; arc__img tex;
     bool has_mat; arc_material mat; bool map_bad[3]; arc__img maps[3];
     bool has_glow, glow_bad; arc__img glow;   /* 0.10.15 the mesh's glow mask (a trailing GLOW block) */
+    char part_name[32]; float see;            /* 0.10.61 from its PART block */
+    struct arc__mesh_data *next;              /* 0.10.61 the file's next part (malloc'd) */
     char err[360];
 } arc__mesh_data;
+#define ARC__MAX_FILE_PARTS 64
+uint32_t arc__mesh_first_part(uint32_t id);   /* 0.10.61 the first further part of a mesh, 0 = none (or it is a part itself); then arc__meshes[p].part_next */
+void     arc__mesh_extent(uint32_t id, arc_v3 *lo, arc_v3 *hi);   /* the bounds with its parts */
 bool     arc__mesh_parse(const uint8_t *d, size_t n, const char *name, arc__mesh_data *o);
 bool     arc__mesh_parse_ex(const uint8_t *d, size_t n, const char *name, arc__mesh_data *o, bool defer);   /* 0.8.6: defer = leave JPEG/PNG maps to the browser (o->tex.src ...) */
 void     arc__mesh_data_free(arc__mesh_data *o);

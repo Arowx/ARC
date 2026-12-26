@@ -68,8 +68,8 @@ static void v096_splat_and_scatter(void) {
     /* texture arrays: matching sizes only; a material keeps the array and its settings */
     arc_texture red = v096_solid(0xFF0000), blue = v096_solid(0x0000FF), green = v096_solid(0x00FF00);
     uint8_t big[16 * 16 * 4] = { 0 }; arc_texture other = arc_texture_create_ex(16, 16, big, ARC_TEX_MESH);
-    arc_texture bad[2] = { red, other }, two[2] = { red, blue };
-    CHECK(arc_texture_array(bad, 2).id == 0 && arc_texture_array(two, 5).id == 0);
+    arc_texture bad[2] = { red, other }, two[2] = { red, blue }, gap[5] = { red, blue };
+    CHECK(arc_texture_array(bad, 2).id == 0 && arc_texture_array(gap, 5).id == 0);
     arc_texture arr = arc_texture_array(two, 2); CHECK(arr.id != 0);
     arc_mesh q = arc_mesh_plane(0xFFFFFF, 1, 0xFFFFFF); arc_material m; memset(&m, 0, sizeof m);
     m.layers = arr; m.layer_scale[0] = 2; m.splat_sharpness = 0.3f; arc_mesh_set_material(q, &m);
