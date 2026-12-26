@@ -461,6 +461,14 @@ void arc__lg_frame(void); arc_light_grid arc__lg_from_memory(const uint8_t *b, s
 float *arc__hdr_read(const uint8_t *d, size_t n, int *w, int *h);
 #define ARC__MAX_IBUFS 1024   /* 0.10.30 resident instance buffers (ids 1 .. 1023) */
 
+/* 0.10.64 morph targets (arc_morph.c): the vertices each shape moves, shared by a mesh's copies */
+typedef struct { char name[32]; int count; uint32_t *idx; float *d; } arc__morph_shape;   /* d: 6 floats each, position and normal change */
+typedef struct arc__morph { int refs, n; arc__morph_shape *s; } arc__morph;
+arc__morph *arc__morph_parse(const uint8_t *d, size_t n, int vc);
+void arc__morph_release(arc__morph *M);
+void arc__morph_apply(uint32_t mesh);   /* mix its shape now (drawing does it when a weight has changed) */
+int arc__bone_kind(const char *name, int *side);   /* 0.10.64 arc_animx.c: what bone a joint is, by its name (1 hips, 2 spine .. see there) */
+
 /* ---- CPU-side resource records (kept for the software renderer, bounds, stats) ---- */
 typedef struct {
     bool used, double_sided, owns_texture, no_shadow;
@@ -485,6 +493,8 @@ typedef struct {
     uint32_t part_next, part_of;           /* 0.10.61 parts: a chain of whole meshes drawn with this one (part_of: whose part it is, 0 = nobody's) */
     float see;                             /* 0.10.61 1 - opacity (0 = solid): arc_mesh_set_opacity */
     uint32_t glow_tex; bool glow_owned;    /* 0.10.15 the mesh's own glow mask (arc_mesh_set_glow_mask; owned when loaded from the .arcm) */
+    arc__morph *morph; float *mw; arc_vertex *mbase; bool mdirty;   /* 0.10.64 shapes, their weights, v without them (NULL = v is it), v to be mixed again */
+    uint32_t copy_of;                      /* 0.10.64 arc_mesh_copy: whose pictures these are (0 = its own) */
 } arc__mesh_rec;
 /* mat[]: has normal map, normal scale, pbr, occlusion | metallic, roughness, has orm, has emissive map | emissive rgb, 0.
    Shading (all renderers, see arc_soft.c shade()): with a normal map the normal is bent by it in a frame (T, B, N) with
@@ -602,6 +612,7 @@ typedef struct arc__mesh_data {
     bool has_mat; arc_material mat; bool map_bad[3]; arc__img maps[3];
     bool has_glow, glow_bad; arc__img glow;   /* 0.10.15 the mesh's glow mask (a trailing GLOW block) */
     char part_name[32]; float see;            /* 0.10.61 from its PART block */
+    struct arc__morph *morph;                 /* 0.10.64 from an MRPH block */
     struct arc__mesh_data *next;              /* 0.10.61 the file's next part (malloc'd) */
     char err[360];
 } arc__mesh_data;

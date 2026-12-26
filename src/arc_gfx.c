@@ -504,10 +504,13 @@ void arc_mesh_update(arc_mesh mh, const arc_vertex *v, int vcount) {
     if (vcount != m->vcount) { arc_log("arc_mesh_update: %d vertices given, the mesh has %d", vcount, m->vcount); return; }
     memcpy(m->v, v, sizeof(arc_vertex) * (size_t)vcount);
     mesh_auto_normals(m->v, vcount, m->idx, m->icount);
+    if (m->morph) { free(m->mbase); m->mbase = NULL; for (int i = 0; i < m->morph->n; i++) if (m->mw[i] != 0) m->mdirty = true; }   /* 0.10.64 the new rest shape */
     mesh_bounds(m);
     if (arc__gfx->mesh_update) arc__gfx->mesh_update(mh.id, m->v, vcount);
 }
 static void tex_destroy_id(uint32_t id);
+static void morph_give(arc__mesh_rec *m, arc__morph *M); static void morph_drop(arc__mesh_rec *m); static void morph_carry(arc__mesh_rec *m, const arc__morph *old, const float *w);   /* 0.10.64 arc_morph.c */
+static void copy_source_gone(uint32_t id); static void copy_source_changed(uint32_t id, const uint32_t was[5]);
 /* ---- 0.10.61 parts: whole meshes that belong to another and are drawn with it ---- */
 uint32_t arc__mesh_first_part(uint32_t id) { return id && id < ARC__MAX_MESHES && arc__meshes[id].used && !arc__meshes[id].part_of ? arc__meshes[id].part_next : 0; }
 #define EACH_PART(P, BASE) for (uint32_t P = arc__mesh_first_part(BASE); P; P = arc__meshes[P].part_next)
@@ -562,6 +565,7 @@ void arc_mesh_destroy(arc_mesh mh) {
     for (uint32_t p; (p = arc__mesh_first_part(mh.id)) != 0;) arc_mesh_destroy((arc_mesh){ p });   /* each unlinks itself */
     part_unlink(mh.id);
     arc__mesh_rec *m = &arc__meshes[mh.id];
+    copy_source_gone(mh.id); morph_drop(m);   /* 0.10.64 */
     if (m->owns_texture && m->texture) tex_destroy_id(m->texture);
     for (int i = 0; i < 3; i++) if ((m->mat_owns >> i & 1) && m->mat_tex[i]) tex_destroy_id(m->mat_tex[i]);
     if (m->glow_owned && m->glow_tex) tex_destroy_id(m->glow_tex);   /* 0.10.15 */
@@ -787,7 +791,8 @@ void arc_mesh_bounds(arc_mesh m, arc_v3 *lo, arc_v3 *hi) {
    .arcm v5 (0.10.23): v4 whose vertices, skin weights and indices are meshopt-encoded (src/arc_meshopt.c): after the
              56-byte header, u32 vertex_bytes, skin_bytes, index_bytes, then those three streams (the vertex codec at
              16 and 8 bytes a vertex, the triangle codec; each padded to 4 bytes), then the texture and the rest as v4.
-             0.10.61 after everything (and any GLOW block), parts, in any version from 2: "PART" u32 bytes, then f32 opacity,
+             0.10.64 after that (or a GLOW block), morph targets: "MRPH" u32 bytes, then see arc__morph_parse (arc_morph.c).
+             0.10.61 after everything (and any GLOW or MRPH block), parts, in any version from 2: "PART" u32 bytes, then f32 opacity,
              char name[32] and bytes - 36 bytes of a whole .arcm: the next part. With no .arcm in it (bytes = 36) the
              block gives the opacity and name of the mesh itself. Older ARC draws the first part only.
    .arcm v1: "ARCM" u32 1 u32 vcount u32 icount, vcount x 28-byte vertices (no u, v), u32[icount]
@@ -912,6 +917,12 @@ static bool mesh_parse_rest(const uint8_t *d, size_t n, arc__mesh_data *o, bool 
         if (gb && at + 8 + (size_t)gb <= n) { o->has_glow = true; o->glow_bad = !arc__img_decode_or_defer(d + at + 8, gb, ARC_TEX_MESH, &o->glow, defer); }
         at += 8 + (size_t)gb;
     }
+    if (at + 8 <= n && !memcmp(d + at, "MRPH", 4)) {   /* 0.10.64 morph targets */
+        uint32_t gb; memcpy(&gb, d + at + 4, 4);
+        if (at + 8 + (size_t)gb <= n) o->morph = arc__morph_parse(d + at + 8, gb, o->vc);
+        if (!o->morph) { snprintf(o->err, sizeof o->err, "damaged mesh (morph targets)"); arc__mesh_data_free_keep_err(o); return false; }
+        at += 8 + (size_t)gb;
+    }
     arc__mesh_data *last = o;   /* 0.10.61 parts */
     for (int k = 0; k <= ARC__MAX_FILE_PARTS && at + 8 <= n && !memcmp(d + at, "PART", 4); k++) {
         uint32_t pb; memcpy(&pb, d + at + 4, 4);
@@ -937,7 +948,7 @@ void arc__mesh_data_free(arc__mesh_data *o) {
     for (arc__mesh_data *p = o->next, *q; p; p = q) { q = p->next; p->next = NULL; arc__mesh_data_free(p); free(p); }
     free(o->v); free(o->idx); free(o->skin); arc__img_free(&o->tex);
     for (int i = 0; i < 3; i++) arc__img_free(&o->maps[i]);
-    arc__img_free(&o->glow);
+    arc__img_free(&o->glow); arc__morph_release(o->morph);
     memset(o, 0, sizeof *o);
 }
 static uint32_t mesh_build_one(arc__mesh_data *md, const char *name, uint32_t id);
@@ -966,6 +977,7 @@ static uint32_t mesh_build_one(arc__mesh_data *md, const char *name, uint32_t id
     if (!m.id) return 0;
     if (md->flags & 2) arc_mesh_set_double_sided(m, true);
     arc__meshes[m.id].see = md->see;
+    if (md->morph) { morph_give(&arc__meshes[m.id], md->morph); md->morph = NULL; }   /* 0.10.64 */
     if (md->has_tex) {
         uint32_t t = md->tex_bad ? 0 : alloc_tex_id();
         if (md->tex_bad) arc_log("mesh %s: its texture could not be decoded", name);
@@ -1013,7 +1025,8 @@ static bool mesh_take(arc_mesh old, arc_mesh fresh) {
     mesh_material_free_owned(o, f->mat_tex);
     bool keep_glow = !o->glow_owned && o->glow_tex && !f->glow_tex; uint32_t game_glow = o->glow_tex;   /* 0.10.15 a mask the game set stays */
     if (o->glow_owned && o->glow_tex && o->glow_tex != f->glow_tex) tex_destroy_id(o->glow_tex);
-    free(o->v); free(o->idx); free(o->skin);
+    uint32_t was[5] = { game_mat.texture, game_mat.mat_tex[0], game_mat.mat_tex[1], game_mat.mat_tex[2], game_mat.glow_tex };   /* 0.10.64 */
+    free(o->v); free(o->idx); free(o->skin); free(o->mbase);
     *o = *f;                                   /* the new data, now under the old id */
     o->part_next = game_mat.part_next; o->part_of = game_mat.part_of; o->cutaway = cut;   /* 0.10.61 */
     if (keep_glow) { o->glow_tex = game_glow; o->glow_owned = false; }
@@ -1021,8 +1034,11 @@ static bool mesh_take(arc_mesh old, arc_mesh fresh) {
     o->no_shadow = no_shadow; o->double_sided = o->double_sided || dbl; o->reflect = refl; o->unreflected = unrefl;
     if (keep_tex) { o->texture = game_tex; o->owns_texture = false; }
     if (keep_mat) { o->has_mat = true; o->mat_owns = 0; memcpy(o->mat_tex, game_mat.mat_tex, sizeof o->mat_tex); memcpy(o->mat, game_mat.mat, sizeof o->mat); }
+    if (o->morph) morph_carry(o, game_mat.morph, game_mat.mw);   /* 0.10.64 the face it was making */
+    arc__morph_release(game_mat.morph); free(game_mat.mw); o->copy_of = game_mat.copy_of;
     arc__gfx->mesh_destroy(fresh.id);
     memset(f, 0, sizeof *f);
+    copy_source_changed(old.id, was);
     return true;
 }
 /* hot reload: load `path` again into the same handles (each part into its own, by its place in the file) */
@@ -1045,6 +1061,7 @@ bool arc__mesh_reload(arc_mesh old, const char *path) {
     for (; i < nn; i++) part_append(old.id, np[i]);                                              /* or more */
     return true;
 }
+#include "arc_morph.c"
 static void tex_release(uint32_t id);
 bool arc__texture_reload(arc_texture t, const char *path) {
     if (!t.id || t.id >= ARC__MAX_TEXTURES || !arc__textures[t.id].used) return false;
@@ -2271,6 +2288,7 @@ static raw_instance *draw_mesh_full(arc_mesh m, arc_m4 model, uint32_t tint, flo
     uint32_t shader = g_draw_shader ? g_draw_shader : arc__meshes[m.id].shader;   /* (0.10.52: the full mesh's shader, whichever LOD is drawn) */
     if (shader && !blend) { const arc__shader_rec *S = arc__sh_get(shader); if (S && S->blend) { blend = S->blend; alpha = 1; } }
     if (g_lod_any && !g_draw_part) m.id = scene_lod_pick(m.id, model.m);                       /* 0.7.1 LOD */
+    if (arc__meshes[m.id].mdirty) arc__morph_apply(m.id);                                           /* 0.10.64 */
     if (arc__meshes[m.id].see > 0) {                                                           /* 0.10.61 glass */
         if (!blend) { blend = ARC__MB_ALPHA; alpha = 1; }
         alpha *= 1.0f - arc__meshes[m.id].see;
@@ -2428,6 +2446,7 @@ void arc_draw_instances(arc_mesh m, arc_instances b, int first, int count, uint3
 }
 static void draw_resident(arc_mesh m, arc_instances b, int first, int count, uint32_t tint) {
     if (!R.in_frame || !mesh_ok(m) || !arc__meshes[m.id].vcount || !ib_ok(b)) return;
+    if (arc__meshes[m.id].mdirty) arc__morph_apply(m.id);
     ibuf_rec *B = &g_ib[b.id];
     if (first < 0) { count += first; first = 0; }
     if (count > B->n - first) count = B->n - first;
@@ -2467,6 +2486,7 @@ void arc_draw_mesh_instances(arc_mesh m, const arc_m4 *models, const uint32_t *t
 static void draw_instances_one(arc_mesh m, const arc_m4 *models, const uint32_t *tints, int n) {
     if (!mesh_ok(m) || !arc__meshes[m.id].vcount) return;
     if (!R.in_frame) { draw_mesh_full(m, models[0], 0xFFFFFFu, 1, 0, 0, 0, 0, 1, -1); return; }   /* (its hint) */
+    if (arc__meshes[m.id].mdirty) arc__morph_apply(m.id);
     int fit = n;
     if (!inst_room(fit)) {   /* as many as fit; the rest are dropped as single draws would be */
         fit = arc__max_inst - R.raw_count;

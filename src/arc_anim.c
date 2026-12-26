@@ -13,13 +13,15 @@
 
 #define ARC__MAX_ANIMS 64
 typedef struct { float t[3], r[4], s[3]; } anim_trs;      /* 40 bytes, as in the file */
-typedef struct { char name[32]; float fps, duration; int frames; bool loop; const anim_trs *keys; } anim_clip;
+typedef struct { char name[32]; float fps, duration; int frames; bool loop; const anim_trs *keys;
+                 anim_trs *own; float *motion; bool added; } anim_clip;   /* 0.10.64: own = keys no longer the file's; motion: 3 floats a frame (arc_animx.c); added: from another skeleton */
 typedef struct {
     bool used; int joints, clips;
     arc_m4 root;
     char (*names)[32]; int *parent; arc_m4 *inv_bind; anim_trs *rest;
     anim_clip *clip;
     uint8_t *blob;                                         /* the file: clip keys point into it */
+    bool root_on; int root_flags; char *root_clips;        /* 0.10.64 root motion, as asked for */
 } anim_rec;
 static anim_rec g_anims[ARC__MAX_ANIMS];
 
@@ -64,7 +66,7 @@ arc_anim arc_anim_from_memory(const uint8_t *d, size_t n) {
     A->clip = (anim_clip *)arc__xalloc(sizeof(anim_clip) * (nc ? nc : 1));
     at = 16 + 64 + (size_t)nj * 140;
     for (uint32_t c = 0; c < nc; c++) {
-        anim_clip *C = &A->clip[c];
+        anim_clip *C = &A->clip[c]; memset(C, 0, sizeof *C);
         memcpy(C->name, b + at, 32); C->name[31] = 0;
         memcpy(&C->fps, b + at + 32, 4); C->frames = (int)rd32(b + at + 36); C->loop = (rd32(b + at + 40) & 1) != 0;
         if (!(C->fps > 0)) C->fps = 30;
@@ -86,7 +88,8 @@ arc_anim arc_anim_load(const char *path) {
 }
 void arc_anim_destroy(arc_anim a) {
     anim_rec *A = anim_get(a); if (!A) return;
-    free(A->names); free(A->parent); free(A->inv_bind); free(A->rest); free(A->clip); free(A->blob);
+    for (int c = 0; c < A->clips; c++) { free(A->clip[c].own); free(A->clip[c].motion); }
+    free(A->root_clips); free(A->names); free(A->parent); free(A->inv_bind); free(A->rest); free(A->clip); free(A->blob);
     memset(A, 0, sizeof *A);
 }
 int arc_anim_clip_count(arc_anim a) { anim_rec *A = anim_get(a); return A ? A->clips : 0; }
@@ -171,11 +174,13 @@ int arc__anim_skin_rows(arc_anim a, const arc_pose *p, float *rows) {
     return A->joints;
 }
 
+#include "arc_animx.c"
+
 /* hot reload: move the record of `fresh` into `old`'s slot (handles held by the game stay valid) */
 bool arc__anim_replace(arc_anim old, arc_anim fresh) {
     anim_rec *o = anim_get(old), *f = anim_get(fresh);
     if (!o || !f || o == f) return false;
-    anim_rec keep = *o; *o = *f; *f = keep;
+    ax_carry(f, o); anim_rec keep = *o; *o = *f; *f = keep;
     arc_anim_destroy(fresh);
     return true;
 }
@@ -349,13 +354,20 @@ float arc_animator_progress(const arc_animator *an) {
     const ag_state *s = &g->s[an->state]; float p = ag_played(g, s, an->time);
     return s->loop ? p - floorf(p) : arc_clampf(p, 0, 1);
 }
+/* 0.10.64 how far a state's clips walk between two of its times (a blend: both, by weight) */
+static arc_travel ag_mix(arc_travel a, arc_travel b, float w) { return (arc_travel){ { a.move.x * w + b.move.x * (1 - w), 0, a.move.z * w + b.move.z * (1 - w) }, a.turn * w + b.turn * (1 - w) }; }
+static arc_travel ag_travel(const ag_graph *g, const ag_state *s, const float *param, float t0, float t1) {
+    if (!s->blend) return arc_anim_travel(g->skel, s->clip, t0, t1, s->loop);
+    int a, b; float u; ag_blend_pick(s, s->param >= 0 ? param[s->param] : 0, &a, &b, &u); float la = ag_clip_len(g, s->clips[a]), lb = ag_clip_len(g, s->clips[b]);
+    return ag_mix(arc_anim_travel(g->skel, s->clips[a], t0 * la, t1 * la, s->loop), arc_anim_travel(g->skel, s->clips[b], t0 * lb, t1 * lb, s->loop), 1 - u);
+}
 void arc_animator_update(arc_animator *an, float dt) {
-    an->nevents = 0;
+    an->nevents = 0; memset(&an->travel, 0, sizeof an->travel);
     ag_graph *g = ag_get(an->graph); if (!g || an->state < 0 || an->state >= g->ns) return;
     const ag_state *s = &g->s[an->state];
     /* advance the current state and report the events it passes (a blend: those of its heavier clip) */
-    float t0 = an->time;
-    ag_advance(g, s, an->param, &an->time, dt);
+    float t0 = an->time, p0 = an->prev_time; arc_travel cur, old = { { 0, 0, 0 }, 0 };
+    ag_advance(g, s, an->param, &an->time, dt); cur = ag_travel(g, s, an->param, t0, an->time);
     if (s->blend) {
         int a, b; float u; ag_blend_pick(s, s->param >= 0 ? an->param[s->param] : 0, &a, &b, &u);
         int c = s->clips[u < 0.5f ? a : b]; float len = ag_clip_len(g, c);
@@ -363,9 +375,11 @@ void arc_animator_update(arc_animator *an, float dt) {
     } else ag_events_between(g, an, s->clip, t0, an->time, ag_clip_len(g, s->clip), s->loop);
     an->state_time += dt;
     if (an->prev >= 0) {
-        ag_advance(g, &g->s[an->prev], an->param, &an->prev_time, dt);
-        an->fade += dt; if (an->fade >= an->fade_len) an->prev = -1;
+        ag_advance(g, &g->s[an->prev], an->param, &an->prev_time, dt); old = ag_travel(g, &g->s[an->prev], an->param, p0, an->prev_time);
+        an->fade += dt; float w = an->fade_len > 0 ? arc_clampf(an->fade / an->fade_len, 0, 1) : 1; cur = ag_mix(cur, old, w);
+        if (an->fade >= an->fade_len) an->prev = -1;
     }
+    an->travel = cur;   /* 0.10.64 */
     /* the first transition that passes */
     float played = ag_played(g, s, an->time);
     for (int i = 0; i < g->nt; i++) {

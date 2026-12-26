@@ -24,6 +24,7 @@ Shape:
   --flat             one normal per face (faceted look). glTF keeps its own shared vertices and normals by
                      default; OBJ is faceted by default unless --smooth.
   --smooth           OBJ: shared vertices with averaged normals
+  --no-morphs        leave out the model's morph targets (0.10.64; shape keys, faces: kept by name for arc_mesh_set_morph)
 Colour:
   --texture-size N   largest texture side kept (default 1024; 0 = as in the file)
                      The texture is stored as JPEG (the file's own when possible; quality --jpeg-quality, default 85)
@@ -166,7 +167,10 @@ class GLTF:
             raw, stride = self.view_bytes(a['bufferView']); start = a.get('byteOffset', 0); stride = stride or dt.itemsize * n
             buf = np.frombuffer(raw, np.uint8, count=stride * (cnt - 1) + dt.itemsize * n, offset=start)
             out = np.lib.stride_tricks.as_strided(buf, shape=(cnt, dt.itemsize * n), strides=(stride, 1)).copy().view(dt).reshape(cnt, n)
-        if 'sparse' in a: sys.exit('%s: sparse accessors are not supported' % self.path)
+        if 'sparse' in a:   # 0.10.64: only some of the values are given (morph targets often come this way)
+            sp = a['sparse']; k = sp['count']; it = np.dtype('<' + CT[sp['indices']['componentType']])
+            ix = np.frombuffer(self.view_bytes(sp['indices']['bufferView'])[0], it, k, sp['indices'].get('byteOffset', 0)).astype(np.int64)
+            out[ix] = np.frombuffer(self.view_bytes(sp['values']['bufferView'])[0], dt, k * n, sp['values'].get('byteOffset', 0)).reshape(k, n)
         if a.get('normalized') and dt.kind in 'iu': out = out.astype(np.float64) / np.iinfo(dt).max
         return out
 
@@ -233,6 +237,12 @@ def gather_gltf(g, a):
             if c.max() > 1.0: c = c / 255.0
             C[:, :c.shape[1]] = c
         I = g.accessor(pr['indices']).reshape(-1).astype(np.int64) if 'indices' in pr else np.arange(len(P))
+        morphs = {}   # 0.10.64 morph targets: name -> (how the positions move, how the normals change or None)
+        if pr.get('targets') and not a.no_morphs and not a.axm:
+            me = g.j['meshes'][g.nodes[ni]['mesh']]; tn = me.get('extras', {}).get('targetNames') or pr.get('extras', {}).get('targetNames') or []
+            for k, tg in enumerate(pr['targets']):
+                nm = str(tn[k]) if k < len(tn) else 'morph%d' % k
+                if 'POSITION' in tg: morphs[nm.encode('utf-8')[:31].decode('utf-8', 'ignore')] = (g.accessor(tg['POSITION']).astype(np.float64), g.accessor(tg['NORMAL']).astype(np.float64) if 'NORMAL' in tg else None)
         mat = g.j['materials'][pr['material']] if 'material' in pr else {}
         pbr = mat.get('pbrMetallicRoughness', {})
         tex = pbr.get('baseColorTexture', {}).get('index')
@@ -255,11 +265,11 @@ def gather_gltf(g, a):
         if sk:
             J = g.accessor(at['JOINTS_0']).astype(np.int64); Wt = g.accessor(at['WEIGHTS_0']).astype(np.float64)
         else:   # bake the node transform in
-            P = (W[:3, :3] @ P.T).T + W[:3, 3]
-            if N is not None:
-                nm = np.linalg.inv(W[:3, :3]).T; N = (nm @ N.T).T
+            P = (W[:3, :3] @ P.T).T + W[:3, 3]; nm = np.linalg.inv(W[:3, :3]).T
+            if N is not None: N = (nm @ N.T).T
+            morphs = {k: ((W[:3, :3] @ dp.T).T, (nm @ dn.T).T if dn is not None else None) for k, (dp, dn) in morphs.items()}
             if np.linalg.det(W[:3, :3]) < 0: I = I.reshape(-1, 3)[:, ::-1].reshape(-1)
-        out.append(dict(P=P, N=N, UV=UV, C=C, I=I, tex=tex, J=J, W=Wt, double=out_double, mat=pr.get('material'), opacity=round(opacity, 3)))
+        out.append(dict(P=P, N=N, UV=UV, C=C, I=I, tex=tex, J=J, W=Wt, double=out_double, mat=pr.get('material'), opacity=round(opacity, 3), morphs=morphs))
     return out, (skin_index if skinned else None), skinned_nodes
 
 
@@ -561,7 +571,7 @@ def glow_mask_png(a):
     return b.getvalue()
 
 
-def write_arcm(path, P, N, C, UV, I, skin=None, png=None, double=False, compact=None, material=None, glow=None, quiet=False):
+def write_arcm(path, P, N, C, UV, I, skin=None, png=None, double=False, compact=None, material=None, glow=None, quiet=False, morphs=None):
     np = need_np(); n = len(P)
     if n and not quiet: print_bounds(np.asarray(P, np.float64))
     compact = COMPACT if compact is None else compact
@@ -594,6 +604,21 @@ def write_arcm(path, P, N, C, UV, I, skin=None, png=None, double=False, compact=
         if png: o.write(png)
         if mblock: o.write(mblock)
         if glow: o.write(b'GLOW' + struct.pack('<I', len(glow)) + glow)   # 0.10.15: the glow mask, after everything (older ARC ignores it)
+        if morphs: o.write(b'MRPH' + struct.pack('<I', len(morphs)) + morphs)   # 0.10.64
+
+
+def morph_block(P, morphs, used):
+    """0.10.64: {name: (moves, normal changes)} for a part's vertices -> the MRPH block's bytes (src/arc_morph.c), its shapes"""
+    np = need_np(); out = []; ext = float((P.max(0) - P.min(0)).max()) or 1.0
+    for nm, (dp, dn) in morphs.items():
+        dp, dn = dp[used], dn[used]; ix = np.nonzero((np.abs(dp).max(1) > ext * 2e-5) | (np.abs(dn).max(1) > 0.02))[0]
+        if not len(ix): continue
+        scale = float(np.abs(dp[ix]).max()) or 1.0
+        rec = np.zeros(len(ix), dtype=[('i', '<u4'), ('p', '<i2', 3), ('n', 'i1', 3), ('z', 'u1', 3)])
+        rec['i'] = ix; rec['p'] = np.round(dp[ix] / scale * 32767); rec['n'] = np.clip(np.round(dn[ix] * 64), -127, 127)
+        out.append(nm.encode('utf-8').ljust(32, b'\0') + struct.pack('<fI', scale, len(ix)) + rec.tobytes())
+    if len(out) > 256: sys.exit('%d morph targets (ARC takes 256 a part)' % len(out))
+    return (struct.pack('<I', len(out)) + b''.join(out) if out else None), len(out)
 
 
 def skin_weights(J, Wt):
@@ -646,6 +671,15 @@ def convert_gltf(src, dst, a):
         C = np.concatenate([p['C'] for p in parts])
     if a.color:
         rgb = [int(a.color[i:i + 2], 16) / 255 for i in (0, 2, 4)]; C = np.ones((len(P), 4)); C[:, :3] = rgb
+    morphs = {}   # 0.10.64: over all the vertices, and None for the normals a file does not give
+    for nm in dict.fromkeys(k for p in parts for k in p['morphs']):
+        dp = np.concatenate([p['morphs'][nm][0] if nm in p['morphs'] else np.zeros((len(p['P']), 3)) for p in parts])
+        given = has_n and all(p['morphs'][nm][1] is not None for p in parts if nm in p['morphs'])
+        morphs[nm] = (dp, np.concatenate([p['morphs'][nm][1] if nm in p['morphs'] else np.zeros((len(p['P']), 3)) for p in parts]) if given else smooth_normals(P + dp, I) - smooth_normals(P, I))
+    def turned(N, T):   # what a shape's normals change by, after the turn T and made unit length again
+        u = lambda v: v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
+        return {k: (dp, u((T @ (N + dn).T).T) - u((T @ N.T).T)) for k, (dp, dn) in morphs.items()}
+    N0 = N
     double = any(p['double'] for p in parts)
     skin = None; arca = None
     if skin_index is not None:
@@ -674,6 +708,7 @@ def convert_gltf(src, dst, a):
         Pw = (B[:3, :3] @ P.T).T + B[:3, 3]; Nw = (np.linalg.inv(B[:3, :3]).T @ N.T).T
         Mn = placement(Pw, a)
         P = (Mn[:3, :3] @ Pw.T).T + Mn[:3, 3]; N = (np.linalg.inv(Mn[:3, :3]).T @ Nw.T).T
+        TP = Mn[:3, :3] @ B[:3, :3]
         # ARC skin: joint_world' = root * chain, inverse bind' = IBM * B^-1 * Mn^-1 (exact for any rest pose)
         fix = np.linalg.inv(Mn @ B)
         IBMp = np.stack([ib @ fix for ib in IBM])
@@ -701,11 +736,15 @@ def convert_gltf(src, dst, a):
         arca = dict(names=names, parents=parents, ibm=IBMp, rest=rest, root=root, joints=joints, g=g)
     else:
         Mn = placement(P, a)
-        P = (Mn[:3, :3] @ P.T).T + Mn[:3, 3]; N = (np.linalg.inv(Mn[:3, :3]).T @ N.T).T
+        P = (Mn[:3, :3] @ P.T).T + Mn[:3, 3]; N = (np.linalg.inv(Mn[:3, :3]).T @ N.T).T; TP = Mn[:3, :3]
+    morphs = {k: ((TP @ dp.T).T, dn) for k, (dp, dn) in turned(N0, np.linalg.inv(TP).T).items()}
     l = np.linalg.norm(N, axis=1, keepdims=True); l[l == 0] = 1; N = N / l
     if a.flat:
         t = I.reshape(-1, 3); fn = np.cross(P[t[:, 1]] - P[t[:, 0]], P[t[:, 2]] - P[t[:, 0]])
         fl = np.linalg.norm(fn, axis=1, keepdims=True); fl[fl == 0] = 1; fn /= fl
+        for k, (dp, dn) in morphs.items():
+            Q = (P + dp)[I].reshape(-1, 3, 3); f2 = np.cross(Q[:, 1] - Q[:, 0], Q[:, 2] - Q[:, 0]); f2 /= np.maximum(np.linalg.norm(f2, axis=1, keepdims=True), 1e-12)
+            morphs[k] = (dp[I], np.repeat(f2 - fn, 3, 0))
         P, UV, C = P[I], UV[I], C[I]; N = np.repeat(fn, 3, 0)
         if skin is not None: skin = skin[I]
         I = np.arange(len(P))
@@ -721,7 +760,8 @@ def convert_gltf(src, dst, a):
         mat = build_material(g, ps, at_, a) if not a.bake_colors and not a.color else None
         Ik = I.reshape(-1, 3)[tri_part == k].reshape(-1); used, Ik = np.unique(Ik, return_inverse=True) if several else (np.arange(len(P)), I)
         dk = any(p['double'] for p in ps); sk = skin[used] if skin is not None else None
-        write_arcm(tmp if k else dst, P[used], N[used], C[used], UV[used], Ik.reshape(-1), sk, png, dk, material=mat, glow=glow_mask_png(a), quiet=several)
+        mb, nmorph = morph_block(P, morphs, used) if morphs else (None, 0)
+        write_arcm(tmp if k else dst, P[used], N[used], C[used], UV[used], Ik.reshape(-1), sk, png, dk, material=mat, glow=glow_mask_png(a), quiet=several, morphs=mb)
         op = ps[0]['opacity']
         if several or op < 1:
             names.append(look_name(g, ps, names)); d = b''
@@ -740,6 +780,7 @@ def convert_gltf(src, dst, a):
         else: one = tdesc + mdesc + ('opacity %.2f  ' % op if op < 1 else '')
     if blob:
         with open(dst, 'ab') as f: f.write(blob)
+    if morphs: print('  %d shapes (arc_mesh_set_morph): %s' % (len(morphs), ', '.join(morphs)))
     if several: print_bounds(np.asarray(P, np.float64))
     lo, hi = P.min(0), P.max(0)
     print('%-24s %6d verts %6d tris  %s%s size %.2f x %.2f x %.2f' % (os.path.basename(dst), len(P), len(I) // 3, '%d parts  ' % len(groups) if several else one,
@@ -802,6 +843,7 @@ def write_arca(path, rig, files, a):
         for ai, an in enumerate(anims):
             cname = stem if len(anims) == 1 else '%s:%s' % (stem, an.get('name', str(ai)))
             chans, dur = {}, 0.0
+            if any(ch['target'].get('path') == 'weights' for ch in an['channels']): print('  note: %s animates morph weights; an .arca holds bones only (set them from the game: arc_mesh_set_morph)' % cname)
             for ch in an['channels']:
                 tn = ch['target'].get('node')
                 if tn is None: continue
@@ -829,6 +871,13 @@ def write_arca(path, rig, files, a):
             for fi in range(1, frames):   # same quaternion hemisphere as the previous frame (smooth lerps)
                 d = (keys[fi, :, 3:7] * keys[fi - 1, :, 3:7]).sum(1); keys[fi, d < 0, 3:7] *= -1
             loop = 1 if np.abs(keys[0] - keys[-1]).max() < 1e-3 else 0
+            top = next((k for k in range(nj) if (k, 'translation') in chans), None)
+            if not loop and top is not None:   # 0.10.64 a walk that travels loops too: the same pose, further on over level ground
+                d = np.abs(keys[0] - keys[-1]); d[top, 0:3] = 0; M = np.asarray(rig['root'], np.float64)
+                p = parents[top]; chain = []
+                while p >= 0: chain.append(p); p = parents[p]
+                for c in reversed(chain): M = M @ trs_mat(*rest[c])
+                if d.max() < 1e-2 and abs((M[:3, :3] @ (keys[-1, top, 0:3] - keys[0, top, 0:3]).astype(np.float64))[1]) < 0.02: loop = 1
             clips.append((cname, frames, loop, keys))
             print('  clip %-16s %3d frames  %.2f s  %d channels%s' % (cname, frames, dur, len(chans), '  (loops)' if loop else ''))
     with open(path, 'wb') as o:
@@ -980,6 +1029,7 @@ def main():
     ap.add_argument('--axm', action='store_true')
     ap.add_argument('--v2', action='store_true', help='write .arcm version 2 (36-byte vertices) for ARC 0.4')
     ap.add_argument('--one-material', action='store_true', help='0.10.61: pack every material into one part (as before 0.10.61: one draw call, textures side by side) instead of a part for each')
+    ap.add_argument('--no-morphs', action='store_true', help='0.10.64: leave out the morph targets (shape keys)')
     ap.add_argument('--no-material', action='store_true', help='leave out normal/metal-roughness/emissive maps (the pre-0.6 look)')
     ap.add_argument('--no-pbr', action='store_true', help='keep maps but light the mesh the plain way (no metal highlights/reflections)')
     ap.add_argument('--metallic', type=float, default=None); ap.add_argument('--roughness', type=float, default=None)
