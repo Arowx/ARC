@@ -2,6 +2,17 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.55 — 26 Dec 2026: controller rumble, and haze in the FPS template
+
+- **`arc_pad_rumble(pad, low, high, seconds)`**: the heavy and the light motor, fading out by itself. Several at once: the strongest
+  counts. Pad -1 is the pad the player is using, so a pad on the desk stays still for someone on keyboard and mouse. Nothing shakes
+  while ARC has the game paused, during loading or a replay, in the background, or after the game closes. `arc_pad_rumble_stop`.
+- **`arc_set_rumble(strength)`**: the player's setting, 0 to 1. **`arc_pad_in_use()`**: the pad used last, or -1 (also for choosing
+  button prompts). `ARC_HAS_RUMBLE`. Windows: XInput pads; Linux: evdev pads it may write to; web: browsers with dual-rumble.
+- Agents: `pad N rumble LOW HIGH SECONDS`; `pads[].rumble_low`, `rumble_high`, `input.pad_in_use` in the dump.
+- **FPS template (Scrap Yard):** dusty evening air that the sun and lamps shine through, and rumble for shots, hits, explosions, landing,
+  power-ups and the low-health heartbeat. Tunables `haze` and `rumble` (0 = off).
+
 ## 0.10.54 — 25 Dec 2026: haze: light shafts, lit fog, ground mist
 
 - **`arc_set_haze`: air that catches the light.** Sunbeams through windows and trees, cones under spot lamps, a glow round point lamps, all

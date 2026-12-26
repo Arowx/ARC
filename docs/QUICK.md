@@ -36,7 +36,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Random numbers (deterministic, PCG32)](api/random-numbers.md) - 13 names
 - [Memory](api/memory.md) - 28 names
 - [App, time and the main loop](api/app-time-and-the-main-loop.md) - 37 names
-- [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 36 names
+- [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 41 names
 - [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md) - 4 names
 - [JSON writer (for dump() and tools)](api/json-writer.md) - 14 names
 - [Colours, meshes and materials](api/graphics-meshes.md) - 44 names
@@ -251,6 +251,11 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_pad_released`
 - `arc_pad_axis_of`
 - `arc_pad_first` - the pad the ARC_PAD_* keys and arc_pad_axis read (-1: none)
+- `arc_pad_in_use` - 0.10.55 The pad the player is using: the last one with a button down or a stick pushed; -…
+- `arc_pad_rumble` - 0.10.55 Rumble.
+- `arc_pad_rumble_stop` - -1: every pad
+- `arc_set_rumble` - the player's setting: 1 as asked (default), 0 off.
+- `arc_rumble` - the setting
 - `arc_pad_any_pressed` - a pad on which a button went down this tick ("press A to join"), -1: none
 - `arc_touch_mode` - Touch (web): the first finger drives the mouse and MOUSE_LEFT.
 - `ARC_TOUCH_MAX` _(macro)_ - Multi-touch (0.10.11): every finger, read in tick() like the keys, recorded and replayed…

@@ -40,6 +40,8 @@
   0.10.51: `add_flash` (a light that dies away, with a ring on the floor), `G.punch` (field of view kick), `G.roll` (lean into a
   sidestep), `G.dip` (landing), `G.hit_stop` (robots hold still for 4 ticks after a head shot, a combo kill or a barrel; you never
   do), `G.hurt_fx` (colour fringes), flying cases, dust, a heartbeat at 25 health. All of it lives in `G`, so rewinding shows the same.
+- **Rumble** (0.10.55): `rumble(heavy, light, seconds)` shakes the pad in use: shots, hits taken, barrels by distance, landing,
+  power-ups and the heartbeat. The `rumble` tunable is its strength (0 = off); an options menu would set that.
 - **Power-ups** (`POWERS[]`: name, title, colour, ticks): triple shot, blast rounds, rapid fire and rail gun run for 12 to 15 s of a wave and
   stack; DAMAGE +25% (up to 6) and MAGAZINE +6 (up to 4) last the run. Every 4th kill drops a timed one (`DROP_EVERY`); after a
   wave an upgrade falls from the sky, the two in turn. A new one: a row in `POWERS`, and its effect in `fire()`,
@@ -58,6 +60,9 @@
     follows at the next start; for a change while playing set `light_baked = false`. Barrels, robots and the gun are lit by it but
     aren't in it: keep things that move or blow up out of `draw_level`.
   - `.ssao` with `.ssao_ambient`: corners darken in the shade and stay clean in the sun.
+  - `arc_set_haze` (0.10.54): dusty air near the ground that the sun and lamps shine through, cut by the walls' shadows. It hides robots
+    a little: keep `density` and `lamps` low enough to see one standing under a lamp. The `haze` tunable scales it; 0 leaves it out,
+    which is also the first thing to try on a slow machine.
   - A night yard: a dark sky, a dim blue sun, and the lamps do the rest.
 - **Assets:** made with Ludo (ludo.ai) and imported with `tools/arc_import.py`:
 
@@ -76,7 +81,7 @@
 - **Agent commands:** `look YAW [PITCH]` (degrees), `fire`, `reload_gun` (`reload` is ARC's own asset reload), `tp X Z`, `spawn_at X Z [walker|drone]`
   (awake at once), `barrel X Z`, `wave N`, `clear`, `health N`, `ammo MAG [RESERVE]`, `freeze` (enemies hold still),
   `power KIND` (take it), `drop KIND X Z [HEIGHT]`, `god`, `restart`. KIND: triple, blast, rapid, rail, damage, mag. Mouse look only works while the mouse is captured, so `look` holds in scripted runs.
-- **Tunables:** `speed`, `sensitivity`, `fov` (degrees), `damage`, `fire_rate`, `enemy_speed`.
+- **Tunables:** `speed`, `sensitivity`, `fov` (degrees), `damage`, `fire_rate`, `enemy_speed`, `haze`, `rumble`.
 - **High score:** kept with `arc_save("best")`.
 - **Tests:** `tests/acceptance.md` has ten blocks: power-ups, drops, light, mouse look, moving, shooting, ammo, robots fighting back and death, barrels
   and pickups, waves and `state_check`.

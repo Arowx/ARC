@@ -19,7 +19,7 @@
  *                    walker plasma is a slow projectile. Targets (bodies, heads, drones, barrels, you) are set each
  *                    tick; the walls come from MAP through blocks().
  *   light            a low sun, wall lamps (add_lamps) and light that bounces off the level (light_grid, baked once from
- *                    draw_level at the start): see NOTES.md, "Light".
+ *                    draw_level at the start), and dusty air they shine through (arc_set_haze): see NOTES.md, "Light".
  *   power-ups        POWERS: triple shot, blast rounds, rapid fire and rail gun for a while (they stack), damage and
  *                    magazine upgrades for the run. Dropped by every DROP_EVERY-th kill; an upgrade falls after each wave.
  *   juice            gun bob, sway, kick and flying cases; recoil, a lean, a landing dip and a field of view kick on
@@ -32,7 +32,7 @@
  *   command()        agent commands: look YAW [PITCH], fire, reload_gun, tp X Z, spawn_at X Z [walker|drone],
  *                    barrel X Z, wave N, clear, health N, ammo MAG [RESERVE], power KIND, drop KIND X Z [HEIGHT],
  *                    freeze, god, restart. KIND: triple blast rapid rail damage mag.
- *   arc_var          tunables: speed, sensitivity, fov, damage, fire_rate, enemy_speed.
+ *   arc_var          tunables: speed, sensitivity, fov, damage, fire_rate, enemy_speed, haze, rumble (0 = off).
  * Grow it: more guns (a row in a table like KINDS, switched with 1-3), a level per wave (MAP strings), doors,
  * a minimap from MAP, online co-op (docs/MULTIPLAYER.md).
  */
@@ -149,8 +149,8 @@ typedef struct {
 } Game;
 static Game G;
 
-static float *SPEED, *SENS, *FOV, *DAMAGE, *FIRE_RATE, *ENEMY_SPEED;
-static float v_speed, v_sens, v_fov, v_damage, v_rate, v_espeed;
+static float *SPEED, *SENS, *FOV, *DAMAGE, *FIRE_RATE, *ENEMY_SPEED, *HAZE, *RUMBLE;
+static float v_speed, v_sens, v_fov, v_damage, v_rate, v_espeed, v_haze, v_rumble;
 static arc_mesh m_floor, m_wall, m_crate, m_barrel, m_walker, m_drone, m_gun, m_pickup[2], m_ball, m_hood, m_cage;
 static arc_anim a_walker; static int clip_idle = -1, clip_walk = -1, clip_shoot = -1, clip_punch = -1, clip_hit = -1, clip_death = -1;
 static arc_sound s_shot, s_hit, s_boom, s_hurt, s_pickup, s_reload, s_plasma, s_wave, s_empty, s_power, s_combo, s_rail, s_beat, s_blast;
@@ -223,6 +223,7 @@ static void play_at(arc_sound s, float vol, arc_v3 p) {   /* panned and quieter 
     float pan = dist > 0.01f ? arc_clampf(arc_v3_dot(d, right_of(G.yaw)) / dist, -1, 1) * 0.7f : 0;
     arc_play_var(s, vol / (1.0f + dist * 0.08f), pan, 0.08f);
 }
+static void rumble(float heavy, float light, float seconds) { arc_pad_rumble(-1, heavy, light, seconds); }   /* the pad in use; nothing on keyboard and mouse */
 static void shake(float amount) { arc_cam_rig_shake(&rig, amount); }
 static int mag_size(void) { return MAG + 6 * G.mag_up; }
 static int shot_damage(void) { return (int)(*DAMAGE * (1.0f + 0.25f * (float)G.dmg_up) * (G.power[PW_RAIL] > 0 ? 3.0f : 1.0f) + 0.5f); }
@@ -263,7 +264,7 @@ static void take_power(int kind) {
     G.got = kind; G.got_t = 110; G.punch += 7;
     arc_v3 c = arc_v3_add(G.pos, arc_v3_make(0, 0.8f, 0));
     arc_fx fx = FX_PICK; fx.color = POWERS[kind].rgb; fx.color_end = POWERS[kind].rgb; arc_fx_burst(&fx, c, arc_v3_make(0, 1, 0), 40);
-    add_flash(c, POWERS[kind].rgb, 5, 9, 7, 28);
+    add_flash(c, POWERS[kind].rgb, 5, 9, 7, 28); rumble(0.2f, 0.6f, 0.3f);
     arc_play(s_power, 0.55f, 0);
     arc_event("power", "\"kind\":\"%s\"", POWERS[kind].name);
 }
@@ -411,6 +412,7 @@ static void fire(void) {
     arc_fx_burst(&FX_MUZZLE, from, dir, 0);
     arc_fx_burst(&FX_CASE, arc_v3_add(arc_v3_add(eye, arc_v3_scale(dir, 0.4f)), arc_v3_make(0, -0.15f, 0)), arc_v3_add(arc_v3_scale(right_of(G.yaw), 0.8f), arc_v3_make(0, 0.9f, 0)), 0);
     shake(rail ? 0.2f : blast ? 0.12f : 0.08f);
+    rumble(rail ? 0.7f : blast ? 0.35f : 0.0f, rail ? 0.8f : rapid ? 0.25f : 0.4f, rail ? 0.28f : 0.09f);
     arc_play_var(rail ? s_rail : s_shot, 0.35f, 0, 0.06f);
     if (blast) arc_play_var(s_shot, 0.25f, 0, 0.3f);
     if (G.mag == 0) start_reload();
@@ -432,6 +434,7 @@ static void fire_plasma(Enemy *e, int i) {
 static void hurt_player(int dmg, arc_v3 from) {
     if (G.god || G.phase >= PHASE_DYING) return;
     G.health -= dmg; G.hurt_flash = 20; G.hurt_fx = 1; shake(0.25f + 0.02f * (float)dmg);
+    rumble(arc_minf(0.45f + 0.015f * (float)dmg, 1), 0.5f, 0.3f);
     G.hurt_dir = arc_atan2f(from.x - G.pos.x, from.z - G.pos.z); G.hurt_dir_t = 60;
     play_at(s_hurt, 0.7f, G.pos);
     if (G.health <= 0) {
@@ -498,7 +501,8 @@ static void explode_barrel(int i) {
     }
     float dp = arc_v3_len(arc_v3_sub(arc_v3_add(G.pos, arc_v3_make(0, 1, 0)), c));
     if (dp < R && los(c, eye_pos())) hurt_player((int)(60.0f * (1.0f - dp / R)) + 5, c);
-    shake(dp < 12 ? 0.9f - dp * 0.05f : 0.2f); if (dp < 12) { G.punch += 8.0f * (1.0f - dp / 12.0f); G.hurt_fx = arc_maxf(G.hurt_fx, 0.7f * (1.0f - dp / 12.0f)); }
+    shake(dp < 12 ? 0.9f - dp * 0.05f : 0.2f); if (dp < 16) rumble(1.0f - dp / 16.0f, 0.6f * (1.0f - dp / 16.0f), 0.55f);
+    if (dp < 12) { G.punch += 8.0f * (1.0f - dp / 12.0f); G.hurt_fx = arc_maxf(G.hurt_fx, 0.7f * (1.0f - dp / 12.0f)); }
     for (int k = 0; k < MAX_BARRELS; k++) if (G.b[k].on && arc_v3_len(arc_v3_sub(G.b[k].p, b->p)) < R) light_barrel(k, 9 + k % 4);
 }
 
@@ -507,6 +511,7 @@ static void init(void) {
     SPEED = arc_var("speed", &v_speed, 5.0f); SENS = arc_var("sensitivity", &v_sens, 1.0f);
     FOV = arc_var("fov", &v_fov, 75.0f); DAMAGE = arc_var("damage", &v_damage, 20.0f);
     FIRE_RATE = arc_var("fire_rate", &v_rate, 5.0f); ENEMY_SPEED = arc_var("enemy_speed", &v_espeed, 1.0f);
+    HAZE = arc_var("haze", &v_haze, 1.0f); RUMBLE = arc_var("rumble", &v_rumble, 1.0f);   /* 0 = off */
     m_floor = arc_mesh_plane(0xFFFFFF, 1, 0xFFFFFF); arc_mesh_set_name(m_floor, "floor");
     arc_mesh_set_texture(m_floor, arc_texture_load_ex("assets/textures/floor.jpg", ARC_TEX_MESH));
     m_wall = arc_mesh_cube(0xFFFFFF); arc_mesh_set_name(m_wall, "wall");   /* a unit cube, drawn 2 x 3 x 2 with the scrap texture */
@@ -601,7 +606,7 @@ static void tick_player(float dt) {
     if (G.on_ground && (arc_key_pressed(ARC_KEY_SPACE) || arc_pad_pressed(0, ARC_PAD_A))) { G.vy = 6.0f; G.on_ground = false; }
     if (!G.on_ground) {
         G.vy -= 18.0f * dt; G.pos.y += G.vy * dt;
-        if (G.pos.y <= 0) { G.pos.y = 0; G.dip = arc_clampf(-G.vy * 0.018f, 0, 0.16f); G.vy = 0; G.on_ground = true; G.bob_t += 0.6f; }
+        if (G.pos.y <= 0) { G.pos.y = 0; G.dip = arc_clampf(-G.vy * 0.018f, 0, 0.16f); G.vy = 0; G.on_ground = true; G.bob_t += 0.6f; rumble(0.25f, 0, 0.1f); }
     }
     /* gun bob, sway and pull back near walls (looks, kept in G so rewinds show the same frame) */
     G.bob_w = arc_lerpf(G.bob_w, G.on_ground && wl > 0.1f ? (sprint ? 1.6f : 1.0f) : 0.0f, 0.15f);
@@ -774,7 +779,7 @@ static void tick_world(void) {
 }
 
 static void tick(void) {
-    float dt = arc_dt();
+    float dt = arc_dt(); arc_set_rumble(*RUMBLE);
     G.shown_score += ((float)G.score - G.shown_score) * 0.2f; if (fabsf((float)G.score - G.shown_score) < 1) G.shown_score = (float)G.score;
     if (G.hurt_flash > 0) G.hurt_flash--;
     if (G.hit_marker > 0) G.hit_marker--;
@@ -789,7 +794,7 @@ static void tick(void) {
     for (int i = 0; i < MAX_POPS; i++) if (G.pop[i].life && ++G.pop[i].t >= G.pop[i].life) G.pop[i].life = 0;
     for (int i = 0; i < MAX_FLASHES; i++) if (G.fl[i].life && ++G.fl[i].t >= G.fl[i].life) G.fl[i].life = 0;
     if (G.banner % 5 == 0) arc_fx_burst(&FX_DUST, arc_v3_add(G.pos, arc_v3_make(0, 1.6f, 0)), arc_v3_make(1, 0.1f, 0), 0);
-    if (G.health > 0 && G.health <= 25 && G.phase < PHASE_DYING && G.banner % 50 == 0) arc_play(s_beat, 0.8f, 0);
+    if (G.health > 0 && G.health <= 25 && G.phase < PHASE_DYING && G.banner % 50 == 0) { arc_play(s_beat, 0.8f, 0); rumble(0.3f, 0, 0.14f); }
     if (G.phase == PHASE_OVER) {
         if (arc_key_pressed(ARC_KEY_R) || arc_key_pressed(ARC_KEY_ENTER) || arc_pad_pressed(0, ARC_PAD_START)) reset();
     } else if (G.phase == PHASE_DYING) {
@@ -1029,6 +1034,9 @@ static void draw(float alpha) {
     arc_set_fog(0xC08858, 22, 70);
     arc_set_light(arc_v3_make(-0.75f, 0.62f, 0.45f), 0xFFC890, 0x586078);   /* a low evening sun */
     arc_set_shadows(arc_v3_make(G.pos.x, 0, G.pos.z), 22, 2048);
+    /* the air: dust that the low sun and the lamps shine through (0.10.54), thickest near the ground */
+    arc_haze air = { .density = 0.028f * *HAZE, .rgb = 0xFFE0C0, .height = 0.3f, .falloff = 1.1f, .sun = 0.75f, .lamps = 1.3f, .ambient = 0.2f, .forward = 0.35f, .distance = 30, .steps = 16 };
+    arc_set_haze(*HAZE > 0 ? &air : NULL);
     add_lamps();
     if (!light_baked) { arc_light_grid_bake(light_grid, draw_level, NULL); light_baked = true; }   /* once: from MAP, with the sun, sky and lamps */
     if (arc_light_grid_ready(light_grid)) arc_set_light_grid(light_grid, 1);

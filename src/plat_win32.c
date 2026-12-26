@@ -120,7 +120,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             { if (ri.data.mouse.lLastX || ri.data.mouse.lLastY) W.raw_seen = true; if (W.raw_seen) arc__input_mouse_rel((float)ri.data.mouse.lLastX, (float)ri.data.mouse.lLastY); }
         }
         return DefWindowProcW(h, msg, wp, lp);
-    case WM_SETFOCUS: case WM_MOVE: w_apply_capture(); return 0;
+    case WM_SETFOCUS: arc__input_focus(true); w_apply_capture(); return 0;
+    case WM_MOVE: w_apply_capture(); return 0;
     case WM_ACTIVATEAPP:   /* 0.10.28: the desktop's mode while another app has the focus, ours again when back */
         if (W.mode_on && !wp && !W.mode_away) { ChangeDisplaySettingsExW(W.mode_dev, NULL, NULL, 0, NULL); W.mode_away = true; ShowWindow(h, SW_MINIMIZE); }
         else if (W.mode_on && wp && W.mode_away) {
@@ -132,7 +133,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return DefWindowProcW(h, msg, wp, lp);
     case WM_MOUSEWHEEL: arc__input_wheel((float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA); return 0;
-    case WM_KILLFOCUS: arc__input_clear();
+    case WM_KILLFOCUS: arc__input_clear(); arc__input_focus(false);
         if (W.cap_on) { W.cap_on = false; ClipCursor(NULL); while (ShowCursor(TRUE) < 0) {} RAWINPUTDEVICE rid = { 0x01, 0x02, RIDEV_REMOVE, NULL }; RegisterRawInputDevices(&rid, 1, sizeof rid); }
         return 0;
     case WM_CHAR: {                                       /* typed text, UTF-16 (pairs for characters past U+FFFF) */
@@ -154,13 +155,15 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 typedef struct { WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; } xi_pad;
 typedef struct { DWORD packet; xi_pad pad; } xi_state;
 typedef DWORD (WINAPI *xi_get_fn)(DWORD, xi_state *);
-static struct { xi_get_fn get; bool on[4]; double next_scan[4]; bool tried; } XI;
+typedef struct { WORD low, high; } xi_vibration;              /* 0.10.55: XINPUT_VIBRATION (left = heavy motor, right = light) */
+typedef DWORD (WINAPI *xi_set_fn)(DWORD, xi_vibration *);
+static struct { xi_get_fn get; xi_set_fn set; bool on[4]; double next_scan[4]; bool tried; } XI;
 static float xi_stick(SHORT v) { float x = v < 0 ? (float)v / 32768.0f : (float)v / 32767.0f; return fabsf(x) < 0.08f ? 0.0f : x; }
 static void xi_poll(double now) {
     if (!XI.tried) {
         XI.tried = true;
         const char *dlls[] = { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" };
-        for (int i = 0; i < 3 && !XI.get; i++) { HMODULE m = LoadLibraryA(dlls[i]); if (m) XI.get = (xi_get_fn)(void *)GetProcAddress(m, "XInputGetState"); }
+        for (int i = 0; i < 3 && !XI.get; i++) { HMODULE m = LoadLibraryA(dlls[i]); if (m) { XI.get = (xi_get_fn)(void *)GetProcAddress(m, "XInputGetState"); XI.set = (xi_set_fn)(void *)GetProcAddress(m, "XInputSetState"); } }
     }
     if (!XI.get) return;
     static const struct { WORD mask; arc_key key; } map[] = {
@@ -181,6 +184,12 @@ static void xi_poll(double now) {
         arc__input_pad_axis(slot, ARC_AXIS_LT, (float)st.pad.lt / 255.0f); arc__input_pad_axis(slot, ARC_AXIS_RT, (float)st.pad.rt / 255.0f);
         arc__input_pad_button(slot, ARC_PAD_LT, st.pad.lt > 127); arc__input_pad_button(slot, ARC_PAD_RT, st.pad.rt > 127);
     }
+}
+
+static void w_pad_rumble(int slot, float low, float high) {   /* 0.10.55 */
+    if (!XI.set || slot < 0 || slot >= 4 || !XI.on[slot]) return;
+    xi_vibration v; v.low = (WORD)(low * 65535.0f + 0.5f); v.high = (WORD)(high * 65535.0f + 0.5f);
+    XI.set((DWORD)slot, &v);
 }
 
 /* ---- waveOut audio on its own thread ---- */
@@ -404,7 +413,7 @@ static const char *w_key_label(arc_key k) {
 }
 static bool w_mouse_raw(void) { return W.cap_on && W.raw_seen; }   /* 0.10.27 */
 static const arc__platform plat_win32 = { "win32", w_init, w_poll, w_present, w_shutdown, w_time, w_sleep,
-                                          w_set_icon, w_toggle_fullscreen, w_fullscreen, NULL, NULL, NULL, w_mouse_capture, w_mouse_captured, &w_threads, w_key_label, w_mouse_raw, w_set_size, w_display_modes, w_display_current, w_fullscreen_mode, w_set_vsync };
+                                          w_set_icon, w_toggle_fullscreen, w_fullscreen, NULL, NULL, NULL, w_mouse_capture, w_mouse_captured, &w_threads, w_key_label, w_mouse_raw, w_set_size, w_display_modes, w_display_current, w_fullscreen_mode, w_set_vsync, w_pad_rumble };
 
 int main(int argc, char **argv) {
     /* make stdout line-buffered so agents see ARC lines immediately even when piped */

@@ -51,7 +51,7 @@ Pass commands with `--cmd "a; b"`, `--script file.txt`, or interactively with `-
 | `tap K [N]` | hold K for N ticks (default 1) |
 | `mouse X Y` / `click [LEFT\|RIGHT]` | move the mouse / click it |
 | `tap PAD_A` / `axis LX 0.5` | gamepad buttons (`PAD_A`..`PAD_GUIDE`) and axes (`LX LY RX RY LT RT`; `axis LX 0` lets go) |
-| `pad N connect` / `pad N press A` / `pad N release A` / `pad N axis LX 0.5` / `pad N disconnect` | 0.10.5: pad N of several (couch multiplayer: `arc_pad_down(N, ARC_PAD_A)`, `arc_pad_axis_of`); `dump` lists `pads` |
+| `pad N connect` / `pad N press A` / `pad N release A` / `pad N axis LX 0.5` / `pad N rumble 1 0.5 0.3` / `pad N disconnect` | 0.10.5: pad N of several (couch multiplayer: `arc_pad_down(N, ARC_PAD_A)`, `arc_pad_axis_of`); `dump` lists `pads` |
 | `type TEXT` | typed text, read by the game as `arc_text_input()` next tick |
 | `touch on` / `touch off` | report the pointer as a finger (`arc_touch_mode()`) |
 | `touch down ID X Y` / `touch move ID X Y` / `touch up ID` | 0.10.11 multi-touch: fingers by id (`arc_touch_get`; the first one is also the mouse); `dump.input.touches`, `input.touch[id=1].x` |
@@ -547,6 +547,10 @@ wall behind a crate: a smaller `.spacing` (a probe sits close behind it). Check
 only where the light is ambient. It shows most in shade and indoors, least in full sun; that is right, don't raise the radius to
 bring it back. `arc_set_real_falloff(true)` before adding lamps makes them fade as real ones do: `intensity` is then the
 brightness 1 unit away, so start from about range^2 / 6 times the old intensity, and turn on `.tonemap`. `samples/shading` shows both.
+
+**Rumble (0.10.55):** `arc_pad_rumble(-1, low, high, seconds)` shakes the pad in use (none on keyboard and mouse), fading out by itself;
+multiplayer: the player's own pad number. Small and short for what happens often (a shot: `0, 0.3f, 0.08f`), the heavy motor for big
+things (a blast: `1, 0.6f, 0.5f`). Give players `arc_set_rumble(0..1)` in the options. Check `pads[].rumble_low` / `rumble_high`.
 
 **Haze and light shafts (0.10.54):** `arc_set_haze(&(arc_haze){ .density = 0.05f })` in `init()` makes the air catch the light: beams through
 windows and trees, cones under spot lamps, glows round point lamps. For mist on the ground add `.height`, `.falloff = 1`, `.noise = 0.6f`
