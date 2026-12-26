@@ -612,6 +612,9 @@ def skin_weights(J, Wt):
 def convert_gltf(src, dst, a):
     np = need_np()
     g = GLTF(src)
+    if g.j.get('images') or a.normal_map or a.normal_from_height or a.orm_map or a.emissive_map or a.glow_mask:
+        try: import PIL.Image  # noqa
+        except ImportError: sys.exit('%s has textures, and reading them needs Pillow: python -m pip install numpy pillow' % src)
     parts, skin_index, skinned_nodes = gather_gltf(g, a)
     groups = split_looks(g, parts, a) if not a.axm else [parts]
     parts = [p for ps in groups for p in ps]   # each group's vertices and triangles in one run
