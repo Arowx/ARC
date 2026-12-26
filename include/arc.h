@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.59"
-#define ARC_VERSION_NUM 1059  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.60"
+#define ARC_VERSION_NUM 1060  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -3021,6 +3021,7 @@ typedef struct arc_cam_rig {
     float zoom_now, pitch_now; arc_v2 drag_last; bool dragging, mouse_seen;   /* 0.10.36 RTS */
     bool started;
     float blend_left, blend_len; arc_camera blend_from;
+    bool look_invert;         /* 0.10.60 FIRST: look_pending with up and down swapped, for a game with an "invert look" option */
 } arc_cam_rig;
 ARC_API void arc_cam_rig_set_world(arc_cworld cw, arc_physics phys, uint32_t phys_mask, bool (*grid_blocks)(int x, int z, void *user), void *user, float cell);   /* for every rig */
 ARC_API void arc_cam_rig_update(arc_cam_rig *r, float dt);            /* lag, collision, blend and shake */

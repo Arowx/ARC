@@ -10,7 +10,7 @@
   (`arc_shots_save` / `_load`), so rewind, seek and the timeline see plasma bolts mid-air. Keep `G` pointer-free.
 - **Looking and moving:** the camera is an `arc_cam_rig` of kind `ARC_RIG_FIRST` at `eye_pos()` with `G.yaw` /
   `G.pitch`; yaw 0 looks along +z (`fwd_flat`), right is `(-cos yaw, 0, sin yaw)` (`right_of`). A click captures the
-  mouse (`arc_mouse_capture`; that click doesn't fire), ESC lets go. `arc_app.physical_keys` (0.10.26) makes WASD
+  mouse (`arc_mouse_capture`; that click doesn't fire), ESC opens the menu and lets go. `arc_app.physical_keys` (0.10.26) makes WASD
   mean the keys' positions, so AZERTY and QWERTZ keyboards move the same way; show key prompts with `arc_key_label`.
   0.10.27: `rig.look_pending` makes the camera (and `draw_gun`) add `arc_mouse_pending()` each frame, so the view
   turns every frame on 120-144 Hz screens while `G.yaw` still changes only in `tick()` (shots use the tick's aim). Walls stop the player with three probes per axis
@@ -41,7 +41,7 @@
   sidestep), `G.dip` (landing), `G.hit_stop` (robots hold still for 4 ticks after a head shot, a combo kill or a barrel; you never
   do), `G.hurt_fx` (colour fringes), flying cases, dust, a heartbeat at 25 health. All of it lives in `G`, so rewinding shows the same.
 - **Rumble** (0.10.55): `rumble(heavy, light, seconds)` shakes the pad in use: shots, hits taken, barrels by distance, landing,
-  power-ups and the heartbeat. The `rumble` tunable is its strength (0 = off); an options menu would set that.
+  power-ups and the heartbeat. The `rumble` tunable is its strength (0 = off); the options menu sets it.
 - **Power-ups** (`POWERS[]`: name, title, colour, ticks): triple shot, blast rounds, rapid fire and rail gun run for 12 to 15 s of a wave and
   stack; DAMAGE +25% (up to 6) and MAGAZINE +6 (up to 4) last the run. Every 4th kill drops a timed one (`DROP_EVERY`); after a
   wave an upgrade falls from the sky, the two in turn. A new one: a row in `POWERS`, and its effect in `fire()`,
@@ -50,8 +50,11 @@
   and the light grid's strength go down with it in `draw()`, and what is left is the robots' eyes (`draw_eyes`), shots and drops. Night vision
   (`PW_NIGHT`) comes down near the player (`open_spot`) and is the first thing kills drop until you have some; it ends with the wave.
   The grid is always baked with everything lit (`light_baked`).
-- **Full-screen shaders** (0.10.58): two small text files in `assets/shaders`, put in `arc_post.shaders` only while they do something, in the
-  order goggles, then hurt. `night.arcshader` (param `on`: the iris): `draw()` raises the exposure while it is on, since a shader can't bring
+- **The menu** (0.10.60): `G.menu`; `tick()` stops at it, so everything stands still. ESC or START opens it (`menu_open` lets go of the
+  mouse), `tick_menu` draws it with ARC's UI kit. An option is a field in `Options`, a line each in `options_now` and `options_apply`, and a
+  widget; change `version` when the struct changes, and older saved ones are left alone. Saved as `options` with `arc_save`.
+- **Full-screen shaders** (0.10.58): three small text files in `assets/shaders`, put in `arc_post.shaders` only while they do something, in the
+  order goggles, hurt, then `pause.arcshader` (the blur behind the menu). `night.arcshader` (param `on`: the iris): `draw()` raises the exposure while it is on, since a shader can't bring
   back what is already black, lowers it for a shot's flash, and makes robots glow (`heat`). `hurt.arcshader` (params `hit`, `low`) leaves
   the middle clear to aim through. Try numbers live: `shader hurt low 1`; or run with `--hot` and save the file.
 - **Combo:** kills within 3 s of each other score x2, x3 ... x5 (`COMBO_TICKS`).
@@ -91,5 +94,5 @@
   `power KIND` (take it), `drop KIND X Z [HEIGHT]`, `god`, `restart`. KIND: triple, blast, rapid, rail, night, damage, mag. Mouse look only works while the mouse is captured, so `look` holds in scripted runs.
 - **Tunables:** `speed`, `sensitivity`, `fov` (degrees), `damage`, `fire_rate`, `enemy_speed`, `haze`, `rumble`.
 - **High score:** kept with `arc_save("best")`.
-- **Tests:** `tests/acceptance.md` has a block for each feature: power-ups, drops, light, lights out, being hurt, rumble, mouse look, moving, shooting, ammo, robots fighting back and death, barrels
+- **Tests:** `tests/acceptance.md` has a block for each feature: power-ups, drops, light, lights out, being hurt, the menu, options, rumble, mouse look, moving, shooting, ammo, robots fighting back and death, barrels
   and pickups, waves and `state_check`.

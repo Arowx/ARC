@@ -2,6 +2,16 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.60 — 26 Dec 2026: a pause and options menu in the FPS template
+
+- **ESC or START opens a menu** in Scrap Yard, with the game standing still and out of focus behind it: resume, options, restart, quit
+  (the last two ask first). By mouse, keys or gamepad.
+- **Options, kept for the next run:** look speed, invert, field of view, effects and music volume, screen shake, rumble, dusty air, full
+  screen, vsync. What the command line sets (`--set sensitivity=2`, `--fullscreen`) goes before what was saved.
+- **Web:** a browser keeps ESC to itself while the mouse is captured; the game now gets it all the same, once the capture is gone.
+- Fixed: `--save-dir a/b` (and a `save_folder` with a folder in it) saved nothing when `a` was not there yet: it is made now.
+- `arc_cam_rig.look_invert`: `look_pending` for a game with an inverted look.
+
 ## 0.10.59 — 26 Dec 2026: lights out in the FPS template
 
 - **Every fourth wave the power fails** in Scrap Yard: the lamps flicker and die, and robots are a pair of red eyes. Night-vision goggles
