@@ -14,6 +14,7 @@ Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at c
 - `arc_mesh_part_count`, `arc_mesh_part`, `arc_mesh_find_part(m, "glass")`, `arc_mesh_add_part`, `arc_mesh_opacity`.
 - Models already imported stay as they are; import them again to get their parts. Models with one material convert to the same bytes.
 - An older ARC reading a file with parts draws its first part only.
+- Fixed after the release: `build.bat test` failed on a PC without Pillow. `mesh2arcm.py` now says so when a textured model needs it.
 
 ## 0.10.60 — 26 Dec 2026: a pause and options menu in the FPS template
 

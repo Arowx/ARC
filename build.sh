@@ -69,7 +69,8 @@ case "$target" in
             python3 tools/test_summary.py build/test.log ;;   # 0.9.1: one line per stage at the end
   test-run) ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY tests/test_core.c src/arc.c -o build/arc_test -lm
             python3 tools/mesh2arcm.py tests/pyramid.obj build/pyramid.arcm >/dev/null
-            python3 tools/mesh2arcm.py tests/toycar.glb build/toycar.arcm --png >/dev/null
+            cp tests/toycar.arcm build/toycar.arcm   # made afresh where Pillow is installed, so the converter is tested too
+            if python3 -c 'import numpy, PIL' 2>/dev/null; then python3 tools/mesh2arcm.py tests/toycar.glb build/toycar.arcm --png >/dev/null; fi
             python3 tools/mesh2arcm.py tests/pyramid.obj build/pyramid.axm --axm >/dev/null
             python3 tools/mesh2arcm.py tests/pyramid.obj build/pyramid_mat.arcm --metallic 1 --roughness 0.25 >/dev/null
             python3 tools/mesh2arcm.py tests/pyramid.obj build/pyramid_v2.arcm --v2 >/dev/null
