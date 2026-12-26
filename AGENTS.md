@@ -505,11 +505,19 @@ check them. Transitions are tried in the order they were made: make the urgent o
 ## Physics (0.9.4)
 
 `arc_physics_create`, static ground (`_add_plane`, `_add_mesh`, `_add_triangles`), bodies with `arc_physics_add`
-(sphere, box, capsule; dynamic, static, kinematic), `arc_physics_step(w, arc_dt())` in tick, then draw each body with
+(sphere, box, capsule, convex hull; dynamic, static, kinematic), `arc_physics_step(w, arc_dt())` in tick, then draw each body with
 `arc_physics_matrix`. It is deterministic, so put `arc_physics_save` / `_load` inside the game's save_state/load_state
 (with the game struct) and rewind, replays and rollback keep working. Use `arc_physics_events` for impact sounds and
 damage, `arc_physics_raycast` for shooting and picking, `arc_physics_draw` while debugging. Put the positions and
 `arc_physics_sleeping` of the bodies a test cares about in `dump()`. `samples/physics/physics.c` shows all of it.
+
+Convex hulls (0.10.62): in `init`, `h = arc_hull_from_mesh(m_rock, (arc_v3){ 0 })` (or `arc_hull_create(points, n)`), then bodies with
+`.shape = ARC_SHAPE_HULL, .hull = h`; draw the same mesh with `arc_physics_matrix`, no scaling. One hull serves many bodies. Every
+size is a hull of its own (`scale`). Make them in the same order for every player and before loading a state: a body
+keeps its hull's number. Push at `arc_physics_center`, not `arc_physics_pos`, to move one without turning it. Hollow things
+(tables, arches) need several hulls. Prefer sphere, box and capsule where they fit: a pair of 32-corner hulls costs about 6 us a
+step, 150 mixed bodies in a heap about 2 ms on one core. Small, very fast things (over about 100 km/h) can still slip through a floor
+of single triangles: give the level a plane underneath, or use a raycast.
 
 Joints (0.9.7): `arc_physics_add_joint` with `ARC_JOINT_HINGE` (doors, wheels, levers: an axis, optional `limit` and
 `motor`) or `ARC_JOINT_BALL` (ropes and chains: a row of small bodies joined end to end). Pivot and axis are world

@@ -1,18 +1,20 @@
 /* ARC sample (0.9.4): deterministic rigid bodies. A pyramid of crates, a pile of balls and capsules, a ramp made of
    triangles, and a spinning kinematic paddle. 0.9.7: joints: a rope of capsules on ball joints hangs from a post, and
    a gate on a hinge with limits swings back and forth on its motor (G reverses it). 0.9.8: F drops a ragdoll (up to 4)
-   onto the pyramid. Click (or SPACE) shoots a ball where the mouse points; R resets; D shows
-   the physics shapes; impacts make a sound scaled by their impulse. Agent commands: `shoot X Y Z` (from the camera
+   onto the pyramid. 0.10.62: convex hulls: H drops a rock or a wedge (a few lie about already). Click (or SPACE) shoots a ball where the mouse points; R resets; D shows
+   the physics shapes; impacts make a sound scaled by their impulse. Agent commands: `rock`, `shoot X Y Z` (from the camera
    toward a point), `ragdoll`, `reset`. dump() reports how many bodies are awake and where the pyramid's top crate is. */
 #include "../../include/arc.h"
 #include <string.h>
 #include <stdlib.h>
 
 #define MAXB 256
-typedef struct { int body[MAXB]; uint8_t shape[MAXB]; arc_v3 size[MAXB]; uint32_t rgb[MAXB]; int n; int top, paddle; float spin; int shots; bool debug; int gate_joint; float gate_dir; int nrag; arc_ragdoll rag[4]; } Game;
+#define ROCKS 5
+typedef struct { int body[MAXB]; uint8_t shape[MAXB], hull[MAXB]; arc_v3 size[MAXB]; uint32_t rgb[MAXB]; int n; int top, paddle; float spin; int shots; bool debug; int gate_joint; float gate_dir; int nrag, rocks; arc_ragdoll rag[4]; } Game;
 static Game G;
 static arc_physics phys;
 static arc_mesh m_cube, m_sphere, m_cyl, m_ramp, m_floor;
+static arc_hull h_rock[ROCKS]; static arc_mesh m_rock[ROCKS];   /* four rocks and a wedge */
 static arc_sound s_hit;
 static arc_camera cam;
 static uint8_t state0[1 << 20]; static size_t state0_n; static Game g0;   /* the starting state, for reset */
@@ -21,6 +23,19 @@ static int add(arc_body_desc d, uint32_t rgb) {
     int b = arc_physics_add(phys, &d); if (!b || G.n >= MAXB) return b;
     G.body[G.n] = b; G.shape[G.n] = (uint8_t)d.shape; G.size[G.n] = d.size; G.rgb[G.n] = rgb; G.n++;
     return b;
+}
+static void make_rocks(void) {   /* points on a lumpy ball; any mesh works too: arc_hull_from_mesh */
+    arc_rng r; arc_rng_seed(&r, 7, 0);
+    for (int k = 0; k < ROCKS; k++) {
+        arc_v3 p[24]; int n = k < ROCKS - 1 ? 10 + k * 4 : 0;
+        for (int i = 0; i < n; i++) p[i] = arc_v3_scale(arc_v3_norm(arc_v3_make(arc_rng_rangef(&r, -1, 1), arc_rng_rangef(&r, -1, 1) * 0.7f, arc_rng_rangef(&r, -1, 1))), arc_rng_rangef(&r, 0.38f, 0.5f));
+        if (!n) { static const arc_v3 wedge[6] = { { 0, 0, 0 }, { 1.2f, 0, 0 }, { 0, 0, 0.7f }, { 1.2f, 0, 0.7f }, { 0, 0.6f, 0 }, { 0, 0.6f, 0.7f } }; for (; n < 6; n++) p[n] = wedge[n]; }
+        h_rock[k] = arc_hull_create(p, n); m_rock[k] = arc_hull_mesh(h_rock[k], 0xFFFFFF); arc_mesh_set_name(m_rock[k], k < ROCKS - 1 ? "rock" : "wedge");
+    }
+}
+static void drop_rock(arc_v3 at) {
+    int k = G.rocks++ % ROCKS, b = add((arc_body_desc){ .shape = ARC_SHAPE_HULL, .hull = h_rock[k], .pos = at, .rot = arc_quat_axis_angle(arc_v3_make(0.6f, 0.8f, 0), (float)G.rocks), .friction = 0.7f }, k < ROCKS - 1 ? 0xA8A090 : 0xC08050);
+    if (b && G.body[G.n - 1] == b) G.hull[G.n - 1] = (uint8_t)k;
 }
 static void shoot_toward(arc_v3 target) {
     arc_v3 dir = arc_v3_norm(arc_v3_sub(target, cam.eye));
@@ -53,6 +68,7 @@ static void init(void) {
     /* a kinematic paddle sweeping the floor */
     G.paddle = add((arc_body_desc){ .type = ARC_BODY_KINEMATIC, .shape = ARC_SHAPE_BOX, .size = { 2.5f, 0.3f, 0.15f }, .pos = { 2, 0.3f, 5 } }, 0xE0E0E0);
     for (int i = 0; i < 8; i++) add((arc_body_desc){ .shape = ARC_SHAPE_BOX, .size = { 0.25f, 0.25f, 0.25f }, .pos = { 0.5f + (i % 4) * 1.0f, 0.25f, 4 + ((float)(i / 4)) * 2.0f }, .mass = 2 }, 0xD0C060);
+    make_rocks(); for (int i = 0; i < 10; i++) drop_rock(arc_v3_make(-8.6f + 0.5f * (float)(i % 5), 4.5f + 0.7f * (float)(i / 5), -3.2f + 0.5f * (float)(i % 3)));
     /* 0.9.7 a rope: 8 capsules on ball joints from the top of a post */
     add((arc_body_desc){ .type = ARC_BODY_STATIC, .shape = ARC_SHAPE_BOX, .size = { 0.15f, 3, 0.15f }, .pos = { -3, 3, 5 } }, 0x8A7050);
     int prev = 0; arc_quat sideways = { 0, 0, 0.70710678f, 0.70710678f };
@@ -78,6 +94,7 @@ static void tick(void) {
         arc_physics_joint_motor(phys, G.gate_joint, 1.2f * G.gate_dir, 60);
     }
     if (arc_key_pressed(ARC_KEY_F)) drop_ragdoll();
+    if (arc_key_pressed(ARC_KEY_H)) drop_rock(arc_v3_make(1.5f + 0.3f * (float)(G.rocks % 4), 8, 0.2f));
     if (arc_key_pressed(ARC_KEY_R)) { arc_physics_load(phys, state0, state0_n); bool dbg = G.debug; G = g0; G.debug = dbg; }
     if (arc_key_pressed(ARC_MOUSE_LEFT) || arc_key_pressed(ARC_KEY_SPACE)) {
         arc_v3 o, d; arc_camera_ray(&cam, (float)arc_width(), (float)arc_height(), arc_mouse(), &o, &d);
@@ -101,7 +118,8 @@ static void draw(float alpha) {
     for (int i = 0; i < G.n; i++) {
         int b = G.body[i]; arc_m4 m = arc_physics_matrix(phys, b); arc_v3 s = G.size[i];
         uint32_t tint = arc_physics_sleeping(phys, b) ? ((G.rgb[i] >> 1) & 0x7F7F7F) + 0x202020 : G.rgb[i];
-        if (G.shape[i] == ARC_SHAPE_BOX) arc_draw_mesh(m_cube, arc_m4_mul(m, arc_m4_scale(arc_v3_scale(s, 2))), tint);
+        if (G.shape[i] == ARC_SHAPE_HULL) arc_draw_mesh(m_rock[G.hull[i]], m, tint);
+        else if (G.shape[i] == ARC_SHAPE_BOX) arc_draw_mesh(m_cube, arc_m4_mul(m, arc_m4_scale(arc_v3_scale(s, 2))), tint);
         else if (G.shape[i] == ARC_SHAPE_SPHERE) arc_draw_mesh(m_sphere, arc_m4_mul(m, arc_m4_scale(arc_v3_make(s.x * 2, s.x * 2, s.x * 2))), tint);
         else {   /* a capsule: a cylinder and two spheres */
             arc_draw_mesh(m_cyl, arc_m4_mul(m, arc_m4_scale(arc_v3_make(s.x * 2, s.y * 2, s.x * 2))), tint);
@@ -113,7 +131,8 @@ static void draw(float alpha) {
     if (G.debug) arc_physics_draw(phys, 0x40FF80);
     int awake = 0; for (int i = 0; i < G.n; i++) awake += !arc_physics_sleeping(phys, G.body[i]);
     arc_draw_textf(10, 10, 2, 0xFFFFFF, "%d bodies, %d awake (asleep ones are darker)   shots %d", G.n, awake, G.shots);
-    arc_draw_text(10, 32, 2, 0xD0D8E8, "click / SPACE: shoot   F: ragdoll   R: reset   D: physics shapes   G: turn the gate back");
+    arc_draw_text(10, 32, 2, 0xD0D8E8, "click / SPACE: shoot   F: ragdoll   H: rock   R: reset");
+    arc_draw_text(10, 54, 2, 0xD0D8E8, "D: physics shapes   G: turn the gate back");
 }
 static void dump(arc_json *j) {
     int awake = 0; for (int i = 0; i < G.n; i++) awake += !arc_physics_sleeping(phys, G.body[i]);
@@ -125,6 +144,7 @@ static void dump(arc_json *j) {
 }
 static bool command(const char *name, int argc, const char **argv) {
     if (!strcmp(name, "shoot") && argc >= 3) { shoot_toward(arc_v3_make((float)atof(argv[0]), (float)atof(argv[1]), (float)atof(argv[2]))); return true; }
+    if (!strcmp(name, "rock")) { drop_rock(arc_v3_make(1.5f + 0.3f * (float)(G.rocks % 4), 8, 0.2f)); return true; }
     if (!strcmp(name, "ragdoll")) { drop_ragdoll(); return true; }
     if (!strcmp(name, "reset")) { arc_physics_load(phys, state0, state0_n); G = g0; return true; }
     return false;

@@ -2,6 +2,19 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.62 — 26 Dec 2026: any convex shape in the physics
+
+- **`ARC_SHAPE_HULL`**: rocks, wedges, ramps, barrels, dice and broken pieces fall, roll, stack and slide by their real shape, against every
+  other shape, planes and level triangles. `arc_hull_from_mesh(m_rock, scale)` or `arc_hull_create(points, n)`, then `.shape` and `.hull`
+  in the body. Mass, balance and spin come from the shape. `arc_hull_mesh` gives a mesh of it to draw.
+- A detailed model is simplified to at most 32 corners. Hollows are filled in: use several hulls for a table or an arch.
+- They slide over the seams of a triangle floor without catching, also where tiles only nearly meet (half a millimetre).
+- `arc_physics_center`: a body's centre of mass. A hull's position and matrix are its model's own origin and axes.
+- As deterministic as the rest: the same bits with gcc, clang, MinGW and WebAssembly. Worlds without hulls run exactly as before; a
+  `arc_physics_save` made by an older ARC no longer loads (bodies grew by a field).
+- `samples/physics`: rocks and wedges on the ramp, H drops more.
+- Fixed: a world where many touching bodies slept at once could read a contact from memory just given back (a rare crash).
+
 ## 0.10.61 — 26 Dec 2026: several materials in one model
 
 - **A model keeps its materials.** `mesh2arcm.py` and `arc_import.py` now give a glTF model one *part* for each material that looks

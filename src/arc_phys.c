@@ -1,5 +1,5 @@
 /* ARC 0.9.4: deterministic rigid-body physics.
-   Bodies (sphere, box, capsule; dynamic, static, kinematic) against each other and static ground (planes, triangles).
+   Bodies (sphere, box, capsule, 0.10.62 convex hulls: arc_hull.c; dynamic, static, kinematic) against each other and static ground (planes, triangles).
    Broadphase: sort-and-sweep along x. Narrowphase: closed forms for sphere/capsule pairs, SAT with face clipping for
    box-box, closest points for the rest. Solver: sequential impulses (friction then normal), accumulated and clamped,
    warm-started from the last step's contacts matched by position, Baumgarte position correction with a small slop.
@@ -28,6 +28,7 @@ typedef struct {
     arc_v3 force, torque;                   /* for the next step */
     bool has_target; arc_v3 target_pos; arc_quat target_q;
     arc_v3 lo, hi;                          /* bounds (for the broadphase) */
+    uint32_t hull;                          /* 0.10.62 ARC_SHAPE_HULL: the hull; size = its radius three times; pos and q are the inside frame */
 } ph_body;
 typedef struct { arc_v3 rA, rB; float pen, jn, jt1, jt2; float mn, mt1, mt2, bias; float pending; } ph_point;   /* pending: an approach speed to bounce from when it touches */
 typedef struct {
@@ -61,7 +62,7 @@ typedef struct {
     arc_v3 sc, tw; float ksc, ktw, swing, twist;   /* this step */
 } ph_joint;
 typedef struct { arc_v3 n; float d; } ph_plane;
-typedef struct { arc_v3 a, b, c, n; } ph_tri;
+typedef struct { arc_v3 a, b, c, n; float lim[3]; } ph_tri;   /* lim: see ph_poly_tri */
 typedef struct {
     bool used;
     arc_v3 gravity; int iterations; bool no_sleep;
@@ -69,7 +70,7 @@ typedef struct {
     int nbodies_hint;
     ph_plane *planes; int nplanes, cplanes;
     ph_tri *tris; int ntris, ctris;
-    float gx, gz, gcell; int gw, gh; int *gstart, *gitem; bool grid_dirty;   /* x/z grid over the triangles */
+    float gx, gz, gcell; int gw, gh; int *gstart, *gitem; bool grid_dirty, edges_ok;   /* x/z grid over the triangles */
     ph_manifold *m, *old; int nm, nold, cm; /* this step's contacts and the last step's */
     arc_physics_event *ev; int nev, cev;
     int *order; int *pairs; int npairs, cpairs;
@@ -112,8 +113,14 @@ static void ph_capsule_seg(const ph_body *b, arc_v3 *p0, arc_v3 *p1) {
     arc_v3 ax[3]; ph_qmat(b->q, ax);
     arc_v3 h = ph_vmul(ax[1], b->size.y); *p0 = ph_vsub(b->pos, h); *p1 = ph_vadd(b->pos, h);
 }
+static bool ph_hull_extent(const ph_body *b, arc_v3 *lo, arc_v3 *hi);
 static void ph_body_bounds(ph_body *b) {
     arc_v3 e;
+    if (b->shape == ARC_SHAPE_HULL) {
+        arc_v3 lo, hi; if (!ph_hull_extent(b, &lo, &hi)) { b->lo = b->hi = b->pos; return; }
+        float g = 0.02f + (b->type == ARC_BODY_STATIC ? 0 : (ph_vlen(b->vel) + ph_vlen(b->w) * b->size.x) * ph_dt_now);
+        b->lo = ph_vsub(lo, ph_v3(g, g, g)); b->hi = ph_vadd(hi, ph_v3(g, g, g)); return;
+    }
     if (b->shape == ARC_SHAPE_SPHERE) e = ph_v3(b->size.x, b->size.x, b->size.x);
     else if (b->shape == ARC_SHAPE_CAPSULE) {
         arc_v3 ax[3]; ph_qmat(b->q, ax); float r = b->size.x, h = b->size.y;
@@ -159,8 +166,10 @@ void arc_physics_destroy(arc_physics h) {
     free(w->b); free(w->planes); free(w->tris); free(w->gstart); free(w->gitem); free(w->m); free(w->old); free(w->ev); free(w->order); free(w->pairs); free(w->j);
     memset(w, 0, sizeof *w);
 }
+static bool ph_hull_ok(arc_hull h); static void ph_to_inside(const ph_body *b, arc_v3 *p, arc_quat *q); static float ph_hull_mass(uint32_t id, arc_v3 *i1, float *radius);
 int arc_physics_add(arc_physics h, const arc_body_desc *d) {
     ph_world *w = ph_get(h); if (!w || !d) return 0;
+    if (d->shape == ARC_SHAPE_HULL && !ph_hull_ok(d->hull)) { arc_log("arc_physics_add: ARC_SHAPE_HULL needs .hull (arc_hull_create, arc_hull_from_mesh)"); return 0; }
     int i = 1; while (i < w->max_bodies && w->b[i].used) i++;
     if (i >= w->max_bodies) { arc_log("arc_physics_add: the world is full (%d bodies)", w->max_bodies - 1); return 0; }
     ph_body *b = &w->b[i]; memset(b, 0, sizeof *b);
@@ -171,6 +180,8 @@ int arc_physics_add(arc_physics h, const arc_body_desc *d) {
     if (b->shape == ARC_SHAPE_BOX) b->size = ph_v3(fmaxf(b->size.x, 1e-3f), fmaxf(b->size.y, 1e-3f), fmaxf(b->size.z, 1e-3f));
     b->pos = d->pos;
     b->q = (d->rot.x == 0 && d->rot.y == 0 && d->rot.z == 0 && d->rot.w == 0) ? (arc_quat){ 0, 0, 0, 1 } : ph_qnorm(d->rot);
+    arc_v3 hi1 = { 0, 0, 0 }; float hvol = 0;
+    if (b->shape == ARC_SHAPE_HULL) { float r; b->hull = d->hull.id; hvol = ph_hull_mass(b->hull, &hi1, &r); b->size = ph_v3(r, r, r); ph_to_inside(b, &b->pos, &b->q); }
     b->vel = d->vel; b->w = d->ang_vel;
     b->friction = d->friction > 0 ? d->friction : 0.5f; b->restitution = d->restitution;
     b->lin_damp = d->linear_damping > 0 ? d->linear_damping : 0.02f; b->ang_damp = d->angular_damping > 0 ? d->angular_damping : 0.05f;
@@ -180,12 +191,14 @@ int arc_physics_add(arc_physics h, const arc_body_desc *d) {
         float r = b->size.x, vol, m; arc_v3 I;
         if (b->shape == ARC_SHAPE_SPHERE) { vol = 4.18879f * r * r * r; }
         else if (b->shape == ARC_SHAPE_BOX) { vol = 8 * b->size.x * b->size.y * b->size.z; }
+        else if (b->shape == ARC_SHAPE_HULL) { vol = hvol; }
         else { vol = 4.18879f * r * r * r + 3.14159265f * r * r * 2 * b->size.y; }
         m = d->mass > 0 ? d->mass : vol * 1000;
         if (b->shape == ARC_SHAPE_SPHERE) { float k = 0.4f * m * r * r; I = ph_v3(k, k, k); }
         else if (b->shape == ARC_SHAPE_BOX) {
             float x = 2 * b->size.x, y = 2 * b->size.y, z = 2 * b->size.z;
             I = ph_v3(m * (y * y + z * z) / 12, m * (x * x + z * z) / 12, m * (x * x + y * y) / 12);
+        } else if (b->shape == ARC_SHAPE_HULL) { I = ph_vmul(hi1, m);
         } else {   /* a cylinder of length 2h plus a sphere, a fair approximation */
             float hh = 2 * b->size.y, iy = 0.5f * m * r * r, ix = m * (3 * r * r + hh * hh) / 12 + 0.4f * m * r * r * 0.5f;
             I = ph_v3(ix, iy, ix);
@@ -213,9 +226,9 @@ void arc_physics_add_triangles(arc_physics h, const arc_v3 *v, int count) {
         arc_v3 n = ph_vcross(ph_vsub(v[i + 1], v[i]), ph_vsub(v[i + 2], v[i])); float l = ph_vlen(n);
         if (l < 1e-12f) continue;
         if (w->ntris >= w->ctris) { w->ctris = w->ctris ? w->ctris * 2 : 256; w->tris = (ph_tri *)realloc(w->tris, sizeof(ph_tri) * (size_t)w->ctris); }
-        w->tris[w->ntris++] = (ph_tri){ v[i], v[i + 1], v[i + 2], ph_vmul(n, 1.0f / l) };
+        w->tris[w->ntris++] = (ph_tri){ v[i], v[i + 1], v[i + 2], ph_vmul(n, 1.0f / l), { 0, 0, 0 } };
     }
-    w->grid_dirty = true;
+    w->grid_dirty = true; w->edges_ok = false;
 }
 void arc_physics_add_mesh(arc_physics h, arc_mesh mesh, arc_m4 model) {
     ph_world *w = ph_get(h);
@@ -260,8 +273,9 @@ static void ph_build_grid(ph_world *w) {
 }
 
 /* ---- contact generation ---- */
-typedef struct { arc_v3 n; int np; arc_v3 p[8]; float pen[8]; } ph_contact;   /* n from a to b; p = a point between the surfaces */
-static void ph_cadd(ph_contact *c, arc_v3 p, float pen) { if (c->np < 8) { c->p[c->np] = p; c->pen[c->np] = pen; c->np++; } }
+#define PH_CPTS 72
+typedef struct { arc_v3 n; int np; bool wide; arc_v3 p[PH_CPTS]; float pen[PH_CPTS]; } ph_contact;   /* n from a to b; p = a point between the surfaces; wide (0.10.62 hulls): room for all, not 8 */
+static void ph_cadd(ph_contact *c, arc_v3 p, float pen) { if (c->np < (c->wide ? PH_CPTS : 8)) { c->p[c->np] = p; c->pen[c->np] = pen; c->np++; } }
 static arc_v3 ph_closest_on_seg(arc_v3 p, arc_v3 a, arc_v3 b) {
     arc_v3 ab = ph_vsub(b, a); float l2 = ph_vdot(ab, ab); if (l2 < 1e-12f) return a;
     float t = arc_clampf(ph_vdot(ph_vsub(p, a), ab) / l2, 0, 1); return ph_vadd(a, ph_vmul(ab, t));
@@ -407,6 +421,17 @@ static bool ph_seg_box(arc_v3 p0, arc_v3 p1, float r, arc_v3 bc, const arc_v3 ax
     c->n = m.n; ph_cadd(c, m.p[0], m.pen[0]);
     return true;
 }
+#include "arc_hull.c"
+static bool ph_hull_extent(const ph_body *b, arc_v3 *lo, arc_v3 *hi) {
+    const ph_hull *H = ph_hull_get(b->hull); if (!H) return false;
+    arc_v3 ax[3]; ph_qmat(b->q, ax); *lo = ph_v3(1e30f, 1e30f, 1e30f); *hi = ph_vmul(*lo, -1);
+    for (int i = 0; i < H->nv; i++) {
+        arc_v3 p = ph_vadd(b->pos, ph_to_world(ax, H->v[i]));
+        *lo = ph_v3(fminf(lo->x, p.x), fminf(lo->y, p.y), fminf(lo->z, p.z)); *hi = ph_v3(fmaxf(hi->x, p.x), fmaxf(hi->y, p.y), fmaxf(hi->z, p.z));
+    }
+    return true;
+}
+static float ph_hull_mass(uint32_t id, arc_v3 *i1, float *radius) { const ph_hull *H = ph_hull_get(id); *i1 = H->i1; *radius = H->radius; return H->vol; }
 /* shape vs plane (n, d): contacts from the shape to the plane (n points out of the plane, so the contact normal is -n) */
 static bool ph_shape_plane(const ph_body *s, arc_v3 pn, float pd, ph_contact *c) {
     c->n = ph_vmul(pn, -1);
@@ -422,6 +447,12 @@ static bool ph_shape_plane(const ph_body *s, arc_v3 pn, float pd, ph_contact *c)
         return c->np > 0;
     }
     arc_v3 ax[3]; ph_qmat(s->q, ax);
+    if (s->shape == ARC_SHAPE_HULL) {
+        const ph_hull *H = ph_hull_get(s->hull); if (!H) return false;
+        c->wide = true;
+        for (int i = 0; i < H->nv; i++) { arc_v3 p = ph_vadd(s->pos, ph_to_world(ax, H->v[i])); float pen = pd - ph_vdot(pn, p); if (pen > -ph_margin) ph_cadd(c, ph_vadd(p, ph_vmul(pn, pen * 0.5f)), pen); }
+        return c->np > 0;
+    }
     for (int i = 0; i < 8; i++) {
         arc_v3 p = ph_vadd(s->pos, ph_to_world(ax, ph_v3(i & 1 ? s->size.x : -s->size.x, i & 2 ? s->size.y : -s->size.y, i & 4 ? s->size.z : -s->size.z)));
         float pen = pd - ph_vdot(pn, p);
@@ -431,6 +462,10 @@ static bool ph_shape_plane(const ph_body *s, arc_v3 pn, float pd, ph_contact *c)
 }
 /* shape vs triangle (one-sided: bodies stay on its front) */
 static bool ph_shape_tri(const ph_body *s, const ph_tri *t, ph_contact *c) {
+    if (s->shape == ARC_SHAPE_HULL) {
+        ph_poly P; if (!ph_poly_of(s, s->pos, &P)) return false;
+        c->wide = true; bool r = ph_poly_tri(&P, t, s->pos, c); ph_contact_move(c, s->pos); return r;
+    }
     if (s->shape == ARC_SHAPE_SPHERE || s->shape == ARC_SHAPE_CAPSULE) {
         float r = s->size.x;
         arc_v3 pts[2]; int n = 1; if (s->shape == ARC_SHAPE_SPHERE) pts[0] = s->pos; else { ph_capsule_seg(s, &pts[0], &pts[1]); n = 2; }
@@ -483,6 +518,14 @@ static bool ph_collide(const ph_body *A, const ph_body *B, ph_contact *c) {
         bool r = ph_collide(B, A, c);
         if (r) c->n = ph_vmul(c->n, -1);
         return r;
+    }
+    if (sb == ARC_SHAPE_HULL) {   /* 0.10.62 worked out about A's place, then moved back */
+        ph_poly P, Q; arc_v3 org = A->pos, z = ph_v3(0, 0, 0); bool r; if (!ph_poly_of(B, org, &P)) return false;
+        c->wide = true;
+        if (sa == ARC_SHAPE_SPHERE) r = ph_sphere_poly(z, A->size.x, &P, c);
+        else if (sa == ARC_SHAPE_CAPSULE) { arc_v3 p0, p1; ph_capsule_seg(A, &p0, &p1); r = ph_capsule_poly(ph_vsub(p0, org), ph_vsub(p1, org), A->size.x, &P, c); }
+        else r = ph_poly_of(A, org, &Q) && ph_poly_poly(&Q, &P, c);
+        ph_contact_move(c, org); return r;
     }
     arc_v3 axa[3], axb[3]; ph_qmat(A->q, axa); ph_qmat(B->q, axb);
     if (sa == ARC_SHAPE_SPHERE && sb == ARC_SHAPE_SPHERE) return ph_sphere_sphere(A->pos, A->size.x, B->pos, B->size.x, c);
@@ -549,8 +592,13 @@ static bool ph_can(const ph_body *a, const ph_body *b) {
     return ph_active(a) || ph_active(b);
 }
 /* make a manifold from contact points (keeps at most 4: the deepest, then the most spread) */
-static void ph_add_manifold(ph_world *w, int a, int b, int sub, const ph_contact *c) {
+static void ph_add_manifold(ph_world *w, int a, int b, int sub, ph_contact *c) {
     if (c->np == 0) return;
+    if (c->wide && c->np > 4) {   /* 0.10.62 a many-sided shape: corners still clear of the surface make way for those on it */
+        float top = -1e30f; int n = 0; for (int i = 0; i < c->np; i++) top = fmaxf(top, c->pen[i]);
+        for (int i = 0; i < c->np; i++) n += c->pen[i] >= top - 0.01f;
+        if (n >= 3) { int k = 0; for (int i = 0; i < c->np; i++) if (c->pen[i] >= top - 0.01f) { c->p[k] = c->p[i]; c->pen[k++] = c->pen[i]; } c->np = k; }
+    }
     ph_ensure_m(w, w->nm + 1);
     ph_manifold *m = &w->m[w->nm++]; memset(m, 0, sizeof *m);
     m->a = a; m->b = b; m->sub = sub; m->n = ph_vnorm(c->n);
@@ -591,8 +639,8 @@ static void ph_add_manifold(ph_world *w, int a, int b, int sub, const ph_contact
     m->restitution = fmaxf(A->restitution, B ? B->restitution : 0);
     /* rolling resistance: the round body's radius times its coefficient (moment arm x coefficient x normal force) */
     float k = 0;
-    if (A->shape != ARC_SHAPE_BOX) k = fmaxf(k, A->rolling * A->size.x);
-    if (B && B->shape != ARC_SHAPE_BOX) k = fmaxf(k, B->rolling * B->size.x);
+    if (A->shape != ARC_SHAPE_BOX && A->shape != ARC_SHAPE_HULL) k = fmaxf(k, A->rolling * A->size.x);
+    if (B && B->shape != ARC_SHAPE_BOX && B->shape != ARC_SHAPE_HULL) k = fmaxf(k, B->rolling * B->size.x);
     m->roll_limit_k = k; m->jr = ph_v3(0, 0, 0);
 }
 static int ph_pair_cmp(const void *x, const void *y) {
@@ -654,6 +702,7 @@ static void ph_find_contacts(ph_world *w) {
             if (ph_shape_plane(b, w->planes[p].n, w->planes[p].d, &c)) ph_add_manifold(w, i, 0, -(p + 1), &c);
         }
         if (w->ntris && w->gstart) {
+            if (b->shape == ARC_SHAPE_HULL && !w->edges_ok) ph_tri_edges(w);
             int cx0 = (int)floorf((b->lo.x - w->gx) / w->gcell), cx1 = (int)floorf((b->hi.x - w->gx) / w->gcell);
             int cz0 = (int)floorf((b->lo.z - w->gz) / w->gcell), cz1 = (int)floorf((b->hi.z - w->gz) / w->gcell);
             if (cx0 < 0) cx0 = 0;
@@ -1028,9 +1077,9 @@ void arc_physics_step(arc_physics h, float dt) {
     }
     /* keep this step's contacts (sorted) for the next step's warm start; sleeping bodies keep theirs */
     for (int k = 0; k < w->nold; k++) {
-        ph_manifold *o = &w->old[k]; if (o->np == 0) continue;
-        bool sa = o->a && !w->b[o->a].awake, sb = !o->b || !w->b[o->b].awake;
-        if (sa && sb) { ph_ensure_m(w, w->nm + 1); w->m[w->nm++] = *o; w->m[w->nm - 1].fresh = false; }   /* asleep together: still touching */
+        ph_manifold o = w->old[k]; if (o.np == 0) continue;   /* (0.10.62: a copy: making room moves both lists) */
+        bool sa = o.a && !w->b[o.a].awake, sb = !o.b || !w->b[o.b].awake;
+        if (sa && sb) { ph_ensure_m(w, w->nm + 1); w->m[w->nm++] = o; w->m[w->nm - 1].fresh = false; }   /* asleep together: still touching */
     }
     for (int k = 0; k < w->nm; k++) w->m[k].ord = k;
     if (w->nm > 1) qsort(w->m, (size_t)w->nm, sizeof(ph_manifold), ph_m_cmp);
@@ -1040,11 +1089,13 @@ void arc_physics_step(arc_physics h, float dt) {
 }
 
 /* ---- access ---- */
-arc_v3 arc_physics_pos(arc_physics h, int i) { ph_body *b = ph_body_get(ph_get(h), i); return b ? b->pos : ph_v3(0, 0, 0); }
-arc_quat arc_physics_rot(arc_physics h, int i) { ph_body *b = ph_body_get(ph_get(h), i); return b ? b->q : (arc_quat){ 0, 0, 0, 1 }; }
+arc_v3 arc_physics_pos(arc_physics h, int i) { ph_body *b = ph_body_get(ph_get(h), i); arc_v3 p = { 0, 0, 0 }; arc_quat q; if (b) ph_to_outside(b, &p, &q); return p; }
+arc_quat arc_physics_rot(arc_physics h, int i) { ph_body *b = ph_body_get(ph_get(h), i); arc_v3 p; arc_quat q = { 0, 0, 0, 1 }; if (b) ph_to_outside(b, &p, &q); return q; }
+arc_v3 arc_physics_center(arc_physics h, int i) { ph_body *b = ph_body_get(ph_get(h), i); return b ? b->pos : ph_v3(0, 0, 0); }
 arc_m4 arc_physics_matrix(arc_physics h, int i) {
     ph_body *b = ph_body_get(ph_get(h), i); if (!b) return arc_m4_identity();
-    arc_m4 m = arc_m4_from_quat(b->q); m.m[12] = b->pos.x; m.m[13] = b->pos.y; m.m[14] = b->pos.z; return m;
+    arc_v3 p; arc_quat q; ph_to_outside(b, &p, &q);
+    arc_m4 m = arc_m4_from_quat(q); m.m[12] = p.x; m.m[13] = p.y; m.m[14] = p.z; return m;
 }
 arc_v3 arc_physics_vel(arc_physics h, int i) { ph_body *b = ph_body_get(ph_get(h), i); return b ? b->vel : ph_v3(0, 0, 0); }
 arc_v3 arc_physics_ang_vel(arc_physics h, int i) { ph_body *b = ph_body_get(ph_get(h), i); return b ? b->w : ph_v3(0, 0, 0); }
@@ -1054,7 +1105,9 @@ int arc_physics_body_count(arc_physics h) { ph_world *w = ph_get(h); int n = 0; 
 void arc_physics_wake(arc_physics h, int i) { ph_body *b = ph_body_get(ph_get(h), i); if (b) { b->awake = true; b->sleep_t = 0; } }
 void arc_physics_set_pos(arc_physics h, int i, arc_v3 pos, arc_quat rot) {
     ph_body *b = ph_body_get(ph_get(h), i); if (!b) return;
-    b->pos = pos; b->q = (rot.x == 0 && rot.y == 0 && rot.z == 0 && rot.w == 0) ? b->q : ph_qnorm(rot); b->awake = true; b->sleep_t = 0; ph_body_bounds(b);
+    if (b->shape == ARC_SHAPE_HULL) { arc_v3 p; arc_quat q; ph_to_outside(b, &p, &q); if (rot.x != 0 || rot.y != 0 || rot.z != 0 || rot.w != 0) q = ph_qnorm(rot); ph_to_inside(b, &pos, &q); b->pos = pos; b->q = q; }
+    else { b->pos = pos; b->q = (rot.x == 0 && rot.y == 0 && rot.z == 0 && rot.w == 0) ? b->q : ph_qnorm(rot); }
+    b->awake = true; b->sleep_t = 0; ph_body_bounds(b);
 }
 void arc_physics_set_vel(arc_physics h, int i, arc_v3 vel, arc_v3 ang) { ph_body *b = ph_body_get(ph_get(h), i); if (!b) return; b->vel = vel; b->w = b->lock_rot ? ph_v3(0, 0, 0) : ang; b->awake = true; b->sleep_t = 0; }
 void arc_physics_impulse(arc_physics h, int i, arc_v3 j, arc_v3 at) {
@@ -1067,12 +1120,14 @@ void arc_physics_force(arc_physics h, int i, arc_v3 f, arc_v3 at) {
 }
 void arc_physics_move_kinematic(arc_physics h, int i, arc_v3 pos, arc_quat rot) {
     ph_body *b = ph_body_get(ph_get(h), i); if (!b || b->type != ARC_BODY_KINEMATIC) return;
+    if (b->shape == ARC_SHAPE_HULL) { arc_v3 p; arc_quat q; ph_to_outside(b, &p, &q); if (rot.x != 0 || rot.y != 0 || rot.z != 0 || rot.w != 0) q = ph_qnorm(rot); ph_to_inside(b, &pos, &q); rot = q; }
     b->has_target = true; b->target_pos = pos; b->target_q = (rot.x == 0 && rot.y == 0 && rot.z == 0 && rot.w == 0) ? b->q : ph_qnorm(rot);
 }
 
 /* ---- queries ---- */
 static bool ph_ray_body(const ph_body *b, arc_v3 o, arc_v3 d, float max_t, float *t, arc_v3 *n) {
     arc_hit hh;
+    if (b->shape == ARC_SHAPE_HULL) return ph_hull_ray(b, o, d, max_t, t, n);
     if (b->shape == ARC_SHAPE_SPHERE) {
         if (!arc_ray_sphere(o, d, b->pos, b->size.x, max_t, &hh)) return false;
         *t = hh.t; *n = hh.normal; return true;
@@ -1136,7 +1191,7 @@ int arc_physics_events(arc_physics h, arc_physics_event *out, int max) {
 }
 
 /* ---- state ---- */
-#define PH_STATE_MAGIC 0x50485333u   /* "PHS3" (0.9.7: joints after the contacts; 0.9.8: ball joint cone and twist) */
+#define PH_STATE_MAGIC 0x50485334u   /* "PHS4" (0.10.62: hulls, by number; 0.9.7: joints after the contacts; 0.9.8: ball joint cone and twist) */
 size_t arc_physics_save(arc_physics h, void *buf, size_t cap) {
     ph_world *w = ph_get(h); if (!w) return 0;
     size_t need = 16 + sizeof(ph_body) * (size_t)w->max_bodies + sizeof(ph_manifold) * (size_t)w->nold + sizeof(ph_joint) * (size_t)w->nj;
@@ -1179,6 +1234,9 @@ void arc_physics_draw(arc_physics h, uint32_t rgb) {
             arc_v3 P[8]; for (int k = 0; k < 8; k++) P[k] = ph_vadd(b->pos, ph_to_world(ax, ph_v3(k & 1 ? b->size.x : -b->size.x, k & 2 ? b->size.y : -b->size.y, k & 4 ? b->size.z : -b->size.z)));
             static const int E[12][2] = { { 0, 1 }, { 2, 3 }, { 4, 5 }, { 6, 7 }, { 0, 2 }, { 1, 3 }, { 4, 6 }, { 5, 7 }, { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 } };
             for (int e = 0; e < 12; e++) arc_draw_line(P[E[e][0]], P[E[e][1]], c);
+        } else if (b->shape == ARC_SHAPE_HULL) {
+            const ph_hull *H = ph_hull_get(b->hull);
+            for (int e = 0; H && e < H->ne; e++) arc_draw_line(ph_vadd(b->pos, ph_to_world(ax, H->v[H->e[e][0]])), ph_vadd(b->pos, ph_to_world(ax, H->v[H->e[e][1]])), c);
         } else {
             arc_v3 p0 = b->pos, p1 = b->pos; if (b->shape == ARC_SHAPE_CAPSULE) ph_capsule_seg(b, &p0, &p1);
             float r = b->size.x;

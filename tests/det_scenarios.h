@@ -298,6 +298,29 @@ static uint64_t dets_rollback(dets_trace_fn trace) {
 }
 
 typedef struct { const char *name; uint64_t (*run)(dets_trace_fn); } dets_scenario;
+/* ---- 8. convex hulls (0.10.62): built from points, a heap of every shape on triangles, a joined wedge ---- */
+static uint64_t dets_hulls(dets_trace_fn trace) {
+    dets_reset(); uint32_t sd = 9; arc_hull h[5];
+    for (int k = 0; k < 5; k++) {
+        arc_v3 p[40]; int n = 8 + k * 7;
+        for (int i = 0; i < n; i++) { float c[3]; for (int j = 0; j < 3; j++) { sd = sd * 1664525u + 1013904223u; c[j] = (float)(sd >> 8) / 16777216.0f - 0.5f; } p[i] = arc_v3_make(c[0], c[1] * 0.7f, c[2]); }
+        h[k] = arc_hull_create(p, n); dets_v(arc_hull_center(h[k])); dets_f(arc_hull_volume(h[k])); int m = arc_hull_points(h[k], p, 40); for (int i = 0; i < m && i < 40; i++) dets_v(p[i]);
+    }
+    arc_physics w = arc_physics_create(NULL); arc_physics_add_plane(w, arc_v3_make(1, 0, 0), -3); arc_physics_add_plane(w, arc_v3_make(-1, 0, 0), -3);
+    for (int z = -4; z < 4; z++) for (int x = -4; x < 4; x++) {
+        float X = (float)x, Z = (float)z; arc_v3 q[4]; for (int i = 0; i < 4; i++) { float a = X + (float)(i & 1), b = Z + (float)(i >> 1); q[i] = arc_v3_make(a, 0.05f * a * a + 0.05f * b * b, b); }
+        arc_v3 v[6] = { q[0], q[2], q[1], q[1], q[2], q[3] }; arc_physics_add_triangles(w, v, 6);
+    }
+    int b[24]; for (int i = 0; i < 24; i++) b[i] = arc_physics_add(w, &(arc_body_desc){ .shape = i % 4 ? ARC_SHAPE_HULL : i / 4 % 3, .hull = h[i % 5], .size = { 0.3f, 0.25f, 0.2f }, .pos = { -1.2f + 0.8f * (float)(i % 4), 1.5f + 0.5f * (float)(i / 2), -0.5f + 0.5f * (float)(i % 3) }, .ang_vel = { 1, (float)(i % 3), 2 } });
+    arc_physics_add_joint(w, &(arc_joint_desc){ .type = ARC_JOINT_BALL, .a = b[1], .b = b[2], .anchor = { 0, 1.8f, 0 } });
+    for (int step = 0; step < 300; step++) {
+        arc_physics_step(w, 1.0f / 60);
+        for (int i = 0; i < 24; i++) { dets_v(arc_physics_pos(w, b[i])); dets_v(arc_physics_vel(w, b[i])); arc_quat q = arc_physics_rot(w, b[i]); dets_f(q.x); dets_f(q.y); dets_f(q.z); dets_f(q.w); }
+        if (trace && step % 20 == 0) trace("hulls", step, dets_h);
+    }
+    arc_physics_destroy(w); for (int k = 0; k < 5; k++) arc_hull_destroy(h[k]);
+    return dets_h;
+}
 static const dets_scenario DETS[] = { { "physics", dets_physics }, { "navigation", dets_nav }, { "terrain", dets_terrain }, { "splat", dets_splat }, { "maths", dets_math },
-                                      { "ragdoll", dets_ragdoll }, { "rollback", dets_rollback } };
-#define DETS_N 7
+                                      { "ragdoll", dets_ragdoll }, { "rollback", dets_rollback }, { "hulls", dets_hulls } };
+#define DETS_N 8
