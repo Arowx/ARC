@@ -78,7 +78,7 @@
   All use `--texture-size 512`. Walls are cubes with `textures/wall.jpg` (a seamless Ludo tile); the floor is
   `textures/floor.jpg` repeated with `uv_scale`. The music is Opus (`arc_import.py --music --opus`).
   `assets/manifest.json` records every file; `arc_import.py --manifest --game .` re-imports the models from `art/`.
-- **Agent commands:** `look YAW [PITCH]` (degrees), `fire`, `reload_gun` (`reload` is ARC's own asset reload), `tp X Z`, `spawn_at X Z [walker|drone]`
+- **Agent commands** (type them yourself in the console: the key left of 1, with `--console`; new ones go in `command_list` too): `look YAW [PITCH]` (degrees), `fire`, `reload_gun` (`reload` is ARC's own asset reload), `tp X Z`, `spawn_at X Z [walker|drone]`
   (awake at once), `barrel X Z`, `wave N`, `clear`, `health N`, `ammo MAG [RESERVE]`, `freeze` (enemies hold still),
   `power KIND` (take it), `drop KIND X Z [HEIGHT]`, `god`, `restart`. KIND: triple, blast, rapid, rail, damage, mag. Mouse look only works while the mouse is captured, so `look` holds in scripted runs.
 - **Tunables:** `speed`, `sensitivity`, `fov` (degrees), `damage`, `fire_rate`, `enemy_speed`, `haze`, `rumble`.

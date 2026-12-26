@@ -357,6 +357,7 @@ static void net_out(const char *fmt, ...) {
     if (net_quiet()) return;
     va_list ap; va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); fflush(stdout);
 }
+bool arc__net_in_session(void) { return NET->mode != MODE_OFFLINE; }   /* 0.10.57 */
 static bool net_session(void) { return NET->mode != MODE_OFFLINE || (NET->replay && NET->replay_session); }
 static void view_reset(net_view *v, bool session, uint64_t rng_seed) {
     memset(v, 0, sizeof *v);

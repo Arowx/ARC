@@ -1148,6 +1148,8 @@ arc_app arc_main(int argc, char **argv) {
     (void)argc; (void)argv;
     return (arc_app){ .title = "{title}", .width = 1280, .height = 720, .clear_color = 0x302820,
                       .init = init, .tick = tick, .draw = draw, .dump = dump, .command = command,
+                      .command_list = "look YAW [PITCH]|fire|reload_gun|tp X Z|spawn_at X Z [walker or drone]|barrel X Z|wave N|clear|health N|ammo MAG [RESERVE]|"
+                                      "power KIND (triple blast rapid rail damage mag)|drop KIND X Z [HEIGHT]|freeze|god|restart",
                       .save_state = save_state, .load_state = load_state,
                       .physical_keys = true };   /* WASD by position: AZERTY and QWERTZ players move with the same keys */
 }

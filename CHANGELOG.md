@@ -2,6 +2,16 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.57 — 26 Dec 2026: the in-game console
+
+- **The key left of 1 opens a console** over the top half of the window: type `set haze 0`, `fps on`, `wave 3` while playing. It runs the
+  same commands scripts and agents use, ARC's and the game's own, and shows what they answer and what `arc_log` says. Tab completes
+  commands and variables, Up and Down recall lines, PageUp and the wheel look back, Ctrl+U clears, Esc or the key closes it.
+- The game holds still while it is open and gets no keys, clicks or mouse look. An online match or an immediate-mode game goes on.
+- `build.bat NAME` turns it on. Any other game: `--console`, or `arc_app.console` for development. Off otherwise, so players can't cheat.
+- `arc_app.command_list` names the game's own commands for Tab and `help` (in the FPS template). `help WORD` lists only matching lines.
+- `arc_console_open`, `arc_console_is_open`, the command `console on|off`, `ARC_HAS_CONSOLE`.
+
 ## 0.10.56 — 26 Dec 2026: build.bat fps
 
 - **`build.bat NAME [args]`** (and `./build.sh NAME [args]`) builds a template or sample and starts it from its own folder, so its assets

@@ -767,7 +767,7 @@ double arc__plat_time(void) { return G.plat ? G.plat->time() : 0.0; }
 void arc_log(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     char line[1024]; vsnprintf(line, sizeof line, fmt, ap);
-    fputs("ARC log ", stdout); fputs(line, stdout); fputc('\n', stdout); fflush(stdout);
+    printf("ARC log %s\n", line); fflush(stdout);
     va_end(ap);
     void arc__session_log(const char *line); arc__session_log(line);
 }
@@ -826,7 +826,7 @@ static bool fs_key(arc_key k, bool down) {   /* true: keep the key from the game
     return alt;
 }
 void arc__input_key(arc_key k, bool down) {
-    if (k <= 0 || k >= ARC_KEY_COUNT || fs_key(k, down)) return;
+    if (k <= 0 || k >= ARC_KEY_COUNT || fs_key(k, down) || arc__con_key(k, down)) return;
     snap_set(&g_raw, k, down);
     if (down) g_latch[k >> 3] |= (uint8_t)(1 << (k & 7));
 }
@@ -838,7 +838,7 @@ static void text_append(char *buf, size_t cap, uint32_t cp) {
     else { u[n++] = (char)(0xF0 | cp >> 18); u[n++] = (char)(0x80 | ((cp >> 12) & 0x3F)); u[n++] = (char)(0x80 | ((cp >> 6) & 0x3F)); u[n++] = (char)(0x80 | (cp & 0x3F)); }
     size_t len = strlen(buf); if (len + (size_t)n < cap) memcpy(buf + len, u, (size_t)n + 1);
 }
-void arc__input_char(uint32_t cp) { if (cp >= 32 && cp != 127 && cp < 0x110000) text_append(g_text, sizeof g_text, cp); }
+void arc__input_char(uint32_t cp) { if (!arc__con_char(cp) && cp >= 32 && cp != 127 && cp < 0x110000) text_append(g_text, sizeof g_text, cp); }
 void arc__input_axis(arc_axis a, float v) { if (a >= 0 && a < ARC_AXIS_COUNT) g_raw.axes[a] = arc_clampf(v, -1, 1); }
 void arc__input_pad(bool on) { if (on) g_raw.flags |= ARC__IN_PAD; else { g_raw.flags &= (uint8_t)~ARC__IN_PAD; memset(g_raw.axes, 0, sizeof g_raw.axes); for (int k = ARC_PAD_A; k <= ARC_PAD_GUIDE; k++) snap_set(&g_raw, k, false); } }
 /* 0.10.5 pads by slot: the platforms' state (g_pads) and scripts' (g_vpads, the `pad` command) */
@@ -939,7 +939,7 @@ int arc_touch_count(void) { touch_view(); return g_tvn; }
 const arc_touch *arc_touch_get(int i) { touch_view(); return i >= 0 && i < g_tvn ? &g_tv[i] : NULL; }
 const arc_touch *arc_touch_find(int id) { touch_view(); for (int i = 0; i < g_tvn; i++) if (g_tv[i].id == id) return &g_tv[i]; return NULL; }
 void arc__input_mouse(float x, float y) { g_raw.mx = x; g_raw.my = y; }
-void arc__input_mouse_rel(float dx, float dy) { g_raw.mx += dx; g_raw.my += dy; }
+void arc__input_mouse_rel(float dx, float dy) { if (arc_console_is_open()) return; g_raw.mx += dx; g_raw.my += dy; }
 /* 0.6.7 mouse look. Headless (no platform support): captured as asked, and `mouse X Y` moves it, so tests run */
 static bool g_capture;
 void arc_mouse_capture(bool on) {
@@ -955,7 +955,7 @@ arc_v2 arc_mouse_pending(void) {
     return arc_v2_make(g_raw.mx - g_cur.mx, g_raw.my - g_cur.my);
 }
 bool arc_mouse_raw(void) { return arc_mouse_captured() && G.plat && G.plat->mouse_raw && G.plat->mouse_raw(); }
-void arc__input_wheel(float steps) { g_raw_wheel += steps; }
+void arc__input_wheel(float steps) { if (!arc__con_wheel(steps)) g_raw_wheel += steps; }
 /* ---- 0.10.55 the pad in use, and rumble ---- */
 static int g_pad_use = -1;
 static void pad_use_update(void) {   /* after g_cur is this tick's */
@@ -1679,8 +1679,8 @@ static void do_dump(const char *path) {
     } else printf("ARC dump %s\n", j.buf ? j.buf : "{}");
     fflush(stdout); free(j.buf);
 }
-static void print_help(void) {
-    puts("ARC help commands (one per line or separated by ';'):\n"
+static void print_help(const char *word) {   /* 0.10.57: word: only the lines with it */
+    static const char *const text = "ARC help commands (one per line or separated by ';'):\n"
          "ARC help   step N | wait N        advance N ticks (default 1)\n"
          "ARC help   press K | release K     hold / let go of a key (A..Z 0..9 SPACE LEFT UP ESC MOUSE_LEFT ...)\n"
          "ARC help   tap K [N]               hold K for N ticks (default 1) then release\n"
@@ -1717,7 +1717,18 @@ static void print_help(void) {
          "ARC help   net host|join ADDR|find|games|leave|status|players|ready|start|cmd TEXT|free TEXT|end_turn|log|sync|wait ...   multiplayer\n"
          "ARC help   net mode rollback|delay N|rollback N|input HEX|stop_at T|stats|synctest N   real-time rollback matches (0.8.1)\n"
          "ARC help   echo TEXT | quit | help\n"
-         "ARC help   anything else is passed to the game's command() callback");
+         "ARC help   console [on|off]        the in-game console (needs --console or arc_app.console for its key)\n"
+         "ARC help   anything else is passed to the game's command() callback\n";
+    for (const char *p = text; *p;) {
+        const char *e = strchr(p, '\n'); int n = (int)(e - p); char line[512]; snprintf(line, sizeof line, "%.*s", n, p);
+        if (!word || strstr(line + 8, word)) printf("%s\n", line);
+        p = e + 1;
+    }
+    for (const char *p = G.app.command_list; p && *p;) {
+        int n = (int)strcspn(p, "|"); char line[256]; snprintf(line, sizeof line, "%.*s", n, p);
+        if (!word || strstr(line, word)) printf("ARC help   game: %s\n", line);
+        p += n; if (*p) p++;
+    }
     fflush(stdout);
 }
 
@@ -2204,7 +2215,7 @@ static bool render_now(void) {
     arc__viewport_close();   /* 0.10.2 */
     arc__scene_after_draw();
     arc__popups_render();   /* 0.10.14: after the game's 3D, before ARC's UI */
-    arc__ui_render(); if (G.app.draw_top) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render();
+    arc__ui_render(); if (G.app.draw_top) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render();
     arc_prof_end(pd);
     arc__gfx_end(true);
     return true;
@@ -2404,6 +2415,10 @@ static bool run_command(const char *line) {
         if (want != on) arc_window_toggle_fullscreen();
         printf("ARC ok fullscreen %s\n", want ? "on" : "off"); fflush(stdout); return false;
     }
+    if (!strcmp(c, "console")) {   /* 0.10.57 */
+        arc_console_open(argc > 1 ? !strcmp(argv[1], "on") || !strcmp(argv[1], "1") : !arc_console_is_open());
+        printf("ARC ok console %s\n", arc_console_is_open() ? "on" : "off"); fflush(stdout); return false;
+    }
     if (!strcmp(c, "inspector")) { g_inspector = argc > 1 ? !strcmp(argv[1], "on") || !strcmp(argv[1], "1") : !g_inspector; printf("ARC ok inspector %s\n", g_inspector ? "on" : "off"); fflush(stdout); return false; }
     if (!strcmp(c, "ui_click") && argc >= 2) {      /* click a widget by its label (as `ui` lists them) */
         char label[256] = ""; for (int i = 1; i < argc; i++) { if (i > 1) strncat(label, " ", sizeof label - strlen(label) - 1); strncat(label, argv[i], sizeof label - strlen(label) - 1); }
@@ -2482,7 +2497,7 @@ static bool run_command(const char *line) {
     }
     if (!strcmp(c, "echo") || !strcmp(c, "log")) { printf("ARC echo %s\n", line + strlen(c) + (line[strlen(c)] ? 1 : 0)); fflush(stdout); return false; }
     if (!strcmp(c, "quit") || !strcmp(c, "exit")) { G.quit = true; return true; }
-    if (!strcmp(c, "help")) { print_help(); return false; }
+    if (!strcmp(c, "help")) { print_help(argc > 1 ? argv[1] : NULL); return false; }
     if (G.app.command && G.app.command(c, argc - 1, argv + 1)) { printf("ARC ok %s\n", c); fflush(stdout); return false; }
     printf("ARC error unknown command '%s' (try help)\n", c); fflush(stdout);
     return false;
@@ -2576,6 +2591,7 @@ static void usage(void) {
          "  --script FILE         run agent commands from a file (see `help`)\n"
          "  --cmd \"a; b; c\"       run agent commands given inline\n"
          "  --do WORDS...         the same without quotes: --do set haze 0 (up to the next flag; what build.bat NAME uses)\n"
+         "  --console             the in-game console: the key left of 1 opens it, commands are typed there\n"
          "  --stdin               read agent commands from stdin (REPL; prints 'ARC ready' when waiting)\n"
          "  --seed N              seed for arc_rand_*\n"
          "  --save-dir DIR        where arc_save writes (headless default: ./arc_saves)\n"
@@ -2673,6 +2689,7 @@ static void hot_code_check(double now) {
     G.app.tick = n.tick; G.app.draw = n.draw; G.app.dump = n.dump; G.app.shutdown = n.shutdown; G.app.command = n.command;
     G.app.save_state = n.save_state; G.app.load_state = n.load_state; G.app.reloaded = n.reloaded; G.app.init = n.init;
     G.app.net_event = n.net_event; G.app.net_state = n.net_state; G.app.draw_loading = n.draw_loading;   /* 0.8 (the old code is gone) */
+    G.app.command_list = n.command_list;   /* 0.10.57 */
     G.app.net_input = n.net_input;                                                                          /* 0.8.1 */
     if (G.app.reloaded) G.app.reloaded();
     printf("ARC ok reload code %s\n", g_lib.path); fflush(stdout);
@@ -2789,6 +2806,7 @@ int arc__startup(int argc, char **argv, const arc__platform *plat) {
     g_hot_on = G.app.hot_reload || arc_arg_flag("hot");
 #endif
     g_dev_flag = arc_arg_flag("dev");
+    arc__con_start(G.app.console || arc_arg_flag("console"));   /* 0.10.57 */
     if (arc_arg_flag("fps")) g_fps_on = true;
     if (arc_arg_flag("fullscreen") && !G.headless) arc__fs_want = true;          /* 0.10.49 */
     if (arc_arg_flag("no-hud")) arc_set_hud_hidden(true);
@@ -2821,7 +2839,7 @@ static void audio_sim_tick(void) {
 static void sim_tick_body(bool imm) {
     if (imm) arc__frame_alpha = 1.0f;
     arc__ui_tick_begin();
-    if ((G.app.dev_keys || g_dev_flag) && arc_key_pressed(ARC_KEY_GRAVE)) g_inspector = !g_inspector;
+    if ((G.app.dev_keys || g_dev_flag) && !arc__con_enabled() && arc_key_pressed(ARC_KEY_GRAVE)) g_inspector = !g_inspector;
     if ((G.app.dev_keys || g_dev_flag) && arc_key_pressed(ARC_KEY_F3)) g_fps_on = !g_fps_on;
     if ((SES.on || G.app.sessions) && arc_key_pressed(ARC_KEY_F8) && !g_resim && !g_in_past) arc_bookmark(NULL);   /* (the past's bookmarks are made already) */
     if (SES.toast > 0) SES.toast -= G.dt;
@@ -2838,7 +2856,7 @@ static void sim_tick_body(bool imm) {
     TL.ticking = false;
     if (g_inspector) arc_ui_inspector((float)(arc_width()) - 360.0f * arc_dpi_scale(), 10);
     arc__ui_tick_end();
-    if (imm) { arc__popups_render(); arc__ui_render(); if (G.app.draw_top) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); }
+    if (imm) { arc__popups_render(); arc__ui_render(); if (G.app.draw_top) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render(); }
     if (!g_resim) arc__rumble_tick(G.dt);   /* 0.10.55 */
     arc__fx_tick(G.dt);
     arc__popups_tick(G.dt);   /* 0.10.14 */
@@ -2883,7 +2901,7 @@ bool arc__frame(void) {
     tl_frame();                                     /* 0.7.2: the timeline's keys and mouse (desktop) */
     int ticks_to_run;
     bool rb_paced = arc__rb_mode() == 1;            /* 0.8.1: a live rollback match runs on the clock, headless too */
-    bool tl_hold = TL.on && TL.paused && !G.headless && !g_stdin_mode && !rb_paced;
+    bool tl_hold = (TL.on && TL.paused && !G.headless && !g_stdin_mode && !rb_paced) || arc__con_hold();   /* (0.10.57: or the console is open) */
     if (g_live && !rb_paced) {                      /* 0.10.10: a window driven through a pipe: draw always, tick when asked */
         agent_before_tick();
         if (g_live_run || G.ticks < g_wait_until) {
@@ -2975,7 +2993,7 @@ bool arc__frame(void) {
             arc__viewport_close();   /* 0.10.2 */
             arc__scene_after_draw();
     arc__popups_render();   /* 0.10.14: after the game's 3D, before ARC's UI */
-            arc__ui_render(); if (G.app.draw_top) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render();
+            arc__ui_render(); if (G.app.draw_top) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render();
             arc_prof_end(pd);
             arc__gfx_end(true);
         }

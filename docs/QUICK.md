@@ -35,7 +35,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Math (header-only, inlined)](api/math.md) - 62 names
 - [Random numbers (deterministic, PCG32)](api/random-numbers.md) - 13 names
 - [Memory](api/memory.md) - 28 names
-- [App, time and the main loop](api/app-time-and-the-main-loop.md) - 37 names
+- [App, time and the main loop](api/app-time-and-the-main-loop.md) - 39 names
 - [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 41 names
 - [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md) - 4 names
 - [JSON writer (for dump() and tools)](api/json-writer.md) - 14 names
@@ -188,6 +188,8 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_main` - YOU implement this
 - `arc_event` - Play-session log (see arc_app.sessions).
 - `arc_bookmark` - what F8 does: a screenshot + a "bookmark" event (note may be NULL)
+- `arc_console_open` - 0.10.57 the in-game console (arc_app.console), from a menu or a key of your own
+- `arc_console_is_open`
 - `arc_session_dir` - the folder being written, or NULL
 - `arc_dt` - fixed tick length in seconds
 - `arc_tick_count` - ticks simulated so far

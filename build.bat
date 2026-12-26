@@ -8,6 +8,7 @@ rem                                  build.bat fps fps on       build.bat fps se
 rem                                  build.bat fps "fps on; wave 3"
 rem                                A name that is both means the template; samples\deck is the sample. With arguments,
 rem                                build.bat path\game.c starts it too. ARC_NO_LAUNCH=1 only builds.
+rem                                In the game the key left of 1 opens the console (0.10.57).
 rem   build.bat test            -> runs the headless self-tests; full log in build\test.log, summary at the end
 rem   build.bat web [game.c]    -> build\web\game.html (+ .js .wasm), WebGL2 (0.9.6; needs emsdk: emcc on PATH, in EMSDK,
 rem                                C:\emsdk or %USERPROFILE%\emsdk), then asks "Serve ... and open it in the browser now?
@@ -71,7 +72,7 @@ if defined ARC_NO_LAUNCH exit /b 0
 rem from the game's own folder, where its assets are; --do: the words up to the first -- flag are a command
 set "EXE=%CD%\build\%NAME%.exe"
 for %%F in ("%GAME%") do cd /d "%%~dpF"
-"%EXE%" --do %ARGS%
+"%EXE%" --console --do %ARGS%
 exit /b %ERRORLEVEL%
 
 :usage
