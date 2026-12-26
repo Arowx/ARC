@@ -1,0 +1,18 @@
+// Night-vision goggles. draw() raises the exposure while they are on, so there is something to show; this makes it look like a tube.
+param float on = 1;           // 0 off .. 1 on: opens like an iris
+param color tube = #58FF80;
+void screen() {
+    vec2 c = (uv - 0.5) * vec2(screen_size.x / screen_size.y, 1);
+    vec3 was = pixel;
+    vec2 px = 1.5 / screen_size;
+    float soft = luma(scene(uv + px) + scene(uv - px) + scene(uv + vec2(px.x, -px.y)) + scene(uv - vec2(px.x, -px.y))) * 0.25;
+    float light = max(luma(was), soft * 0.95);
+    float grain = hash(vec3(floor(uv * screen_size / 2), floor(time * 24))) - 0.5;
+    light = 1 - exp(-light * 1.7);                                              // dark corners up, lamps and shots not blinding
+    light += grain * (0.09 + 0.5 * (1 - on));
+    light *= 0.94 + 0.06 * sin(uv.y * screen_size.y * 1.6);
+    vec3 seen = tube * (light + 0.03) + vec3(max(light - 0.62, 0)) * 1.6;
+    seen *= smoothstep(1.05, 0.6, length(c));
+    float iris = on * 1.4;                                                      // green inside, the plain picture outside
+    pixel = mix(was, seen, smoothstep(iris, iris - 0.15, length(c)) * step(0.001, on));
+}

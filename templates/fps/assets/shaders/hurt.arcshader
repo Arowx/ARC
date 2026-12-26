@@ -1,0 +1,16 @@
+// Being hit, and being nearly done: the edges smear and go red, the colours drain. The middle stays clear to aim through.
+param float hit = 0;          // 1 at the moment of a hit, falling to 0
+param float low = 0;          // 0 .. 1 when health is low, beating with the heart
+void screen() {
+    vec2 c = uv * 2 - 1;
+    float edge = smoothstep(0.25, 1.5, dot(c, c));
+    float pull = edge * saturate(hit + low * 0.6) * 0.07;
+    vec3 sum = 0;
+    for (int i = 0; i < 6; i++) sum += scene(uv - c * pull * i / 6);
+    pixel = sum / 6;
+    float l = luma(pixel);
+    pixel = mix(pixel, vec3(l), low * 0.6);
+    float blot = 0.65 + 0.7 * noise(uv * vec2(9, 6) + 3);
+    float red = saturate(edge * blot * (hit * 0.9 + low * 0.7));
+    pixel = mix(pixel, vec3(0.30 + l * 0.45, 0.01, 0.02), red);
+}

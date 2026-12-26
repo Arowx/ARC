@@ -241,6 +241,45 @@ do set haze 0; step 2
 expect frame.haze missing
 ```
 
+## Lights out: every fourth wave, and the goggles that go with it
+
+```arc-check
+game .
+do god; freeze; step 2; wave 3; step 90
+expect game.dark == 0
+expect frame.post.shaders missing
+do wave 4; step 100
+expect game.dark == 1
+expect frame.lights[kind=spot] missing
+expect frame.texts[*].text contains "WAVE 4"
+# night vision comes down close by, in sight; walk into it and the picture goes through the shader
+expect count(game.drops[*]) == 1
+expect game.drops[0].kind == "night"
+do tp 19 14; step 60; state_check
+expect game.power.night > 0
+expect game.goggles == 1
+expect frame.post.shaders[0] contains "night"
+expect frame.post.shaders_2d == false
+# the wave over, the lights come back and the goggles go off
+do clear; step 100
+expect game.dark == 0
+expect game.goggles == 0
+expect game.power.night == 0
+expect frame.lights[kind=spot].kind == "spot"
+```
+
+## Being hurt shows at the edges
+
+```arc-check
+game .
+do clear; look 0 0; step 2
+expect frame.post.shaders missing
+do health 20; step 2
+expect frame.post.shaders[0] contains "hurt"
+do health 100; step 2
+expect frame.post.shaders missing
+```
+
 ## Rumble: only for the pad you play with
 
 ```arc-check

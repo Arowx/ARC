@@ -35,7 +35,7 @@
 - **Juice:** the gun is drawn in the camera's frame (`draw_gun`: bob, sway from looking, kick, a reload dip, pulled
   back when a wall is within a metre so it never pokes through); `G.kick` lifts the view and opens the crosshair;
   hit ticks (white) and kill ticks (red) on the crosshair; `add_pop` for damage numbers, scores and HEADSHOT; a red arrow
-  points at whoever hit you (`G.hurt_dir`); the screen flashes red; shake through the rig; death sinks the camera.
+  points at whoever hit you (`G.hurt_dir`); the edges of the screen smear and go red (`assets/shaders/hurt.arcshader`); shake through the rig; death sinks the camera.
   Walkers flash white when hit, glow while aiming, char as they die, and blow up.
   0.10.51: `add_flash` (a light that dies away, with a ring on the floor), `G.punch` (field of view kick), `G.roll` (lean into a
   sidestep), `G.dip` (landing), `G.hit_stop` (robots hold still for 4 ticks after a head shot, a combo kill or a barrel; you never
@@ -46,6 +46,14 @@
   stack; DAMAGE +25% (up to 6) and MAGAZINE +6 (up to 4) last the run. Every 4th kill drops a timed one (`DROP_EVERY`); after a
   wave an upgrade falls from the sky, the two in turn. A new one: a row in `POWERS`, and its effect in `fire()`,
   `shot_damage()` or `tick_hits()`; the drop, the beam, the HUD timer and the gun's glow come from the row.
+- **Lights out** (0.10.59): every `DARK_EVERY`-th wave (4, 8, ...) `G.dark` runs to 1: the lamps flicker and fail (`flicker`), sun, sky, fog
+  and the light grid's strength go down with it in `draw()`, and what is left is the robots' eyes (`draw_eyes`), shots and drops. Night vision
+  (`PW_NIGHT`) comes down near the player (`open_spot`) and is the first thing kills drop until you have some; it ends with the wave.
+  The grid is always baked with everything lit (`light_baked`).
+- **Full-screen shaders** (0.10.58): two small text files in `assets/shaders`, put in `arc_post.shaders` only while they do something, in the
+  order goggles, then hurt. `night.arcshader` (param `on`: the iris): `draw()` raises the exposure while it is on, since a shader can't bring
+  back what is already black, lowers it for a shot's flash, and makes robots glow (`heat`). `hurt.arcshader` (params `hit`, `low`) leaves
+  the middle clear to aim through. Try numbers live: `shader hurt low 1`; or run with `--hot` and save the file.
 - **Combo:** kills within 3 s of each other score x2, x3 ... x5 (`COMBO_TICKS`).
 - **HUD:** `draw_hud`; `hud(x, y, px, ...)` takes sizes for a 720-line window and scales them, so it looks the same in full screen. The font
   is Chakra Petch Bold (OFL, `assets/fonts/OFL.txt`; keep that file with it), baked with `tools/font_bake.py TTF assets/fonts --sizes 48
@@ -80,8 +88,8 @@
   `assets/manifest.json` records every file; `arc_import.py --manifest --game .` re-imports the models from `art/`.
 - **Agent commands** (type them yourself in the console: the key left of 1, with `--console`; new ones go in `command_list` too): `look YAW [PITCH]` (degrees), `fire`, `reload_gun` (`reload` is ARC's own asset reload), `tp X Z`, `spawn_at X Z [walker|drone]`
   (awake at once), `barrel X Z`, `wave N`, `clear`, `health N`, `ammo MAG [RESERVE]`, `freeze` (enemies hold still),
-  `power KIND` (take it), `drop KIND X Z [HEIGHT]`, `god`, `restart`. KIND: triple, blast, rapid, rail, damage, mag. Mouse look only works while the mouse is captured, so `look` holds in scripted runs.
+  `power KIND` (take it), `drop KIND X Z [HEIGHT]`, `god`, `restart`. KIND: triple, blast, rapid, rail, night, damage, mag. Mouse look only works while the mouse is captured, so `look` holds in scripted runs.
 - **Tunables:** `speed`, `sensitivity`, `fov` (degrees), `damage`, `fire_rate`, `enemy_speed`, `haze`, `rumble`.
 - **High score:** kept with `arc_save("best")`.
-- **Tests:** `tests/acceptance.md` has ten blocks: power-ups, drops, light, mouse look, moving, shooting, ammo, robots fighting back and death, barrels
+- **Tests:** `tests/acceptance.md` has a block for each feature: power-ups, drops, light, lights out, being hurt, rumble, mouse look, moving, shooting, ammo, robots fighting back and death, barrels
   and pickups, waves and `state_check`.
