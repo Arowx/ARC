@@ -47,6 +47,7 @@ enum { L_PLAIN, L_SSAO, L_FXAA, L_LUT_ID, L_LUT_INV, L_CRT, L_PIX, L_SCAN, L_ABE
        L_AOREF, L_AOAMB, L_AOSUN, L_AOMIX, L_AOFOG, L_FADE,   /* 0.10.47 ssao on ambient light only; real falloff */
        L_SHREF, L_SHSAME, L_SHPAT,                  /* 0.10.52 custom shaders: ARC's own looks, the same made with shaders, known colours */
        L_HZEVEN, L_HZMIST, L_HZBEAM, L_HZLAMP,      /* 0.10.54 haze: even, on the ground, the sun past an edge, a lamp: worked-out brightness */
+       L_SSREF, L_SSSAME, L_SSOVER, L_SSUNDER, L_SSWORLD, L_SSTARGET, L_SSVIEWS, L_SSVIEWS2, L_SS2D,   /* 0.10.58 full-screen shaders */
        L_COUNT };
 static const arc_camera SCAM = { { 0, 3.0f, 6 }, { 0, 0, -12 }, { 0, 1, 0 }, 0.9f, 0, 0.1f, 100 };   /* the shadow looks */
 static uint8_t *img[L_COUNT]; static arc_texture lut_id, lut_inv, nine; static arc_mesh cube, ball, twobox;
@@ -543,10 +544,12 @@ static void v1052_draw(int look);
 static void v1052_check(void);
 static void v1054_draw(int look);
 static void v1054_check(void);
+static void v1058_draw(int look);
+static void v1058_check(void);
 static void finish(void) {
     bool all = true; for (int i = 0; i < L_COUNT; i++) if (!img[i]) all = false;
     CHECK(all);
-    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); v1047_check(); v1052_check(); v1054_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
+    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); v1047_check(); v1052_check(); v1054_check(); v1058_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
     printf("ARC test %s %d/%d post and shadow checks passed\n", fails ? "FAILED" : "OK", checks - fails, checks); exit(fails ? 1 : 0);
 }
 /* ---- 0.7.2 the tile editor: a 4 x 2 grid in the 2D view at 20 px a cell. ARC draws it over the frame (after draw()):
@@ -1281,6 +1284,7 @@ static void draw(float alpha) {
     if (look == L_CTEX) { ct_draw(); char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path); return; }
     if (look == L_EDIT) { v072p_draw(); return; }
     if (look == L_LOBBY) { v080p_draw(); return; }
+    if (look >= L_SSREF) { v1058_draw(look); return; }
     if (look >= L_HZEVEN) { v1054_draw(look); return; }
     if (look >= L_SHREF) { v1052_draw(look); return; }
     if (look >= L_AOREF) { v1047_draw(look); return; }
@@ -2070,6 +2074,77 @@ static void v1054_check(void) {
         for (int k = 0; k < 4000; k++) { float z = 9.9f - ((float)k + 0.5f) * ds, d2 = wx * wx + wy * wy + (z - 5) * (z - 5), q = 1 - d2 / 16, tr = expf(-0.1f * ds); if (q > 0) s += T * (1 - tr) * 2 * q * q; T *= tr; }
         v1054_near(L_HZLAMP, x, 64, s, 3, "a lamp's glow");
     }
+}
+/* ---- 0.10.58 full-screen shaders. L_SSREF: a scene with a 2D box and no post effects; L_SSSAME: the same through three shaders that
+   undo each other; L_SSOVER / L_SSUNDER: one that turns colours round, over the 2D and under it; L_SSWORLD: depth (left) and
+   place (right) of a slanted floor and the sky; L_SSTARGET: a render target's own, reading a texture and another target;
+   L_SSVIEWS, L_SSVIEWS2: two viewports, a shader for each and one for the whole window; L_SS2D: no 3D at all ---- */
+static arc_shader v1058_s[6]; static arc_texture v1058_t[3];
+static const arc_camera V1058_CAM = { { 0, 3, 8 }, { 0, 0, 0 }, { 0, 1, 0 }, 0.8f, 0, 0.1f, 100 };
+static void v1058_scene(void) {
+    arc_draw_mesh(cube, arc_m4_trs_y(arc_v3_make(0, -0.05f, 0), 0, arc_v3_make(9, 0.1f, 9)), 0x8090A0);
+    arc_draw_mesh(cube, arc_m4_trs_y(arc_v3_make(-1.6f, 0.6f, 0), 0.5f, arc_v3_make(1.2f, 1.2f, 1.2f)), 0xE06020); arc_draw_mesh(ball, arc_m4_trs_y(arc_v3_make(1.4f, 0.7f, 0.4f), 0, arc_v3_make(1.4f, 1.4f, 1.4f)), 0x30C050);
+}
+static void v1058_draw(int look) {
+    if (!v1058_s[0].id) {
+        v1058_s[0] = arc_shader_create("swap", "void screen() { pixel = scene(uv).bgr; }"); v1058_s[1] = arc_shader_create("copy", "void screen() { pixel = scene(uv); }");
+        v1058_s[2] = arc_shader_create("invert", "param float k = 1;\nvoid screen() { pixel = k - pixel; }");
+        v1058_s[3] = arc_shader_create("world", "void screen() { float d = depth(uv); vec3 p = world_at(uv); pixel = d > 90000 ? #0000FF : uv.x < 0.5 ? vec3(d / 20, 0, 0) : vec3(p.x / 5, p.y + 0.5, 0.5 - p.z / 10); }");
+        v1058_s[4] = arc_shader_create("tex", "texture a;\ntexture b;\nvoid screen() { pixel = uv.x < 0.5 ? tex(a, uv * vec2(2, 1)).rgb : tex(b, uv).rgb; }");
+        uint8_t q[16] = { 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255 }; v1058_t[0] = arc_texture_create(2, 2, q, false);
+        v1058_t[1] = arc_target_create(32, 32, false); v1058_t[2] = arc_target_create(64, 64, false); arc_shader_set_texture(v1058_s[4], "a", v1058_t[0]); arc_shader_set_texture(v1058_s[4], "b", v1058_t[1]);
+        for (int i = 0; i < 5; i++) CHECK(v1058_s[i].id != 0);
+    }
+    char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path);
+    arc_set_haze(NULL); arc_set_linear_light(false); arc_set_fog(0, 0, 0); arc_set_shadows(arc_v3_make(0, 0, 0), 0, 0); arc_set_sky_ex(0, 0, 0); arc_set_light(arc_v3_make(0.4f, 0.8f, 0.5f), 0xC0C0C0, 0x505050); arc_set_camera(&V1058_CAM);
+    arc_post p; memset(&p, 0, sizeof p);
+    if (look == L_SSSAME) { p.shaders[0] = v1058_s[0]; p.shaders[1] = v1058_s[1]; p.shaders[2] = v1058_s[0]; }
+    if (look == L_SSOVER || look == L_SSUNDER || look >= L_SSVIEWS) p.shaders[look == L_SSOVER ? 0 : 1] = v1058_s[2];   /* (a gap before it is fine) */
+    if (look == L_SSOVER || look == L_SSVIEWS2 || look == L_SS2D) p.shaders_2d = true;
+    if (look == L_SSWORLD) p.shaders[0] = v1058_s[3];
+    arc_set_post(&p);
+    if (look == L_SS2D) { arc_draw_rect(20, 20, 60, 40, 0xFF4000); return; }
+    if (look == L_SSTARGET) {
+        arc_post t; memset(&t, 0, sizeof t); t.shaders[0] = v1058_s[4]; CHECK(arc_target_set_post(v1058_t[2], &t));
+        arc_target_begin(v1058_t[1], true, 0xFF00FFFF); arc_draw_rect(0, 16, 32, 16, 0xFF00FF); arc_target_end();
+        arc_target_begin(v1058_t[2], true, 0xFF000000); arc_set_camera(&V1058_CAM); v1058_scene(); arc_draw_rect(0, 0, 8, 8, 0xFFFFFF); arc_target_end();
+        arc_draw_sprite(v1058_t[2], 0, 0, 128, 128, 0, 0, 1, 1, 0xFFFFFF); return;
+    }
+    if (look == L_SSVIEWS || look == L_SSVIEWS2) {
+        arc_target_set_post(v1058_t[2], NULL);   /* (check_all counts the free places) */
+        for (int i = 0; i < 2; i++) { arc_viewport_begin(i * 100, 0, 92, 100); arc_set_camera(&V1058_CAM); v1058_scene(); arc_draw_rect(0, 0, 10, 10, 0xFF4000); arc_viewport_end(); }
+        arc_draw_rect(20, 110, 60, 10, 0xFF4000); return;
+    }
+    v1058_scene(); if (look != L_SSWORLD) arc_draw_rect(20, 20, 60, 24, 0xFF4000);
+}
+static void v1058_is(int look, int x, int y, uint32_t want, int tol, const char *what) {
+    const uint8_t *q = px(look, x, y); bool ok = true; for (int k = 0; k < 3; k++) ok = ok && abs(q[k] - (int)(want >> (16 - 8 * k) & 255)) <= tol;
+    if (!ok) printf("ARC note full-screen shaders, %s: %d %d %d, not %06X\n", what, q[0], q[1], q[2], want);
+    CHECK(ok);
+}
+static void v1058_check(void) {
+    int mx = 0; for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) mx = arc_maxi(mx, diff(L_SSREF, L_SSSAME, x, y));
+    CHECK(mx <= 1); if (mx > 1) printf("ARC note full-screen shaders: three that undo each other differ by %d\n", mx);
+    int o = 0, u = 0; for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) for (int k = 0; k < 3; k++) {
+        int a = px(L_SSREF, x, y)[k]; bool box = x >= 20 && x < 80 && y >= 20 && y < 44;
+        o = arc_maxi(o, abs(px(L_SSOVER, x, y)[k] - (255 - a))); u = arc_maxi(u, abs(px(L_SSUNDER, x, y)[k] - (box ? a : 255 - a)));
+    }
+    CHECK(o <= 1 && u <= 1); if (o > 1 || u > 1) printf("ARC note full-screen shaders: over the 2D off by %d, under it by %d\n", o, u);
+    v1058_is(L_SSWORLD, 30, 6, 0x0000FF, 1, "the sky left"); v1058_is(L_SSWORLD, 160, 6, 0x0000FF, 1, "the sky right");
+    /* the floor y = 0 under a pixel: the camera's ray by hand (fov 0.8 up and down, looking from 0,3,8 at 0,0,0) */
+    for (int i = 0; i < 4; i++) {
+        int x = i < 2 ? 70 + 20 * i : 100 + 12 * i, y = 112 - 6 * (i & 1); float t = tanf(0.4f), nx = (((float)x + 0.5f) / W * 2 - 1) * t * W / H, ny = (1 - ((float)y + 0.5f) / H * 2) * t, L = sqrtf(73.0f);
+        arc_v3 f = arc_v3_make(0, -3 / L, -8 / L), up = arc_v3_make(0, 8 / L, -3 / L), d = arc_v3_make(nx, f.y + up.y * ny, f.z + up.z * ny); float k = -3 / d.y, wx = d.x * k, wz = 8 + d.z * k, dist = k * sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
+        uint32_t want = i < 2 ? (uint32_t)(dist / 20 * 255 + 0.5f) << 16 : (uint32_t)(wx / 5 * 255 + 0.5f) << 16 | 0x8000u | (uint32_t)((0.5f - wz / 10) * 255 + 0.5f);
+        v1058_is(L_SSWORLD, x, y, want, 2, i < 2 ? "the floor's distance" : "the floor's place");
+    }
+    v1058_is(L_SSTARGET, 4, 4, 0xFFFFFF, 0, "the target's 2D on top"); v1058_is(L_SSTARGET, 24, 24, 0xFF0000, 0, "a texture, top left"); v1058_is(L_SSTARGET, 50, 24, 0x00FF00, 0, "a texture, top right"); v1058_is(L_SSTARGET, 10, 100, 0x0000FF, 0, "a texture, below");
+    v1058_is(L_SSTARGET, 100, 24, 0x00FFFF, 0, "another target, above"); v1058_is(L_SSTARGET, 100, 100, 0xFF00FF, 0, "another target, below"); v1058_is(L_SSTARGET, 160, 24, 0x101820, 60, "beside it");
+    for (int i = 0; i < 2; i++) for (int v = 0; v < 2; v++) {
+        int l = i ? L_SSVIEWS2 : L_SSVIEWS; v1058_is(l, 5 + 100 * v, 5, i ? 0x00BFFF : 0xFF4000, 1, "a view's 2D"); v1058_is(l, 50 + 100 * v, 4, 0xFFFFFF, 1, "a view's sky");
+        v1058_is(l, 40, 115, i ? 0x00BFFF : 0xFF4000, 1, "the window's 2D");
+    }
+    v1058_is(L_SS2D, 50, 40, 0x00BFFF, 1, "a 2D game"); int s = px(L_SS2D, 150, 100)[0]; CHECK(abs(s - (255 - px(L_SSTARGET, 160, 24)[0])) <= 1);
 }
 static void v101_draw(int look) {
     if (look == L_GLOW) { v115_draw(); return; }

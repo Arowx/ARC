@@ -1,0 +1,19 @@
+// An old television over everything, HUD included (arc_post.shaders_2d): a curved tube, colour stripes, lines and a soft glow.
+param float curve = 0.12;
+param float lines = 0.35;
+param float bleed = 1.2;      // how far red and blue slip sideways, in pixels
+void screen() {
+    vec2 c = uv * 2 - 1;
+    vec2 q = (c * (1 + curve * vec2(c.y * c.y, c.x * c.x) * 0.5)) * 0.5 + 0.5;
+    if (q.x < 0 || q.x > 1 || q.y < 0 || q.y > 1) { pixel = vec3(0.01); return; }
+    vec2 px = 1 / screen_size;
+    pixel = vec3(scene(q + vec2(bleed * px.x, 0)).r, scene(q).g, scene(q - vec2(bleed * px.x, 0)).b);
+    vec3 glow = 0;
+    for (int i = -2; i <= 2; i++) glow += scene(q + vec2(i * 3 * px.x, 0)) * 0.2;
+    pixel = max(pixel, glow * 0.9) * 1.25;
+    float row = q.y * screen_size.y / max(2, floor(screen_size.y / 270));       // about 270 lines at any size
+    pixel *= 1 - lines * (0.5 + 0.5 * cos(row * 2 * PI));
+    float stripe = mod(floor(uv.x * screen_size.x), 3);
+    pixel *= vec3(stripe == 0 ? 1.1 : 0.92, stripe == 1 ? 1.1 : 0.92, stripe == 2 ? 1.1 : 0.92);
+    pixel *= saturate(1.15 - 0.5 * dot(c * c, c * c));
+}

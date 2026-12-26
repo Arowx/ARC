@@ -577,6 +577,14 @@ FILE:LINE and what is wrong), `shader NAME PARAM VALUE` to try numbers live, and
 cheaper. Use `origin` for variety between copies, `args` only for real per-object state, since each different set of args is a
 draw call. Eight worked examples: `samples/looks/assets/`.
 
+**Full-screen shaders (0.10.58):** a look for the whole picture (night vision, underwater, comic, CRT, a scanner's ping) is a
+`.arcshader` with `void screen() { pixel = ...; }` alone in its file, put in `arc_post.shaders[0..2]` (they run in that order) with
+`arc_set_post`, or `arc_target_set_post` for a screen inside the game. `scene(uv)` is the picture, `depth(uv)` how far away what is
+there stands, `world_at(uv)` where: use those for fog, outlines and rings rather than guessing from colours. `.shaders_2d = true` when the
+display itself is odd (a CRT, a broken signal), so the HUD goes through it; leave it off for what the player's eyes see. Fade a look in
+and out with a param (`arc_shader_set(s, "strength", k)`), and drop it from `arc_post` at 0. Check `frame.post.shaders`. ARC's own post
+effects first: bloom, `lut`, `scanlines`, `pixelate`, vignette. Seven to copy: `samples/screens/assets/`.
+
 ## Terrain (0.9.6)
 
 `arc_terrain_create` from a height grid (noise with `arc_noise_fbm2`, or a heightmap image's grey values) with up to 4

@@ -1808,6 +1808,28 @@ static void soft_post(const float *post, const arc__pass *P) {
     }
 }
 
+static void draw_2d(const arc__frame_data *f, const arc__pass *p);
+/* the 2D of a surface's passes, up to pass `last`, over what its post effects made (target 0: the screen) */
+static void soft_post_2d(const arc__frame_data *f, uint32_t target, int last) {
+    for (int k = 0; k <= last; k++) {
+        const arc__pass *q = &f->passes[k];
+        if (q->target != target || (target && q->post[ARC__POST_ON] <= 0)) continue;
+        S.cw = S.w; S.ch = S.h; S.color = S.screen; S.depth = S.screen_depth;
+        draw_2d(f, q);
+    }
+}
+/* 0.10.58 the game's full-screen shaders, then the 2D (or the 2D first, if they cover it) */
+static void soft_post_end(const arc__frame_data *f, const float *post, const arc__pass *P, uint32_t target, int last) {
+    uint32_t ids[ARC_POST_SHADERS]; bool dep; int n = arc__sh_screens(post, ids, &dep), w = S.w, h = S.h; bool over = n > 0 && post[ARC__POST_SH2D] > 0;
+    if (over) soft_post_2d(f, target, last);
+    if (n > 0) {
+        size_t bytes = (size_t)w * (size_t)h * 4; uint8_t *was = (uint8_t *)arc__xalloc(bytes); g_ssao_rev = P->zrev;
+        for (int i = 0; i < n; i++) { memcpy(was, S.screen, bytes); arc__sh_screen_run(arc__sh_get(ids[i]), P, was, S.screen, w, h, sdepth, soft_sh_tex); }
+        free(was);
+    }
+    if (!over) soft_post_2d(f, target, last);
+}
+
 /* 0.8.2: a target with its own post effects. After the target's last pass of the frame: post from its HDR buffer
    into its texture (ssao with the last of its passes that drew 3D), then the 2D of all its passes on top */
 static void soft_target_post(const arc__frame_data *f, int pi) {
@@ -1823,14 +1845,9 @@ static void soft_target_post(const arc__frame_data *f, int pi) {
     pset_swap(ps);
     S.screen = t->rgba; S.screen_depth = S.tdepth[id]; S.w = t->w; S.h = t->h;
     soft_post(p->post, src);
+    soft_post_end(f, p->post, src, id, pi);
     S.screen = scr; S.screen_depth = sdep; S.w = sw; S.h = sh;
     pset_swap(ps);
-    for (int k = 0; k <= pi; k++) {
-        const arc__pass *q = &f->passes[k];
-        if (q->target != id || q->post[ARC__POST_ON] <= 0) continue;
-        S.cw = t->w; S.ch = t->h; S.color = t->rgba; S.depth = S.tdepth[id];
-        draw_2d(f, q);
-    }
 }
 static void soft_render(const arc__frame_data *f) {
     S.na = A_BASE;   /* 0.10.1 (draw_batch sets it per batch) */
@@ -1856,12 +1873,7 @@ static void soft_render(const arc__frame_data *f) {
     }
     if (post) {
         soft_post(post, post_pass);
-        for (int pi = 0; pi < f->pass_count; pi++) {
-            const arc__pass *p = &f->passes[pi];
-            if (p->target || f->targets_only) continue;
-            S.cw = S.w; S.ch = S.h; S.color = S.screen; S.depth = S.screen_depth;
-            draw_2d(f, p);
-        }
+        if (!f->targets_only) soft_post_end(f, post, post_pass, 0, f->pass_count - 1);
     }
 }
 static bool soft_read(uint8_t *rgba, int w, int h) {

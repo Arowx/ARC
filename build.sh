@@ -97,6 +97,8 @@ case "$target" in
             python3 tools/arc_check.py tests/water_style_check.md --exe build/water_headless > build/water_style_check.txt || { cat build/water_style_check.txt; exit 1; }; tail -1 build/water_style_check.txt
             ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY samples/looks/looks.c src/arc.c -o build/looks_headless -lm   # 0.10.52 custom shaders
             python3 tools/arc_check.py tests/looks_check.md --exe build/looks_headless > build/looks_check.txt || { cat build/looks_check.txt; exit 1; }; tail -1 build/looks_check.txt
+            ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY samples/screens/screens.c src/arc.c -o build/screens_headless -lm   # 0.10.58 full-screen shaders
+            python3 tools/arc_check.py tests/screens_check.md --exe build/screens_headless > build/screens_check.txt || { cat build/screens_check.txt; exit 1; }; tail -1 build/screens_check.txt
             ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY samples/haze/haze.c src/arc.c -o build/haze_headless -lm   # 0.10.54 haze
             build/haze_headless --do fps on --frames 2 | grep -q "ARC ok fps on" || { echo "FAIL --do"; exit 1; }   # 0.10.56
             python3 tools/arc_check.py tests/haze_check.md --exe build/haze_headless > build/haze_check.txt || { cat build/haze_check.txt; exit 1; }; tail -1 build/haze_check.txt

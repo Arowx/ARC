@@ -7,7 +7,10 @@
  *
  * One pass, no tree: each expression carries its text and the register its value lands in. Registers are floats, given out
  * for good (functions cannot recurse, so each has its own), literals sit in registers nobody writes. Nothing here can run
- * for long: loops have constant bounds and calls only go to functions defined above. */
+ * for long: loops have constant bounds and calls only go to functions defined above.
+ *
+ * 0.10.58: a shader with a screen() is a full-screen one (arc_post.shaders): a pixel shader of its own (arc__sh_text stage 3
+ * and 4) over the finished picture, run by the backends after their post effects. */
 #include "arc_internal.h"
 
 #define SH_MAX_CODE 8192
@@ -24,7 +27,7 @@ enum { OP_END, OP_MOV, OP_SWZ, OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_NEG, O
        OP_JZ, OP_JMP, OP_LOOP, OP_CALL, OP_RET, OP_DISCARD,
        OP_SIN, OP_COS, OP_TAN, OP_ASIN, OP_ACOS, OP_ATAN, OP_EXP, OP_EXP2, OP_LOG, OP_LOG2, OP_SQRT, OP_ABS, OP_SIGN, OP_FLOOR, OP_CEIL, OP_ROUND, OP_FRACT, OP_SAT,
        OP_MIN, OP_MAX, OP_POW, OP_STEP, OP_ATAN2, OP_CLAMP, OP_MIX, OP_SMOOTH,
-       OP_LENGTH, OP_DIST, OP_DOT, OP_NORM, OP_REFLECT, OP_CROSS, OP_NOISE, OP_FBM, OP_HASH, OP_ROT, OP_HSV, OP_LUMA, OP_FRESNEL, OP_TEX };
+       OP_LENGTH, OP_DIST, OP_DOT, OP_NORM, OP_REFLECT, OP_CROSS, OP_NOISE, OP_FBM, OP_HASH, OP_ROT, OP_HSV, OP_LUMA, OP_FRESNEL, OP_TEX, OP_SCENE, OP_DEPTH, OP_WORLD };
 
 arc__shader_rec arc__shaders[ARC__MAX_SHADERS];
 static int g_sh_serial;
@@ -103,6 +106,30 @@ static float sh_pow(float a, float b) { return powf(a > 1e-20f ? a : 1e-20f, b);
 static float sh_smooth(float a, float b, float x) { float d = b - a, t = fabsf(d) < 1e-20f ? (x < a ? 0.0f : 1.0f) : arc_clampf((x - a) / d, 0, 1); return t * t * (3 - 2 * t); }
 static void (*g_sh_tex)(const arc__tex_rec *t, float uv_ratio, float u, float v, float out[4]);   /* arc_soft.c's sampler */
 static const arc__tex_rec *g_sh_t[ARC__SH_TEXTURES]; static float g_sh_uvr;
+/* 0.10.58 the picture a screen() reads: 8-bit RGBA, what the depth buffer holds as window depth, and the way back to the world */
+static struct { const uint8_t *px; int w, h; float (*depth)(int x, int y); float ivp[16], empty, nearest, eye[3]; } g_scr;
+static int scr_at(float q, int n) { q *= (float)n; return q > 0 ? (q < (float)n ? (int)q : n - 1) : 0; }   /* (NaN: 0) */
+static void scr_scene(float u, float v, float out[3]) {   /* smoothed, held at the edges */
+    float x = arc_clampf(u * (float)g_scr.w - 0.5f, 0, (float)(g_scr.w - 1)), y = arc_clampf(v * (float)g_scr.h - 0.5f, 0, (float)(g_scr.h - 1));
+    if (!(x >= 0)) x = 0;
+    if (!(y >= 0)) y = 0;
+    int x0 = (int)x, y0 = (int)y, x1 = arc_mini(x0 + 1, g_scr.w - 1), y1 = arc_mini(y0 + 1, g_scr.h - 1); float fx = x - (float)x0, fy = y - (float)y0;
+    const uint8_t *a = g_scr.px + ((size_t)y0 * (size_t)g_scr.w + (size_t)x0) * 4, *b = g_scr.px + ((size_t)y0 * (size_t)g_scr.w + (size_t)x1) * 4;
+    const uint8_t *c = g_scr.px + ((size_t)y1 * (size_t)g_scr.w + (size_t)x0) * 4, *d = g_scr.px + ((size_t)y1 * (size_t)g_scr.w + (size_t)x1) * 4;
+    for (int i = 0; i < 3; i++) { float t = (float)a[i] + ((float)b[i] - (float)a[i]) * fx, m = (float)c[i] + ((float)d[i] - (float)c[i]) * fx; out[i] = (t + (m - t) * fy) / 255.0f; }
+}
+static void scr_un(float x, float y, float d, float o[3]) {
+    const float *m = g_scr.ivp; float v[4]; d = d * 2 - 1; for (int i = 0; i < 4; i++) v[i] = m[i] * x + m[4 + i] * y + m[8 + i] * d + m[12 + i];
+    float w = fabsf(v[3]) < 1e-20f ? 1e-20f : v[3]; for (int i = 0; i < 3; i++) o[i] = v[i] / w;
+}
+static void scr_world(float u, float v, float out[3]) {   /* as ul_world in the GPU's text */
+    int x = scr_at(u, g_scr.w), y = scr_at(v, g_scr.h); float d = g_scr.depth ? g_scr.depth(x, y) : g_scr.empty;
+    float nx = ((float)x + 0.5f) / (float)g_scr.w * 2 - 1, ny = 1 - ((float)y + 0.5f) / (float)g_scr.h * 2;
+    if (fabsf(d - g_scr.empty) > 0) { scr_un(nx, ny, d, out); return; }
+    float a[3], b[3], l = 0; scr_un(nx, ny, g_scr.nearest, a); scr_un(nx, ny, 0.5f, b); for (int i = 0; i < 3; i++) { b[i] -= a[i]; l += b[i] * b[i]; }
+    l = sqrtf(l); if (l < 1e-20f) l = 1e-20f;
+    for (int i = 0; i < 3; i++) out[i] = a[i] + b[i] / l * 100000.0f;
+}
 /* run from an entry to its end; false: the pixel was discarded */
 static bool sh_run(const sh_ins *code, int pc, float *R) {
     int stack[32], sp = 0;
@@ -180,6 +207,9 @@ static bool sh_run(const sh_ins *code, int pc, float *R) {
         case OP_FRESNEL: { const float *N = R + SR_NORMAL, *V = R + SR_VIEW; float l = sqrtf(N[0] * N[0] + N[1] * N[1] + N[2] * N[2]); if (l < 1e-20f) l = 1e-20f;
             d[0] = sh_pow(1 - arc_clampf((N[0] * V[0] + N[1] * V[1] + N[2] * V[2]) / l, 0, 1), a[0]); break; }
         case OP_TEX: { float o[4] = { 1, 1, 1, 1 }; if (g_sh_tex && g_sh_t[I->b]) g_sh_tex(g_sh_t[I->b], g_sh_uvr, a[0], a[1], o); memcpy(d, o, sizeof o); break; }
+        case OP_SCENE: { float u = a[0], v = a[1]; scr_scene(u, v, d); break; }
+        case OP_WORLD: { float u = a[0], v = a[1]; scr_world(u, v, d); break; }
+        case OP_DEPTH: { float o[3], l = 0; scr_world(a[0], a[1], o); for (int i = 0; i < 3; i++) { float q = o[i] - g_scr.eye[i]; l += q * q; } d[0] = sqrtf(l); break; }
         }
         #undef A
         #undef B
@@ -199,7 +229,7 @@ static void sb_add(sh_buf *b, const char *s) {
 }
 typedef struct { int type; const char *t; int reg; bool cst; } sh_val;   /* a value: its text, its register, known now */
 enum { SY_INPUT, SY_OUTPUT, SY_PARAM, SY_CONST, SY_VAR, SY_LOOP, SY_FUNC, SY_TEX };
-typedef struct { char name[40]; int kind, type, reg, depth, np, pt[8], pr[8], entry; const char *t; } sh_sym;
+typedef struct { char name[40]; int kind, type, reg, depth, dom, np, pt[8], pr[8], entry; const char *t; } sh_sym;
 enum { TK_END, TK_ID, TK_NUM, TK_COLOR, TK_OP };
 typedef struct {
     const char *p; int line, tok, tline; char id[40]; float num, col[3]; int op;
@@ -207,8 +237,8 @@ typedef struct {
     sh_ins *code; int nc; float *regs; int nr, hi, lo; int depth;   /* nr: next free register, hi: the most so far, lo: literals sit from here to the top */
     sh_sym sym[SH_MAX_SYMS]; int ns, scope;
     struct { void **p; int n, cap; } mem;
-    arc__shader_rec *S; sh_buf common, surf, vert, *out;
-    int stage, ftype, fret, loops, uid; bool pre, returned;   /* stage: 0 a helper, 1 surface, 2 vertex */
+    arc__shader_rec *S; sh_buf common, surf, vert, scrn, *out; struct { int line; char name[40]; } use[3];   /* use: 0.10.58 the first thing used that only meshes (1) or the screen (2) have */
+    int stage, ftype, fret, loops, uid; bool pre, returned;   /* stage: 0 a helper, 1 surface, 2 vertex, 3 screen */
 } sh_c;
 #define OPC(a, b) ((a) | (b) << 8)
 static void sh_err(sh_c *c, const char *fmt, ...) {
@@ -307,6 +337,7 @@ static sh_val sh_arith(sh_c *c, int op, const char *s, sh_val a, sh_val b) {
     int n = arc_maxi(a.type, b.type);
     return sh_emit(c, op, n, &a, &b, NULL, n, op == OP_MOD ? sh_t(c, "ul_mod(%s, %s)", sh_wide(c, &a, n), sh_wide(c, &b, n)) : sh_t(c, "(%s %s %s)", a.t, s, b.t));
 }
+static void sh_used(sh_c *c, int dom, const char *name) { if (dom && !c->use[dom].line) { c->use[dom].line = c->tline; snprintf(c->use[dom].name, sizeof c->use[dom].name, "%s", name); } }
 static sh_sym *sh_find(sh_c *c, const char *n) { for (int i = c->ns - 1; i >= 0; i--) if (!strcmp(c->sym[i].name, n)) return &c->sym[i]; return NULL; }
 typedef struct { const char *name; uint8_t op, nargs, kind; const char *t; } sh_fn;   /* kind: 0 each component (scalars spread), 1 vectors of one size -> float, 2 -> the same size, 3 special */
 static const sh_fn SH_FN[] = {
@@ -364,6 +395,12 @@ static sh_val sh_call(sh_c *c, const char *name) {
         if (s->type != SH_VOID) { sh_val r = v; v = sh_emit(c, OP_MOV, s->type, &r, NULL, NULL, sh_width(s->type), r.t); v.cst = false; }   /* out of the function's own register: it may be called again */
         return v;
     }
+    if (!f && (!strcmp(name, "scene") || !strcmp(name, "depth") || !strcmp(name, "world_at"))) {   /* 0.10.58 (a function of your own by that name goes first) */
+        int op = name[0] == 's' ? OP_SCENE : name[0] == 'd' ? OP_DEPTH : OP_WORLD, n = sh_args(c, a, 1, name); if (c->bad) return sh_none;
+        if (n != 1 || a[0].type != SH_F2) { sh_err(c, "%s(uv) wants a vec2: 0, 0 is the top left, 1, 1 the bottom right", name); return sh_none; }
+        sh_used(c, 2, name); if (op != OP_SCENE) c->S->uses_depth = true;
+        sh_val v = sh_emit(c, op, op == OP_DEPTH ? SH_F1 : SH_F3, &a[0], NULL, NULL, 2, sh_t(c, "ul_%s(%s)", name, a[0].t)); v.cst = false; return v;
+    }
     if (!f) { sh_err(c, "there is no function '%s' above this line", name); return sh_none; }
     int n = sh_args(c, a, 3, name); if (c->bad) return sh_none;
     if (f->op == OP_ATAN && n == 2) {
@@ -388,7 +425,7 @@ static sh_val sh_call(sh_c *c, const char *name) {
     const char *t = n == 1 ? sh_t(c, "%s(%s)", f->t, a[0].t)
                   : n == 2 ? sh_t(c, "%s(%s, %s)", f->t, f->kind < 3 ? sh_wide(c, &a[0], w) : a[0].t, f->kind < 3 ? sh_wide(c, &a[1], w) : a[1].t)
                            : sh_t(c, "%s(%s, %s, %s)", f->t, sh_wide(c, &a[0], w), sh_wide(c, &a[1], w), sh_wide(c, &a[2], w));
-    sh_val v = sh_emit(c, f->op, rt, &a[0], n > 1 ? &a[1] : NULL, n > 2 ? &a[2] : NULL, w, t); if (f->op == OP_FRESNEL) v.cst = false; return v;
+    sh_val v = sh_emit(c, f->op, rt, &a[0], n > 1 ? &a[1] : NULL, n > 2 ? &a[2] : NULL, w, t); if (f->op == OP_FRESNEL) { v.cst = false; sh_used(c, 1, name); } return v;
 }
 /* .xyz / .rgba after a value: the components, or false with an error */
 static bool sh_swz(sh_c *c, int type, int *n, int comp[4]) {
@@ -419,7 +456,7 @@ static sh_val sh_primary(sh_c *c) {
             if (!s) sh_err(c, "'%s' is not declared", name);
             else if (s->kind == SY_TEX) sh_err(c, "read the texture with tex(%s, uv)", name);
             else if (s->kind == SY_FUNC) sh_err(c, "%s is a function: %s(...)", name, name);
-            else { v.type = s->type; v.t = s->t; v.reg = s->reg; v.cst = s->kind == SY_CONST; }
+            else { sh_used(c, s->dom, name); v.type = s->type; v.t = s->t; v.reg = s->reg; v.cst = s->kind == SY_CONST; }
         }
     } else sh_err(c, "expected a value, found %s", sh_tokname(c));
     while (!c->bad && sh_is(c, '.')) {
@@ -475,7 +512,7 @@ static sh_val sh_expr(sh_c *c) {
 static sh_sym *sh_add(sh_c *c, const char *name, int kind, int type) {
     sh_sym *o = sh_find(c, name);
     if (kind == SY_FUNC || c->scope == 0) { if (sh_builtin(name) || sh_type_id(name) >= 0) { sh_err(c, "'%s' is one of ARC's own names", name); return &c->sym[0]; } }
-    if (o && (o->depth == c->scope || o->kind == SY_INPUT || o->kind == SY_OUTPUT)) { sh_err(c, o->kind <= SY_OUTPUT ? "'%s' is one of ARC's own names" : "'%s' is declared twice", name); return &c->sym[0]; }
+    if (o && o->dom != 2 && (o->depth == c->scope || o->kind == SY_INPUT || o->kind == SY_OUTPUT)) {   /* (0.10.58's names can be your own too) */ sh_err(c, o->kind <= SY_OUTPUT ? "'%s' is one of ARC's own names" : "'%s' is declared twice", name); return &c->sym[0]; }
     if (c->ns >= SH_MAX_SYMS) { sh_err(c, "too many names"); return &c->sym[0]; }
     sh_sym *s = &c->sym[c->ns++]; memset(s, 0, sizeof *s); snprintf(s->name, sizeof s->name, "%s", name); s->kind = kind; s->type = type; s->depth = c->scope; s->t = sh_t(c, "us_%s", name); return s;
 }
@@ -573,7 +610,8 @@ static void sh_stmt(sh_c *c) {
         if (!s) { sh_err(c, "'%s' is not declared", nm); return; }
         if (s->kind != SY_VAR && s->kind != SY_OUTPUT) { sh_err(c, s->kind == SY_PARAM ? "'%s' is a param: the game sets it" : "'%s' cannot be changed", nm); return; }
         if (s->kind == SY_OUTPUT) {
-            if (!c->stage) { sh_err(c, "'%s' can only be changed in surface() or vertex() itself", nm); return; }
+            if (!c->stage) { sh_err(c, s->dom == 2 ? "'%s' can only be changed in screen() itself" : "'%s' can only be changed in surface() or vertex() itself", nm); return; }
+            if ((c->stage == 3) != (s->dom == 2)) { sh_err(c, c->stage == 3 ? "'%s' is a mesh's: screen() changes pixel" : "'%s' is changed in screen()", nm); return; }
             if ((s->reg == SR_POSITION && c->stage != 2) || (c->stage == 2 && s->reg != SR_POSITION && s->reg != SR_NORMAL)) { sh_err(c, "'%s' is changed in %s", nm, c->stage == 2 ? "surface()" : "vertex()"); return; }
             if (s->reg == SR_METALLIC || s->reg == SR_ROUGHNESS) c->S->pbr = true;
             if (s->reg == SR_ALPHA) c->S->uses_alpha = true;
@@ -612,10 +650,10 @@ static void sh_block(sh_c *c) {   /* { ... } */
 }
 static void sh_function(sh_c *c, int type, const char *name) {   /* after its '(' */
     int line = c->tline;
-    bool surf = !strcmp(name, "surface"), vert = !strcmp(name, "vertex");
+    bool surf = !strcmp(name, "surface"), vert = !strcmp(name, "vertex"), scrn = !strcmp(name, "screen") && type == SH_VOID && sh_is(c, ')');
     sh_sym f; memset(&f, 0, sizeof f); c->nr = c->hi;
     char nm[8][40]; sh_buf head = { 0 }; int ty[8];
-    c->returned = false; c->stage = surf ? 1 : vert ? 2 : 0; c->ftype = type; c->loops = 1;
+    c->returned = false; c->stage = surf ? 1 : vert ? 2 : scrn ? 3 : 0; c->ftype = type; c->loops = 1;
     if (!sh_is(c, ')')) do {
         if (f.np >= 8) { sh_err(c, "a function takes up to 8 values"); break; }
         int t = c->tok == TK_ID ? sh_type_id(c->id) : -1; if (t <= 0) { sh_err(c, "expected a type, found %s", sh_tokname(c)); break; }
@@ -628,6 +666,7 @@ static void sh_function(sh_c *c, int type, const char *name) {   /* after its '(
     f.entry = c->nc; f.reg = type != SH_VOID ? sh_reg(c, sh_width(type)) : 0; c->fret = f.reg;
     if (surf) { if (c->S->has_surface) sh_err(c, "surface() is there twice"); c->S->has_surface = true; c->S->pc_surface = c->nc; c->out = &c->surf; }
     else if (vert) { if (c->S->has_vertex) sh_err(c, "vertex() is there twice"); c->S->has_vertex = true; c->S->pc_vertex = c->nc; c->out = &c->vert; }
+    else if (scrn) { if (c->S->has_screen) sh_err(c, "screen() is there twice"); c->S->has_screen = true; c->S->pc_surface = c->nc; c->out = &c->scrn; }
     else c->out = &c->common;
     int ns = c->ns; c->scope = 1;
     sb_add(&head, sh_t(c, "%s us_%s(", SH_TN[type], name));
@@ -636,16 +675,18 @@ static void sh_function(sh_c *c, int type, const char *name) {   /* after its '(
     sh_block(c); sb_add(c->out, "}\n"); c->ns = ns; c->scope = 0;
     if (type != SH_VOID && !c->returned && !c->bad) { c->tline = line; sh_err(c, "%s has to end with a return", name); }
     sh_op(c, OP_RET, 0, 0);
-    if (!surf && !vert) { sh_sym *s = sh_add(c, name, SY_FUNC, type); if (c->bad) return; s->np = f.np; memcpy(s->pt, f.pt, sizeof s->pt); memcpy(s->pr, f.pr, sizeof s->pr); s->entry = f.entry; s->reg = f.reg; }
+    if (!surf && !vert && !scrn) { sh_sym *s = sh_add(c, name, SY_FUNC, type); if (c->bad) return; s->np = f.np; memcpy(s->pt, f.pt, sizeof s->pt); memcpy(s->pr, f.pr, sizeof s->pr); s->entry = f.entry; s->reg = f.reg; }
     c->stage = 0;
 }
 static void sh_program(sh_c *c) {
     static const struct { const char *n; int kind, type, reg; } own[] = {
+        { "pixel", SY_OUTPUT, SH_F3, SR_BASE }, { "screen_size", SY_INPUT, SH_F2, SR_LOCAL },   /* 0.10.58 a screen()'s (these two first) */
         { "time", SY_INPUT, SH_F1, SR_TIME }, { "args", SY_INPUT, SH_F4, SR_ARGS }, { "camera_pos", SY_INPUT, SH_F3, SR_CAM }, { "uv", SY_INPUT, SH_F2, SR_UV }, { "origin", SY_INPUT, SH_F3, SR_ORIGIN },
         { "local_pos", SY_INPUT, SH_F3, SR_LOCAL }, { "vcolor", SY_INPUT, SH_F4, SR_VCOLOR }, { "tint", SY_INPUT, SH_F3, SR_TINT }, { "world_pos", SY_INPUT, SH_F3, SR_WORLD }, { "view", SY_INPUT, SH_F3, SR_VIEW },
         { "base", SY_OUTPUT, SH_F3, SR_BASE }, { "normal", SY_OUTPUT, SH_F3, SR_NORMAL }, { "emissive", SY_OUTPUT, SH_F3, SR_EMISSIVE }, { "metallic", SY_OUTPUT, SH_F1, SR_METALLIC },
         { "roughness", SY_OUTPUT, SH_F1, SR_ROUGHNESS }, { "occlusion", SY_OUTPUT, SH_F1, SR_OCCLUSION }, { "alpha", SY_OUTPUT, SH_F1, SR_ALPHA }, { "unlit", SY_OUTPUT, SH_F1, SR_UNLIT }, { "position", SY_OUTPUT, SH_F3, SR_POSITION } };
-    for (size_t i = 0; i < sizeof own / sizeof *own; i++) { sh_sym *s = &c->sym[c->ns++]; memset(s, 0, sizeof *s); snprintf(s->name, sizeof s->name, "%s", own[i].n); s->kind = own[i].kind; s->type = own[i].type; s->reg = own[i].reg; s->t = sh_t(c, "ui_%s", own[i].n); }
+    for (size_t i = 0; i < sizeof own / sizeof *own; i++) { sh_sym *s = &c->sym[c->ns++]; memset(s, 0, sizeof *s); snprintf(s->name, sizeof s->name, "%s", own[i].n); s->kind = own[i].kind; s->type = own[i].type; s->reg = own[i].reg; s->t = sh_t(c, "ui_%s", own[i].n);
+        s->dom = i < 2 ? 2 : s->reg == SR_TIME || s->reg == SR_CAM || s->reg == SR_UV ? 0 : 1; }
     { float pi = 3.14159265f; sh_val v = sh_lit(c, 1, &pi); sh_sym *s = &c->sym[c->ns++]; memset(s, 0, sizeof *s); strcpy(s->name, "PI"); s->kind = SY_CONST; s->type = SH_F1; s->reg = v.reg; s->t = v.t; }
     while (!c->bad && c->tok != TK_END) {
         char nm[40];
@@ -655,7 +696,7 @@ static void sh_program(sh_c *c) {
             sh_sym *s = sh_add(c, nm, SY_TEX, SH_VOID); if (c->bad) return;
             s->reg = c->S->ntex; snprintf(c->S->tname[c->S->ntex++], sizeof c->S->tname[0], "%s", nm); sh_want(c, ';', "after the texture's name");
         } else if (sh_isid(c, "blend")) {
-            sh_next(c); if (sh_isid(c, "alpha")) c->S->blend = ARC__MB_ALPHA; else if (sh_isid(c, "add")) c->S->blend = ARC__MB_ADD; else if (!sh_isid(c, "none")) { sh_err(c, "blend alpha;  blend add;  or blend none;"); return; }
+            sh_used(c, 1, "blend"); sh_next(c); if (sh_isid(c, "alpha")) c->S->blend = ARC__MB_ALPHA; else if (sh_isid(c, "add")) c->S->blend = ARC__MB_ADD; else if (!sh_isid(c, "none")) { sh_err(c, "blend alpha;  blend add;  or blend none;"); return; }
             sh_next(c); sh_want(c, ';', "after blend");
         } else if (sh_isid(c, "param") || sh_isid(c, "const")) {
             bool par = sh_isid(c, "param"); sh_next(c); bool col = sh_isid(c, "color");
@@ -678,18 +719,22 @@ static void sh_program(sh_c *c) {
             sh_function(c, ty, nm);
         }
     }
-    if (!c->bad && !c->S->has_surface && !c->S->has_vertex) sh_err(c, "there is no void surface() { ... } or void vertex() { ... }");
+    if (!c->bad && !c->S->has_surface && !c->S->has_vertex && !c->S->has_screen) sh_err(c, "there is no void surface() { ... } or void vertex() { ... }, nor a void screen() { ... } for the whole picture");
+    if (c->bad) return;
+    if (c->S->has_screen && (c->S->has_surface || c->S->has_vertex)) { sh_err(c, "screen() goes in a file of its own, without surface() or vertex()"); return; }
+    int d = c->S->has_screen ? 1 : 2;
+    if (c->use[d].line) { c->tline = c->use[d].line; sh_err(c, d == 1 ? "'%s' is for meshes: a screen() has uv, scene(uv), depth(uv), world_at(uv), screen_size, time and camera_pos" : "'%s' is for a full-screen shader's void screen() { ... }", c->use[d].name); }
 }
 /* compile into a record's fields (its name, file, version and handle stay); false: err says "LINE: what" and the record is as it was */
 bool arc__sh_compile(arc__shader_rec *S, const char *src, char *err, size_t errn) {
     arc__shader_rec N = *S;
-    N.has_surface = N.has_vertex = N.pbr = N.uses_alpha = N.tex_in_helper = false; N.blend = 0; N.nparam = N.ntex = 0; N.pc_surface = N.pc_vertex = 0;
+    N.has_surface = N.has_vertex = N.has_screen = N.uses_depth = N.pbr = N.uses_alpha = N.tex_in_helper = false; N.blend = 0; N.nparam = N.ntex = 0; N.pc_surface = N.pc_vertex = 0;
     memset(N.param, 0, sizeof N.param); memset(N.tname, 0, sizeof N.tname);
     sh_c *c = (sh_c *)calloc(1, sizeof *c); if (!c) { snprintf(err, errn, "0: out of memory"); return false; }
     c->p = src; c->line = 1; c->tline = 1; c->err = err; c->errn = errn; c->S = &N; c->loops = 1; c->out = &c->common; err[0] = 0;
     if ((unsigned char)src[0] == 0xEF && (unsigned char)src[1] == 0xBB && (unsigned char)src[2] == 0xBF) c->p += 3;
     c->code = (sh_ins *)calloc(SH_MAX_CODE, sizeof(sh_ins)); c->regs = (float *)calloc(SH_MAX_REGS + 4, sizeof(float));
-    c->nr = c->hi = SR_FREE; c->lo = SH_MAX_REGS; sb_add(&c->common, ""); sb_add(&c->surf, ""); sb_add(&c->vert, "");
+    c->nr = c->hi = SR_FREE; c->lo = SH_MAX_REGS; sb_add(&c->common, ""); sb_add(&c->surf, ""); sb_add(&c->vert, ""); sb_add(&c->scrn, "");
     if (!c->code || !c->regs) sh_err(c, "out of memory");
     else if (strlen(src) > SH_MAX_SRC) sh_err(c, "a shader is at most 64 KB");
     else { sh_next(c); sh_program(c); }
@@ -702,11 +747,12 @@ bool arc__sh_compile(arc__shader_rec *S, const char *src, char *err, size_t errn
         memcpy(N.tex, t, sizeof N.tex);
         free(S->code); free(S->regs); free(S->t_common); free(S->t_surface); free(S->t_vertex);
         N.code = c->code; N.ncode = c->nc; N.regs = c->regs; c->code = NULL; c->regs = NULL;
+        if (N.has_screen) { sh_buf t = c->surf; c->surf = c->scrn; c->scrn = t; }   /* its text takes the surface's place */
         N.t_common = c->common.s; N.t_surface = c->surf.s; N.t_vertex = c->vert.s; c->common.s = c->surf.s = c->vert.s = NULL;
         N.ok = true; N.ver = ++g_sh_serial; *S = N;
     }
     for (int i = 0; i < c->mem.n; i++) free(c->mem.p[i]);
-    free(c->mem.p); free(c->code); free(c->regs); free(c->common.s); free(c->surf.s); free(c->vert.s); free(c);
+    free(c->mem.p); free(c->code); free(c->regs); free(c->common.s); free(c->surf.s); free(c->vert.s); free(c->scrn.s); free(c);
     return ok;
 }
 
@@ -741,6 +787,66 @@ char *arc__sh_text(const arc__shader_rec *S, int stage, bool hlsl) {
                "  ui_normal = n; ui_position = wp; ui_base = vc.xyz * ti; ui_emissive = vec3(0.0, 0.0, 0.0); ui_metallic = 0.0; ui_roughness = 1.0; ui_occlusion = 1.0; ui_alpha = 1.0; ui_unlit = 0.0;\n}\n");
     if (hlsl) { sb_add(&b, "#undef US_UNROLL\n"); sb_add(&b, arc__sh_post_hlsl); }
     return b.s;
+}
+/* 0.10.58 the full-screen shaders of a pass's post settings that can run (compiled, with a screen()), in order; depth: one reads it */
+int arc__sh_screens(const float *post, uint32_t ids[ARC_POST_SHADERS], bool *depth) {
+    int n = 0; *depth = false;
+    for (int i = 0; i < ARC_POST_SHADERS; i++) {
+        uint32_t id = post[ARC__POST_SH0 + i] > 0 ? (uint32_t)post[ARC__POST_SH0 + i] : 0; const arc__shader_rec *S = arc__sh_get(id); if (!S) continue;
+        if (!S->has_screen) { arc__hint("shader-mesh-on-screen", "shader %s has no screen(): it is for meshes, not arc_post.shaders", S->name); continue; }
+        ids[n++] = id; *depth = *depth || S->uses_depth;
+    }
+    return n;
+}
+/* 0.10.58 a full-screen shader's u_us[16]: as above to [10], then the pass's ivp (4), then width, height, the depth where nothing
+   was drawn and the nearest one */
+void arc__sh_screen_uniforms(const arc__shader_rec *S, const arc__pass *P, bool gl, int w, int h, float out[64]) {
+    static const float none[4] = { 0 }; arc__sh_uniforms(S, none, P, gl, out); memcpy(out + 44, P->ivp, sizeof(float) * 16);
+    out[60] = (float)w; out[61] = (float)h; out[62] = P->zrev ? 0.0f : 1.0f; out[63] = P->zrev ? 1.0f : 0.0f;
+}
+/* its whole pixel shader: GLSL after POST_VS (v_uv from the bottom left; the picture on u_scene, the depth on u_sdepth), or HLSL's
+   ps_user after vs_post (t26, t27) */
+char *arc__sh_screen_text(const arc__shader_rec *S, bool hlsl) {
+    sh_buf b = { 0 };
+    if (hlsl) {
+        sb_add(&b, "cbuffer US : register(b4) { float4 u_us[16]; };\n#define US_G static\n#define vec2 float2\n#define vec3 float3\n#define vec4 float4\n#define ivec3 int3\n#define mix lerp\n#define fract frac\n#define US_UNROLL [unroll]\n"
+                   "Texture2D u_scene : register(t26); Texture2D u_sdepth : register(t27); Texture2D u_dtex : register(t10); Texture2D u_mtex : register(t11);\n"
+                   "SamplerState u_lin : register(s0); SamplerState ul_smp0 : register(s7); SamplerState ul_smp1 : register(s8);\n");
+        sb_add(&b, arc__sh_lib);
+        sb_add(&b, "vec3 ul_scene(vec2 q) { return u_scene.SampleLevel(u_lin, q, 0).rgb; }\nfloat ul_raw(int x, int y) { return u_sdepth.Load(int3(x, y, 0)).r; }\n"
+                   "vec4 ul_tex0(vec2 q) { return u_dtex.SampleLevel(ul_smp0, q, 0); }\nvec4 ul_tex1(vec2 q) { return u_mtex.SampleLevel(ul_smp1, q, 0); }\n");
+    } else {
+        sb_add(&b, "in vec2 v_uv; out vec4 o_col; uniform highp vec4 u_us[16]; uniform sampler2D u_scene, u_dtex, u_mtex; uniform highp sampler2D u_sdepth;\n#define US_G\n#define US_UNROLL\n");
+        sb_add(&b, arc__sh_lib);
+        sb_add(&b, "vec3 ul_scene(vec2 q) { return textureLod(u_scene, vec2(q.x, 1.0 - q.y), 0.0).rgb; }\nfloat ul_raw(int x, int y) { return texelFetch(u_sdepth, ivec2(x, int(u_us[15].y) - 1 - y), 0).r; }\n"
+                   "vec4 ul_tex0(vec2 q) { return textureLod(u_dtex, vec2(q.x, u_us[9].y > 0.5 ? 1.0 - q.y : q.y), 0.0); }\nvec4 ul_tex1(vec2 q) { return textureLod(u_mtex, vec2(q.x, u_us[9].z > 0.5 ? 1.0 - q.y : q.y), 0.0); }\n");
+    }
+    sb_add(&b, "US_G vec3 ui_pixel; US_G vec2 ui_screen_size;\n"
+               "vec3 ul_un(vec2 n, float d) { vec4 p = u_us[11] * n.x + u_us[12] * n.y + u_us[13] * (d * 2.0 - 1.0) + u_us[14]; return p.xyz / (abs(p.w) < 1e-20 ? 1e-20 : p.w); }\n"
+               "vec3 ul_world_at(vec2 q) {\n"
+               "  int x = int(clamp(q.x * u_us[15].x, 0.0, u_us[15].x - 1.0)); int y = int(clamp(q.y * u_us[15].y, 0.0, u_us[15].y - 1.0)); float d = ul_raw(x, y);\n"
+               "  vec2 n = vec2((float(x) + 0.5) / u_us[15].x * 2.0 - 1.0, 1.0 - (float(y) + 0.5) / u_us[15].y * 2.0);\n"
+               "  if (d != u_us[15].z) { return ul_un(n, d); }\n"
+               "  vec3 a = ul_un(n, u_us[15].w); return a + ul_norm(ul_un(n, 0.5) - a) * 100000.0;\n}\n"
+               "float ul_depth(vec2 q) { return length(ul_world_at(q) - u_us[10].xyz); }\n");
+    sb_add(&b, S->t_common); sb_add(&b, S->t_surface);
+    sb_add(&b, hlsl ? "float4 ps_user(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {\n  ui_uv = uv;\n" : "void main() {\n  ui_uv = vec2(v_uv.x, 1.0 - v_uv.y);\n");
+    sb_add(&b, "  ui_time = u_us[9].x; ui_camera_pos = u_us[10].xyz; ui_screen_size = u_us[15].xy; ui_pixel = ul_scene(ui_uv);\n  us_screen();\n  vec4 r = vec4(min(max(ui_pixel, 0.0), 1.0), 1.0);\n");
+    sb_add(&b, hlsl ? "  return r;\n}\n" : "  o_col = r;\n}\n");
+    return b.s;
+}
+/* the software renderer's: a whole picture, from src to dst (8-bit RGBA, w x h) */
+void arc__sh_screen_run(arc__shader_rec *S, const arc__pass *P, const uint8_t *src, uint8_t *dst, int w, int h, float (*depth)(int, int), void (*tex)(const arc__tex_rec *, float, float, float, float *)) {
+    static const float none[4] = { 0 }; arc__sh_bind(S, none, P, tex); g_sh_uvr = 0; float *R = S->regs;
+    g_scr.px = src; g_scr.w = w; g_scr.h = h; g_scr.depth = depth; memcpy(g_scr.ivp, P->ivp, sizeof g_scr.ivp); g_scr.empty = P->zrev ? 0.0f : 1.0f; g_scr.nearest = P->zrev ? 1.0f : 0.0f;
+    g_scr.eye[0] = P->eye.x; g_scr.eye[1] = P->eye.y; g_scr.eye[2] = P->eye.z; R[SR_LOCAL] = (float)w; R[SR_LOCAL + 1] = (float)h;
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++, src += 4, dst += 4) {
+        R[SR_UV] = ((float)x + 0.5f) / (float)w; R[SR_UV + 1] = ((float)y + 0.5f) / (float)h; for (int i = 0; i < 3; i++) R[SR_BASE + i] = (float)src[i] / 255.0f;
+        sh_run(S->code, S->pc_surface, R);
+        for (int i = 0; i < 3; i++) { float c = R[SR_BASE + i]; dst[i] = (uint8_t)((c > 0 ? c < 1 ? c : 1 : 0) * 255.0f + 0.5f); }
+        dst[3] = 255;
+    }
+    g_scr.px = NULL; g_scr.depth = NULL;
 }
 /* the software renderer: once a batch, then a vertex or a pixel at a time */
 void arc__sh_bind(arc__shader_rec *S, const float args[4], const arc__pass *P, void (*tex)(const arc__tex_rec *, float, float, float, float *)) {
@@ -834,7 +940,7 @@ void arc__sh_frame_json(arc_json *j) {   /* in the frame dump: each shader, its 
     int n = 0; for (int i = 1; i < ARC__MAX_SHADERS; i++) n += arc__shaders[i].used; if (!n) return;
     arc_json_arr_k(j, "shaders");
     for (int i = 1; i < ARC__MAX_SHADERS; i++) { const arc__shader_rec *S = &arc__shaders[i]; if (!S->used) continue;
-        arc_json_obj(j); arc_json_str_k(j, "name", S->name); arc_json_bool_k(j, "ok", S->ok && !S->err[0]); if (S->err[0]) arc_json_str_k(j, "error", S->err);
+        arc_json_obj(j); arc_json_str_k(j, "name", S->name); arc_json_bool_k(j, "ok", S->ok && !S->err[0]); arc_json_str_k(j, "kind", S->has_screen ? "screen" : "mesh"); if (S->err[0]) arc_json_str_k(j, "error", S->err);
         arc_json_obj_k(j, "params"); for (int k = 0; k < S->nparam; k++) { const arc__sh_param *q = &S->param[k]; if (q->type == 1) arc_json_num_k(j, q->name, q->v[0]); else { arc_json_arr_k(j, q->name); for (int c = 0; c < q->type; c++) arc_json_num(j, q->v[c]); arc_json_end(j); } } arc_json_end(j);
         arc_json_end(j); }
     arc_json_end(j);
@@ -843,7 +949,7 @@ void arc__sh_frame_json(arc_json *j) {   /* in the frame dump: each shader, its 
 void arc__sh_command(int argc, const char **argv) {
     if (argc >= 3 && !strcmp(argv[1], "check")) {
         char *t = sh_read(argv[2]), e[256]; if (!t) { printf("ARC error shader %s: not found\n", argv[2]); fflush(stdout); return; }
-        arc__shader_rec N; memset(&N, 0, sizeof N); if (arc__sh_compile(&N, t, e, sizeof e)) { printf("ARC ok shader %s: %d params, %d textures, %d steps\n", argv[2], N.nparam, N.ntex, N.ncode); free(N.code); free(N.regs); free(N.t_common); free(N.t_surface); free(N.t_vertex); }
+        arc__shader_rec N; memset(&N, 0, sizeof N); if (arc__sh_compile(&N, t, e, sizeof e)) { printf("ARC ok shader %s: %s, %d params, %d textures, %d steps\n", argv[2], N.has_screen ? "full-screen" : "for meshes", N.nparam, N.ntex, N.ncode); free(N.code); free(N.regs); free(N.t_common); free(N.t_surface); free(N.t_vertex); }
         else printf("ARC error shader %s:%s\n", argv[2], e);
         free(t); fflush(stdout); return;
     }

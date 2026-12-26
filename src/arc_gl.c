@@ -819,6 +819,7 @@ static struct {
         GLuint bl_tex[ARC__BLOOM_LEVELS], bl_fbo[ARC__BLOOM_LEVELS], bu_tex[ARC__BLOOM_LEVELS], bu_fbo[ARC__BLOOM_LEVELS]; int bl_w[ARC__BLOOM_LEVELS], bl_h[ARC__BLOOM_LEVELS];
         GLuint tl_tex[ARC__TILT_LEVELS], tl_fbo[ARC__TILT_LEVELS], tu_tex[ARC__TILT_LEVELS], tu_fbo[ARC__TILT_LEVELS];   /* tilt-shift blur (sizes as bl_w/bl_h) */
         GLuint ao_tex, ao_fbo;
+        GLuint us_tex[2], us_fbo[2]; int us_w, us_h;   /* 0.10.58 the finished picture on its way through the game's full-screen shaders */
     } ps[1 + ARC__PSET_MAX];
     uint32_t ps_id[1 + ARC__PSET_MAX];
     /* 0.7.2 reversed-Z (arc__pass.zrev), fixed at init: the depth format of every depth buffer ARC makes, the value
@@ -1295,6 +1296,14 @@ static GLuint gl_user_program(const arc__shader_rec *S, const char *fs, const ch
 }
 static bool gl_user_ready(uint32_t id, const arc__shader_rec *S) {
     if (GL.ush[id].ver == S->ver) return GL.ush[id].prog != 0;
+    if (S->has_screen) {   /* 0.10.58: a program of its own; locs: its four textures */
+        if (GL.ush[id].prog) glDeleteProgram(GL.ush[id].prog);
+        if (GL.ush[id].sprog) glDeleteProgram(GL.ush[id].sprog);
+        GL.ush[id].sprog = 0; GL.ush[id].ver = S->ver; char *t = arc__sh_screen_text(S, false); GLuint q = GL.ush[id].prog = gl_program(POST_VS, t); free(t);
+        if (!q) { fprintf(stderr, "ARC error shader %s: the graphics driver turned it down (left out)\n", S->name); return false; }
+        static const char *const N[4] = { "u_scene", "u_sdepth", "u_dtex", "u_mtex" }; for (int i = 0; i < 4; i++) GL.ush[id].locs[i] = glGetUniformLocation(q, N[i]);
+        GL.ush[id].s_us = glGetUniformLocation(q, "u_us"); return true;
+    }
     if (GL.ush[id].prog) glDeleteProgram(GL.ush[id].prog);
     if (GL.ush[id].sprog) glDeleteProgram(GL.ush[id].sprog);
     GL.ush[id].sprog = 0; GL.ush[id].ver = S->ver; GL.ush[id].prog = gl_user_program(S, MESH_FS, g_gl_defs);
@@ -1533,7 +1542,9 @@ static GLuint gl_fbo_for(GLuint tex) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
     return fb;
 }
+static void gl_us_free(void) { for (int i = 0; i < 2; i++) if (PS->us_fbo[i]) { glDeleteFramebuffers(1, &PS->us_fbo[i]); glDeleteTextures(1, &PS->us_tex[i]); PS->us_fbo[i] = PS->us_tex[i] = 0; } PS->us_w = PS->us_h = 0; }
 static void gl_post_free(void) {
+    gl_us_free();
     if (PS->scene_fbo) { glDeleteFramebuffers(1, &PS->scene_fbo); glDeleteTextures(1, &PS->scene_tex); glDeleteTextures(1, &PS->scene_depth); }
     if (PS->ao_fbo) { glDeleteFramebuffers(1, &PS->ao_fbo); glDeleteTextures(1, &PS->ao_tex); PS->ao_fbo = 0; }
     if (PS->scene_ms_fbo) { glDeleteFramebuffers(1, &PS->scene_ms_fbo); glDeleteRenderbuffers(1, &PS->scene_ms_color); glDeleteRenderbuffers(1, &PS->scene_ms_depth); }
@@ -1624,11 +1635,37 @@ static void gl_chain(const GLuint *dfbo, const GLuint *dtex, const GLuint *ufbo,
         gl_fullscreen();
     }
 }
-static void gl_post(const float *post, const arc__pass *P, GLuint screen, int w, int h) {
+/* the 2D of a surface's passes, up to pass `last`, on top of what its post effects made (target 0: the screen) */
+static void gl_draw_2d(const arc__frame_data *f, const arc__pass *P, int pw, int ph, float flip);
+static void gl_post_2d(const arc__frame_data *f, uint32_t target, int last, GLuint fbo, int w, int h) {
+    for (int k = 0; k <= last; k++) {
+        const arc__pass *q = &f->passes[k];
+        if (q->target != target || (target && q->post[ARC__POST_ON] <= 0) || (!target && f->targets_only) || !q->b2_count) continue;
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo); glViewport(0, 0, w, h);
+        gl_draw_2d(f, q, w, h, 1.0f);
+    }
+}
+/* 0.10.58 one of the game's full-screen shaders: from picture src into fbo */
+static void gl_user_screen(uint32_t id, const arc__pass *P, GLuint src, GLuint fbo, int w, int h) {
+    const arc__shader_rec *S = arc__sh_get(id); float us[64]; arc__sh_screen_uniforms(S, P, true, w, h, us); GLuint q = GL.ush[id].prog;
+    glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glDepthMask(GL_FALSE);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo); glViewport(0, 0, w, h); glUseProgram(q); glUniform4fv(GL.ush[id].s_us, 16, us);
+    const GLint *u = GL.ush[id].locs; for (int i = 0; i < 4; i++) glUniform1i(u[i], i);
+    for (int i = 0; i < ARC__SH_TEXTURES; i++) { uint32_t t = S->tex[i] && GL.tex[S->tex[i]] && !GL.arr[S->tex[i]] ? S->tex[i] : 1; glActiveTexture((GLenum)(GL_TEXTURE2 + i)); glBindTexture(GL_TEXTURE_2D, GL.tex[t]); }
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, PS->scene_depth); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, src);
+    gl_fullscreen(); glDepthMask(GL_TRUE);
+}
+/* post effects from the scene buffer onto `screen`, then the game's full-screen shaders and the 2D of the passes up to `last` */
+static void gl_post(const arc__frame_data *f, int last, const float *post, const arc__pass *P, GLuint screen, int w, int h) {
+    uint32_t ids[ARC_POST_SHADERS]; bool dep = false; int nu = arc__sh_screens(post, ids, &dep), nk = 0;   /* 0.10.58 */
+    for (int i = 0; i < nu; i++) if (GL.ush[ids[i]].prog) ids[nk++] = ids[i];
+    nu = P ? nk : 0;
+    if (nu && (PS->us_w != w || PS->us_h != h)) { gl_us_free(); for (int i = 0; i < 2; i++) { PS->us_tex[i] = gl_color_tex(w, h, GL_RGBA8); PS->us_fbo[i] = gl_fbo_for(PS->us_tex[i]); } PS->us_w = w; PS->us_h = h; }
+    GLuint goal = screen; if (nu) screen = PS->us_fbo[0]; else dep = false;
     bool ssao = post[ARC__POST_SSAO] > 0 && GL.ssao_prog && P;
     if (PS->scene_ms_fbo) {   /* resolve the multisampled scene (and its depth for ssao: sample 0's) */
         glBindFramebuffer(GL_READ_FRAMEBUFFER, PS->scene_ms_fbo); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, PS->scene_fbo);
-        glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT | (ssao ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
+        glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT | (ssao || dep ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
     }
     glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glDepthMask(GL_FALSE);
     glActiveTexture(GL_TEXTURE0);
@@ -1662,6 +1699,10 @@ static void gl_post(const float *post, const arc__pass *P, GLuint screen, int w,
     glBindTexture(GL_TEXTURE_2D, PS->scene_tex);
     gl_fullscreen();
     glDepthMask(GL_TRUE);
+    uint32_t target = f->passes[last].target; bool over = nu && post[ARC__POST_SH2D] > 0;   /* 0.10.58 */
+    if (over) gl_post_2d(f, target, last, screen, w, h);
+    for (int i = 0; i < nu; i++) gl_user_screen(ids[i], P, PS->us_tex[i & 1], i == nu - 1 ? goal : PS->us_fbo[(i + 1) & 1], w, h);
+    if (!over) gl_post_2d(f, target, last, goal, w, h);
 }
 /* each batch sets its own blend, depth compare and write, and the opaque flag (0.6.3); left as the solid
    defaults afterwards (no blend, LESS, depth writes on) */
@@ -1868,7 +1909,6 @@ static void gl_haze(const arc__pass *P, int pw, int ph, float flip) {
     glBindTexture(GL_TEXTURE_2D, GL.tex[1]); glActiveTexture(GL_TEXTURE0);
     glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST); glDepthFunc(GL.zless); glEnable(GL_CULL_FACE); glDisable(GL_BLEND);
 }
-static void gl_draw_2d(const arc__frame_data *f, const arc__pass *P, int pw, int ph, float flip);
 /* 0.8.2: after a target's last pass of the frame with its own post: post from its scene buffer into the target (ssao
    with the last of its passes that drew 3D), then the 2D of all its passes on top (as soft_target_post) */
 static void gl_target_post(const arc__frame_data *f, int pi) {
@@ -1877,13 +1917,7 @@ static void gl_target_post(const arc__frame_data *f, int pi) {
     const arc__pass *src = P;
     for (int k = pi; k >= 0; k--) { const arc__pass *q = &f->passes[k]; if (q->target == id && q->post[ARC__POST_ON] > 0 && (q->mb_count || q->imm_count)) { src = q; break; } }
     gl_pset *ps = gl_pset_for(id, false); if (!ps) return;
-    PS = ps; gl_post(P->post, src, GL.fbo[id], P->width, P->height); PS = &GL.ps[0];
-    for (int k = 0; k <= pi; k++) {
-        const arc__pass *q = &f->passes[k];
-        if (q->target != id || q->post[ARC__POST_ON] <= 0 || !q->b2_count) continue;
-        glBindFramebuffer(GL_FRAMEBUFFER, GL.fbo[id]); glViewport(0, 0, q->width, q->height);
-        gl_draw_2d(f, q, q->width, q->height, 1.0f);
-    }
+    PS = ps; gl_post(f, pi, P->post, src, GL.fbo[id], P->width, P->height); PS = &GL.ps[0];
 }
 static void gl_render(const arc__frame_data *f) {
     GL.w = f->width; GL.h = f->height; GL.cur_frame = f;
@@ -1904,7 +1938,7 @@ static void gl_render(const arc__frame_data *f) {
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ARC__BONES_PER_ROW * 3, rows, GL_RGBA, GL_FLOAT, f->bones);
     }
     GLuint screen = gl_screen_fbo(f->width, f->height); bool screen_drawn = false;
-    const float *post = NULL; const arc__pass *post_pass = NULL; GLuint scene = 0;
+    const float *post = NULL; const arc__pass *post_pass = NULL; GLuint scene = 0; int post_last = 0;
     for (int pi = 0; pi < f->pass_count; pi++) {
         const arc__pass *P = &f->passes[pi];
         bool tgt = P->target != 0 && GL.fbo[P->target];
@@ -1915,7 +1949,7 @@ static void gl_render(const arc__frame_data *f) {
         if (P->shadow[0] > 0 && P->shadow_res > 0 && P->mb_count) gl_shadow_pass(f, P);
         GL.lsh_ok = false; if (P->lsh_n > 0 && P->mb_count) gl_lshadow_pass(f, P);
         bool to_scene = !tgt && P->post[ARC__POST_ON] > 0 && (scene || (scene = gl_scene_fbo(f->width, f->height)) != 0);
-        if (to_scene) { post = P->post; if (!post_pass || P->mb_count || P->imm_count) post_pass = P; }
+        if (to_scene) { post_last = pi; post = P->post; if (!post_pass || P->mb_count || P->imm_count) post_pass = P; }
         GLuint tscene = 0;   /* 0.8.2: a target with its own post draws its 3D into its own scene buffer */
         if (tgt && P->post[ARC__POST_ON] > 0) {
             gl_pset *ps = gl_pset_for(P->target, true);
@@ -1974,15 +2008,7 @@ static void gl_render(const arc__frame_data *f) {
         if (P->mirror && tgt) { glBindTexture(GL_TEXTURE_2D, GL.tex[P->target]); glGenerateMipmap(GL_TEXTURE_2D); continue; }   /* 0.8.7: mips to blur it by */
         if (P->b2_count && !to_scene) gl_draw_2d(f, P, pw, ph, flip);
     }
-    if (post) {                                 /* post-process the screen's 3D, then draw the screen's 2D on top */
-        gl_post(post, post_pass, screen, f->width, f->height);
-        for (int pi = 0; pi < f->pass_count; pi++) {
-            const arc__pass *P = &f->passes[pi];
-            if (P->target || f->targets_only || !P->b2_count) continue;
-            glBindFramebuffer(GL_FRAMEBUFFER, screen); glViewport(0, 0, f->width, f->height);
-            gl_draw_2d(f, P, f->width, f->height, 1.0f);
-        }
-    }
+    if (post) gl_post(f, post_last, post, post_pass, screen, f->width, f->height);   /* post-process the screen's 3D, then draw the screen's 2D on top */
     if (screen && screen_drawn) {               /* resolve the multisampled screen into the window */
 #if defined(ARC_GLES)
         if (GL.msaa) {   /* WebGL2 resolves only into the same format: RGBA8 first, then into the canvas */

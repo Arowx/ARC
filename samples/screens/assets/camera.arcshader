@@ -1,0 +1,11 @@
+// What a security camera sends: grey-green, coarse, with a bar rolling up it. Used on the monitor in the scene.
+param color screen_tint = #A8FFC8;
+void screen() {
+    vec2 cells = screen_size / 2;
+    vec2 q = (floor(uv * cells) + 0.5) / cells;
+    float l = luma(scene(q)) * 1.5 + 0.03;
+    l += (hash(vec3(floor(uv * cells), floor(time * 15))) - 0.5) * 0.12;
+    l *= 0.85 + 0.15 * smoothstep(0.0, 0.08, abs(fract(uv.y + time * 0.12) - 0.5));
+    l *= 0.8 + 0.2 * step(0.5, fract(uv.y * cells.y * 0.5));
+    pixel = screen_tint * l;
+}

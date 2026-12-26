@@ -200,7 +200,7 @@ All of the API is in `include/arc.h`, with comments. The groups:
 | Textures | `arc_texture_create(_ex)/update/load(_ex)` (PNG, QOI, baseline JPEG; `ARC_TEX_SMOOTH/REPEAT/MIPMAPS`) |
 | Animation | `arc_anim_load` (`.arca`), `arc_anim_find`, `arc_anim_joint`, `arc_anim_pose` (blend layers), `arc_pose_joint`, `arc_draw_mesh_posed` |
 | Particles | `arc_fx` descriptions, `arc_fx_burst`, `arc_emitter_create/move/set_rate/destroy`, `arc_draw_particles` |
-| Custom shaders | `arc_shader_load/create/destroy/error`, `arc_shader_set(_vec/_color/_texture)`, `arc_mesh_set_shader`, `arc_mesh_style.shader`, `.shader_args` |
+| Custom shaders | `arc_shader_load/create/destroy/error`, `arc_shader_set(_vec/_color/_texture)`, `arc_mesh_set_shader`, `arc_mesh_style.shader`, `.shader_args`; for the whole picture `arc_post.shaders`, `.shaders_2d` |
 | Shadows / post | `arc_set_shadows`, `arc_set_shadow_strength`, `arc_mesh_set_cast_shadow`, `arc_set_post` (bloom, exposure, tonemap, desaturate, contrast, vignette, tilt-shift), `arc_set_sky(_ex)` |
 | Billboards | `arc_draw_billboard(_ex)`, `arc_draw_billboard_text(_font)` (depth tested; world or pixel size; upright; speech-bubble box) |
 | Mesh builder | `arc_mb_begin`, `arc_mb_tri/quad/box/lathe/extrude`, `arc_mb_color/transform`, `arc_mb_finish` (auto winding, flat or smooth normals) |
@@ -325,11 +325,11 @@ are decoded whole when loaded; music stays compressed in memory and is decoded a
 
 ## Limits and roadmap
 
-As of 0.10.54 ARC does not have:
+As of 0.10.58 ARC does not have:
 
 - macOS, iOS, Android, consoles or VR (Windows, Linux and the web only), and one render backend each: no Vulkan, Metal or D3D12;
 - several textures or materials per mesh (one of each; `mesh2arcm.py` packs several into one);
-- custom shaders for the whole screen, 2D, particles, water or terrain (meshes have them, 0.10.52);
+- custom shaders for single sprites, particles, water or terrain (meshes have them, 0.10.52, and the whole screen, 0.10.58);
 - temporal anti-aliasing, motion blur, real depth of field, live bounced light
   (`arc_light_grid` is baked), occlusion culling;
 - blend shapes, root motion, retargeting;

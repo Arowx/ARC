@@ -1,0 +1,20 @@
+// A sonar ping: rings run out over the world from a point, and light up the shapes they pass.
+param vec3 center = vec3(0, 0, 0);
+param float speed = 6;
+param float reach = 16;
+param color ping = #40E0FF;
+void screen() {
+    vec3 at = world_at(uv);
+    float d = distance(at, center);
+    float ring = mod(time * speed, reach);
+    float behind = ring - d;                                                    // how long ago it passed here
+    float lit = behind > 0 ? exp(-behind * 0.55) : 0;
+    float edge = smoothstep(0.25, 0, abs(behind));
+    vec3 g = abs(fract(at) - 0.5);
+    float grid = smoothstep(0.46, 0.49, max(g.x, g.z));
+    vec2 px = 1 / screen_size;
+    float shape = saturate(abs(depth(uv + px) + depth(uv - px) - 2 * depth(uv)) * 12);
+    float seen = d < reach ? 1 - d / reach : 0;
+    pixel = vec3(luma(pixel)) * vec3(0.10, 0.16, 0.24);
+    pixel += ping * (lit * (0.25 + 0.45 * grid + shape) + edge) * seen;
+}

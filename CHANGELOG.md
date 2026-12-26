@@ -2,6 +2,17 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.58 — 26 Dec 2026: full-screen custom shaders
+
+- **`void screen() { ... }` in a `.arcshader`** changes the whole finished picture: night vision, underwater, comic lines, a CRT. It reads
+  `scene(uv)`, `depth(uv)` (how far away), `world_at(uv)` (where in the world), `screen_size`, params and textures, and sets `pixel`.
+- **`arc_post.shaders`**: up to three, one after the other, after ARC's own post effects. `arc_target_set_post` gives a render target its
+  own (a security monitor), and split-screen views each get them. **`shaders_2d`** lays them over the HUD, sprites and text too, and
+  works for a game with no 3D at all.
+- The same picture on Direct3D 11, OpenGL, WebGL2 and headless; mistakes reported with file and line; `--hot` and `shader NAME PARAM V`
+  work as for meshes. `frame.post.shaders`, `frame.shaders[].kind`, `ARC_HAS_SCREEN_SHADERS`.
+- New sample `samples/screens`: six looks to copy and a monitor on the wall (`build.bat screens`).
+
 ## 0.10.57 — 26 Dec 2026: the in-game console
 
 - **The key left of 1 opens a console** over the top half of the window: type `set haze 0`, `fps on`, `wave 3` while playing. It runs the

@@ -1,0 +1,14 @@
+// Night vision goggles: dark things brought up, green, grainy, seen through a round eyepiece.
+param float gain = 3;
+param color tube = #50FF70;
+void screen() {
+    vec2 c = (uv - 0.5) * vec2(screen_size.x / screen_size.y, 1);
+    vec2 px = 1.5 / screen_size;
+    vec3 soft = (scene(uv + px) + scene(uv - px) + scene(uv + vec2(px.x, -px.y)) + scene(uv - vec2(px.x, -px.y))) * 0.25;
+    float light = luma(max(scene(uv), soft));
+    light = 1 - exp(-light * gain);                                             // bright lamps flare, dark corners show
+    light += (hash(vec3(floor(uv * screen_size / 2), floor(time * 24))) - 0.5) * 0.14;
+    light *= 0.92 + 0.08 * sin(uv.y * screen_size.y * 1.6);
+    pixel = tube * light + max(light - 0.8, 0) * 1.5;
+    pixel *= smoothstep(0.62, 0.5, length(c));
+}

@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.57"
-#define ARC_VERSION_NUM 1057  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.58"
+#define ARC_VERSION_NUM 1058  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -124,6 +124,7 @@ extern "C" {
 #define ARC_HAS_LINEAR_LIGHT   1044  /* arc_set_linear_light, --linear-light, the `linear on|off` command */
 #define ARC_HAS_ENV_MAP        1045  /* arc_environment_load / _capture, arc_set_environment_map, arc_draw_sky_image, .hdr pictures */
 #define ARC_HAS_ROLLBACK16      1050  /* ARC_NET_ROLLBACK_PLAYERS 16: real-time matches for up to 16 players */
+#define ARC_HAS_SCREEN_SHADERS 1058  /* full-screen custom shaders: void screen() in a .arcshader, arc_post.shaders */
 #define ARC_HAS_CONSOLE        1057  /* the in-game console: arc_app.console, command_list, --console, arc_console_open */
 #define ARC_HAS_RUMBLE         1055  /* arc_pad_rumble, arc_set_rumble, arc_pad_in_use */
 #define ARC_HAS_HAZE           1054  /* arc_set_haze: light shafts, lit fog, ground mist */
@@ -1175,6 +1176,7 @@ ARC_API void      arc_draw_water(const arc_water *w);
    its area. */
 ARC_API arc_texture arc_water_shore_bake(const float *heights, int w, int h, float x0, float z0, float x1, float z1,
                                          float level, float reach, arc_texture reuse);
+#define ARC_POST_SHADERS 3
 /* Post-processing of the 3D picture (2D drawing stays untouched on top). Zero means "off/default" everywhere:
    bloom makes bright parts glow (emissive, glowing particles, light above bloom_threshold); tonemap rolls bright
    colours off smoothly instead of clipping them. NULL turns it all off. Kept until changed. */
@@ -1204,6 +1206,11 @@ typedef struct {
     float aberration;         /* 0..1: red and blue fringes toward the edges */
     bool  ssao_ambient;       /* 0.10.47: ssao darkens only the ambient light and reflections on meshes, not sunlight, lamplight or
                                  glows, as real corners do: no more dirty edges in full sun. Then ssao can go up to 1 */
+    /* 0.10.58: the game's own full-screen looks (night vision, underwater, comic lines, a CRT), after all of the above, one after
+       the other: .arcshader files with a void screen(), see "full-screen shaders" at the custom shaders. {0} = none. */
+    arc_shader shaders[ARC_POST_SHADERS];
+    bool  shaders_2d;         /* they cover the 2D as well (HUD, sprites, text): a CRT over a whole game, 2D games included.
+                                 With split-screen viewports they then run once, over the whole window */
 } arc_post;
 /* A colour-grading table for arc_post.lut: fn maps each colour (0..1, in place) to its graded colour, sampled on a
    size^3 grid (16 or 32; 0 = 16). Or load one from a PNG made by tools/make_lut.py (it has presets). */
@@ -1644,7 +1651,28 @@ ARC_API arc_texture arc_mesh_glow_mask(arc_mesh m);
    Good to know: a mistake is reported as "ARC error shader FILE:LINE: what" (also `shader check FILE`), and the old version stays;
    the first drawn frame after a load compiles it for the GPU (load at the start); a mesh with a shader has no
    arc_material detail map; shadows and light grids see vertex() and the mesh, not surface()'s holes and colours;
-   sprites, particles, water, terrain and immediate shapes do not take shaders. */
+   sprites, particles, water, terrain and immediate shapes do not take shaders.
+
+   Full-screen shaders (0.10.58): the same language and calls, with void screen() instead, in a file of its own. It runs once for
+   every pixel of the finished picture:
+
+       param float strength = 1;
+       void screen() {
+           vec2 q = uv + vec2(sin(uv.y * 30 + time * 2), 0) * 0.004 * strength;    // wobble
+           pixel = mix(scene(q), #104860, saturate(depth(q) / 30));                // and murky water in the distance
+       }
+
+       G.water = arc_shader_load("assets/underwater.arcshader");
+       arc_post p = { .tonemap = true, .shaders = { G.water } };  arc_set_post(&p);       // or arc_target_set_post: a screen in the game
+
+   screen() changes: pixel (vec3: what this pixel will show; it starts as what is there)
+   To read:     uv (0, 0 the top left, 1, 1 the bottom right)  screen_size (pixels)  time  camera_pos
+                scene(uv) the picture there (smoothed, held at the edges; the shader before this one is in it)
+                depth(uv) how far from the camera what is there stands (about 100000 for the sky)
+                world_at(uv) its place in the world, a vec3: rings on the ground, mist by height
+                params, textures and functions as above; not the mesh ones (base, normal, world_pos, args, fresnel ...)
+   Colours are as shown, 0..1, after tonemapping. depth and world_at see solid things, not glass or particles, and with
+   shaders_2d the 3D behind the HUD. Cheap ones cost about what a post effect does; each scene() is one more texture read. */
 ARC_API arc_shader arc_shader_load(const char *path);                              /* {0}: no such file. One with a mistake still gets a handle (drawn plain) */
 ARC_API arc_shader arc_shader_create(const char *name, const char *source);        /* from a string; {0} with a mistake */
 ARC_API void       arc_shader_destroy(arc_shader s);
