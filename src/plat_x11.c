@@ -45,7 +45,7 @@ static arc_key map_key(KeySym k) {
 
 /* ---- gamepads through evdev: up to 4 devices with gamepad buttons and a left stick; pad N = the Nth found, kept
    while it stays connected (a new one takes the lowest free number) (0.10.5) ---- */
-typedef struct { int fd; char path[32]; struct input_absinfo abs[ABS_CNT]; bool has_abs[ABS_CNT]; } x_pad;
+typedef struct { int fd; char path[32]; struct input_absinfo abs[ABS_CNT]; bool has_abs[ABS_CNT]; int ff; /* 0.10.55 the rumble effect: -2 none possible, -1 not made yet */ } x_pad;
 static struct { x_pad p[ARC_MAX_PADS]; double next_scan; bool init; } P;
 #define BIT_SET(arr, b) ((arr[(b) / (8 * sizeof(long))] >> ((b) % (8 * sizeof(long)))) & 1)
 static void pad_close(int s) { if (P.p[s].fd >= 0) close(P.p[s].fd); P.p[s].fd = -1; P.p[s].path[0] = 0; arc__input_pad_slot(s, false); }
@@ -56,14 +56,31 @@ static void pad_scan(void) {
         char path[32]; snprintf(path, sizeof path, "/dev/input/event%d", i);
         bool have = false; for (int k = 0; k < ARC_MAX_PADS; k++) if (P.p[k].fd >= 0 && !strcmp(P.p[k].path, path)) have = true;
         if (have) continue;
-        int fd = open(path, O_RDONLY | O_NONBLOCK); if (fd < 0) continue;
+        bool rw = true; int fd = open(path, O_RDWR | O_NONBLOCK);   /* writing is for rumble */
+        if (fd < 0) { rw = false; fd = open(path, O_RDONLY | O_NONBLOCK); }
+        if (fd < 0) continue;
         unsigned long keys[KEY_CNT / (8 * sizeof(long)) + 1] = { 0 }, abs[ABS_CNT / (8 * sizeof(long)) + 1] = { 0 };
         ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys); ioctl(fd, EVIOCGBIT(EV_ABS, sizeof abs), abs);
         if (!BIT_SET(keys, BTN_SOUTH) || !BIT_SET(abs, ABS_X)) { close(fd); continue; }
         x_pad *x = &P.p[s]; x->fd = fd; snprintf(x->path, sizeof x->path, "%s", path); memset(x->has_abs, 0, sizeof x->has_abs);
         for (int a = 0; a < ABS_CNT; a++) if (BIT_SET(abs, a) && ioctl(fd, EVIOCGABS(a), &x->abs[a]) == 0) x->has_abs[a] = true;
+        unsigned long ff[FF_CNT / (8 * sizeof(long)) + 1] = { 0 }; ioctl(fd, EVIOCGBIT(EV_FF, sizeof ff), ff);
+        x->ff = rw && BIT_SET(ff, FF_RUMBLE) ? -1 : -2;
         arc__input_pad_slot(s, true);
     }
+}
+static void x_pad_rumble(int s, float low, float high) {   /* 0.10.55: one effect a pad, changed as it plays */
+    if (!P.init || s < 0 || s >= ARC_MAX_PADS || P.p[s].fd < 0 || P.p[s].ff == -2) return;
+    x_pad *x = &P.p[s]; bool on = low > 0 || high > 0; if (!on && x->ff < 0) return;
+    struct input_event ev; memset(&ev, 0, sizeof ev); ev.type = EV_FF;
+    if (on) {
+        struct ff_effect e; memset(&e, 0, sizeof e); e.type = FF_RUMBLE; e.id = (short)x->ff; e.replay.length = 1000;   /* ms: the core asks again before that */
+        e.u.rumble.strong_magnitude = (unsigned short)(low * 65535.0f + 0.5f); e.u.rumble.weak_magnitude = (unsigned short)(high * 65535.0f + 0.5f);
+        if (ioctl(x->fd, EVIOCSFF, &e) < 0) { if (x->ff < 0) x->ff = -2; return; }
+        x->ff = e.id;
+    }
+    ev.code = (unsigned short)x->ff; ev.value = on;
+    if (write(x->fd, &ev, sizeof ev) < 0) {}   /* (unplugged: the next read finds out) */
 }
 static float pad_norm(const x_pad *x, int code, int v) {
     const struct input_absinfo *ai = &x->abs[code]; float range = (float)(ai->maximum - ai->minimum); if (range <= 0) return 0;
@@ -241,8 +258,8 @@ static void x_poll(void) {
             if (!X.cap_on && e.xcrossing.mode == NotifyNormal && !(e.xcrossing.state & (Button1Mask | Button2Mask | Button3Mask))) arc__input_mouse(-1, -1);
             break;
         case ConfigureNotify: X.w = e.xconfigure.width; X.h = e.xconfigure.height; arc__set_size(X.w, X.h); break;
-        case FocusOut: arc__input_clear(); if (X.ic) XUnsetICFocus(X.ic); X.focused = false; x_apply_capture(); x_mode_focus(false); break;
-        case FocusIn: if (X.ic) XSetICFocus(X.ic); X.focused = true; x_apply_capture(); x_mode_focus(true); break;
+        case FocusOut: arc__input_clear(); if (X.ic) XUnsetICFocus(X.ic); X.focused = false; arc__input_focus(false); x_apply_capture(); x_mode_focus(false); break;
+        case FocusIn: if (X.ic) XSetICFocus(X.ic); X.focused = true; arc__input_focus(true); x_apply_capture(); x_mode_focus(true); break;
         case ClientMessage: if ((Atom)e.xclient.data.l[0] == X.wm_delete) arc__quit_requested = true; break;
         default: break;
         }
@@ -443,6 +460,6 @@ static const char *x_key_label(arc_key k) {
 }
 static const arc__platform plat_x11 = { "x11", x_init, x_poll, x_present, x_shutdown, x_time, x_sleep,
                                         x_set_icon, x_toggle_fullscreen, x_fullscreen, NULL, NULL, NULL, x_mouse_capture, x_mouse_captured, &x_threads, x_key_label, NULL,
-                                        x_set_size, x_display_modes, x_display_current, x_fullscreen_mode, x_set_vsync };   /* (pointer warping: not raw) */
+                                        x_set_size, x_display_modes, x_display_current, x_fullscreen_mode, x_set_vsync, x_pad_rumble };   /* (pointer warping: not raw) */
 
 int main(int argc, char **argv) { return arc__run(argc, argv, &plat_x11); }

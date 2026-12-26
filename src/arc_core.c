@@ -956,6 +956,68 @@ arc_v2 arc_mouse_pending(void) {
 }
 bool arc_mouse_raw(void) { return arc_mouse_captured() && G.plat && G.plat->mouse_raw && G.plat->mouse_raw(); }
 void arc__input_wheel(float steps) { g_raw_wheel += steps; }
+/* ---- 0.10.55 the pad in use, and rumble ---- */
+static int g_pad_use = -1;
+static void pad_use_update(void) {   /* after g_cur is this tick's */
+    for (int p = 0; p < ARC_MAX_PADS; p++) if (g_cur.padmask >> p & 1) {
+        bool used = g_cur.pbtn[p] != 0; for (int a = 0; a < ARC_AXIS_COUNT; a++) used = used || fabsf(g_cur.pax[p][a]) > 0.25f;
+        if (used && (g_pad_use == p || g_pad_use < 0 || !g_cur.pbtn[g_pad_use])) { g_pad_use = p; return; }   /* (a pad held down keeps its place) */
+    }
+    bool other = g_cur.tcount > 0 || fabsf(g_cur.mx - g_prev.mx) + fabsf(g_cur.my - g_prev.my) > 2.0f || g_cur.wheel != 0;
+    for (int k = 1; k < ARC_KEY_COUNT && !other; k++) if ((k < ARC_PAD_A || k > ARC_PAD_GUIDE) && snap_get(&g_cur, k)) other = true;
+    if (other || (g_pad_use >= 0 && !(g_cur.padmask >> g_pad_use & 1))) g_pad_use = -1;
+}
+int arc_pad_in_use(void) { return g_pad_use; }
+#define RUMBLES 6
+static struct { float low, high, left, len; } g_rum[ARC_MAX_PADS][RUMBLES];
+static struct { float set, out[ARC_MAX_PADS][2]; double sent[ARC_MAX_PADS], ticked; bool away; } RUM = { 1, { { 0 } }, { 0 }, 0, false };
+void arc_pad_rumble(int pad, float low, float high, float seconds) {
+    if (arc__audio_silent) return;            /* ticks run again behind the scenes (seek, rewind, rollback): felt already */
+    if (pad < 0) pad = g_pad_use;
+    low = arc_clampf(low, 0, 1); high = arc_clampf(high, 0, 1);
+    if (pad < 0 || pad >= ARC_MAX_PADS || !(seconds > 0) || !(low + high > 0)) return;   /* (a NaN too) */
+    if (seconds > 10) seconds = 10;
+    int at = 0; float least = 1e9f;            /* a free place, or the one with the least left to give */
+    for (int i = 0; i < RUMBLES; i++) {
+        float w = g_rum[pad][i].left > 0 ? (g_rum[pad][i].low + g_rum[pad][i].high) * g_rum[pad][i].left / g_rum[pad][i].len : -1;
+        if (w < least) { least = w; at = i; }
+    }
+    g_rum[pad][at].low = low; g_rum[pad][at].high = high; g_rum[pad][at].left = g_rum[pad][at].len = seconds;
+}
+void arc_pad_rumble_stop(int pad) {
+    for (int p = 0; p < ARC_MAX_PADS; p++) if (pad < 0 || p == pad) memset(g_rum[p], 0, sizeof g_rum[p]);
+}
+void arc_set_rumble(float strength) { RUM.set = strength > 0 ? arc_minf(strength, 1) : 0; }
+float arc_rumble(void) { return RUM.set; }
+void arc__rumble_get(int p, float *low, float *high) {
+    float l = 0, h = 0;
+    for (int i = 0; i < RUMBLES; i++) if (g_rum[p][i].left > 0) {
+        float k = g_rum[p][i].left / g_rum[p][i].len;
+        l = arc_maxf(l, g_rum[p][i].low * k); h = arc_maxf(h, g_rum[p][i].high * k);
+    }
+    *low = l * RUM.set; *high = h * RUM.set;
+}
+void arc__rumble_tick(float dt) {
+    for (int p = 0; p < ARC_MAX_PADS; p++) for (int i = 0; i < RUMBLES; i++) if (g_rum[p][i].left > 0) { g_rum[p][i].left -= dt; if (g_rum[p][i].left < 1e-4f) g_rum[p][i].left = 0; }
+}
+void arc__input_focus(bool on) { RUM.away = !on; }
+/* once a frame: what changed goes to the motors. No tick for a tenth of a second (paused, loading, stopped in a debugger's
+   timeline) counts as still */
+static void rumble_send(double now, bool ticked, bool stop) {
+    if (ticked) RUM.ticked = now;
+    if (!G.plat || !G.plat->pad_rumble) return;
+    bool still = stop || RUM.away || now - RUM.ticked > 0.1 || arc__sim_replaying();
+    for (int p = 0; p < ARC_MAX_PADS; p++) {
+        float v[2] = { 0, 0 }; if (!still && (g_cur.padmask >> p & 1)) arc__rumble_get(p, &v[0], &v[1]);
+        bool on = false, move = false;
+        for (int m = 0; m < 2; m++) {          /* in 32 steps, so a fade isn't a message every frame */
+            v[m] = ceilf(v[m] * 32.0f - 1e-3f) / 32.0f; on = on || v[m] > 0; move = move || v[m] != RUM.out[p][m];
+        }
+        if (!move && !(on && now - RUM.sent[p] > 0.4)) continue;
+        RUM.out[p][0] = v[0]; RUM.out[p][1] = v[1]; RUM.sent[p] = now;
+        G.plat->pad_rumble(p, v[0], v[1]);
+    }
+}
 void arc__input_clear(void) { g_fs_enter = false; memset(g_raw.keys, 0, sizeof g_raw.keys); memset(g_latch, 0, sizeof g_latch); }
 /* self-tests: make the platform's input now the current tick's (as a tick would; not recorded), so a test can drive
    the UI hooks (arc__ui_tick_begin/end) through several pretend ticks without running the main loop */
@@ -967,7 +1029,7 @@ void arc__input_test_step(void) {
     size_t tl = strlen(g_text); if (tl >= sizeof s.text) tl = sizeof s.text - 1;   /* 0.8.5: text typed with arc__input_char, as a real frame does */
     memcpy(s.text, g_text, tl); s.text[tl] = 0; g_text[0] = 0;
     snap_pads(&s); s.wheel = g_raw_wheel; g_raw_wheel = 0;   /* 0.10.17: wheel steps too */
-    g_cur = s;
+    g_cur = s; pad_use_update();
 }
 
 bool   arc_key_down(arc_key k) { if (k == ARC_KEY_F11) g_f11_game = true; return k > 0 && k < ARC_KEY_COUNT && snap_get(&g_cur, k); }
@@ -1534,6 +1596,7 @@ static void write_dump(arc_json *j) {
             char b[160]; size_t n = 0; b[0] = 0;
             for (int k = ARC_PAD_A; k <= ARC_PAD_GUIDE; k++) if (g_cur.pbtn[p] >> (k - ARC_PAD_A) & 1) n += (size_t)snprintf(b + n, sizeof b - n, "%s%s", n ? " " : "", arc_key_name((arc_key)k) + 4);
             arc_json_str_k(j, "down", b); arc_json_num_k(j, "lx", g_cur.pax[p][0]); arc_json_num_k(j, "ly", g_cur.pax[p][1]);
+            { float rl, rh; arc__rumble_get(p, &rl, &rh); arc_json_num_k(j, "rumble_low", rl); arc_json_num_k(j, "rumble_high", rh); }   /* 0.10.55 */
             arc_json_end(j);
         }
         arc_json_end(j);
@@ -1543,6 +1606,7 @@ static void write_dump(arc_json *j) {
         for (int i = 0; i < n; i++) down += !arc_touch_get(i)->released;
         arc_json_obj_k(j, "input");
         arc_json_int_k(j, "touches", down); arc_json_bool_k(j, "touch_mode", arc_touch_mode());
+        arc_json_int_k(j, "pad_in_use", g_pad_use); arc_json_num_k(j, "rumble", RUM.set);   /* 0.10.55 */
         arc_json_bool_k(j, "physical_keys", arc_input_physical());   /* 0.10.26 */
         {   /* 0.10.27 */
             arc_v2 mp = arc_mouse_pending();
@@ -2203,7 +2267,9 @@ static bool run_command(const char *line) {
             int a = -1; for (int i = 0; i < ARC_AXIS_COUNT; i++) if (!strcmp(argv[3], k_axis_names[i])) a = i;
             if (a < 0) { printf("ARC error pad: unknown axis '%s' (LX LY RX RY LT RT)\n", argv[3]); fflush(stdout); return false; }
             g_vpads[p].on = true; g_vpads[p].ax[a] = arc_clampf((float)atof(argv[4]), -1, 1);
-        } else { printf("ARC error pad N connect|disconnect|press B|release B|axis A V\n"); fflush(stdout); return false; }
+        } else if (!strcmp(sub, "rumble") && argc >= 6) {   /* 0.10.55 pad N rumble LOW HIGH SECONDS */
+            arc_pad_rumble(p, (float)atof(argv[3]), (float)atof(argv[4]), (float)atof(argv[5]));
+        } else { printf("ARC error pad N connect|disconnect|press B|release B|axis A V|rumble LOW HIGH SECONDS\n"); fflush(stdout); return false; }
         return false;
     }
     if (!strcmp(c, "type")) {                         /* type some text  (arrives as arc_text_input next tick) */
@@ -2487,7 +2553,7 @@ static void build_snapshot(void) {
     }
     rec_write(G.ticks, &s);
     if (!from_hist) hist_set(G.ticks, &s);   /* (inputs replayed from the history stay as they are: the newest tick is kept) */
-    g_cur = s;
+    g_cur = s; pad_use_update();
     G.resized = G.last_w && (G.width != G.last_w || G.height != G.last_h);
     G.last_w = G.width; G.last_h = G.height;
 }
@@ -2758,6 +2824,7 @@ static void sim_tick_body(bool imm) {
     if (g_inspector) arc_ui_inspector((float)(arc_width()) - 360.0f * arc_dpi_scale(), 10);
     arc__ui_tick_end();
     if (imm) { arc__popups_render(); arc__ui_render(); if (G.app.draw_top) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); }
+    if (!g_resim) arc__rumble_tick(G.dt);   /* 0.10.55 */
     arc__fx_tick(G.dt);
     arc__popups_tick(G.dt);   /* 0.10.14 */
     double ta = arc__plat_time();
@@ -2778,7 +2845,7 @@ bool arc__frame(void) {
     if (arc__quit_requested) G.quit = true;
     arc__net_frame();                               /* 0.8: sockets, once a frame */
     if (arc__load_frame()) {             /* 0.7.1: a group is loading: no ticks, the loading screen instead of draw() */
-        G.acc = 0;
+        G.acc = 0; rumble_send(now, false, false);
         if (!G.headless || G.render_all) {
             arc__gfx_begin();
             float pr = arc_load_progress((arc_load_group){ 0 });
@@ -2829,6 +2896,7 @@ bool arc__frame(void) {
         if (ticks_to_run > cap) ticks_to_run = cap;
     }
     bool imm = G.app.immediate, imm_open = false;   /* immediate mode: the last tick's frame is still open */
+    if (ticks_to_run == 0) rumble_send(now, false, false);   /* 0.10.55 (with ticks: after them) */
     if (imm && !G.headless && ticks_to_run == 0) {     /* nothing new to show: wait for the next tick */
         double wait = (double)G.dt - G.acc - 0.001;
         if (wait > 0) G.plat->sleep(wait);
@@ -2873,6 +2941,7 @@ bool arc__frame(void) {
             if (g_shot_at_quit && g_shot_at_next >= g_shot_at_n) G.quit = true;
         }
     }
+    if (ticks_to_run > 0) rumble_send(now, true, false);
     if (rb_paced && G.headless && arc__rb_mode() == 1) {   /* nothing drawn or presented: wait for the next tick instead of spinning */
         double wait = (double)G.dt - G.acc;
         if (wait > 0.0005) G.plat->sleep(wait < 0.002 ? wait : 0.002);
@@ -2915,6 +2984,7 @@ void arc__shutdown(void) {
     session_end();
     rec_close();
     arc__net_shutdown();
+    rumble_send(0, false, true);                    /* 0.10.55: no pad is left shaking */
     if (G.app.shutdown) G.app.shutdown();
     arc__load_shutdown();
 #if defined(ARC_HOT_HOST) && !defined(_WIN32)
@@ -2992,4 +3062,4 @@ static bool hl_init(const arc_app *app, int w, int h) { (void)app; return arc__g
 static void hl_poll(void) {}
 static void hl_present(void) {}
 static void hl_shutdown(void) {}
-const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };

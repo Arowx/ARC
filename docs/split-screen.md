@@ -77,6 +77,7 @@ if (pad >= 0 && b == ARC_PAD_A && !pad_has_player(pad)) add_player(pad);
   game is unchanged. A keyboard player and pad players mix freely: keep each player's binding (keyboard, or pad N) in
   one place.
 - Replays record every pad (replay format 3; format 2 replays still play, their pad as pad 0).
+- Rumble (0.10.55): `arc_pad_rumble(p, low, high, seconds)` with the player's own pad number (not -1, the pad used last).
 - Agents: `pad N connect`, `pad N press A`, `pad N release A`, `pad N axis LX 0.5`, `pad N disconnect`; `dump` lists
   the connected `pads` with the buttons held and the left stick.
 - Online rollback matches send one input per machine (`arc_app.net_input`); several local players on one machine in an

@@ -161,7 +161,8 @@ static bool on_touch(int type, const EmscriptenTouchEvent *e, void *u) {
     return true;                                       /* no emulated mouse events or page scrolling */
 }
 static bool on_wheel(int type, const EmscriptenWheelEvent *e, void *u) { (void)type; (void)u; arc__input_wheel(e->deltaY < 0 ? 1.0f : -1.0f); return true; }
-static bool on_blur(int type, const EmscriptenFocusEvent *e, void *u) { (void)type; (void)e; (void)u; arc__input_clear(); return false; }
+static bool on_blur(int type, const EmscriptenFocusEvent *e, void *u) { (void)type; (void)e; (void)u; arc__input_clear(); arc__input_focus(false); return false; }
+static bool on_focus(int type, const EmscriptenFocusEvent *e, void *u) { (void)type; (void)e; (void)u; arc__input_focus(true); return false; }
 
 EM_JS(void, web_fill_window, (void), {
     var c = Module.canvas || document.getElementById('canvas');
@@ -224,6 +225,7 @@ static bool web_init(const arc_app *app, int w, int h) {
     emscripten_set_mouseleave_callback("#canvas", NULL, 1, on_mouse_leave);   /* 0.10.36 */
     emscripten_set_wheel_callback("#canvas", NULL, 1, on_wheel);
     emscripten_set_blur_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, NULL, 1, on_blur);
+    emscripten_set_focus_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, NULL, 1, on_focus);
     emscripten_set_touchstart_callback("#canvas", NULL, 1, on_touch);
     emscripten_set_touchend_callback("#canvas", NULL, 1, on_touch);
     emscripten_set_touchmove_callback("#canvas", NULL, 1, on_touch);
@@ -232,6 +234,16 @@ static bool web_init(const arc_app *app, int w, int h) {
     arc__audio_init(44100);
     return arc__gfx_init(&arc__backend_gl, w, h);
 }
+/* 0.10.55 the browser's dual-rumble (Chrome, Edge, Safari; nothing where it isn't offered). It plays for a set time, so a second: the
+   core asks again before that. A new one takes over from the one playing */
+EM_JS(void, web_pad_rumble, (int pad, float low, float high), {
+    try {
+        const g = navigator.getGamepads && navigator.getGamepads()[pad], v = g && g.vibrationActuator;
+        if (!v || !v.playEffect) return;
+        const p = low > 0 || high > 0 ? v.playEffect("dual-rumble", { duration: 1000, strongMagnitude: low, weakMagnitude: high }) : v.reset ? v.reset() : null;
+        if (p && p.catch) p.catch(() => {});
+    } catch (e) {}
+});
 static void web_pad_poll(void) {   /* 0.10.5: pad N = the browser's gamepad index N (up to 4) */
     if (emscripten_sample_gamepad_data() != EMSCRIPTEN_RESULT_SUCCESS) return;
     int n = emscripten_get_num_gamepads();
@@ -322,7 +334,7 @@ static void web_sleep(double s) { (void)s; }
 static const arc__platform plat_web = { "web", web_init, web_poll, web_present, web_shutdown, web_time, web_sleep,
                                         NULL, web_toggle_fullscreen, web_fullscreen, web_save, web_load, web_save_remove,
                                         web_mouse_capture, web_mouse_captured, NULL,   /* no threads: the loader slices on the main thread */
-                                        web_key_label, web_mouse_raw, NULL, NULL, NULL, NULL, NULL };
+                                        web_key_label, web_mouse_raw, NULL, NULL, NULL, NULL, NULL, web_pad_rumble };
 
 static void web_frame(void) {
     if (!arc__frame()) { arc__shutdown(); emscripten_cancel_main_loop(); }

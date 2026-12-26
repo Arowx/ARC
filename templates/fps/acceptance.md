@@ -235,4 +235,27 @@ expect frame.lights[0].light_grid.ready == true
 expect frame.lights[0].linear == true
 expect frame.lights[kind=spot].falloff == "real"
 expect frame.meshes[name=lamp].count >= 8
+# the air catches the light; `haze` 0 leaves it out
+expect frame.haze.views == 1
+do set haze 0; step 2
+expect frame.haze missing
+```
+
+## Rumble: only for the pad you play with
+
+```arc-check
+game .
+do clear; freeze; god; pad 0 connect; look 0 0; fire; step 1
+expect pads[0].rumble_high == 0
+do pad 0 press LB; step 1; pad 0 release LB; step 20; fire; step 1
+expect input.pad_in_use == 0
+expect pads[0].rumble_high > 0.2
+expect pads[0].rumble_low == 0
+do step 30
+expect pads[0].rumble_high == 0
+# a barrel going off nearby shakes the heavy motor
+do barrel 19 25; look 0 -10; fire; step 4
+expect pads[0].rumble_low > 0.3
+do set rumble 0; step 1
+expect pads[0].rumble_low == 0
 ```

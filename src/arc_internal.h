@@ -675,6 +675,9 @@ void arc__input_mouse(float x, float y);
 void arc__input_mouse_rel(float dx, float dy);   /* captured mouse: movement added to the (unbounded) position */
 void arc__input_wheel(float steps);
 void arc__input_clear(void);                     /* focus lost */
+void arc__input_focus(bool on);                  /* 0.10.55: the window has the focus (rumble only then) */
+void arc__rumble_get(int pad, float *low, float *high);   /* self-tests: what the motors are asked for now, the setting included */
+void arc__rumble_tick(float dt);
 
 /* ---- core <-> platform ---- */
 typedef struct {
@@ -709,6 +712,7 @@ typedef struct {
     arc_display_mode (*display_current)(void);
     bool (*fullscreen_mode)(int w, int h, int hz);
     void (*set_vsync)(bool on);   /* 0.10.29 */
+    void (*pad_rumble)(int pad, float low, float high);   /* 0.10.55: both motors from now on, 0..1; asked again within half a second while it goes on */
 } arc__platform;
 /* 0.10.26 physical keys: on Windows and Linux, letters, digits and punctuation from the key's position (a PC set-1
    scan code, the same numbers as Linux evdev key codes for this block of the keyboard) instead of the layout */

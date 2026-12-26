@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.54"
-#define ARC_VERSION_NUM 1054  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.55"
+#define ARC_VERSION_NUM 1055  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -124,6 +124,7 @@ extern "C" {
 #define ARC_HAS_LINEAR_LIGHT   1044  /* arc_set_linear_light, --linear-light, the `linear on|off` command */
 #define ARC_HAS_ENV_MAP        1045  /* arc_environment_load / _capture, arc_set_environment_map, arc_draw_sky_image, .hdr pictures */
 #define ARC_HAS_ROLLBACK16      1050  /* ARC_NET_ROLLBACK_PLAYERS 16: real-time matches for up to 16 players */
+#define ARC_HAS_RUMBLE         1055  /* arc_pad_rumble, arc_set_rumble, arc_pad_in_use */
 #define ARC_HAS_HAZE           1054  /* arc_set_haze: light shafts, lit fog, ground mist */
 #define ARC_HAS_SHADERS        1052  /* custom shaders: arc_shader_load, arc_mesh_set_shader, arc_mesh_style.shader */
 #define ARC_HAS_FULLSCREEN_KEYS 1049 /* Alt+Enter and F11 switch full screen, arc_app.no_fullscreen_keys, --fullscreen */
@@ -601,6 +602,19 @@ ARC_API bool  arc_pad_pressed(int pad, arc_key button);
 ARC_API bool  arc_pad_released(int pad, arc_key button);
 ARC_API float arc_pad_axis_of(int pad, arc_axis a);
 ARC_API int   arc_pad_first(void);                      /* the pad the ARC_PAD_* keys and arc_pad_axis read (-1: none) */
+/* 0.10.55 The pad the player is using: the last one with a button down or a stick pushed; -1 once the keyboard, mouse or a
+   finger is used after it. For button prompts ("press A" or "press E") and for rumble. */
+ARC_API int   arc_pad_in_use(void);
+/* 0.10.55 Rumble. low: the heavy motor (engines, explosions), high: the light one (shots, clicks), 0..1 each. It fades out by
+   itself over `seconds` (at most 10); several at once don't add up, the strongest counts. pad: 0..3, or -1 for the pad in use,
+   which is no pad at all while the player is on keyboard and mouse. For a steady hum (an engine) call it every tick with
+   0.1 or so. Nothing shakes while the game is paused by ARC, loading, replaying, or in the background.
+   A hit: arc_pad_rumble(-1, 0.6f, 0.3f, 0.25f);  a shot: arc_pad_rumble(-1, 0, 0.3f, 0.08f);
+   Agents: `pad N rumble LOW HIGH SECONDS`; pads[].rumble_low / rumble_high in the dump. */
+ARC_API void  arc_pad_rumble(int pad, float low, float high, float seconds);
+ARC_API void  arc_pad_rumble_stop(int pad);             /* -1: every pad */
+ARC_API void  arc_set_rumble(float strength);           /* the player's setting: 1 as asked (default), 0 off. Save it with your options */
+ARC_API float arc_rumble(void);                         /* the setting */
 ARC_API int   arc_pad_any_pressed(arc_key *button);     /* a pad on which a button went down this tick ("press A to join"), -1: none */
 /* Touch (web): the first finger drives the mouse and MOUSE_LEFT. True while the last pointer input was a finger
    (no hover between taps), false again once a real mouse moves. */
