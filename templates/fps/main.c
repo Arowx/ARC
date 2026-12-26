@@ -25,6 +25,8 @@
  *   juice            gun bob, sway, kick and flying cases; recoil, a lean, a landing dip and a field of view kick on
  *                    the view; hit markers, damage numbers and combo scores (add_pop); lights and shock rings
  *                    (add_flash); a held breath on big hits (hit_stop); colour fringes when hurt; dust in the air.
+ *   lights out       every fourth wave (G.dark): eyes in the dark, and night vision to find. That and the hurt look are full-screen
+ *                    shaders, text files in assets/shaders (0.10.58).
  *   HUD              draw_hud: sizes are for a 720-line window and grow with it; the font is Chakra Petch (OFL).
  *   assets/          models, sounds and music made with Ludo (ludo.ai) and imported with tools/arc_import.py.
  *                    The walker is a rigged model with idle / walk / shoot / punch / hit / death clips.
@@ -85,19 +87,21 @@ static const char *MAP[MH] = {
 enum { PHASE_PLAY, PHASE_BETWEEN, PHASE_DYING, PHASE_OVER };
 enum { E_WALKER, E_DRONE, E_KINDS };
 enum { PK_HEALTH, PK_AMMO };
-/* power-ups. The first four change the blaster for a while (they stack: triple + blast is chaos), the last two are upgrades
+/* power-ups. Night vision falls only in the dark waves (dark_wave). The first four change the blaster for a while (they stack: triple + blast is chaos), the last two are upgrades
    for the rest of the run. Dropped by every DROP_EVERY-th kill, and one upgrade falls from the sky after each wave.
    Add one: a row here, and its effect in fire(), shot_damage() or tick_hits() */
-enum { PW_TRIPLE, PW_BLAST, PW_RAPID, PW_RAIL, PW_TIMED, PW_DAMAGE = PW_TIMED, PW_MAG, PW_KINDS };
+enum { PW_TRIPLE, PW_BLAST, PW_RAPID, PW_RAIL, PW_NIGHT, PW_TIMED, PW_DAMAGE = PW_TIMED, PW_MAG, PW_KINDS };
 static const struct { const char *name, *title; uint32_t rgb; int ticks, max; } POWERS[PW_KINDS] = {
     { "triple", "TRIPLE SHOT",  0x50C8FF, 900, 0 },   /* three shots in a fan */
     { "blast",  "BLAST ROUNDS", 0xFF7A28, 720, 0 },   /* every shot explodes */
     { "rapid",  "RAPID FIRE",   0xFFE050, 720, 0 },   /* more than twice the fire rate */
     { "rail",   "RAIL GUN",     0x60FFC8, 720, 0 },   /* three times the damage, through every robot in line; slower */
+    { "night",  "NIGHT VISION", 0x70FF90, 1500, 0 },  /* see in the dark: assets/shaders/night.arcshader */
     { "damage", "DAMAGE +25%",  0xFF5070, 0,   6 },
     { "mag",    "MAGAZINE +6",  0xB890FF, 0,   4 },
 };
 #define DROP_EVERY 4
+#define DARK_EVERY 4         /* every fourth wave the power fails: only eyes, shots and drops give light */
 /* each enemy kind: hit points, speed (x enemy_speed), score, nav radius */
 static const struct { const char *name; int hp; float speed; int score; float radius; } KINDS[E_KINDS] = {
     { "walker", 60, 2.2f, 100, 0.45f },
@@ -141,6 +145,7 @@ typedef struct {
     int combo, combo_t, best_combo, wave_kills;
     int hit_stop, got, got_t;                         /* robots hold still for a moment after a big hit; the power-up just taken */
     float punch, roll, dip, hurt_fx, hp_shown;        /* view: field of view kick, lean, landing; screen fringes; the health bar catching up */
+    float dark, goggles;                              /* 0 lit .. 1 lights out; night vision opening and closing, 0 .. 1 */
     Drop d[MAX_DROPS]; Pop pop[MAX_POPS]; Flash fl[MAX_FLASHES];
     Enemy e[MAX_ENEMIES];
     Barrel b[MAX_BARRELS];
@@ -153,13 +158,14 @@ static float *SPEED, *SENS, *FOV, *DAMAGE, *FIRE_RATE, *ENEMY_SPEED, *HAZE, *RUM
 static float v_speed, v_sens, v_fov, v_damage, v_rate, v_espeed, v_haze, v_rumble;
 static arc_mesh m_floor, m_wall, m_crate, m_barrel, m_walker, m_drone, m_gun, m_pickup[2], m_ball, m_hood, m_cage;
 static arc_anim a_walker; static int clip_idle = -1, clip_walk = -1, clip_shoot = -1, clip_punch = -1, clip_hit = -1, clip_death = -1;
-static arc_sound s_shot, s_hit, s_boom, s_hurt, s_pickup, s_reload, s_plasma, s_wave, s_empty, s_power, s_combo, s_rail, s_beat, s_blast;
+static arc_sound s_shot, s_hit, s_boom, s_hurt, s_pickup, s_reload, s_plasma, s_wave, s_empty, s_power, s_combo, s_rail, s_beat, s_blast, s_fail;
 static arc_music music;
 static arc_cam_rig rig;
 static arc_navmesh NAV;
 static arc_font font;
 static int fx_sparks, fx_plasma_hit;
 static arc_light_grid light_grid; static bool light_baked;
+static arc_shader sh_night, sh_hurt;
 
 /* ---- particles (described once; ARC moves them with its own generator, so replays stay exact) ---- */
 static const arc_fx FX_SPARKS = { .life = 0.3f, .life_var = 0.1f, .speed = 5, .speed_var = 2, .spread = 1.1f, .size = 0.05f,
@@ -288,6 +294,15 @@ static void tick_drops(float dt) {
 }
 
 /* ---- spawning, waves, reset ---- */
+static bool dark_wave(int n) { return n > 0 && n % DARK_EVERY == 0; }
+static arc_v3 open_spot(float dist) {   /* clear ground in sight, as near to straight ahead as there is */
+    for (float d = dist; d > 1; d -= 1) for (int i = 0; i < 12; i++) {
+        arc_v3 p = arc_v3_add(G.pos, arc_v3_scale(fwd_flat(G.yaw + (float)((i + 1) / 2) * (i % 2 ? 0.52f : -0.52f)), d)); p.y = 0;
+        if (!wall_at(p.x - 0.6f, p.z - 0.6f) && !wall_at(p.x + 0.6f, p.z - 0.6f) && !wall_at(p.x - 0.6f, p.z + 0.6f) && !wall_at(p.x + 0.6f, p.z + 0.6f)
+            && los(eye_pos(), arc_v3_add(p, arc_v3_make(0, EYE, 0)))) return p;
+    }
+    return G.pos;
+}
 static int add_enemy(int kind, arc_v3 p, bool awake) {
     for (int i = 0; i < MAX_ENEMIES; i++) if (!G.e[i].on) {
         Enemy *e = &G.e[i]; memset(e, 0, sizeof *e);
@@ -316,6 +331,7 @@ static void start_wave(int n) {
     G.to_spawn = 3 + 2 * n; if (G.to_spawn > 24) G.to_spawn = 24;
     G.spawn_timer = 30; G.spawn_next = 0;
     arc_play(s_wave, 0.5f, 0);
+    if (dark_wave(n)) { arc_play(s_fail, 0.8f, 0); add_drop(PW_NIGHT, open_spot(5), 16); }   /* the goggles, where you can see them come down */
     arc_event("wave", "\"wave\":%d", n);
 }
 static void place_from_map(void) {
@@ -456,7 +472,7 @@ static void kill_enemy(Enemy *e, bool head) {
     if (head || G.combo > 1) G.hit_stop = 4;
     G.punch += head ? 3.0f : 1.5f;
     add_flash(c, 0xFFA040, 4, 7, e->kind == E_DRONE ? 3.0f : 0, 14);
-    if (G.kills % DROP_EVERY == 0) add_drop(arc_rand_range(0, PW_TIMED - 1), e->nav.pos, 1.0f);
+    if (G.kills % DROP_EVERY == 0) add_drop(dark_wave(G.wave) && G.power[PW_NIGHT] < 600 ? PW_NIGHT : arc_rand_range(0, PW_NIGHT - 1), e->nav.pos, 1.0f);   /* in the dark, first a way to see */
     arc_fx_burst(&FX_SPARKS, c, arc_v3_make(0, 1, 0), 30);
     if (e->kind == E_DRONE) {   /* drones burst at once */
         arc_fx_burst(&FX_FIRE, c, arc_v3_make(0, 1, 0), 14); arc_fx_burst(&FX_DEBRIS, c, arc_v3_make(0, 1, 0), 0);
@@ -541,7 +557,9 @@ static void init(void) {
     s_combo = arc_sound_make(&(arc_sfx){ ARC_WAVE_SQUARE, 660, 990, 0.004f, 0.05f, 0.14f, 0.3f, 0.3f, 0, 0 });
     s_rail  = arc_sound_make(&(arc_sfx){ ARC_WAVE_SAW, 1900, 90, 0.002f, 0.05f, 0.4f, 0.5f, 0, 0, 0 });
     s_beat  = arc_sound_make(&(arc_sfx){ ARC_WAVE_SINE, 72, 40, 0.01f, 0.06f, 0.16f, 0.9f, 0, 0, 0 });
+    s_fail  = arc_sound_make(&(arc_sfx){ ARC_WAVE_SAW, 340, 28, 0.01f, 0.25f, 0.9f, 0.6f, 0.1f, 9, 0.6f });
     s_blast = arc_sound_make(&(arc_sfx){ ARC_WAVE_NOISE, 420, 50, 0.002f, 0.06f, 0.32f, 0.6f, 0, 0, 0 });
+    sh_night = arc_shader_load("assets/shaders/night.arcshader"); sh_hurt = arc_shader_load("assets/shaders/hurt.arcshader");   /* the whole picture's (0.10.58) */
     font = arc_font_load("assets/fonts/chakra_sdf48.arcf");   /* Chakra Petch Bold (OFL), sharp at any size */
     music = arc_music_load("assets/music/music.opus"); arc_music_set_volume(music, 0.4f); arc_music_play(music, true);
     /* the navmesh, the shots' walls and the camera's walls all come from MAP */
@@ -767,10 +785,11 @@ static void tick_world(void) {
         if (G.to_spawn > 0 && --G.spawn_timer <= 0 && count_kind(-1) < 10) { spawn_one(); G.to_spawn--; G.spawn_timer = 45; }
         if (G.to_spawn == 0 && count_kind(-1) == 0) {
             G.phase = PHASE_BETWEEN; G.between = 180; G.banner = 0;
+            G.power[PW_NIGHT] = 0; for (int i = 0; i < MAX_DROPS; i++) if (G.d[i].on && G.d[i].kind == PW_NIGHT) G.d[i].on = false;   /* the lights come back */
             if (G.wave_kills > 0) {   /* a supply drop out of the sky: magazine and damage in turn */
                 int k = G.supply++ % 2 ? PW_DAMAGE : PW_MAG;
                 if (k == PW_MAG && G.mag_up >= POWERS[PW_MAG].max) k = PW_DAMAGE;
-                if (k == PW_DAMAGE && G.dmg_up >= POWERS[PW_DAMAGE].max) k = arc_rand_range(0, PW_TIMED - 1);
+                if (k == PW_DAMAGE && G.dmg_up >= POWERS[PW_DAMAGE].max) k = arc_rand_range(0, PW_NIGHT - 1);
                 add_drop(k, arc_v3_make(MW * CELL / 2, 0, MH * CELL / 2 + 3), 14); G.wave_kills = 0;
             }
             G.reserve = G.reserve + 12 > MAX_RESERVE ? MAX_RESERVE : G.reserve + 12;
@@ -790,6 +809,8 @@ static void tick(void) {
     if (G.got_t > 0) G.got_t--;
     if (G.combo_t > 0 && --G.combo_t == 0) G.combo = 0;
     G.punch *= 0.86f; if (G.punch > 14) G.punch = 14;
+    G.dark = arc_clampf(G.dark + (dark_wave(G.wave) && G.phase != PHASE_BETWEEN ? 1.0f : -1.0f) / 75.0f, 0, 1);
+    G.goggles = arc_clampf(G.goggles + (G.power[PW_NIGHT] > 0 && G.phase < PHASE_DYING ? 1.0f : -1.0f) / 18.0f, 0, 1);
     G.hurt_fx *= 0.9f; G.hp_shown += ((float)G.health - G.hp_shown) * 0.08f;
     for (int i = 0; i < MAX_POPS; i++) if (G.pop[i].life && ++G.pop[i].t >= G.pop[i].life) G.pop[i].life = 0;
     for (int i = 0; i < MAX_FLASHES; i++) if (G.fl[i].life && ++G.fl[i].t >= G.fl[i].life) G.fl[i].life = 0;
@@ -814,7 +835,7 @@ static void tick(void) {
 }
 
 /* ---- drawing ---- */
-static int newest_power(void) { int b = -1; for (int i = 0; i < PW_TIMED; i++) if (G.power[i] > 0 && (b < 0 || G.power[i] > G.power[b])) b = i; return b; }
+static int newest_power(void) { int b = -1; for (int i = 0; i < PW_NIGHT; i++) if (G.power[i] > 0 && (b < 0 || G.power[i] > G.power[b])) b = i; return b; }
 static void draw_drops(void) {
     for (int i = 0; i < MAX_DROPS; i++) if (G.d[i].on) {
         const Drop *d = &G.d[i]; uint32_t rgb = POWERS[d->kind].rgb; float t = (float)d->life;
@@ -862,6 +883,14 @@ static void draw_gun(void) {
     if (glow > 0) arc_light_point(muzzle_pos(), POWERS[pw].rgb, 0.5f, 3);
     if (G.muzzle > 0) arc_light_point(muzzle_pos(), 0xFFB050, 6.0f, 9);
 }
+static void draw_eyes(arc_v3 head, float yaw, float apart, float size) {   /* what gives them away when the lights are out */
+    if (G.dark < 0.3f) return;
+    arc_v3 f = fwd_flat(yaw), r = right_of(yaw);
+    for (int k = apart > 0 ? -1 : 1; k < 2; k += 2)
+        arc_draw_mesh_styled(m_ball, arc_m4_trs_y(arc_v3_add(head, arc_v3_add(arc_v3_scale(f, 0.2f), arc_v3_scale(r, apart * (float)k))), 0, arc_v3_make(size, size, size)), &(arc_mesh_style){ .tint = 0xFF2818, .emissive = 5 * G.dark });
+    arc_light_point(arc_v3_add(head, arc_v3_scale(f, 0.5f)), 0xFF3020, 0.5f * G.dark, 3);
+}
+static float heat(void) { return 0.6f * G.dark * G.goggles; }   /* robots run warm: the goggles pick them out */
 static void draw_walker(const Enemy *e) {
     arc_anim_layer L[3]; int n = 0;
     float speed = sqrtf(e->nav.vel.x * e->nav.vel.x + e->nav.vel.z * e->nav.vel.z);
@@ -877,22 +906,23 @@ static void draw_walker(const Enemy *e) {
     static arc_pose pose; arc_anim_pose(a_walker, L, n, &pose);
     arc_draw_mesh_posed_styled(m_walker, arc_m4_trs_y(e->nav.pos, e->yaw, arc_v3_make(pop, pop, pop)), a_walker, &pose,
                                &(arc_mesh_style){ .whiten = e->flash > 0 ? 0.8f : 0,
-                                                  .emissive = e->windup > 0 && !e->melee ? 0.4f * (1.0f - (float)e->windup / 32.0f) : 0,
+                                                  .emissive = e->windup > 0 && !e->melee ? 0.4f * (1.0f - (float)e->windup / 32.0f) : heat(),
                                                   .charred = e->dying ? arc_clampf(e->death_t, 0, 0.8f) : 0 });
     if (e->windup > 0 && !e->melee)   /* the arm cannon charging: fair warning */
         arc_light_point(arc_v3_add(arc_v3_add(e->nav.pos, arc_v3_make(0, 1.2f, 0)), arc_v3_scale(fwd_flat(e->yaw), 0.5f)), 0xFF40FF,
                         3.0f * (1.0f - (float)e->windup / 32.0f), 5);
 }
+static bool flicker(int k) { return (float)((uint32_t)(G.banner / 3 * 7919 + k * 104729) % 17) / 17.0f >= G.dark; }   /* a lamp failing: on ever more rarely */
 static void add_lamps(void) {   /* a hood on the wall with a warm light that shines down and out, so none of it goes through the wall */
     static const int DX[4] = { 1, -1, 0, 0 }, DZ[4] = { 0, 0, 1, -1 };
     for (int z = 0; z < MH; z++) for (int x = 0; x < MW; x++) if (MAP[z][x] == 'L')
         for (int k = 0; k < 4; k++) if (!solid(cell_at(x + DX[k], z + DZ[k]))) {
             arc_v3 out = arc_v3_make((float)DX[k], 0, (float)DZ[k]), p = arc_v3_add(cell_centre(x, z), arc_v3_scale(out, CELL / 2)); p.y = 2.5f;
-            float yaw = arc_atan2f(out.x, out.z);
+            float yaw = arc_atan2f(out.x, out.z); bool on = !light_baked || flicker(x * 3 + z);   /* (all lit for the light grid's bake) */
             arc_draw_mesh(m_hood, arc_m4_trs_y(arc_v3_add(p, arc_v3_scale(out, 0.16f)), yaw, arc_v3_make(0.42f, 0.08f, 0.34f)), 0x302C28);
             p = arc_v3_add(p, arc_v3_scale(out, 0.2f)); p.y -= 0.08f;
-            arc_draw_mesh_styled(m_ball, arc_m4_trs_y(p, 0, arc_v3_make(0.16f, 0.12f, 0.16f)), &(arc_mesh_style){ .tint = 0xFFC070, .emissive = 6 });
-            arc_light_spot(p, arc_v3_make(out.x * 0.5f, -1, out.z * 0.5f), 0xFFA850, 11.0f, 12, 0.6f, 1.15f);
+            arc_draw_mesh_styled(m_ball, arc_m4_trs_y(p, 0, arc_v3_make(0.16f, 0.12f, 0.16f)), &(arc_mesh_style){ .tint = on ? 0xFFC070 : 0x302820, .emissive = on ? 6.0f : 0 });
+            if (on) arc_light_spot(p, arc_v3_make(out.x * 0.5f, -1, out.z * 0.5f), 0xFFA850, 11.0f, 12, 0.6f, 1.15f);
         }
 }
 static void draw_level(void *user) {   /* what stays put: drawn each frame, and once for the light grid's bake */
@@ -995,7 +1025,7 @@ static void draw_hud(void) {
         uint32_t col = arc_rgba(0xFF3030, a);
         arc_draw_line2d(l.x, l.y, tip.x, tip.y, 4 * U, col); arc_draw_line2d(rr.x, rr.y, tip.x, tip.y, 4 * U, col);
     }
-    if (G.hurt_flash > 0) arc_draw_rect(0, 0, SW, SH, arc_rgba(0xFF2020, 0.3f * (float)G.hurt_flash / 20.0f));
+    if (G.hurt_flash > 0 && !sh_hurt.id) arc_draw_rect(0, 0, SW, SH, arc_rgba(0xFF2020, 0.3f * (float)G.hurt_flash / 20.0f));   /* (else hurt.arcshader shows it) */
     if (G.got_t > 0 && G.phase < PHASE_DYING) {   /* the power-up you just took */
         float t = 1 - (float)G.got_t / 110.0f, sc = t < 0.12f ? arc_ease_out_back(t / 0.12f) : 1, a = t > 0.75f ? (1 - t) * 4 : 1; uint32_t rgb = POWERS[G.got].rgb;
         float w = 330 * U * sc, y = SH * 0.76f;
@@ -1007,7 +1037,7 @@ static void draw_hud(void) {
         float t = arc_clampf((float)G.banner / 20.0f, 0, 1), sc = arc_ease_out_back(t);
         const char *msg = G.phase == PHASE_BETWEEN ? arc_fmt("WAVE %d CLEAR", G.wave) : arc_fmt("WAVE %d", G.wave);
         if (sc > 0.1f) hud(cx, SH * 0.2f, 76 * sc, 0xFFC040, C, msg);
-        if (t >= 1) hud(cx, SH * 0.2f + 80 * U, 24, 0xFFFFFF, C, G.phase == PHASE_BETWEEN ? (count_drops() ? "SUPPLY DROP IN THE YARD" : "GET READY") : "SCRAP THEM ALL");
+        if (t >= 1) hud(cx, SH * 0.2f + 80 * U, 24, 0xFFFFFF, C, G.phase == PHASE_BETWEEN ? (count_drops() ? "SUPPLY DROP IN THE YARD" : dark_wave(G.wave + 1) ? "THE POWER IS FAILING" : "GET READY") : dark_wave(G.wave) ? "LIGHTS OUT - GET THE GOGGLES" : "SCRAP THEM ALL");
     }
     if (!G.captured && G.phase < PHASE_DYING && !arc_headless()) hud(cx, SH * 0.72f, 26, 0xFFFFFF, C, "CLICK TO PLAY  -  ESC LETS GO OF THE MOUSE");
     if (G.phase == PHASE_OVER) {
@@ -1027,19 +1057,26 @@ static void draw(float alpha) {
     arc_set_camera(&cam);
     {   /* the lens: colour fringes when it hurts, a closing dark edge when you are nearly done */
         float low = G.health <= 25 && G.phase < PHASE_DYING ? 0.5f + 0.5f * arc_cosf((float)(G.banner % 50) * 0.12566f) : 0;
-        arc_set_post(&(arc_post){ .bloom = 0.4f, .bloom_threshold = 1.6f, .tonemap = true, .exposure = 1.9f, .vignette = 0.25f + 0.3f * low, .contrast = 0.05f, .fxaa = true,
+        /* two full-screen shaders (0.10.58), there only while they do something: the goggles, then the hurt look over them */
+        float hit = (float)G.hurt_flash / 20.0f, on = G.goggles; int left = G.power[PW_NIGHT], n = 0; arc_shader look[2] = { { 0 }, { 0 } };
+        if (left > 0 && left < 120 && (left / 7) % 3 == 0) on *= 0.55f;   /* the battery going */
+        if (on > 0) { arc_shader_set(sh_night, "on", on); look[n++] = sh_night; }
+        if (hit > 0 || low > 0) { arc_shader_set(sh_hurt, "hit", hit); arc_shader_set(sh_hurt, "low", low > 0 ? 0.4f + 0.6f * low : 0); look[n++] = sh_hurt; }
+        float bright = 1.9f * (1 + 15.0f * on * G.dark * (G.muzzle > 0 ? 0.03f : 1));   /* the goggles' tube: far brighter in the dark, less so for a shot's flash */
+        arc_set_post(&(arc_post){ .shaders = { look[0], look[1] }, .bloom = 0.4f, .bloom_threshold = 1.6f, .tonemap = true, .exposure = bright, .vignette = 0.25f + 0.3f * low, .contrast = 0.05f, .fxaa = true,
                                   .aberration = arc_clampf(G.hurt_fx * 0.8f + 0.15f * low, 0, 1), .ssao = 0.9f, .ssao_radius = 0.5f, .ssao_ambient = true });
     }
-    arc_set_sky_ex(0x2C4884, 0xD08848, 0x302820);
-    arc_set_fog(0xC08858, 22, 70);
-    arc_set_light(arc_v3_make(-0.75f, 0.62f, 0.45f), 0xFFC890, 0x586078);   /* a low evening sun */
+    float dk = light_baked ? G.dark * G.dark * (3 - 2 * G.dark) : 0;   /* lights out; the light grid is baked with everything lit, whichever wave it is */
+    arc_set_sky_ex(mix_rgb(0x2C4884, 0x04060C, dk), mix_rgb(0xD08848, 0x0A0E18, dk), mix_rgb(0x302820, 0x040404, dk));
+    arc_set_fog(mix_rgb(0xC08858, 0x070A12, dk), 22, 70);
+    arc_set_light(arc_v3_make(-0.75f, 0.62f, 0.45f), mix_rgb(0xFFC890, 0x18202E, dk), mix_rgb(0x586078, 0x0C1016, dk));   /* a low evening sun, or next to nothing */
     arc_set_shadows(arc_v3_make(G.pos.x, 0, G.pos.z), 22, 2048);
     /* the air: dust that the low sun and the lamps shine through (0.10.54), thickest near the ground */
     arc_haze air = { .density = 0.028f * *HAZE, .rgb = 0xFFE0C0, .height = 0.3f, .falloff = 1.1f, .sun = 0.75f, .lamps = 1.3f, .ambient = 0.2f, .forward = 0.35f, .distance = 30, .steps = 16 };
     arc_set_haze(*HAZE > 0 ? &air : NULL);
     add_lamps();
     if (!light_baked) { arc_light_grid_bake(light_grid, draw_level, NULL); light_baked = true; }   /* once: from MAP, with the sun, sky and lamps */
-    if (arc_light_grid_ready(light_grid)) arc_set_light_grid(light_grid, 1);
+    if (arc_light_grid_ready(light_grid)) arc_set_light_grid(light_grid, 1 - 0.97f * dk);
     draw_level(NULL);
     for (int i = 0; i < G.nspawns; i++) {
         arc_v3 p = G.spawns[i];
@@ -1061,12 +1098,13 @@ static void draw(float alpha) {
     for (int i = 0; i < MAX_ENEMIES; i++) if (G.e[i].on) {
         const Enemy *e = &G.e[i];
         if (e->age < 30) arc_draw_marker(&(arc_marker){ .shape = ARC_MARK_RING, .x = e->nav.pos.x, .z = e->nav.pos.z, .size = 2.6f * (1.0f - (float)e->age / 40.0f), .fill_rgb = 0xFF7020, .fill_alpha = 0.7f });
-        if (e->kind == E_WALKER) draw_walker(e);
+        if (e->kind == E_WALKER) { draw_walker(e); if (!e->dying && e->age > 10) draw_eyes(arc_v3_add(e->nav.pos, arc_v3_make(0, 1.68f, 0)), e->yaw, 0.055f, 0.05f); }
         else {
             float pop = 0.8f * (e->age < 20 ? arc_ease_out_back((float)e->age / 20.0f) : 1.0f), tilt = arc_clampf(e->nav.vel.x * 0.05f, -0.3f, 0.3f);
             arc_m4 m = arc_m4_mul(arc_m4_trs_y(enemy_centre(e), e->yaw, arc_v3_make(pop, pop, pop)), arc_m4_rotate_z(tilt));
-            arc_draw_mesh_styled(m_drone, m, &(arc_mesh_style){ .whiten = e->flash > 0 ? 0.8f : 0, .emissive = e->cool > 40 ? 0.5f : 0 });
+            arc_draw_mesh_styled(m_drone, m, &(arc_mesh_style){ .whiten = e->flash > 0 ? 0.8f : 0, .emissive = e->cool > 40 ? 0.5f : heat() });
             arc_light_point(enemy_centre(e), 0xFF3020, 0.9f, 4);
+            draw_eyes(enemy_centre(e), e->yaw, 0, 0.12f);
         }
     }
     draw_drops(); draw_flashes();
@@ -1083,7 +1121,7 @@ static void dump(arc_json *j) {
     arc_json_str_k(j, "phase", ph[G.phase]); arc_json_int_k(j, "wave", G.wave); arc_json_int_k(j, "score", G.score);
     arc_json_int_k(j, "best", G.best); arc_json_int_k(j, "kills", G.kills); arc_json_int_k(j, "headshots", G.headshots);
     arc_json_int_k(j, "health", G.health); arc_json_int_k(j, "mag", G.mag); arc_json_int_k(j, "reserve", G.reserve);
-    arc_json_bool_k(j, "reloading", G.reload > 0);
+    arc_json_bool_k(j, "reloading", G.reload > 0); arc_json_num_k(j, "dark", G.dark); arc_json_num_k(j, "goggles", G.goggles);
     arc_json_int_k(j, "mag_size", mag_size()); arc_json_int_k(j, "shot_damage", shot_damage()); arc_json_int_k(j, "combo", G.combo); arc_json_int_k(j, "best_combo", G.best_combo);
     arc_json_obj_k(j, "power"); for (int i = 0; i < PW_TIMED; i++) arc_json_int_k(j, POWERS[i].name, G.power[i]); arc_json_end(j);   /* ticks left */
     arc_json_arr_k(j, "drops"); for (int i = 0; i < MAX_DROPS; i++) if (G.d[i].on) { arc_json_obj(j); arc_json_str_k(j, "kind", POWERS[G.d[i].kind].name); arc_json_num_k(j, "x", G.d[i].p.x); arc_json_num_k(j, "y", G.d[i].y); arc_json_num_k(j, "z", G.d[i].p.z); arc_json_end(j); } arc_json_end(j);
@@ -1149,7 +1187,7 @@ arc_app arc_main(int argc, char **argv) {
     return (arc_app){ .title = "{title}", .width = 1280, .height = 720, .clear_color = 0x302820,
                       .init = init, .tick = tick, .draw = draw, .dump = dump, .command = command,
                       .command_list = "look YAW [PITCH]|fire|reload_gun|tp X Z|spawn_at X Z [walker or drone]|barrel X Z|wave N|clear|health N|ammo MAG [RESERVE]|"
-                                      "power KIND (triple blast rapid rail damage mag)|drop KIND X Z [HEIGHT]|freeze|god|restart",
+                                      "power KIND (triple blast rapid rail night damage mag)|drop KIND X Z [HEIGHT]|freeze|god|restart",
                       .save_state = save_state, .load_state = load_state,
                       .physical_keys = true };   /* WASD by position: AZERTY and QWERTZ players move with the same keys */
 }

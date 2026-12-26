@@ -2,6 +2,14 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.59 — 26 Dec 2026: lights out in the FPS template
+
+- **Every fourth wave the power fails** in Scrap Yard: the lamps flicker and die, and robots are a pair of red eyes. Night-vision goggles
+  fall near you: the picture goes green and grainy through a full-screen shader, and robots glow in it. They last 25 s or until the wave ends.
+- **Being hit** smears and reddens the edges of the screen, and near death the colours drain with the heartbeat, in place of the flat red
+  flash. The middle stays clear to aim through.
+- Both are short text files in `templates/fps/assets/shaders`, to copy or change. `wave 4`, `power night`, `health 20` show them.
+
 ## 0.10.58 — 26 Dec 2026: full-screen custom shaders
 
 - **`void screen() { ... }` in a `.arcshader`** changes the whole finished picture: night vision, underwater, comic lines, a CRT. It reads
