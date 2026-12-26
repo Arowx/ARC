@@ -519,6 +519,16 @@ keeps its hull's number. Push at `arc_physics_center`, not `arc_physics_pos`, to
 step, 150 mixed bodies in a heap about 2 ms on one core. Small, very fast things (over about 100 km/h) can still slip through a floor
 of single triangles: give the level a plane underneath, or use a raycast.
 
+Vehicles (0.10.63): a dynamic body (hull or box) facing +z, then `arc_physics_add_vehicle(phys, &(arc_vehicle_desc){ .body, .wheels,
+.wheel = {...} })` and `arc_physics_drive(phys, car, throttle, steer, handbrake)` every tick before `arc_physics_step`. Copy from
+`samples/drive/drive.c`: its `KIND[]` has a car, a truck and a buggy that drive well. A wheel's `pos` is its centre while the vehicle
+stands (so `y` sets the ride height), +x is the left side; its mesh has the axle along x and is drawn with
+`arc_physics_wheel_matrix`. Start with the zeros and change one number at a time: `top_speed`, `pull` and `power` for the engine, `grip`
+for how much it slides, `spring` and `travel` for soft or hard. Tips over: lower the body shape or widen the wheels first.
+Keep the body's shape clear of the ground and round the wheels. Surfaces: `arc_physics_wheel_grip` per wheel each tick.
+In tests look at `arc_physics_vehicle(...)`: `speed`, `on_ground`, `upright`. For kart racing on flat tracks
+`templates/racer` (no physics world) is simpler.
+
 Joints (0.9.7): `arc_physics_add_joint` with `ARC_JOINT_HINGE` (doors, wheels, levers: an axis, optional `limit` and
 `motor`) or `ARC_JOINT_BALL` (ropes and chains: a row of small bodies joined end to end). Pivot and axis are world
 values as the bodies stand; `b = 0` pins to the world. `arc_physics_joint_angle` is a's turn relative to b (put it in

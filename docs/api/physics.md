@@ -93,6 +93,35 @@ ARC_API void arc_physics_move_kinematic(arc_physics w, int body, arc_v3 pos, arc
 ARC_API void arc_physics_wake(arc_physics w, int body);
 ```
 
+0.10.63 vehicles: a dynamic body (a hull or a box) on 1 to 8 sprung wheels. It faces +z like every ARC model; the wheels are
+   not bodies: draw a wheel mesh (its axle along x) with arc_physics_wheel_matrix.
+     int body = arc_physics_add(phys, &(arc_body_desc){ .shape = ARC_SHAPE_HULL, .hull = h_car, .pos = { 0, 1, 0 }, .mass = 1200 });
+     int car = arc_physics_add_vehicle(phys, &(arc_vehicle_desc){ .body = body, .wheels = 4, .wheel = {
+         { .pos = {  0.8f, 0,  1.3f }, .radius = 0.35f, .steer = 1 }, { .pos = { -0.8f, 0,  1.3f }, .radius = 0.35f, .steer = 1 },
+         { .pos = {  0.8f, 0, -1.2f }, .radius = 0.35f, .drive = true }, { .pos = { -0.8f, 0, -1.2f }, .radius = 0.35f, .drive = true } } });
+     arc_physics_drive(phys, car, throttle, steer, handbrake);              // every tick, before arc_physics_step
+   - The throttle backwards brakes, then reverses. Let go and nearly still, it holds itself on a slope.
+   - Everything left at 0 gives an easy car: the engine and the brakes never ask more than the tyres hold (.no_assist lets them:
+     wheelspin and locked wheels), and at speed the front wheels turn no further than is useful. The handbrake breaks the back loose.
+   - It tips over in bends? Lower the body's shape (its centre of mass), widen the wheels, or lower .roll or .grip.
+   - The wheels touch only the ground under them: let the body's shape reach round them, clear of the ground, or they poke into walls.
+   - Mud, ice, a kerb of grass: arc_physics_wheel_grip each tick, from where arc_physics_wheel says the wheel stands.
+
+```c
+#define ARC_MAX_WHEELS 8
+typedef struct { arc_v3 pos; float radius, width; float steer; bool drive; bool handbrake; float grip; } arc_wheel_desc;
+typedef struct { int body; int wheels; arc_wheel_desc wheel[ARC_MAX_WHEELS]; float top_speed; float pull; float power; float brake; float grip; float max_steer; float spring; float damping; float travel; float roll; bool no_assist; uint32_t mask; } arc_vehicle_desc;
+typedef struct { int body, wheels, on_ground; float speed, slide; float slip; float revs; int gear; float upright; } arc_vehicle_state;
+typedef struct { bool on_ground; int body; arc_v3 point, normal; float slip, load, press; float spin, steer; } arc_wheel_state;
+ARC_API int arc_physics_add_vehicle(arc_physics w, const arc_vehicle_desc *d);    // its number, from 1; 0 = failed. Goes with its body
+ARC_API void arc_physics_remove_vehicle(arc_physics w, int vehicle);    // the body stays, as a plain body
+ARC_API void arc_physics_drive(arc_physics w, int vehicle, float throttle, float steer, float handbrake);    // -1..1, -1 left..1 right, 0..1; kept until changed
+ARC_API void arc_physics_wheel_grip(arc_physics w, int vehicle, int wheel, float grip);    // times its own; kept until changed
+ARC_API arc_vehicle_state arc_physics_vehicle(arc_physics w, int vehicle);
+ARC_API bool arc_physics_wheel(arc_physics w, int vehicle, int wheel, arc_wheel_state *out);
+ARC_API arc_m4 arc_physics_wheel_matrix(arc_physics w, int vehicle, int wheel);
+```
+
 the first body or ground along o + d * t, t in 0..max_t (d need not be unit length: t is in units of d)
 
 ```c
