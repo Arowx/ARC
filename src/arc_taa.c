@@ -2,7 +2,7 @@
    Each frame the 3D is drawn a fraction of a pixel to the side (arc__pass.view_proj only: culling, picking, world_to_screen and the
    mirrors' planes use the exact matrices), and joined with the picture so far: for every pixel, where its point of the world was on the
    last picture (from the depth and the last camera), that colour, held within the colours around the pixel now, and a tenth of the new
-   one (more as it moves). The joining: ARC__TAA_SRC (arc_internal.h; GLSL and HLSL) and soft_taa (arc_soft.c, the reference). It runs first of the post
+   one (up to four tenths as it moves, or old pictures laid over each other go soft). The joining: ARC__TAA_SRC (arc_internal.h; GLSL and HLSL) and soft_taa (arc_soft.c, the reference). It runs first of the post
    effects, on the scene buffer; everything after it reads its result.
    The first picture of a surface is drawn without a shift and shown as it is. Headless runs draw only the frames asked for, so there
    it is off unless --render-all draws every one. */

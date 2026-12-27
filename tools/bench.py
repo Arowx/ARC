@@ -79,11 +79,13 @@ def report(r, old, oldname):
     out += ['', '"adds" is the time over the plain town (%s). Changes under 10%% or 0.05 ms are noise.' % ('on the graphics card' if gpu else 'the whole frame: no graphics card timer here')]
     if r['quality']:
         qwas = {q['aa']: q for q in old.get('quality', [])} if old else {}
-        out += ['', '## Anti-aliasing: how close to the true picture', '', 'The camera drifts slowly past thin aerials, fences and brick. 0 = perfect. error: how far off each picture is; shimmer: how much it',
-                'flickers from one frame to the next beyond what the true picture does.', '', '| kind | error | shimmer |' + (' error before | shimmer before |' if qwas else ''), '|---|---|---|' + ('---|---|' if qwas else '')]
+        out += ['', '## Anti-aliasing: how close to the true picture', '', 'Far: the camera drifts slowly past thin aerials, fences and brick. Close: running and turning past brick with something held in front. error: how',
+                'far off each picture is (0 = perfect); shimmer: how much it flickers from one frame to the next beyond what the true picture does; sharp: how',
+                'much of the fine detail is kept (1 = all; more is roughness).', '', '| kind | far: error | far: shimmer | close: error | close: sharp |' + (' before |' if qwas else ''), '|---|---|---|---|---|' + ('---|' if qwas else '')]
         for q in r['quality']:
-            l = '| %s | %.2f | %.2f |' % (q['aa'], q['error'], q['shimmer'])
-            if qwas: o = qwas.get(q['aa']); l += ' %.2f | %.2f |' % (o['error'], o['shimmer']) if o else ' - | - |'
+            four = lambda x: '%.2f | %.2f | %.2f | %.2f' % (x['error'], x['shimmer'], x['close_error'], x['close_sharp'])
+            l = '| %s | %s |' % (q['aa'], four(q))
+            if qwas: o = qwas.get(q['aa']); l += ' %s |' % four(o).replace(' | ', ', ') if o and 'close_error' in o else ' - |'
             out.append(l)
     return out, changed
 
@@ -120,7 +122,7 @@ def main():
     print('\n==== ARC benchmark: %s, %s, %d x %d ====' % (r['version'], r['gpu'] or r['backend'], r['width'], r['height']))
     print('  %-40s %9s %9s %9s %9s' % ('', 'fps', 'frame ms', 'card ms', 'adds ms')); m = 'gpu_ms' if gpu else 'frame_ms'
     for c in r['cases']: print('  %-40s %9.0f %9.2f %9s %9s' % (key(c), 1000 / max(c['frame_ms'], 1e-3), c['frame_ms'], '%.2f' % c['gpu_ms'] if gpu else '-', '%+.2f' % (c[m] - b[m]) if b and c is not b else ''))
-    for q in r['quality']: print('  picture, %-31s error %5.2f   shimmer %5.2f' % (q['aa'], q['error'], q['shimmer']))
+    for q in r['quality']: print('  picture, %-10s far: error %5.2f  shimmer %5.2f   close: error %5.2f  sharp %4.2f' % (q['aa'], q['error'], q['shimmer'], q['close_error'], q['close_sharp']))
     if old: print('  against %s: %s' % (oldname, 'nothing changed by 10% or more' if not changed else '')); [print('    ' + c) for c in changed]
     print('saved: %s and latest.md in %s' % (name, os.path.relpath(folder, ARC) if folder.startswith(ARC) else folder))
     if o.test:
@@ -128,6 +130,7 @@ def main():
         if len(r['cases']) < 20: bad.append('only %d cases ran' % len(r['cases']))
         if set(q) != {'none', 'fxaa', 'taa'}: bad.append('no quality numbers')
         elif not (q['taa']['error'] < q['fxaa']['error'] < q['none']['error'] and q['taa']['shimmer'] < 0.6 * q['none']['shimmer']): bad.append('taa is not better than fxaa and nothing: %s' % r['quality'])
+        if 'taa' in q and not (q['taa']['close_error'] < q['none']['close_error'] and q['taa']['close_sharp'] > 0.9): bad.append('taa is soft close up: %s' % q['taa'])
         for b in bad: print('ARC test FAIL bench: ' + b)
         print('ARC test %s bench' % ('FAILED' if bad else 'OK')); return 1 if bad else 0
     return 0

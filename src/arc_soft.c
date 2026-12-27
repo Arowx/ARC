@@ -19,19 +19,19 @@ static struct {
     float sdis;                                         /* the shadow instance's dissolve */
     int sx0, sy0, scn;                                  /* the cascade being drawn: its square in the atlas */
     float *hdr; int hw, hh;                             /* HDR screen for post-processing */
-    float *past; int pw, ph;                            /* 0.10.69 the picture so far (soft_taa) */
+    float *past; uint8_t *past_go; int pw, ph;          /* 0.10.69 the picture so far, and how fast each pixel moved (soft_taa) */
     float *ao; int aw, ah;                              /* ssao: r = ao * geometry, g = geometry (hw x hh) */
     float *bloom[ARC__BLOOM_LEVELS], *bup[ARC__BLOOM_LEVELS]; int bw[ARC__BLOOM_LEVELS], bh[ARC__BLOOM_LEVELS];
     float *tdown[ARC__TILT_LEVELS], *tup[ARC__TILT_LEVELS]; int tw[ARC__TILT_LEVELS], th[ARC__TILT_LEVELS];   /* tilt-shift blur */
     /* 0.8.2: post buffers of targets with their own post effects (swapped into the fields above while used) */
-    struct soft_pset { float *hdr; int hw, hh; float *past; int pw, ph; float *ao; int aw, ah; float *bloom[ARC__BLOOM_LEVELS], *bup[ARC__BLOOM_LEVELS]; int bw[ARC__BLOOM_LEVELS], bh[ARC__BLOOM_LEVELS];
+    struct soft_pset { float *hdr; int hw, hh; float *past; uint8_t *past_go; int pw, ph; float *ao; int aw, ah; float *bloom[ARC__BLOOM_LEVELS], *bup[ARC__BLOOM_LEVELS]; int bw[ARC__BLOOM_LEVELS], bh[ARC__BLOOM_LEVELS];
                        float *tdown[ARC__TILT_LEVELS], *tup[ARC__TILT_LEVELS]; int tw[ARC__TILT_LEVELS], th[ARC__TILT_LEVELS]; } tps[ARC__PSET_MAX];
     uint32_t tps_id[ARC__PSET_MAX];
 } S;
 typedef struct soft_pset soft_pset;
 static void pset_swap(soft_pset *p) {   /* exchange the screen's post buffers with a target's */
     soft_pset t = *p;
-    p->past = S.past; p->pw = S.pw; p->ph = S.ph; S.past = t.past; S.pw = t.pw; S.ph = t.ph;
+    p->past = S.past; p->past_go = S.past_go; p->pw = S.pw; p->ph = S.ph; S.past = t.past; S.past_go = t.past_go; S.pw = t.pw; S.ph = t.ph;
     p->hdr = S.hdr; p->hw = S.hw; p->hh = S.hh; p->ao = S.ao; p->aw = S.aw; p->ah = S.ah;
     memcpy(p->bloom, S.bloom, sizeof S.bloom); memcpy(p->bup, S.bup, sizeof S.bup); memcpy(p->bw, S.bw, sizeof S.bw); memcpy(p->bh, S.bh, sizeof S.bh);
     memcpy(p->tdown, S.tdown, sizeof S.tdown); memcpy(p->tup, S.tup, sizeof S.tup); memcpy(p->tw, S.tw, sizeof S.tw); memcpy(p->th, S.th, sizeof S.th);
@@ -40,7 +40,7 @@ static void pset_swap(soft_pset *p) {   /* exchange the screen's post buffers wi
     memcpy(S.tdown, t.tdown, sizeof S.tdown); memcpy(S.tup, t.tup, sizeof S.tup); memcpy(S.tw, t.tw, sizeof S.tw); memcpy(S.th, t.th, sizeof S.th);
 }
 static void pset_free(soft_pset *p) {
-    free(p->hdr); free(p->ao); free(p->past);
+    free(p->hdr); free(p->ao); free(p->past); free(p->past_go);
     for (int i = 0; i < ARC__BLOOM_LEVELS; i++) { free(p->bloom[i]); free(p->bup[i]); }
     for (int i = 0; i < ARC__TILT_LEVELS; i++) { free(p->tdown[i]); free(p->tup[i]); }
     memset(p, 0, sizeof *p);
@@ -53,7 +53,7 @@ static soft_pset *pset_for(uint32_t id, bool make) {   /* the post buffers of ta
 
 static bool soft_init(void) { return true; }
 static void soft_shutdown(void) {
-    free(S.screen); free(S.screen_depth); free(S.smap); free(S.hdr); free(S.ao); free(S.past);
+    free(S.screen); free(S.screen_depth); free(S.smap); free(S.hdr); free(S.ao); free(S.past); free(S.past_go);
     for (int i = 0; i < ARC__BLOOM_LEVELS; i++) { free(S.bloom[i]); free(S.bup[i]); }
     for (int i = 0; i < ARC__TILT_LEVELS; i++) { free(S.tdown[i]); free(S.tup[i]); }
     for (int i = 0; i < ARC__MAX_TEXTURES; i++) free(S.tdepth[i]);
@@ -1753,7 +1753,7 @@ static void ta_back(const float *y, float c[4]) {
     float m = fmaxf(c[0], fmaxf(c[1], c[2])), k = m > 1 ? 1.0f / (fmaxf(2.0f - m, 1.0f / 256.0f) * m) : 1.0f; for (int i = 0; i < 3; i++) c[i] *= k;
 }
 static bool ta_mv(const arc__pass *P, int x, int y, int w, int h) { int tx = (int)((float)x / (float)w * 64.0f), ty = (int)((float)y / (float)h * 36.0f); return ((int)(P->taa_k[ty * 4 + (tx >> 4)] + 0.5f) >> (tx & 15) & 1) != 0; }
-static void soft_taa_px(const arc__pass *P, const float *src, const float *old, int w, int h, int x, int y, float out[4]) {
+static void soft_taa_px(const arc__pass *P, const float *src, const float *old, const uint8_t *wgo, uint8_t *ngo, int w, int h, int x, int y, float out[4]) {
     const float jx = P->taa[0], jy = -P->taa[1], s = P->taa[2], iw = 1.0f / (float)w, ih = 1.0f / (float)h; float best = sdepth(x, y); int bx = 0, by = 0;
     float m1[3] = { 0, 0, 0 }, m2[3] = { 0, 0, 0 }, now[3] = { 0, 0, 0 }, ws = 0, alo = 1, ahi = 0, an = 0;
     for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
@@ -1776,22 +1776,31 @@ static void soft_taa_px(const arc__pass *P, const float *src, const float *old, 
     const float tu[5] = { px[1], px[0], px[1], px[2], px[1] }, tv[5] = { py[0], py[1], py[1], py[1], py[2] }, tk[5] = { w12[0] * w0[1], w0[0] * w12[1], w12[0] * w12[1], w3[0] * w12[1], w12[0] * w3[1] };
     float H[4] = { 0, 0, 0, 0 }, ks = 0, t4[4], o[3]; for (int i = 0; i < 5; i++) { bilin(old, w, h, tu[i], tv[i], t4); for (int k = 0; k < 4; k++) H[k] += t4[k] * tk[i]; ks += tk[i]; }
     for (int k = 0; k < 4; k++) H[k] = k < 3 ? fmaxf(H[k] / ks, 0) : H[k] / ks;
-    ta_to(H, o); float go = arc_clampf(sqrtf(mx * mx * (float)w * (float)w + my * my * (float)h * (float)h), 0, 1), mo = ta_mv(P, x, y, w, h) ? 1.0f : 0.0f, g = mo > 0 ? 1.0f : 3.0f - 1.75f * go, sh = fmaxf(s, mo > 0 ? 0.25f : 0.1f + 0.08f * go), hold = mo > 0 ? 1.0f : 0.35f + 0.65f * go, most = 0, vv[3], cc[3];
+    ta_to(H, o); bool marked = ta_mv(P, x, y, w, h);
+    if (marked) {   /* what is carried along (a gun in the hand) stays where it was on the screen: the nearer of the two pasts */
+        float o2[3], d1 = 0, d2 = 0; bilin(old, w, h, u, v, t4); for (int k = 0; k < 3; k++) t4[k] = fmaxf(t4[k], 0);
+        ta_to(t4, o2); for (int k = 0; k < 3; k++) { d1 += fabsf(o[k] - now[k]); d2 += fabsf(o2[k] - now[k]); }
+        if (d2 < d1) { memcpy(o, o2, sizeof o); H[3] = t4[3]; mx = my = 0; }
+    }
+    float mine = arc_clampf(sqrtf(mx * mx * (float)w * (float)w + my * my * (float)h * (float)h), 0, 1), was = (float)wgo[(size_t)arc_clampi((int)sy, 0, h - 1) * (size_t)w + (size_t)arc_clampi((int)sx, 0, w - 1)] / 255.0f, go = fmaxf(mine, was);   /* was: what a moving thing has just uncovered is taken strictly too */
+    ngo[(size_t)y * (size_t)w + (size_t)x] = (uint8_t)(mine * 255.0f + 0.5f);
+    float g = marked ? 1.0f : 3.0f - 2.0f * go, sh = fmaxf(s, marked ? 0.3f : 0.1f + 0.3f * mine), hold = marked ? 1.0f : 0.35f + 0.65f * go, most = 0, vv[3], cc[3];
     for (int k = 0; k < 3; k++) {
-        float mean = m1[k] / 9, e = sqrtf(fmaxf(m2[k] / 9 - mean * mean, 0)) * g + (mo > 0 ? 0.01f : 0.04f);
+        float mean = m1[k] / 9, e = sqrtf(fmaxf(m2[k] / 9 - mean * mean, 0)) * g + (marked ? 0.01f : 0.04f - 0.03f * go);
         cc[k] = mean; vv[k] = o[k] - mean; most = fmaxf(most, fabsf(vv[k]) / e);
     }
+    sh += (1 - sh) * arc_clampf((most - 1) * 0.5f, 0, 1) * (marked ? 1.0f : go);
     for (int k = 0; k < 3; k++) { if (most > 1) o[k] += (cc[k] + vv[k] / most - o[k]) * hold; o[k] += (now[k] - o[k]) * sh; }
     ta_back(o, out); float ha = arc_clampf(H[3], alo, ahi); out[3] = arc_clampf(ha + (an - ha) * sh, 0, 1);
 }
 static void soft_taa(const arc__pass *P) {   /* S.hdr with the picture so far joined in; kept in S.past for the next frame */
     size_t n = (size_t)S.hw * (size_t)S.hh * 4; bool fresh = P->taa[2] >= 1 || !S.past || S.pw != S.hw || S.ph != S.hh; g_ssao_rev = P->zrev;
-    if (!S.past || S.pw != S.hw || S.ph != S.hh) { free(S.past); S.past = (float *)arc__xalloc(sizeof(float) * n); S.pw = S.hw; S.ph = S.hh; }
+    if (!S.past || S.pw != S.hw || S.ph != S.hh) { free(S.past); free(S.past_go); S.past = (float *)arc__xalloc(sizeof(float) * n); S.past_go = (uint8_t *)arc__xalloc(n / 4); S.pw = S.hw; S.ph = S.hh; }
     if (!fresh) {
-        float *out = (float *)arc__xalloc(sizeof(float) * n);
-        for (int y = 0; y < S.hh; y++) for (int x = 0; x < S.hw; x++) soft_taa_px(P, S.hdr, S.past, S.hw, S.hh, x, y, out + ((size_t)y * (size_t)S.hw + (size_t)x) * 4);
-        free(S.hdr); S.hdr = out;
-    }
+        float *out = (float *)arc__xalloc(sizeof(float) * n); uint8_t *go = (uint8_t *)calloc(n / 4, 1); if (!go) { free(out); return; }
+        for (int y = 0; y < S.hh; y++) for (int x = 0; x < S.hw; x++) soft_taa_px(P, S.hdr, S.past, S.past_go, go, S.hw, S.hh, x, y, out + ((size_t)y * (size_t)S.hw + (size_t)x) * 4);
+        free(S.hdr); S.hdr = out; free(S.past_go); S.past_go = go;
+    } else memset(S.past_go, 0, n / 4);
     memcpy(S.past, S.hdr, sizeof(float) * n);
 }
 /* what joining frames took from the edges, put back (never past the four neighbours) */

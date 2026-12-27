@@ -568,12 +568,13 @@ static const char *HLSL =
     /* composite: pa bloom, exposure, tonemap, desaturate; pb contrast, vignette, aspect, scanline period; pc tilt, focus, width, 1/levels;
        pd ssao, fxaa (below 0: taa's sharpening), crt, pixelate; pe aberration, scanlines, lut strength (0 = none), lut size; pres w, h, 1/w, 1/h.
        ntex (t5) = the AO buffer, otex (t6) = the LUT here */
-    /* 0.10.69 temporal anti-aliasing: tex0 the scene, tex1 the picture so far, ntex the depth; pa, pres, aivp = ta_p, ta_r, ta_m */
+    /* 0.10.69 temporal anti-aliasing: tex0 the scene, tex1 the picture so far, ntex the depth, otex how fast its pixels moved; pa, pres, aivp = ta_p, ta_r, ta_m */
     "#ifdef ARC_ZREV\n#define TA_NEARER(a, b) ((a) > (b))\n#else\n#define TA_NEARER(a, b) ((a) < (b))\n#endif\n"
-    "#define TA_S -1.0\n#define TA_LOOP [unroll]\n#define TA_MUL(m, v) mul(m, v)\n#define TA_D(p) ntex.Load(int3(p, 0)).r\n#define TA_H(p) tex1.SampleLevel(smp0, p, 0)\n#define ta_p pa\n#define ta_r pres\n#define ta_m aivp\n"
+    "#define TA_VAR static\n#define TA_S -1.0\n#define TA_LOOP [unroll]\n#define TA_MUL(m, v) mul(m, v)\n#define TA_D(p) ntex.Load(int3(p, 0)).r\n#define TA_H(p) tex1.SampleLevel(smp0, p, 0)\n#define TA_W(p) otex.Load(int3(p, 0)).r\n#define ta_p pa\n#define ta_r pres\n#define ta_m aivp\n"
     "float4 TA_C(int2 p) { float4 c = tex0.Load(int3(p, 0)); return float4(fin(c.rgb), badf(c.a) ? 1.0 : c.a); }\n"
     ARC__HAZE_NAMES ARC__TAA_SRC ARC__HAZE_UNDEF
-    "float4 ps_taa(VP i) : SV_Target { return ta_run(int2(i.pos.xy)); }\n"
+    "struct TAO { float4 c : SV_Target0; float4 go : SV_Target1; };\n"
+    "TAO ps_taa(VP i) { TAO o; o.c = ta_run(int2(i.pos.xy)); o.go = float4(ta_go, 0.0, 0.0, 1.0); return o; }\n"
     "float3 S(float2 q) { return fin(tex0.SampleLevel(smp0, q, 0).rgb); }\n"   /* no gradients: fxaa samples inside a loop */
     "float luma(float3 c) { return sqrt(dot(saturate(c), float3(0.299, 0.587, 0.114))); }\n"
     "float3 sharp(float2 tc) {\n"   /* 0.10.69 as soft_sharp */
@@ -683,7 +684,7 @@ static struct {
         d3d_rt scene, bl[ARC__BLOOM_LEVELS], bu[ARC__BLOOM_LEVELS], tl[ARC__TILT_LEVELS], tu[ARC__TILT_LEVELS];
         ID3D11Texture2D *scene_depth, *scene_ms, *scene_ms_depth; ID3D11DepthStencilView *scene_dsv, *scene_ms_dsv; ID3D11RenderTargetView *scene_ms_rtv; int scene_samples;
         ID3D11ShaderResourceView *scene_dsrv, *scene_ms_dsrv; d3d_rt depthc, aort;   /* ssao */
-        d3d_rt past[2], *col; int past_at;   /* 0.10.69 the picture so far, this one and the last; col: what the post effects read: scene, or the joined picture */
+        d3d_rt past[2], past_go[2], *col; int past_at;   /* 0.10.69 the picture so far, this one and the last; col: what the post effects read: scene, or the joined picture */
         d3d_rt us[2];   /* 0.10.58 the finished picture on its way through the game's full-screen shaders */
     } ps[1 + ARC__PSET_MAX];
     uint32_t ps_id[1 + ARC__PSET_MAX];
@@ -1029,7 +1030,7 @@ static void d3d_post_free(void) {
     d3d_rt_free(&PS->scene); for (int l = 0; l < ARC__BLOOM_LEVELS; l++) { d3d_rt_free(&PS->bl[l]); d3d_rt_free(&PS->bu[l]); }
     for (int l = 0; l < ARC__TILT_LEVELS; l++) { d3d_rt_free(&PS->tl[l]); d3d_rt_free(&PS->tu[l]); }
     REL(PS->scene_dsv); REL(PS->scene_depth); REL(PS->scene_ms_rtv); REL(PS->scene_ms_dsv); REL(PS->scene_ms); REL(PS->scene_ms_depth);
-    REL(PS->scene_dsrv); REL(PS->scene_ms_dsrv); d3d_rt_free(&PS->depthc); d3d_rt_free(&PS->aort); d3d_rt_free(&PS->past[0]); d3d_rt_free(&PS->past[1]); d3d_rt_free(&PS->us[0]); d3d_rt_free(&PS->us[1]);
+    REL(PS->scene_dsrv); REL(PS->scene_ms_dsrv); d3d_rt_free(&PS->depthc); d3d_rt_free(&PS->aort); d3d_rt_free(&PS->past[0]); d3d_rt_free(&PS->past[1]); d3d_rt_free(&PS->past_go[0]); d3d_rt_free(&PS->past_go[1]); d3d_rt_free(&PS->us[0]); d3d_rt_free(&PS->us[1]);
 }
 static void d3d_shutdown(void) {
     for (int i = 0; i < ARC__MAX_MESHES; i++) { REL(D.meshes[i].vb); REL(D.meshes[i].ib); REL(D.meshes[i].sb); }
@@ -1620,12 +1621,14 @@ static void d3d_post(const arc__frame_data *f, int last, const float *post, cons
     }
     if (taa) {   /* 0.10.69 the scene joined with the picture so far (arc_taa.c) */
         bool fresh = P->taa[2] >= 1;
-        if (PS->past[0].w != w || PS->past[0].h != h || !PS->past[1].srv) { d3d_rt_free(&PS->past[0]); d3d_rt_free(&PS->past[1]); taa = d3d_rt_make(&PS->past[0], w, h, DXGI_FORMAT_R16G16B16A16_FLOAT) && d3d_rt_make(&PS->past[1], w, h, DXGI_FORMAT_R16G16B16A16_FLOAT); fresh = true; }
+        if (PS->past[0].w != w || PS->past[0].h != h || !PS->past_go[1].srv) { for (int k = 0; k < 2; k++) { d3d_rt_free(&PS->past[k]); d3d_rt_free(&PS->past_go[k]); } taa = d3d_rt_make(&PS->past_go[0], w, h, DXGI_FORMAT_R8G8B8A8_UNORM) && d3d_rt_make(&PS->past_go[1], w, h, DXGI_FORMAT_R8G8B8A8_UNORM) && d3d_rt_make(&PS->past[0], w, h, DXGI_FORMAT_R16G16B16A16_FLOAT) && d3d_rt_make(&PS->past[1], w, h, DXGI_FORMAT_R16G16B16A16_FLOAT); fresh = true; }
         if (taa) {
             int to = PS->past_at ^= 1; float p[4] = { P->taa[0], -P->taa[1], fresh ? 1.0f : P->taa[2], 0 }, z[4] = { 0 }, keep[16]; memcpy(keep, g_post_x + 12, 64); memcpy(g_post_x + 12, P->taa_m, 64); memcpy(g_post_x + 52, P->taa_k, sizeof P->taa_k); d3d_post_cb(p, z); memcpy(g_post_x + 12, keep, 64);
-            ID3D11ShaderResourceView *no = NULL; ID3D11DeviceContext_OMSetRenderTargets(c, 1, &PS->past[to].rtv, NULL); ID3D11DeviceContext_PSSetShaderResources(c, 5, 1, &PS->depthc.srv);
-            d3d_fullscreen(PS->past[to].rtv, w, h, D.ps_taa, PS->scene.srv, PS->past[to ^ 1].srv);
-            ID3D11DeviceContext_PSSetShaderResources(c, 5, 1, &no); PS->col = &PS->past[to];
+            ID3D11ShaderResourceView *no[2] = { NULL, NULL }, *in0 = PS->scene.srv, *in1 = PS->past[to ^ 1].srv, *in5[2] = { PS->depthc.srv, PS->past_go[to ^ 1].srv }; ID3D11RenderTargetView *rt[2] = { PS->past[to].rtv, PS->past_go[to].rtv };
+            ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, no); ID3D11DeviceContext_PSSetShaderResources(c, 3, 1, no); ID3D11DeviceContext_OMSetRenderTargets(c, 2, rt, NULL);
+            D3D11_VIEWPORT tv = { 0, 0, (float)w, (float)h, 0, 1 }; ID3D11DeviceContext_RSSetViewports(c, 1, &tv); d3d_scissor(0, 0, w, h); ID3D11DeviceContext_PSSetShader(c, D.ps_taa, NULL, 0);
+            ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &in0); ID3D11DeviceContext_PSSetShaderResources(c, 3, 1, &in1); ID3D11DeviceContext_PSSetShaderResources(c, 5, 2, in5); ID3D11DeviceContext_Draw(c, 3, 0);
+            ID3D11DeviceContext_PSSetShaderResources(c, 5, 2, no); PS->col = &PS->past[to];
         }
     }
     if (ssao) { float z[4] = { 0 }; d3d_post_cb(z, z); d3d_fullscreen(PS->aort.rtv, w, h, D.ps_ssao, PS->depthc.srv, NULL); }

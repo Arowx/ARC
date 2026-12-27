@@ -2,8 +2,10 @@
      build.bat bench            (tools/bench.py builds this, runs it, saves the numbers in bench/results and compares them with the last run)
    On its own: --bench-out FILE (JSON), --bench-frames N (measured frames a case, 240), --bench-only WORDS (cases whose group or name has
    one of them, comma separated), --bench-list, --no-quality. Runs with the screen's refresh rate out of the way, then quits.
-   "aa quality": each kind of anti-aliasing against the true picture (the same view drawn 4 x 4 times as large and averaged) while the camera
-   drifts slowly. error: how far off it is; shimmer: how much it changes from frame to frame beyond what the true picture does. Lower is better. */
+   "aa quality": each kind of anti-aliasing against the true picture (the same view drawn 4 x 4 times as large and averaged), twice: the camera
+   drifting slowly past thin far things, and close up, running and turning past brick with a box held in front like a gun. error: how far off it
+   is; shimmer: how much it changes from frame to frame beyond what the true picture does (lower is better); sharp: how much of the true
+   picture's detail it keeps close up (1 = all). */
 #include "arc.h"
 #include "../src/arc_internal.h"
 #include <stdio.h>
@@ -48,11 +50,11 @@ static int WARM = 24;
 typedef struct { bool run, done; float ms, p95, p99, gpu, cpu, tick; int draws, tris, inst; } result;
 static result res[NC];
 static int cur = -1, frame, want = 240, nq; static float t_ms[MAXF], t_gpu[MAXF]; static double s_cpu, s_tick, last_t; static int n_tick;
-static struct { char name[32]; float error, shimmer; } qual[4]; static bool do_quality = true;
+static struct { char name[32]; float error, shimmer, close_error, close_sharp; } qual[4]; static bool do_quality = true;
 static const char *only, *out_path;
 
 typedef struct { arc_mesh m; arc_m4 at; uint32_t c; } thing;
-static thing town[4096]; static int nt; static arc_mesh box, ball, pole, ground, person; static arc_anim walk; static bool have_people;
+static thing town[4096]; static int nt; static arc_mesh box, ball, pole, ground, person, brick; static arc_anim walk; static bool have_people;
 static arc_instances copies; static arc_physics phys; static int body[600]; static arc_texture dot;
 static struct { arc_v3 at; uint32_t c; } more[10000];
 static void put(arc_mesh m, float x, float y, float z, float yaw, float sx, float sy, float sz, uint32_t c) { if (nt < 4096) town[nt++] = (thing){ m, arc_m4_trs_y(arc_v3_make(x, y, z), yaw, arc_v3_make(sx, sy, sz)), c }; }
@@ -65,7 +67,7 @@ static void init(void) {
     }
     box = arc_mesh_cube(0xFFFFFF); ball = arc_mesh_sphere(0xFFFFFF, 16); pole = arc_mesh_cylinder(0xFFFFFF, 10); ground = arc_mesh_plane(0x70806A, 60, 0x66765F);
     arc_mesh house = arc_mesh_cube(0xFFFFFF); arc_mesh_set_texture(house, arc_texture_create_ex(128, 128, px, ARC_TEX_MESH));
-    put(ground, 0, 0, 0, 0, 160, 1, 160, 0xFFFFFF);
+    brick = house; put(ground, 0, 0, 0, 0, 160, 1, 160, 0xFFFFFF);
     for (int i = -9; i <= 9; i++) for (int j = -9; j <= 9; j++) {
         float x = (float)i * 8, z = (float)j * 8; if (abs(i) <= 1 && abs(j) <= 1) continue;
         float h = arc_rng_rangef(&r, 2.5f, 9), w = arc_rng_rangef(&r, 3, 5), d = arc_rng_rangef(&r, 3, 5); uint32_t c = (uint32_t)arc_rng_range(&r, 140, 255) << 16 | (uint32_t)arc_rng_range(&r, 128, 230) << 8 | (uint32_t)arc_rng_range(&r, 115, 216);
@@ -124,35 +126,50 @@ static int by_size(const void *a, const void *b) { float x = *(const float *)a, 
 static float at_share(float *v, int n, float q) { return n ? v[arc_clampi((int)((float)n * q), 0, n - 1)] : 0; }
 
 /* ---- the pictures ---- */
-static void quality(void) {
-    int w = arc_width(), h = arc_height(), msaa = arc__msaa; const int F = 40, FROM = 16; look plain; memset(&plain, 0, sizeof plain); set_look(&plain);
-    arc_texture big = arc_target_create(w * 4, h * 4, false); if (!big.id || !arc__gfx->tex_read) { printf("ARC bench no quality test: a picture of %d x %d cannot be made here\n", w * 4, h * 4); return; }
-    size_t np = (size_t)w * (size_t)h * 3; uint8_t *bpx = (uint8_t *)malloc((size_t)w * (size_t)h * 64), *truth = (uint8_t *)malloc(np * (size_t)(F - FROM)); if (!bpx || !truth) { free(bpx); free(truth); return; }
-    #define Q_T(f) (0.35f + 0.0012f * (float)(f))
+static void draw_close(float f) {   /* sideways past boxes of brick, turning, with one held in front */
+    arc_v3 eye = arc_v3_make(-3.2f + f * 0.045f, 1.5f, -3); float yaw = 0.12f + 0.25f * sinf(f * 0.07f); arc_v3 d = arc_v3_make(sinf(yaw), -0.05f, cosf(yaw)), r = arc_v3_make(cosf(yaw), 0, -sinf(yaw));
+    arc_camera c = { eye, arc_v3_add(eye, d), { 0, 1, 0 }, 1.0f, 0, 0.05f, 200 }; arc_set_camera(&c); arc_set_light(arc_v3_make(0.5f, 0.9f, -0.65f), 0xFFF4E0, 0x5A6478); arc_set_shadows(arc_v3_make(0, 0, 0), 0, 256);
+    arc_draw_mesh(ground, arc_m4_scale(arc_v3_make(60, 1, 60)), 0xFFFFFF); for (int i = 0; i < 9; i++) arc_draw_mesh(brick, arc_m4_trs_y(arc_v3_make((float)i * 2.6f - 9, 1, (float)(i % 3) * 1.2f - 0.6f), 0.2f * (float)i, arc_v3_make(2, 2, 2)), 0xFFFFFF);
+    arc_v3 g = arc_v3_add(arc_v3_madd(eye, d, 0.8f), arc_v3_add(arc_v3_scale(r, 0.28f), arc_v3_make(0, -0.22f, 0))); arc_draw_mesh(brick, arc_m4_trs_y(g, yaw + 0.15f, arc_v3_make(0.16f, 0.2f, 0.7f)), 0xD0E0FF);
+}
+#define Q_FRAMES 40
+#define Q_FROM 16
+static void draw_quality(int view, const look *k, int f) { if (view) draw_close((float)f); else draw_town(k, 0.35f + 0.0012f * (float)f, 0.05f * (float)f); }
+static bool quality_view(int view) {
+    int w = arc_width(), h = arc_height(), msaa = arc__msaa; const int F = Q_FRAMES, FROM = Q_FROM; look plain; memset(&plain, 0, sizeof plain); set_look(&plain);
+    arc_texture big = arc_target_create(w * 4, h * 4, false); if (!big.id || !arc__gfx->tex_read) { printf("ARC bench no quality test: a picture of %d x %d cannot be made here\n", w * 4, h * 4); return false; }
+    size_t np = (size_t)w * (size_t)h * 3; uint8_t *bpx = (uint8_t *)malloc((size_t)w * (size_t)h * 64), *truth = (uint8_t *)malloc(np * (size_t)(F - FROM)); if (!bpx || !truth) { free(bpx); free(truth); return false; }
     bool ok = true;
     for (int f = FROM; f < F && ok; f++) {
-        arc__gfx_begin(); arc_target_begin(big, true, 0xFF8FB4D8); draw_town(&plain, Q_T(f), 0.05f * (float)f); arc_target_end(); arc__gfx_end(true); ok = arc__gfx->tex_read(big.id, bpx, w * 4, h * 4); uint8_t *o = truth + np * (size_t)(f - FROM);
+        arc__gfx_begin(); arc_target_begin(big, true, 0xFF8FB4D8); draw_quality(view, &plain, f); arc_target_end(); arc__gfx_end(true); ok = arc__gfx->tex_read(big.id, bpx, w * 4, h * 4); uint8_t *o = truth + np * (size_t)(f - FROM);
         for (int y = 0; y < h && ok; y++) for (int x = 0; x < w; x++) for (int c = 0; c < 3; c++) { int s = 8; for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) s += bpx[(((size_t)y * 4 + (size_t)j) * (size_t)w * 4 + (size_t)x * 4 + (size_t)i) * 4 + (size_t)c]; o[((size_t)y * (size_t)w + (size_t)x) * 3 + (size_t)c] = (uint8_t)(s / 16); }
     }
-    static const char *const kind[3] = { "none", "fxaa", "taa" };
+    static const char *const kind[3] = { "none", "fxaa", "taa" }; int made = 0;
     for (int q = 0; q < 3 && ok; q++) {
         look k = plain; k.fxaa = q == 1; k.taa = q == 2; if (msaa >= 2 && q) break;
-        set_look(&k); double err = 0, shim = 0; uint8_t *was = NULL; int n = 0;
+        set_look(&k); double err = 0, shim = 0, fine = 0, tfine = 0; uint8_t *was = NULL; int n = 0;
         for (int f = 0; f < F; f++) {
-            arc__gfx_begin(); draw_town(&k, Q_T(f), 0.05f * (float)f); arc__gfx_end(true); if (f < FROM) continue;
+            arc__gfx_begin(); draw_quality(view, &k, f); arc__gfx_end(true); if (f < FROM) continue;
             int rw = 0, rh = 0; uint8_t *px = arc__gfx_read_frame(&rw, &rh); if (!px || rw != w || rh != h) { free(px); break; }
             const uint8_t *t = truth + np * (size_t)(f - FROM), *t0 = t - np; double e = 0, s = 0;
-            for (size_t i = 0; i < (size_t)w * (size_t)h; i++) for (size_t c = 0; c < 3; c++) { int d = px[i * 4 + c] - t[i * 3 + c]; e += (double)(d * d); if (was) { d -= was[i * 4 + c] - t0[i * 3 + c]; s += (double)(d * d); } }
+            for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
+                for (size_t c = 0; c < 3; c++) { int d = px[i * 4 + c] - t[i * 3 + c]; e += (double)(d * d); if (was) { d -= was[i * 4 + c] - t0[i * 3 + c]; s += (double)(d * d); } }
+                if (i % (size_t)w) { fine += abs(px[i * 4 + 1] - px[i * 4 - 3]); tfine += abs(t[i * 3 + 1] - t[i * 3 - 2]); }
+            }
             err += sqrt(e / (double)np); if (was) shim += sqrt(s / (double)np);
             free(was); was = px; n++;
         }
-        const char *dir = arc_arg_value("bench-pictures"); if (dir && was) { char fn[512]; snprintf(fn, sizeof fn, "%s/aa_%s.png", dir, msaa >= 2 ? arc_fmt("msaa%d", msaa) : kind[q]); arc_image_save_png(fn, was, w, h); }
+        const char *dir = arc_arg_value("bench-pictures"); if (dir && was) { char fn[512]; snprintf(fn, sizeof fn, "%s/%s_%s.png", dir, view ? "close" : "aa", msaa >= 2 ? arc_fmt("msaa%d", msaa) : kind[q]); arc_image_save_png(fn, was, w, h); }
         free(was); if (n < 2) break;
-        snprintf(qual[nq].name, sizeof qual[nq].name, "%s", msaa >= 2 ? arc_fmt("msaa %d", msaa) : kind[q]); qual[nq].error = (float)(err / n); qual[nq].shimmer = (float)(shim / (n - 1));
-        printf("ARC bench quality aa=%s error=%.3f shimmer=%.3f\n", qual[nq].name, qual[nq].error, qual[nq].shimmer); fflush(stdout); nq++;
+        snprintf(qual[q].name, sizeof qual[q].name, "%s", msaa >= 2 ? arc_fmt("msaa %d", msaa) : kind[q]); made++;
+        if (view) { qual[q].close_error = (float)(err / n); qual[q].close_sharp = tfine > 0 ? (float)(fine / tfine) : 1; printf("ARC bench quality aa=%s close error=%.3f sharp=%.3f\n", qual[q].name, qual[q].close_error, qual[q].close_sharp); }
+        else { qual[q].error = (float)(err / n); qual[q].shimmer = (float)(shim / (n - 1)); printf("ARC bench quality aa=%s error=%.3f shimmer=%.3f\n", qual[q].name, qual[q].error, qual[q].shimmer); }
+        fflush(stdout);
     }
-    free(bpx); free(truth); arc_texture_destroy(big);
+    free(bpx); free(truth); arc_texture_destroy(big); if (made) nq = made;
+    return made > 0;
 }
+static void quality(void) { if (quality_view(0)) quality_view(1); }
 static void write_json(void) {
     if (!out_path) return;
     FILE *f = fopen(out_path, "wb"); if (!f) { printf("ARC error bench cannot write %s\n", out_path); return; }
@@ -162,7 +179,7 @@ static void write_json(void) {
     for (int i = 0; i < NC; i++) if (res[i].done) {
         const result *r = &res[i]; fprintf(f, "%s\n  {\"group\": \"%s\", \"name\": \"%s\", \"frame_ms\": %.4f, \"p95_ms\": %.4f, \"p99_ms\": %.4f, \"gpu_ms\": %.4f, \"cpu_ms\": %.4f, \"tick_ms\": %.4f, \"draws\": %d, \"triangles\": %d, \"instances\": %d}", first ? "" : ",", CASES[i].group, CASES[i].name, r->ms, r->p95, r->p99, r->gpu, r->cpu, r->tick, r->draws, r->tris, r->inst); first = false;
     }
-    fprintf(f, "\n], \"quality\": ["); for (int i = 0; i < nq; i++) fprintf(f, "%s{\"aa\": \"%s\", \"error\": %.4f, \"shimmer\": %.4f}", i ? ", " : "", qual[i].name, qual[i].error, qual[i].shimmer);
+    fprintf(f, "\n], \"quality\": ["); for (int i = 0; i < nq; i++) fprintf(f, "%s{\"aa\": \"%s\", \"error\": %.4f, \"shimmer\": %.4f, \"close_error\": %.4f, \"close_sharp\": %.4f}", i ? ", " : "", qual[i].name, qual[i].error, qual[i].shimmer, qual[i].close_error, qual[i].close_sharp);
     fprintf(f, "]}\n"); fclose(f);
 }
 static bool next_case(void) {

@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.69"
-#define ARC_VERSION_NUM 1069  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.70"
+#define ARC_VERSION_NUM 1070  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -1256,7 +1256,7 @@ typedef struct {
                                  the web. It also calms glints and textures, which msaa leaves alone; msaa 4 keeps thin wires crisper and costs
                                  memory. What moves fast by itself (not with the camera) is smoothed less. `build.bat bench` compares them.
                                  Headless pictures show it only with --render-all */
-    float taa_sharpen;        /* joining frames softens a little; this puts it back: 0 = the usual 0.5, up to 1, negative = none */
+    float taa_sharpen;        /* joining frames softens a little; this puts it back: 0 = the usual 0.6, up to 1, negative = none */
     bool  shaders_2d;         /* they cover the 2D as well (HUD, sprites, text): a CRT over a whole game, 2D games included.
                                  With split-screen viewports they then run once, over the whole window */
 } arc_post;
