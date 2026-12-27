@@ -916,6 +916,23 @@ ARC_API void arc_set_sky_ex(uint32_t top_rgb, uint32_t horizon_rgb, uint32_t bel
 ARC_API void arc_sky_off(void);
 ```
 
+0.10.76 a whole sky from the time of day: sun, moon, stars, drifting clouds, and the light that goes with them.
+       static arc_day day = { .hour = 9, .clouds = 0.4f };
+       day.hour += arc_dt() * 24 / 600;             // tick(): a day in ten minutes; or leave it out: always nine
+       arc_set_day(&day);                           // draw() (or init(), if it never changes)
+   It calls arc_set_sky and arc_set_light (sunlight by day, moonlight by night, the ambient light), and arc_set_fog_exp in the horizon's colour
+   if .fog is set, so shadows, haze, reflections, water and light grids follow. Anything set after it wins; arc_set_sky or arc_sky_off ends it.
+   The hour belongs to the game: save it, send it, set it. Nothing here keeps time of its own but the clouds' drift and the stars' twinkle
+   (arc_time). Everything 0 is a clear day at midnight. The sun is 3 times as bright as white, for arc_post's bloom.
+   Lamps: arc_day_now(&day).night goes from 0 to 1 at dusk. Every renderer, on screens, viewports and mirrors, as arc_set_sky.
+
+```c
+typedef struct { float hour; float noon_height; float turn; float clouds; float cloud_scale; arc_v2 wind; float moon; float stars; float fog; float sun, ambient, night; } arc_day;
+typedef struct { arc_v3 sun_dir, moon_dir; arc_v3 light_dir; uint32_t light, ambient; uint32_t top, horizon, below, fog; float night; } arc_day_look;
+ARC_API void arc_set_day(const arc_day *d);
+ARC_API arc_day_look arc_day_now(const arc_day *d);    // the same numbers without setting anything
+```
+
 billboards: camera-facing pictures and text placed in the 3D world. They are depth tested (walls in front
    hide them), unlit and see-through, sorted with particles. Sizes are world units, or screen pixels with
    ARC_BB_PIXELS (same size at any distance). pos is the centre, or the bottom middle with ARC_BB_BOTTOM.

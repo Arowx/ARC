@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.75"
-#define ARC_VERSION_NUM 1075  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.76"
+#define ARC_VERSION_NUM 1076  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_DAY            1076  /* arc_set_day: sky and time of day */
 #define ARC_HAS_OPEN_URL       1073  /* arc_open_url */
 #define ARC_HAS_FAST_LAMPS     1072  /* nothing to call: haze with lamps, and lamps behind the camera, cost far less */
 #define ARC_HAS_PARALLAX       1071  /* arc_material.height_depth, height_shadow; arc_texture_with_height, arc_texture_height_from_color */
@@ -1041,6 +1042,36 @@ ARC_API void   arc_set_haze(const arc_haze *h);
 ARC_API void   arc_set_sky(uint32_t top_rgb, uint32_t horizon_rgb);            /* below the horizon = horizon */
 ARC_API void   arc_set_sky_ex(uint32_t top_rgb, uint32_t horizon_rgb, uint32_t below_rgb);
 ARC_API void   arc_sky_off(void);
+/* 0.10.76 a whole sky from the time of day: sun, moon, stars, drifting clouds, and the light that goes with them.
+       static arc_day day = { .hour = 9, .clouds = 0.4f };
+       day.hour += arc_dt() * 24 / 600;             // tick(): a day in ten minutes; or leave it out: always nine
+       arc_set_day(&day);                           // draw() (or init(), if it never changes)
+   It calls arc_set_sky and arc_set_light (sunlight by day, moonlight by night, the ambient light), and arc_set_fog_exp in the horizon's colour
+   if .fog is set, so shadows, haze, reflections, water and light grids follow. Anything set after it wins; arc_set_sky or arc_sky_off ends it.
+   The hour belongs to the game: save it, send it, set it. Nothing here keeps time of its own but the clouds' drift and the stars' twinkle
+   (arc_time). Everything 0 is a clear day at midnight. The sun is 3 times as bright as white, for arc_post's bloom.
+   Lamps: arc_day_now(&day).night goes from 0 to 1 at dusk. Every renderer, on screens, viewports and mirrors, as arc_set_sky. */
+typedef struct {
+    float hour;               /* 0..24 (past either end it goes round): sunrise 6, noon 12, sunset 18 */
+    float noon_height;        /* how high the sun stands at noon, degrees: 0 = 55; 30 a winter in the north, 85 the tropics */
+    float turn;               /* degrees round the vertical: 0 = the sun rises at +x, sets at -x and stands toward -z at noon */
+    float clouds;             /* 0 clear .. 0.4 some .. 0.7 many .. 1 overcast: also dims the sun, greys the sky and softens the light */
+    float cloud_scale;        /* 0 = 1; 2 = smaller, more of them */
+    arc_v2 wind;              /* how the clouds drift (x, z); {0, 0} = a slow drift, (0.02, 0.01). (0.2, 0) is a gale */
+    float moon;               /* its phase: 0 full, 0.5 half, 1 new. It stands opposite the sun, so it is up all night */
+    float stars;              /* 0 = 1; 2 brighter; negative = none */
+    float fog;                /* arc_set_fog_exp's density, 0.002 a distant haze; 0 = the fog is left alone */
+    float sun, ambient, night;   /* brightness of the sunlight, the ambient light, and all light at night: 0 = 1 (night 2 = easier to play in) */
+} arc_day;
+typedef struct {
+    arc_v3 sun_dir, moon_dir; /* toward them; y below 0 = set */
+    arc_v3 light_dir;         /* where the light comes from now: the sun or the moon, never lower than 6 degrees */
+    uint32_t light, ambient;  /* what arc_set_light gets */
+    uint32_t top, horizon, below, fog;
+    float night;              /* 0 by day .. 1 at night, changing while the sun sets and rises: street lamps, windows, crickets */
+} arc_day_look;
+ARC_API void         arc_set_day(const arc_day *d);
+ARC_API arc_day_look arc_day_now(const arc_day *d);   /* the same numbers without setting anything */
 /* billboards: camera-facing pictures and text placed in the 3D world. They are depth tested (walls in front
    hide them), unlit and see-through, sorted with particles. Sizes are world units, or screen pixels with
    ARC_BB_PIXELS (same size at any distance). pos is the centre, or the bottom middle with ARC_BB_BOTTOM.

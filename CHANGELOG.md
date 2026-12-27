@@ -2,6 +2,15 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.76 — 27 Dec 2026: sky and time of day
+
+- **`arc_set_day(&day)`**: a whole sky from the hour. Sun, moon with phases, stars that turn, a faint Milky Way, drifting clouds from a few to overcast, and
+  the light that goes with them: sunlight, moonlight, ambient light, fog in the horizon's colour. Shadows, haze, reflections, water and light grids follow.
+- The game keeps the hour, so it saves, replays and goes online like any other number. `arc_day_now(&day).night` goes from 0 to 1 at dusk, for street
+  lamps and windows. Height of the sun, wind, moon, brightness by night and more can be set; everything left 0 is sensible.
+- Every renderer and the web, the same picture. `build.bat day` shows it: a village by a lake, a day in two minutes. `frame.day` in the dump; "sky with
+  clouds" in the benchmark.
+
 ## 0.10.75 — 27 Dec 2026: web builds without what the game does not use
 
 - **`build.bat web-lean`** (`./build.sh web-lean`, and in every game's own script): `web-small`, minus the parts of ARC the game does not use (#83). It

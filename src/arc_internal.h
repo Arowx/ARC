@@ -43,6 +43,7 @@ bool arc__net_in_session(void);
 #define ARC__LT_TY 9               /* and down */
 #define ARC__LT_TILES (ARC__LT_TX * ARC__LT_TY)
 #define ARC__LT_CAP 64             /* lights a tile can list */
+#define ARC__DAY_N 9   /* 0.10.76: vec4s in ARC__DAY_SRC */
 #define ARC__LT_FLOATS 16          /* floats a light takes */
 #define ARC__MAX_FRAME_LIGHTS 256
 #define ARC__MAX_SHADOW_LIGHTS 4   /* 0.9.5 lights casting shadows per frame: an atlas of 6 x 4 faces (a point light uses a row, a spot one face) */
@@ -177,6 +178,7 @@ typedef struct {
     float ivp[16];   /* screen passes: the inverse view-projection (ssao) */
     /* sky gradient (screen passes that clear): top rgb + on, horizon rgb, below rgb; the inverse view-projection it uses */
     float sky[12]; float sky_ivp[16];
+    float day[ARC__DAY_N * 4 + 1];   /* 0.10.76 arc_set_day: the sky in detail (ARC__DAY_SRC); the last one: 1 = on */
     /* environment for pbr reflections: top rgb + intensity, horizon rgb, below rgb */
     float env[12];
     /* 0.9.5 point and spot lights, tiled: the frame's lights (arc__frame_data.lights, ARC__LT_FLOATS each: position +
@@ -344,6 +346,38 @@ typedef struct {
     "    PX_LOOP for (int j = 1; j < 16; j++) { if (float(j) >= M) break; float q = float(j) / M; over = max(over, PX_H(at + up * q, lod) - (1.0 - t * (1.0 - q))); }\n" \
     "    lit = 1.0 - sh * fade * clamp(over * 8.0, 0.0, 1.0); }\n" \
     "  return vec3(at.x, at.y, lit);\n}\n"
+/* 0.10.76 the sky of arc_set_day, one text for GLSL and HLSL (HLSL gets ARC__HAZE_NAMES); soft: day_sky in arc_soft.c, line for line. dy[ARC__DAY_N]:
+   0 sun direction, stars; 1 sun rgb, radius; 2 moon direction, radius; 3 moon rgb, phase angle; 4 glow rgb round the low sun, cloud cover;
+   5 cloud rgb lit, scale; 6 cloud rgb in shade, a pixel's angle; 7 cloud drift x z, the stars' turn, seconds; 8 the pole the stars turn about */
+#define ARC__DAY_SRC \
+    "uint dy_u(ivec2 c) { uint h = (uint(c.x) * 73856093u) ^ (uint(c.y) * 19349663u); h = h ^ (h >> 13u); h = h * 0x5bd1e995u; h = h ^ (h >> 15u); return h; }\n" \
+    "float dy_h(ivec2 c) { return float(dy_u(c) & 0xFFFFFFu) / 16777215.0; }\n" \
+    "float dy_vn(vec2 p) { vec2 fl = floor(p); vec2 f = p - fl; ivec2 i = ivec2(int(fl.x), int(fl.y)); f = f * f * (3.0 - 2.0 * f);\n" \
+    "  return mix(mix(dy_h(i), dy_h(i + ivec2(1, 0)), f.x), mix(dy_h(i + ivec2(0, 1)), dy_h(i + ivec2(1, 1)), f.x), f.y); }\n" \
+    "float dy_fbm(vec2 p, int n) { float s = 0.0; float a = 0.5; float w = 0.0; DY_LOOP for (int i = 0; i < 5; i++) { if (i >= n) break; s += dy_vn(p) * a; w += a; a *= 0.5; p = vec2(p.x * 1.6 - p.y * 1.2 + 17.3, p.x * 1.2 + p.y * 1.6 + 5.9); } return s / w; }\n" \
+    "float dy_ss(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }\n" \
+    "vec3 dy_stars(vec3 d) {\n" \
+    "  vec3 k = dy[8].xyz; float cs = cos(dy[7].z); float sn = sin(dy[7].z); vec3 q = d * cs + cross(k, d) * sn + k * (dot(k, d) * (1.0 - cs)); vec3 a = abs(q); vec2 uv; int face; float m;\n" \
+    "  if (a.x >= a.y && a.x >= a.z) { m = a.x; uv = q.yz; face = q.x > 0.0 ? 0 : 1; } else if (a.y >= a.z) { m = a.y; uv = q.zx; face = q.y > 0.0 ? 2 : 3; } else { m = a.z; uv = q.xy; face = q.z > 0.0 ? 4 : 5; }\n" \
+    "  vec2 g = uv / m * 36.0; vec2 c = floor(g); ivec2 id = ivec2(int(c.x) + face * 101, int(c.y) + face * 57); uint h = dy_u(id); float mag = float(h & 255u) / 255.0; vec3 col = vec3(0.0, 0.0, 0.0);\n" \
+    "  if (((h >> 8u) & 255u) < 105u) { vec2 at = vec2(0.15 + 0.7 * float((h >> 16u) & 63u) / 63.0, 0.15 + 0.7 * float((h >> 22u) & 63u) / 63.0); float r = max(0.0011, dy[6].w * 0.9); float e = length(g - c - at) * m / 36.0;\n" \
+    "    float b = clamp(1.3 - e / r, 0.0, 1.0) * (0.12 + 0.88 * mag * mag * mag * mag) * (0.85 + 0.15 * sin(dy[7].w * 2.5 + mag * 90.0)); float t = float((h >> 28u) & 15u) / 15.0; col = vec3(1.0 - 0.3 * t, 0.93, 0.75 + 0.35 * t) * b; }\n" \
+    "  float w = dot(q, vec3(0.48, 0.64, 0.6)); float band = exp(-w * w * 14.0) * dy_ss(0.35, 0.8, dy_fbm(vec2(q.x * 0.8 - q.y * 0.6 + w * 0.6, q.z * 0.8 - q.x * 0.36 - q.y * 0.48 + w * 0.4) * 5.0, 4)); return col + vec3(0.055, 0.06, 0.085) * band;\n}\n" \
+    "vec3 day_sky(vec3 d, vec3 top, vec3 hor, vec3 bot, ivec2 px) {\n" \
+    "  float up = max(d.y, 0.0); float q = 1.0 - min(up, 1.0); vec3 S = dy[0].xyz; vec3 M = dy[2].xyz; float sky = dy_ss(-0.004, 0.006, d.y);\n" \
+    "  vec3 col = d.y >= 0.0 ? mix(top, hor, q * q * q) : mix(hor, bot, min(-d.y * 3.0, 1.0));\n" \
+    "  float az = dot(d, S) * 0.5 + 0.5; az = az * az; col += dy[4].rgb * (az * az * exp(-abs(d.y) * 5.0));\n" \
+    "  if (dy[0].w > 0.0 && sky > 0.0) col += dy_stars(d) * (dy[0].w * sky * min(up * 6.0, 1.0));\n" \
+    "  float pa = dy[6].w; vec3 mv = d - M; float e = length(mv);\n" \
+    "  if (e < dy[2].w * 1.2 && sky > 0.0) { vec3 R = normalize(cross(vec3(0.0, 1.0, 0.001), M)); vec3 U = cross(M, R); vec2 v = vec2(dot(mv, R), dot(mv, U)) / dy[2].w; float z = sqrt(max(1.0 - dot(v, v), 0.0));\n" \
+    "    float lit = dy_ss(-0.08, 0.25, v.x * sin(dy[3].w) + z * cos(dy[3].w)); float spots = 0.72 + 0.28 * dy_ss(0.3, 0.6, dy_fbm(v * 2.2 + 3.7, 3)); float in_ = clamp((dy[2].w - e) / pa + 0.5, 0.0, 1.0) * sky;\n" \
+    "    col = mix(col, max(col * 0.9, dy[3].rgb * (lit * spots)), in_); }\n" \
+    "  col += dy[3].rgb * (0.10 * exp(-e * 9.0) * sky * max(cos(dy[3].w) * 0.5 + 0.5, 0.0) * (e < dy[2].w ? 0.0 : 1.0));\n" \
+    "  e = length(d - S); float disc = clamp((dy[1].w - e) / pa + 0.5, 0.0, 1.0); col += dy[1].rgb * ((disc * 3.0 + 0.55 * exp(-e * 14.0) + 0.16 * exp(-e * 3.5)) * sky);\n" \
+    "  if (dy[4].w > 0.0 && d.y > 0.0) { vec2 p = d.xz / (d.y + 0.14) * dy[5].w + dy[7].xy; float n = dy_fbm(p, 5) * 0.8 + dy_fbm(p * 0.31 + 40.0, 2) * 0.2; float th = 0.84 - 0.74 * dy[4].w; float dens = dy_ss(th, th + 0.2, n) * dy_ss(0.0, 0.16, d.y);\n" \
+    "    if (dens > 0.0) { vec3 L = S.y > -0.08 ? S : M; float n2 = dy_fbm(p + L.xz * (0.16 / max(L.y + 0.4, 0.4)), 3); float n3 = dy_fbm(p, 3); float lit = clamp(0.62 + (n3 - n2) * 3.2 - (n - th) * 0.55 * dy[4].w, 0.0, 1.0);\n" \
+    "      float ds = max(dot(d, L), 0.0); ds = ds * ds; ds = ds * ds; ds = ds * ds; vec3 cc = mix(dy[6].rgb, dy[5].rgb, lit) + dy[5].rgb * (ds * (1.0 - dens) * 0.6); cc = mix(hor, cc, dy_ss(0.0, 0.3, d.y)); col = mix(col, cc, dens * 0.94); } }\n" \
+    "  return col + (dy_h(px) - 0.5) / 255.0;\n}\n"
 #define ARC__HAZE_SRC \
     "float hz_hc(ivec3 c) { uint h = (uint(c.x) * 73856093u) ^ (uint(c.y) * 19349663u) ^ (uint(c.z) * 83492791u); h = h ^ (h >> 13u); h = h * 0x5bd1e995u; h = h ^ (h >> 15u); return float(h & 0xFFFFFFu) / 16777215.0; }\n" \
     "float hz_vn(vec3 p) {\n" \
@@ -867,6 +901,7 @@ void arc__spatial_stats_line(void);       /* 0.10.34 `stats` */
 extern int arc__max_inst;                /* 0.10.29 mesh instances a frame (arc_app.max_instances) */
 extern bool arc__taa_live;               /* 0.10.69 every frame is drawn, so pictures can be joined (a window, or --render-all) */
 extern int arc__lamp_tiles;
+void arc__day_json(arc_json *j);
 bool arc__inverse_d(const float *m, double *out);   /* 0.10.69 a 4 x 4 matrix's inverse, in doubles; false: it has none */
 double arc__seconds(void); float arc__prof_ms(const char *zone);   /* 0.10.69 for bench/bench.c: the clock; a profiler zone's time in the last frame */
 extern bool arc__gpu_timing; extern float arc__gpu_ms; extern char arc__gpu_name[128];   /* 0.10.69 set by the GPU backends */
