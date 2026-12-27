@@ -15,6 +15,7 @@ rem   build.bat bench [args]    -> the benchmark (0.10.69): ARC's features one a
 rem                                each, and the kinds of anti-aliasing compared; kept in bench\results and compared with the last run.
 rem                                --quick, --only aa,light, --size 2560x1440, --note "new driver", --list: tools\bench.py
 rem   build.bat web-small [game.c]  the same, about a fifth less code to download; a little slower to run (0.10.74, docs\WEB.md)
+rem   build.bat web-lean [game.c]   web-small without the parts of ARC the game does not use: up to half the code (0.10.75, docs\WEB.md)
 rem   build.bat web [game.c]    -> build\web\game.html (+ .js .wasm), WebGL2 (0.9.6; needs emsdk: emcc on PATH, in EMSDK,
 rem                                C:\emsdk or %USERPROFILE%\emsdk), then asks "Serve ... and open it in the browser now?
 rem                                [Y/N]" (0.10.19; No after 15 s; ARC_NO_LAUNCH=1 never asks): tools\web_serve.py
@@ -33,6 +34,7 @@ if not exist build mkdir build
 set "WOPT=-O2"
 if /i "%1"=="web" goto web
 if /i "%1"=="web-small" (set WOPT=-Oz -flto -sENVIRONMENT=web --closure 1 "--closure-args=--externs=web/externs.js"& goto web)
+if /i "%1"=="web-lean" (set WOPT=-Oz -flto -sENVIRONMENT=web --closure 1 "--closure-args=--externs=web/externs.js"& set "WEB_LEAN=1"& goto web)
 if /i "%1"=="serve" goto serve
 rem Find the MSVC compiler: use it if it's already on PATH, otherwise locate Visual Studio with vswhere and
 rem load vcvars64.bat (so this works from plain PowerShell or cmd too).
@@ -154,7 +156,10 @@ if not exist build\web mkdir build\web
 set "PRELOAD="
 if exist assets set "PRELOAD=--preload-file assets"
 if not exist assets if exist samples\demo\assets if /i "%GAME%"=="samples\demo\demo.c" set "PRELOAD=--preload-file samples/demo/assets"
-call emcc -std=c11 -Iinclude -Wall %WOPT% -ffp-contract=off "%GAME%" src\arc.c -o build\web\%NAME%.html --shell-file web\shell.html -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 "-sEXPORTED_FUNCTIONS=_main,_malloc,_free,_arc_web_audio_fill,_arc_web_command" "-sEXPORTED_RUNTIME_METHODS=lengthBytesUTF8,stringToUTF8,HEAPF32" %PRELOAD% || exit /b 1
+set "WLEAN="
+if "%WEB_LEAN%"=="1" for /f "usebackq delims=" %%L in (`python tools\web_lean.py "%GAME%" --keep "%WEB_KEEP%"`) do set "WLEAN=%%L"
+if "%WEB_LEAN%"=="1" if not defined WLEAN (echo tools\web_lean.py failed & exit /b 1)
+call emcc -std=c11 -Iinclude -Wall %WOPT% %WLEAN% -ffp-contract=off "%GAME%" src\arc.c -o build\web\%NAME%.html --shell-file web\shell.html -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 "-sEXPORTED_FUNCTIONS=_main,_malloc,_free,_arc_web_audio_fill,_arc_web_command" "-sEXPORTED_RUNTIME_METHODS=lengthBytesUTF8,stringToUTF8,HEAPF32" %PRELOAD% || exit /b 1
 echo built build\web\%NAME%.html
 rem ARC 0.10.19: offer to serve it and open the browser (No after 15 s; never with ARC_NO_LAUNCH; "build.bat serve" serves again)
 if defined ARC_NO_LAUNCH (echo serve it: python tools\web_serve.py build\web --open %NAME%.html & exit /b 0)

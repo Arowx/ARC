@@ -7,6 +7,7 @@
 #   ./build.sh win      [game.c] [out]   MinGW cross-compile, D3D11   -> build/<name>.exe
 #   ./build.sh web      [game.c] [out]   Emscripten, WebGL2           -> build/web/<name>.html, then offers to serve it
 #   ./build.sh web-small [game.c] [out]  the same, about a fifth less code to download; a little slower to run (0.10.74, docs/WEB.md)
+#   ./build.sh web-lean [game.c] [out]   web-small without the parts of ARC the game does not use: up to half the code (0.10.75, docs/WEB.md)
 #   ./build.sh serve    [game.c]         serve build/web and open <name>.html in the browser (tools/web_serve.py)
 #                                        WEB_PACKS="levels music" (or "*"): those folders of assets/ become packs
 #                                        fetched on demand (tools/web_packs.py, docs/WEB.md); WEB_CACHE=1: keep the
@@ -41,8 +42,9 @@ case "$target" in
   headless) engine=src/arc.c; [ -f "$ARC_HEADLESS_OBJ" ] && engine=$ARC_HEADLESS_OBJ   # (tools/run_tests.py has it compiled)
             ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY "$game" "$engine" -o "build/${name}_headless" -lm ;;
   win)      x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -O2 -ffp-contract=off -Iinclude "$game" src/arc.c -o "build/$name.exe" -static -ld3d11 -ldxguid -lwinmm -luuid ;;
-  web|web-small) mkdir -p build/web; WOPT="-O2"
-            [ "$target" = web-small ] && WOPT="-Oz -flto -sENVIRONMENT=web --closure 1 --closure-args=--externs=web/externs.js"
+  web|web-small|web-lean) mkdir -p build/web; WOPT="-O2"
+            [ "$target" != web ] && WOPT="-Oz -flto -sENVIRONMENT=web --closure 1 --closure-args=--externs=web/externs.js"
+            [ "$target" = web-lean ] && WOPT="$WOPT $(python3 tools/web_lean.py "$game" --keep "$WEB_KEEP")"   # (set -e: stops if it fails)
             PRE=""; [ -d assets ] && PRE="--preload-file assets"
             gdir=$(dirname "$game"); [ -z "$PRE" ] && [ "$gdir" != . ] && [ -d "$gdir/assets" ] && PRE="--preload-file $gdir/assets"   # 0.10.18: a sample's own assets (the demo)
             [ -n "$WEB_CACHE" ] && [ -d assets ] && PRE="$PRE --use-preload-cache"

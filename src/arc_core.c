@@ -264,6 +264,7 @@ void arc__hot_watch_ex(int kind, uint32_t id, const char *path, bool from_pack) 
     bool was = g_hot_from_pack; g_hot_from_pack = from_pack; arc__hot_watch(kind, id, path); g_hot_from_pack = was;
 }
 static int hot_check(bool force) {
+    if (ARC__NO_AGENT) return 0;   /* 0.10.75 */
     int n = 0;
     for (int i = 0; i < g_hot_count; i++) {
         hot_rec *h = &g_hot[i]; long long mt, sz;
@@ -1424,13 +1425,14 @@ void arc_event(const char *name, const char *fields, ...) {
 const char *arc_session_dir(void) { return SES.on ? SES.dir : NULL; }
 void arc_bookmark(const char *note) {
     int k = ++SES.marks;
-    if (SES.on && !g_resim && !g_in_past) arc_screenshot(arc_fmt("%s/mark_%02d.jpg", SES.dir, k));
+    if (!ARC__NO_AGENT && SES.on && !g_resim && !g_in_past) arc_screenshot(arc_fmt("%s/mark_%02d.jpg", SES.dir, k));
     if (note && *note) arc_event("bookmark", "\"n\":%d,\"note\":\"%s\"", k, note); else arc_event("bookmark", "\"n\":%d", k);
     snprintf(SES.toast_text, sizeof SES.toast_text, SES.on ? "Bookmark %d saved: tell the developer what happened here" : "Bookmark %d", k);
     SES.toast = 3.0f;
 }
 void arc__session_log(const char *line) { if (SES.log) { fprintf(SES.log, "%llu %s\n", (unsigned long long)G.ticks, line); fflush(SES.log); } }
 static void session_start(void) {
+    if (ARC__NO_AGENT) return;   /* 0.10.75 */
     const char *base = arc_arg_value("session-dir"); if (!base) base = "sessions";
     time_t now = time(NULL); struct tm *lt = localtime(&now);
     char stamp[32]; strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", lt);
@@ -1451,6 +1453,7 @@ static void session_start(void) {
     arc_event("session_start", "\"game\":\"%s\",\"engine\":\"%s\",\"seed\":%llu,\"started\":\"%s\"", G.app.title ? G.app.title : "", ARC_VERSION, (unsigned long long)g_seed, stamp);
 }
 static void session_end(void) {
+    if (ARC__NO_AGENT) return;   /* 0.10.75 */
     if (!SES.on) return;
     arc_frame_times ft = arc_get_frame_times();
     double played = G.plat && SES.start >= 0 ? G.plat->time() - SES.start : 0;
@@ -1468,6 +1471,7 @@ static void session_end(void) {
     SES.ev = SES.log = NULL; SES.on = false;
 }
 static void toast_render(void) {
+    if (ARC__NO_AGENT) return;   /* 0.10.75 */
     if (SES.toast <= 0) return;
     float k = arc_dpi_scale(), ts = 1.5f * k, w = arc_text_width(ts, SES.toast_text) + 16 * k;
     arc_blend b = arc_get_blend(); arc_set_blend(ARC_BLEND_ALPHA);
@@ -1679,6 +1683,7 @@ static void write_dump(arc_json *j) {
     arc_json_end(j);
 }
 static void do_dump(const char *path) {
+    if (ARC__NO_AGENT) { printf("ARC error dump: left out of this build (ARC_NO_AGENT)\n"); fflush(stdout); return; }
     if (!G.app.dump) arc__hint("no-dump", "the game has no dump() callback, so `dump` shows only engine state. Add .dump = dump to arc_app and write positions, counts, score and phase with arc_json_*_k: tests and agents can only check what the dump holds.");
     arc_json j; memset(&j, 0, sizeof j);
     write_dump(&j);
@@ -1837,6 +1842,7 @@ static void auto_states_drop_after(uint64_t tick) {
     g_auto_count = k;
 }
 static void auto_state_maybe(void) {
+    if (ARC__NO_AGENT) return;   /* 0.10.75 */
     if (!G.app.save_state || !G.app.load_state || G.ticks % g_auto_every) return;
     if (arc__rb_live_match()) return;                  /* 0.8.1: a live rollback match's ticks may still be predictions */
     if (g_auto_count && g_auto[g_auto_count - 1].tick >= G.ticks) return;
@@ -2027,6 +2033,7 @@ static void tl_step(int dir) {
 }
 /* once a frame on desktop: the bar's keys and mouse, from the platform's raw input */
 static void tl_frame(void) {
+    if (ARC__NO_AGENT) return;   /* 0.10.75 */
     if (G.headless) return;
     uint8_t cur[ARC_KEY_COUNT / 8];
     for (int i = 0; i < (int)sizeof cur; i++) cur[i] = (uint8_t)(g_raw.keys[i] | g_latch[i]);
@@ -2072,6 +2079,7 @@ static void tl_frame(void) {
 #undef TL_EAT
 }
 static void tl_render(void) {
+    if (ARC__NO_AGENT) return;   /* 0.10.75 */
     if (!TL.on) return;
     arc_blend b = arc_get_blend(); arc_set_blend(ARC_BLEND_ALPHA);
     tl_geom g = tl_layout(); uint64_t len = tl_length();
@@ -2170,6 +2178,7 @@ static bool g_cap_rendered;
 static void capture_one(capture *cp, bool *imm_open);
 static void capture_after_tick(bool *imm_open) { g_cap_rendered = false; capture_one(&g_caps[0], imm_open); capture_one(&g_caps[1], imm_open); }
 static void capture_one(capture *cp, bool *imm_open) {
+    if (ARC__NO_AGENT) return;   /* 0.10.75 */
 #define g_cap (*cp)
     if (!g_cap.mode || g_resim || (G.ticks % (uint64_t)g_cap.every)) return;
     if (!g_cap_rendered) {
@@ -2253,6 +2262,15 @@ static bool render_now(void) {
    "ARC error" line rather than run cut short (0.6.6, from MechBattleArc: a cut command looks like a rules bug) */
 #define ARC__CMD_WORDS 64
 #define ARC__CMD_CHARS 4096
+static bool lean_command(int argc, const char **argv) {   /* 0.10.75 ARC_NO_AGENT: what a page may still ask for (Module.arcCommand) */
+    const char *c = argv[0];
+    if (!strcmp(c, "quit")) { G.quit = true; return true; }
+    if (!strcmp(c, "get") && argc >= 2) { printf("ARC var %s %g\n", argv[1], arc_var_get(argv[1])); fflush(stdout); return false; }
+    if (!strcmp(c, "vars")) { for (int i = 0; i < g_var_count; i++) printf("ARC var %s %g (default %g)\n", g_vars[i].name, *g_vars[i].ptr, g_vars[i].initial); fflush(stdout); return false; }
+    bool ok = (!strcmp(c, "set") && argc >= 3 && arc_var_set(argv[1], (float)atof(argv[2]))) || (G.app.command && G.app.command(c, argc - 1, argv + 1));
+    printf(ok ? "ARC ok %s\n" : "ARC error command '%s': unknown, or left out of this build (ARC_NO_AGENT)\n", c); fflush(stdout);
+    return false;
+}
 static bool run_command(const char *line) {
     char buf[ARC__CMD_CHARS];
     size_t len = strlen(line);
@@ -2272,6 +2290,7 @@ static bool run_command(const char *line) {
     }
     if (!argc) return false;
     const char *c = argv[0];
+    if (ARC__NO_AGENT) return lean_command(argc, argv);   /* 0.10.75 */
     if (!strcmp(c, "step") || !strcmp(c, "wait")) {
         int n = argc > 1 ? atoi(argv[1]) : 1; if (n < 0) n = 0;
         g_wait_until = G.ticks + (uint64_t)n; return n > 0;
@@ -2548,7 +2567,7 @@ static void agent_before_tick(void) {
             if (G.quit) return;
             continue;
         }
-        if (!g_stdin_mode) return;
+        if (ARC__NO_AGENT || !g_stdin_mode) return;
         if (g_live) {                                /* 0.10.10: never block; say ready once per wait */
             static char lline[16384];
             if (!live_stdin_line(lline, sizeof lline)) {
@@ -2612,6 +2631,7 @@ static void after_tick(void) {
 }
 
 static void usage(void) {
+    if (ARC__NO_AGENT) return;   /* 0.10.75 */
     puts("ARC options:\n"
          "  --headless            no window; software renderer; runs as fast as possible\n"
          "  --hot                 reload textures, meshes, animations and sounds when their files change\n"
@@ -2888,7 +2908,7 @@ static void sim_tick_body(bool imm) {
     if (!hold) arc__rig_tick();   /* 0.10.0: the `cam rig` override moves with the ticks */
     arc__ui_fit_after_tick();     /* 0.10.1 */
     TL.ticking = false;
-    if (g_inspector) arc_ui_inspector((float)(arc_width()) - 360.0f * arc_dpi_scale(), 10);
+    if (g_inspector && !ARC__NO_AGENT) arc_ui_inspector((float)(arc_width()) - 360.0f * arc_dpi_scale(), 10);
     arc__ui_tick_end();
     if (imm) { arc__popups_render(); arc__ui_render(); if (G.app.draw_top) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render(); }
     if (!g_resim) arc__rumble_tick(G.dt);   /* 0.10.55 */
@@ -2900,7 +2920,7 @@ static void sim_tick_body(bool imm) {
 }
 bool arc__frame(void) {
     double now = G.plat->time(), real_dt = now - G.last_time; G.last_time = now;
-    if (g_hot_on && g_hot_count && now >= g_hot_next) { g_hot_next = now + 0.5; hot_check(false); }
+    if (!ARC__NO_AGENT && g_hot_on && g_hot_count && now >= g_hot_next) { g_hot_next = now + 0.5; hot_check(false); }
 #if defined(ARC_HOT_HOST)
     hot_code_check(now);
 #endif
@@ -2998,7 +3018,7 @@ bool arc__frame(void) {
         auto_state_maybe();
         if (rb) arc__rb_after_tick();
         capture_after_tick(&imm_open);
-        if (g_shot_at_next < g_shot_at_n && !g_resim && G.ticks >= g_shot_at[g_shot_at_next]) {   /* 0.9.8 --shot-at */
+        if (!ARC__NO_AGENT && g_shot_at_next < g_shot_at_n && !g_resim && G.ticks >= g_shot_at[g_shot_at_next]) {   /* 0.9.8 --shot-at */
             bool drawn = (imm && imm_open) ? (arc__gfx_end(true), imm_open = false, true) : render_now();
             while (g_shot_at_next < g_shot_at_n && G.ticks >= g_shot_at[g_shot_at_next]) {
                 const char *path = g_shot_at_name[g_shot_at_next++];
@@ -3031,7 +3051,7 @@ bool arc__frame(void) {
             arc_prof_end(pd);
             arc__gfx_end(true);
         }
-        for (int i = 0; i < g_shot_count; i++) {
+        for (int i = 0; i < g_shot_count && !ARC__NO_AGENT; i++) {
             bool ok = arc_screenshot(g_shot_path[i]);
             printf(ok ? "ARC ok shot %s\n" : "ARC error shot %s\n", g_shot_path[i]); fflush(stdout);
         }
