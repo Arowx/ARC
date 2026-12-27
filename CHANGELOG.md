@@ -8,6 +8,7 @@ Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at c
   Here (OpenGL on a processor, no graphics card) haze in the benchmark's "everything at once" went from 676 to about 150-220 ms. The picture is the same.
 - **Lamps behind the camera cost nothing now.** A lamp whose reach came anywhere behind the camera was put on every tile of the screen, even one wholly
   behind you; now only where it can light something. Haze also shows all of a tile's lamps, not just the first 24.
+- `--only town,all` works from PowerShell too, in `bench` and `test` (it splits words at commas; the second was refused).
 - `build.bat bench` ends with a new table: with everything on, what leaving each feature out saves. That is how this was found.
 
 ## 0.10.71 — 27 Dec 2026: parallax mapping, textures with real depth

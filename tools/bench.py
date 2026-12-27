@@ -101,11 +101,12 @@ def report(r, old, oldname):
 
 def main():
     a = argparse.ArgumentParser(prog='build.bat bench' if WIN else './build.sh bench', description=__doc__.split('\n\n')[0])
-    a.add_argument('--exe', required=True, help=argparse.SUPPRESS); a.add_argument('--quick', action='store_true'); a.add_argument('--only', default=''); a.add_argument('--size', default='1920x1080')
+    a.add_argument('--exe', required=True, help=argparse.SUPPRESS); a.add_argument('--quick', action='store_true'); a.add_argument('--only', nargs='+', default=[]); a.add_argument('--size', default='1920x1080')
     a.add_argument('--frames', type=int, default=0, help='measured frames a case (240)'); a.add_argument('--note', default=''); a.add_argument('--compare', default=''); a.add_argument('--list', action='store_true')
     a.add_argument('--no-msaa', action='store_true', help='skip the runs with 2x, 4x and 8x multisampling'); a.add_argument('--out', default=os.path.join(ARC, 'bench', 'results'), help='folder for the results')
     a.add_argument('--test', action='store_true', help="ARC's own test: tiny, no window, and checks what comes out")
-    o = a.parse_args(); exe = os.path.abspath(o.exe)
+    o = a.parse_args(); o.only = ','.join(o.only)   # (PowerShell makes two words of town,all)
+    exe = os.path.abspath(o.exe)
     if o.list: return subprocess.call([exe, '--headless', '--bench-list'], cwd=os.path.join(ARC, 'bench'))
     if not re.fullmatch(r'\d+x\d+', o.size): print('ARC error bench: --size wants something like 1920x1080'); return 1
     base = ['--headless', '--render-all', '--size', '160x90', '--bench-frames', '2', '--bench-short'] if o.test else ['--size', o.size, '--bench-frames', str(o.frames or (60 if o.quick else 240))]
