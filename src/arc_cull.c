@@ -26,7 +26,7 @@ void arc__cull_command(int argc, const char **argv) {
     if (argc > 1 && !strcmp(argv[1], "off")) OC.off = OC.view_off = true;
     else if (argc > 1 && !strcmp(argv[1], "on")) OC.off = OC.view_off = false;
     else if (argc > 1 && !strcmp(argv[1], "view")) { OC.off = true; OC.view_off = false; }
-    printf("ARC cull view=%s occlusion=%s out_of_view=%d hidden=%d occluders=%d occluder_triangles=%d\n", OC.view_off ? "off" : "on", OC.on && !OC.off ? "on" : "off", OC.out_n, OC.hid_n, OC.occ_n, OC.occ_tris);
+    printf("ARC cull view=%s occlusion=%s out_of_view=%d hidden=%d occluders=%d occluder_triangles=%d shadow_casters=%d shadow_left_out=%d\n", OC.view_off ? "off" : "on", OC.on && !OC.off ? "on" : "off", OC.out_n, OC.hid_n, OC.occ_n, OC.occ_tris, R.stats.shadow_casters, R.stats.shadow_skipped);
 }
 void arc_mesh_set_occluder(arc_mesh m, int mode) { if (mesh_ok(m)) { arc__meshes[m.id].occ_user = (int8_t)(mode > 0 ? 1 : mode < 0 ? -1 : 0); EACH_PART(p, m.id) arc__meshes[p].occ_user = arc__meshes[m.id].occ_user; } }
 
@@ -57,11 +57,11 @@ static void oc_joint_boxes(arc__mesh_rec *m) {
         float *q = m->jbox + s[b] * 6; const float *p = &m->v[i].px; for (int k = 0; k < 3; k++) { q[k] = fminf(q[k], p[k]); q[3 + k] = fmaxf(q[3 + k], p[k]); }
     }
 }
-static bool oc_box(const raw_instance *r, arc_v3 *lo, arc_v3 *hi) {   /* in the model's space; false: not known, always drawn */
-    arc__mesh_rec *m = &arc__meshes[r->key >> 1]; if (r->shd || m->shader || r->inst.fx[3] > 0) return false;   /* (a vertex shader moves it, an outline hull is pushed out) */
-    if (r->inst.extra[1] <= 0 || !m->skin) { *lo = m->lo; *hi = m->hi; return true; }
+static bool oc_box(const arc__instance *in, uint32_t mesh, bool shaded, arc_v3 *lo, arc_v3 *hi) {   /* in the model's space; false: not known, always drawn */
+    arc__mesh_rec *m = &arc__meshes[mesh]; if (shaded || m->shader || in->fx[3] > 0) return false;   /* (a vertex shader moves it, an outline hull is pushed out) */
+    if (in->extra[1] <= 0 || !m->skin) { *lo = m->lo; *hi = m->hi; return true; }
     oc_joint_boxes(m); if (!m->jbox) return false;
-    int base = (int)r->inst.extra[0]; float a[3] = { 1e30f, 1e30f, 1e30f }, b[3] = { -1e30f, -1e30f, -1e30f }; if (base < 0 || base + m->joints > R.bone_count) return false;
+    int base = (int)in->extra[0]; float a[3] = { 1e30f, 1e30f, 1e30f }, b[3] = { -1e30f, -1e30f, -1e30f }; if (base < 0 || base + m->joints > R.bone_count) return false;
     for (int j = 0; j < m->joints; j++) {
         const float *q = m->jbox + j * 6, *M = R.bones + (size_t)(base + j) * 12; if (q[0] > q[3]) continue;
         for (int k = 0; k < 3; k++) { float c = M[k * 4 + 3], e = 0; for (int x = 0; x < 3; x++) { c += M[k * 4 + x] * (q[x] + q[3 + x]) * 0.5f; e += fabsf(M[k * 4 + x]) * (q[3 + x] - q[x]) * 0.5f; } a[k] = fminf(a[k], c - e); b[k] = fmaxf(b[k], c + e); }
@@ -178,7 +178,7 @@ static const uint8_t *cull_pass(const arc__pass *p, int lo, int hi) {
     bool occlude = OC.on && !OC.off && !p->mirror && n > 8; static oc_cand *cand; static int ccap; int nc = 0; if (occlude && n > ccap) { free(cand); ccap = n + n / 2; cand = (oc_cand *)arc__xalloc(sizeof(oc_cand) * (size_t)ccap); }
     for (int i = lo; i < hi; i++) {
         const raw_instance *r = &R.raw[i]; const arc__mesh_rec *M = &arc__meshes[r->key >> 1]; if (many && M->icount < 600) continue;
-        arc_v3 a, b; if (!oc_box(r, &a, &b)) continue;
+        arc_v3 a, b; if (!oc_box(&r->inst, r->key >> 1, r->shd != 0, &a, &b)) continue;
         const float *q = r->inst.model; float cx = (a.x + b.x) * 0.5f, cy = (a.y + b.y) * 0.5f, cz = (a.z + b.z) * 0.5f, ex = b.x - cx, ey = b.y - cy, ez = b.z - cz;
         float x = q[0] * cx + q[4] * cy + q[8] * cz + q[12], y = q[1] * cx + q[5] * cy + q[9] * cz + q[13], z = q[2] * cx + q[6] * cy + q[10] * cz + q[14];
         float s0 = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) * ex, s1 = sqrtf(q[4] * q[4] + q[5] * q[5] + q[6] * q[6]) * ey, s2 = sqrtf(q[8] * q[8] + q[9] * q[9] + q[10] * q[10]) * ez, rad = (s0 + s1 + s2) * 1.001f + 1e-4f, near_d = 0;   /* (the sum holds for sheared matrices too) */
@@ -198,8 +198,91 @@ static const uint8_t *cull_pass(const arc__pass *p, int lo, int hi) {
     oc_finish(V.W, V.H);
     for (int i = lo; i < hi; i++) {
         const raw_instance *r = &R.raw[i]; if (OC.hide[i - lo] || (r->z & ARC__Z_FUNC) != ARC__Z_LESS || (many && arc__meshes[r->key >> 1].icount < 600)) continue;
-        arc_v3 a, b; if (!oc_box(r, &a, &b) || !oc_hidden(&V, r, a, b)) continue;
+        arc_v3 a, b; if (!oc_box(&r->inst, r->key >> 1, r->shd != 0, &a, &b) || !oc_hidden(&V, r, a, b)) continue;
         OC.hide[i - lo] = 1; any = true; OC.hid_n++;
     }
     return any ? OC.hide : NULL;
+}
+
+/* ---- 0.10.68 shadow maps: who casts into each view of them ----
+   A caster is left out of one sun slice or lamp face when it lies outside that view (nothing of it would be drawn), or when no point
+   its shadow can fall on is in the camera's view: its box swept away from the light, to the light's reach, stays outside one of
+   the camera's planes. Both are exact enough that the picture does not change. Each view gets a list of draws (arc__sdraw); a
+   batch that keeps only some of its instances has them copied behind the frame's own instances. */
+typedef struct { float c[3], ax[9], rad, e[6]; int src; bool known, seen; } oc_caster;   /* centre, half axes; e: its farthest point inside each camera plane; seen: it touches the view; src: its place in R.sorted */
+static struct { oc_caster *c; int cap; arc__sdraw *d; int nd, cd; int extra, cast, skip; } SHC;
+
+static void oc_planes(const float *m, float pl[6][4]) {
+    for (int k = 0; k < 4; k++) { float w = m[k * 4 + 3], x = m[k * 4], y = m[k * 4 + 1], z = m[k * 4 + 2]; pl[0][k] = w + x; pl[1][k] = w - x; pl[2][k] = w + y; pl[3][k] = w - y; pl[4][k] = w + z; pl[5][k] = w - z; }
+    for (int i = 0; i < 6; i++) { float l = sqrtf(pl[i][0] * pl[i][0] + pl[i][1] * pl[i][1] + pl[i][2] * pl[i][2]); if (l > 1e-9f) for (int k = 0; k < 4; k++) pl[i][k] /= l; else { pl[i][0] = pl[i][1] = pl[i][2] = 0; pl[i][3] = 1; } }
+}
+static float oc_dist(const float p[4], const float c[3]) { return p[0] * c[0] + p[1] * c[1] + p[2] * c[2] + p[3]; }
+static float oc_reach(const float p[4], const float ax[9]) { float e = 0; for (int k = 0; k < 3; k++) e += fabsf(p[0] * ax[k * 3] + p[1] * ax[k * 3 + 1] + p[2] * ax[k * 3 + 2]); return e * 1.001f + 1e-4f; }
+static void sc_add(int batch, int first, int count) {
+    if (SHC.nd == SHC.cd) { int n = SHC.cd ? SHC.cd * 2 : 1024; arc__sdraw *d = (arc__sdraw *)arc__xalloc(sizeof(arc__sdraw) * (size_t)n); if (SHC.nd) memcpy(d, SHC.d, sizeof(arc__sdraw) * (size_t)SHC.nd); free(SHC.d); SHC.d = d; SHC.cd = n; }
+    SHC.d[SHC.nd++] = (arc__sdraw){ batch, first, count };
+}
+static void sc_room(int n) {   /* R.sorted holds the frame's instances and these copies */
+    if (n <= R.sorted_cap) return;
+    int cap = n + n / 2; arc__instance *s = (arc__instance *)arc__xalloc(sizeof(arc__instance) * (size_t)cap); memcpy(s, R.sorted, sizeof(arc__instance) * (size_t)(R.raw_count + SHC.extra)); free(R.sorted); R.sorted = s; R.sorted_cap = cap;
+}
+typedef struct { bool sun; float pl[6][4]; float dir[3], reach, margin; float at[3], range, spread, on[6]; } sc_view;   /* one sun slice or lamp face; dir: away from the sun; on: that along each camera plane, or how far inside it the lamp is */
+static bool sc_wanted(const sc_view *V, const oc_caster *c) {
+    if (!c->known) return true;
+    float D = 0;
+    if (!V->sun) { float x = c->c[0] - V->at[0], y = c->c[1] - V->at[1], z = c->c[2] - V->at[2]; D = sqrtf(x * x + y * y + z * z) - c->rad; if (D > V->range) return false; }   /* out of the lamp's reach */
+    for (int k = 0; k < (V->sun ? 4 : 6); k++) { float d = oc_dist(V->pl[k], c->c); if (d < 0 && (d < -c->rad || d < -oc_reach(V->pl[k], c->ax))) return false; }   /* (the sun's box is open at both ends: some renderers don't cut there) */
+    if (c->seen) return true;
+    if (V->sun) { for (int k = 0; k < 6; k++) { float d = c->e[k] + V->margin; if (d < 0 && d + V->on[k] * V->reach < 0) return false; } return true; }
+    if (D <= V->range * 0.01f) return true;   /* round the lamp itself */
+    float S = V->range / D, m = V->spread * (D + c->rad);
+    for (int k = 0; k < 6; k++) { float e = c->e[k] + m; if (e < 0 && V->on[k] + S * (e - V->on[k]) < 0) return false; }
+    return true;
+}
+static bool sc_batch_casts(const arc__mesh_batch *mb) { const arc__mesh_rec *M = &arc__meshes[mb->mesh]; return M->used && !M->no_shadow && !mb->blend && !mb->depth; }
+static void shadow_lists(void) {
+    SHC.nd = SHC.extra = SHC.cast = SHC.skip = 0;
+    for (int pi = 0; pi < R.pass_count; pi++) {
+        arc__pass *p = &R.passes[pi]; p->sh_cull = 0; bool sun = p->shadow[0] > 0 && p->shadow_res > 0; if (OC.view_off || p->mirror || !p->mb_count || (!sun && !p->lsh_n)) continue;
+        int n = 0, b1 = p->mb_first + p->mb_count; for (int b = p->mb_first; b < b1; b++) { const arc__mesh_batch *mb = &R.mesh_batches[b]; if (sc_batch_casts(mb) && !mb->ibuf && mb->count <= 4096) n += mb->count; }
+        if (n > SHC.cap) { free(SHC.c); SHC.cap = n + n / 2; SHC.c = (oc_caster *)arc__xalloc(sizeof(oc_caster) * (size_t)SHC.cap); }
+        n = 0; float cam[6][4]; oc_planes(p->view_proj_std.m, cam);
+        for (int b = p->mb_first; b < b1; b++) {
+            const arc__mesh_batch *mb = &R.mesh_batches[b]; if (!sc_batch_casts(mb) || mb->ibuf || mb->count > 4096) continue;
+            for (int i = 0; i < mb->count; i++) {
+                const arc__instance *in = &R.sorted[mb->first + i]; oc_caster *c = &SHC.c[n++]; c->src = mb->first + i; arc_v3 lo, hi; c->known = oc_box(in, mb->mesh, mb->shd != 0, &lo, &hi); if (!c->known) continue;
+                const float *q = in->model, h[3] = { (hi.x - lo.x) * 0.5f, (hi.y - lo.y) * 0.5f, (hi.z - lo.z) * 0.5f }, m[3] = { (lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f }; c->rad = 1e-4f;
+                for (int k = 0; k < 3; k++) { c->c[k] = q[k] * m[0] + q[4 + k] * m[1] + q[8 + k] * m[2] + q[12 + k]; for (int a = 0; a < 3; a++) c->ax[a * 3 + k] = q[a * 4 + k] * h[a]; }
+                for (int a = 0; a < 3; a++) c->rad += sqrtf(c->ax[a * 3] * c->ax[a * 3] + c->ax[a * 3 + 1] * c->ax[a * 3 + 1] + c->ax[a * 3 + 2] * c->ax[a * 3 + 2]) * 1.001f;
+                c->seen = true; for (int k = 0; k < 6; k++) { c->e[k] = oc_dist(cam[k], c->c) + oc_reach(cam[k], c->ax); if (c->e[k] < 0) c->seen = false; }
+            }
+        }
+        int view = 0;
+        for (int v = 0; v < 3 + ARC__MAX_SHADOW_LIGHTS * 6; v++) {
+            p->sd[v] = SHC.nd; int sl = (v - 3) / 6, fi = (v - 3) % 6; bool lamp = v >= 3; if (lamp ? sl >= p->lsh_n || fi >= R.lsh_faces[sl] : !sun || v >= arc_maxi(p->shadow_n, 1)) continue;
+            sc_view V; memset(&V, 0, sizeof V); V.sun = !lamp; const float *m = lamp ? R.lsh_vp + (sl * 6 + fi) * 16 : p->shadow_n > 1 ? p->shadow_cvp + v * 16 : p->shadow_vp; oc_planes(m, V.pl); view++;
+            if (!lamp) {
+                float r = 1.0f / fmaxf(sqrtf(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]), 1e-9f), l = sqrtf(p->light_dir[0] * p->light_dir[0] + p->light_dir[1] * p->light_dir[1] + p->light_dir[2] * p->light_dir[2]); for (int k = 0; k < 3; k++) V.dir[k] = -p->light_dir[k] / fmaxf(l, 1e-6f);
+                for (int k = 0; k < 6; k++) V.on[k] = cam[k][0] * V.dir[0] + cam[k][1] * V.dir[1] + cam[k][2] * V.dir[2];
+                V.reach = 16 * r; V.margin = 2 * r / (float)p->shadow_res * (8 + 16 * p->shadow_soft);   /* (what the soft edge and the offsets look past) */
+            } else {
+                const float *L = R.lt[R.lsh_light[sl]]; for (int k = 0; k < 3; k++) V.at[k] = L[k]; V.range = 1.0f / sqrtf(fmaxf(fabsf(L[3]), 1e-12f)); V.spread = 16 * L[14] * L[15];
+                bool out = false; for (int k = 0; k < 6; k++) { V.on[k] = oc_dist(cam[k], V.at); out = out || V.on[k] < -V.range; } if (out) { SHC.skip += n; continue; }   /* it lights nothing in view */
+            }
+            int at = 0;
+            for (int b = p->mb_first; b < b1; b++) {
+                const arc__mesh_batch *mb = &R.mesh_batches[b]; if (!sc_batch_casts(mb)) continue;
+                if (mb->ibuf || mb->count > 4096) { sc_add(b, mb->first, mb->count); continue; }
+                static uint8_t keep[4096]; int kept = 0, i0 = -1, i1 = -1; for (int i = 0; i < mb->count; i++) { keep[i] = sc_wanted(&V, &SHC.c[at + i]); if (keep[i]) { if (i0 < 0) i0 = i; i1 = i; kept++; } }
+                SHC.cast += kept; SHC.skip += mb->count - kept;
+                if (kept && i1 - i0 + 1 == kept) sc_add(b, mb->first + i0, kept);   /* all together: where they are */
+                else if (kept) {
+                    int to = R.raw_count + SHC.extra; sc_room(to + kept); sc_add(b, to, kept); for (int i = i0; i <= i1; i++) if (keep[i]) R.sorted[to++] = R.sorted[SHC.c[at + i].src];
+                    SHC.extra += kept;
+                }
+                at += mb->count;
+            }
+        }
+        p->sd[3 + ARC__MAX_SHADOW_LIGHTS * 6] = SHC.nd; p->sh_cull = view > 0;
+    }
 }

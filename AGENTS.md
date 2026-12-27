@@ -73,7 +73,7 @@ Pass commands with `--cmd "a; b"`, `--script file.txt`, or interactively with `-
 | `fps [on\|off]` | the FPS overlay: frame rate, frame/CPU/tick ms, draw calls, a frame-time graph (also `--fps`, F3 with `--dev`) |
 | `reload` | reload every asset loaded from disk (with `--hot`) |
 | `stats` | timings, draw calls, profiler zones, culled/LOD/static counts and the frame budget (`ARC scene`, `ARC budget` lines) |
-| `cull` / `cull off\|view\|on` | 0.10.67: how many meshes were left out (out of view, hidden) / draw everything / leave out only what is out of view / all of it |
+| `cull` / `cull off\|view\|on` | 0.10.67: how many meshes were left out (out of view, hidden; 0.10.68: of the shadow maps) / draw everything / leave out only what is out of view / all of it |
 | `cells` / `cells on\|off` / `cells draw` | cells and portals: which cells the camera sees / switch tagged-mesh culling / wireframe of cells and portals |
 | `lod` / `lod bias X` / `lod force N` | level-of-detail counts / quality bias / always draw level N (`-1` = automatic) |
 | `editor on\|off` | the tile level editor (0.7.2; the game must have called `arc_editor_begin`; also F2 with dev keys) |
@@ -529,6 +529,9 @@ canyons add `arc_set_occlusion_culling(true)` in `init`; on open ground it only 
 `out_of_view`, `hidden`, `triangles`) from a few places. Little hidden? Walls merged into one huge mesh hide well but are never hidden
 themselves: use `arc_static_set_chunk`; walls over 12,000 triangles or with holes in their texture don't hide unless
 `arc_mesh_set_occluder(m, 1)`. Something missing: compare with `cull off`; `arc_mesh_set_occluder(m, -1)` on the mesh that wrongly hides.
+
+Shadow maps (0.10.68) draw only casters whose shadow can be seen, by themselves: no need to switch `ARC_LIGHT_SHADOW` off for lamps out of
+view. What still counts: each point lamp with shadows draws six faces, so keep ranges short (`shadow_casters` in `cull` shows the cost).
 
 ## Physics (0.9.4)
 
