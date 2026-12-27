@@ -254,8 +254,9 @@ def run_all(jobs, workers, log):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('-j', type=int, default=os.cpu_count() or 2, metavar='N'); ap.add_argument('--only', metavar='WORDS'); ap.add_argument('--list', action='store_true')
-    a = ap.parse_args(); workers = max(1, a.j); os.chdir(ARC); os.makedirs(OBJ, exist_ok=True)
+    ap.add_argument('-j', type=int, default=os.cpu_count() or 2, metavar='N'); ap.add_argument('--only', nargs='+', metavar='WORDS'); ap.add_argument('--list', action='store_true')
+    a = ap.parse_args(); a.only = ','.join(a.only) if a.only else None   # (PowerShell makes two words of water,haze)
+    workers = max(1, a.j); os.chdir(ARC); os.makedirs(OBJ, exist_ok=True)
     if WIN and not a.list and not shutil.which('cl'): sys.exit('run it as: build.bat test   (it sets up the compiler)')
     plan(workers); jobs = choose(a.only)
     if a.list: print('\n'.join(n for n in jobs if not n.startswith(('compile', 'link')))); return 0
