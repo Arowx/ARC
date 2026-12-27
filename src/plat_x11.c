@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <sys/wait.h>
 #include <linux/input.h>
 
 static struct { Display *dpy; Window win; GLXContext ctx; Atom wm_delete; int w, h; XIM im; XIC ic; bool fullscreen, resizable; void *swap_ext, *swap_mesa;
@@ -459,8 +460,22 @@ static const char *x_key_label(arc_key k) {
     out[n] = 0;
     return out;
 }
+/* 0.10.73 xdg-open, as a grandchild (nothing to wait for later); a pipe that closes when it starts says whether it did */
+static bool x_open_url(const char *url) {
+    int fd[2]; if (pipe(fd)) return false;
+    fcntl(fd[1], F_SETFD, FD_CLOEXEC); pid_t p = fork();
+    if (p < 0) { close(fd[0]); close(fd[1]); return false; }
+    if (!p) {
+        close(fd[0]); if (fork()) _exit(0);
+        setsid(); execlp("xdg-open", "xdg-open", url, (char *)NULL);
+        char c = 1; ssize_t n = write(fd[1], &c, 1); (void)n; _exit(127);
+    }
+    close(fd[1]); waitpid(p, NULL, 0); char c; bool failed = read(fd[0], &c, 1) == 1; close(fd[0]);
+    if (failed) { printf("ARC warn arc_open_url: xdg-open is not installed\n"); fflush(stdout); }
+    return !failed;
+}
 static const arc__platform plat_x11 = { "x11", x_init, x_poll, x_present, x_shutdown, x_time, x_sleep,
                                         x_set_icon, x_toggle_fullscreen, x_fullscreen, NULL, NULL, NULL, x_mouse_capture, x_mouse_captured, &x_threads, x_key_label, NULL,
-                                        x_set_size, x_display_modes, x_display_current, x_fullscreen_mode, x_set_vsync, x_pad_rumble };   /* (pointer warping: not raw) */
+                                        x_set_size, x_display_modes, x_display_current, x_fullscreen_mode, x_set_vsync, x_pad_rumble, x_open_url };   /* (pointer warping: not raw) */
 
 int main(int argc, char **argv) { return arc__run(argc, argv, &plat_x11); }

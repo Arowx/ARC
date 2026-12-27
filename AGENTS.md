@@ -463,6 +463,12 @@ that way. Don't bind those keys to a toggle of your own; for a menu option call 
 `arc_window_fullscreen()`. Reading `ARC_KEY_F11` makes F11 yours; `arc_app.no_fullscreen_keys = true` turns both keys off.
 Scripts: `fullscreen [on|off]` (needs a window). Lay the HUD out from `arc_width()` / `arc_height()` each frame.
 
+## Links (0.10.73)
+
+`if (arc_ui_button("Play on itch.io")) arc_open_url("https://arowx.itch.io/tidepunk");` in tick opens the player's browser. `https://`, `http://` and
+`mailto:` only, spaces as `%20`. Call it for a click, tap or key, never by itself: browsers refuse a new tab otherwise. Tests: headless runs open nothing;
+click the button and `expect url_opened == "https://..."`. Agent command `open_url ADDRESS`.
+
 ## Window size and screen modes (0.10.28)
 
 For a resolution option: `arc_window_set_size(w, h)` makes the drawing area w x h, centred, and returns false when it

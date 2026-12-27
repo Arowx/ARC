@@ -183,7 +183,7 @@ def plan(workers):
                             ('net16', 'netarena', 1), ('water_island', 'water', 1), ('water_style', 'water', 3), ('looks', 'looks', 1), ('screens', 'screens', 1), ('haze', 'haze', 1),
                             ('review', 'review', 1), ('card', 'review', 1), ('target', 'target', 1), ('target_immediate', 'target', 1), ('level', 'level', 1), ('level_launch', 'level', 1),
                             ('split', 'split', 3), ('line', 'demo', 1), ('touch', 'demo', 1), ('nan', 'demo', 1), ('text', 'demo', 1), ('save_path', 'demo', 1), ('command_clash', 'demo', 1),
-                            ('offset2d', 'demo', 1), ('lines2d', 'demo', 4), ('music_loop', 'demo', 1), ('scroll_panel', 'demo', 7), ('demo', 'demo', 7), ('water', 'demo', 1)):
+                            ('offset2d', 'demo', 1), ('lines2d', 'demo', 4), ('open_url', 'demo', 1), ('music_loop', 'demo', 1), ('scroll_panel', 'demo', 7), ('demo', 'demo', 7), ('water', 'demo', 1)):
         check(name if name != 'request' else 'request file', 'tests/check_request.md' if name == 'request' else 'tests/%s_check.md' % name, exe + '_headless', L(exe) + (['fixtures'] if name == 'request' else []), cost)
     job('--do flag', do_flag, L('haze'))
     job('every block runs', two_blocks, ['engine'], cost=40)
