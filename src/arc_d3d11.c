@@ -1305,7 +1305,7 @@ static void d3d_scissor(int x0, int y0, int x1, int y1) { D3D11_RECT r = { x0, y
 static void d3d_draw_batches(const arc__frame_data *f, int first, int count, const arc__pass *P, int pw, int ph) {
     ID3D11DeviceContext *c = D.ctx; float bf[4] = { 0 }; int state = -1, opaque = -1;
     for (int b = first; b < first + count; b++) {
-        const arc__mesh_batch *mb = &f->mesh_batches[b]; d3d_mesh *dm = &D.meshes[mb->mesh];
+        const arc__mesh_batch *mb = &f->mesh_batches[b]; d3d_mesh *dm = &D.meshes[mb->mesh]; if (!mb->vis) continue;   /* 0.10.67 */
         if (!dm->vb) continue;
         const arc__mesh_rec *M = &arc__meshes[mb->mesh];
         d3d_tex *t = &D.texs[M->texture && D.texs[M->texture].srv ? M->texture : 1];
@@ -1330,7 +1330,7 @@ static void d3d_draw_batches(const arc__frame_data *f, int first, int count, con
         ID3D11DeviceContext_IASetVertexBuffers(c, 0, 3, vbs, strides, offs);
         ID3D11DeviceContext_IASetIndexBuffer(c, dm->ib, DXGI_FORMAT_R32_UINT, 0);
         ID3D11DeviceContext_RSSetState(c, (M->double_sided || (D.cut_on && M->cutaway) || mb->flip == 2) ? D.rs_none : ((mb->flip == 1) ^ (P->mirror != 0)) ? D.rs_cull_cw : D.rs_cull);   /* (0.8.7 mirror passes wind the other way; 0.9.9 cut meshes show their backs: the cap; 0.10.30 flip 2: mixed windings) */
-        ID3D11DeviceContext_DrawIndexedInstanced(c, (UINT)dm->icount, (UINT)mb->count, 0, 0, (UINT)mb->first);
+        ID3D11DeviceContext_DrawIndexedInstanced(c, (UINT)dm->icount, (UINT)mb->vis, 0, 0, (UINT)mb->first);
     }
     d3d_user_use(f, P, NULL, false);
     ID3D11DeviceContext_RSSetState(c, D.rs_cull); g_paint.paint_tex = g_paint.tint2 = g_paint.tint3 = 0; g_paint.pat = NULL; g_paint.glow = NULL; g_paint.btint = 0;

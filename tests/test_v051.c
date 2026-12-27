@@ -91,7 +91,7 @@ static void v051_ui(int frame) {
     if (arc_ui_button("OK")) ok_hits++;
     arc_ui_enabled(false); bool t = false; arc_ui_toggle("Locked", &t); arc_ui_enabled(true);
     arc_ui_label("Supercalifragilisticexpialidocious and then some more words");
-    arc_ui_label("A slightly long label!!");
+    arc_ui_label("A slightly wide");
     arc_ui_end();
     float x, y;
     if (frame == 11) { CHECK(arc__ui_find("Buy", &x, &y)); arc__input_mouse(x, y); arc__input_key(ARC_MOUSE_LEFT, true); }

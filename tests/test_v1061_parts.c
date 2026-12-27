@@ -86,6 +86,7 @@ static int p61_textures(void) { int n = 0; for (int i = 1; i < ARC__MAX_TEXTURES
 static void v1061_tick(int f) {
     static int tex; size_t n = 0;   /* textures go at the end of the frame, so they are counted ticks later */
     if (f == 12) { tex = p61_textures(); uint8_t *d = arc_file_read("toycar.arcm", arc_frame(), &n); for (int i = 0; i < 20; i++) arc_mesh_destroy(arc_mesh_from_memory(d, i ? n * (size_t)i / 20 : n)); }
+    if (f == 12 || f == 13) { arc__gfx_begin(); arc__gfx_end(true); }   /* (frames that end) */
     if (f == 14) { if (p61_textures() != tex) printf("ARC note textures %d -> %d\n", tex, p61_textures()); CHECK(p61_textures() == tex); }
     if (f == 9 && p61_car.id) {
         CHECK(arc_mesh_ready(p61_later) && arc_mesh_part_count(p61_later) == 5 && arc_mesh_find_part(p61_later, "glass") == 4 && arc__meshes[arc_mesh_part(p61_later, 3).id].no_shadow && arc__meshes[arc_mesh_part(p61_later, 3).id].cutaway);

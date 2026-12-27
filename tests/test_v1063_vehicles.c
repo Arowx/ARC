@@ -52,6 +52,16 @@ static void v1063_init(void) {
         for (int i = 0; i < 90; i++) { v1063_go(w, v, i < 30 ? 1.0f : m == 1 ? -1.0f : 0, 1, m == 3 && i < 30 ? 1.0f : 0, 1); st = arc_physics_vehicle(w, v); if (st.speed > 4 || st.speed < -4) most = fmaxf(most, fabsf(arc_atan2f(st.slide, st.speed))); }
         CHECK(m < 2 ? most < 0.1f : m == 2 ? most > 0.15f : most > 0.35f); if (m < 2) CHECK(arc_physics_matrix(w, b).m[8] < -0.35f); arc_physics_destroy(w);
     }
+    /* 0.10.66 drifting: a tug on the handbrake in a bend, then the throttle holds the slide; against it, it swings over; off the throttle, straight. Not without the handbrake, nor with .drift below 0 */
+    for (int m = 0; m < 3; m++) {
+        arc_vehicle_desc q = z; if (m == 2) q.drift = -1; w = v094_ground(); v = v1063_car(w, h, up, no, q, &b); v094_run(w, 0.5f); arc_physics_set_vel(w, b, arc_v3_make(0, 0, 20), arc_v3_make(0, 0, 0)); v1063_go(w, v, 1, 1, m == 1 ? 0.0f : 1.0f, 20); v1063_go(w, v, 1, 1, 0, 160); st = arc_physics_vehicle(w, v);
+        if (m) CHECK(st.drift == 0 && fabsf(st.slide) < 2);
+        else {
+            CHECK(st.drift > 0.45f && st.drift < 0.95f && st.speed > 5 && st.slide < -3); v1063_go(w, v, 1, -1, 0, 100); st = arc_physics_vehicle(w, v); CHECK(st.drift < -0.4f && st.drift > -0.95f && st.speed > 5);
+            v1063_go(w, v, 0, 0, 0, 60); st = arc_physics_vehicle(w, v); CHECK(st.drift == 0 && fabsf(st.slide) < 0.6f);
+        }
+        arc_physics_destroy(w);
+    }
     arc_vehicle_desc wild = z; wild.no_assist = true; wild.pull = 1.5f; wild.power = 300; w = v094_ground(); v = v1063_car(w, h, up, no, wild, &b); v1063_go(w, v, 1, 0, 0, 60); CHECK(arc_physics_vehicle(w, v).slip > 5); arc_physics_destroy(w);
     /* its weight presses on what it stands on: a loose plate on the ground takes it, and a lift carries it */
     w = v094_ground(); int lift = arc_physics_add(w, &(arc_body_desc){ .type = ARC_BODY_KINEMATIC, .shape = ARC_SHAPE_BOX, .size = { 2, 0.1f, 3 }, .pos = { 0, 0.1f, 0 } }); v = v1063_car(w, h, arc_v3_make(0, 0.57f, 0), no, z, &b);

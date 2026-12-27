@@ -2,6 +2,26 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.67 — 27 Dec 2026: culling
+
+- **What is outside the view is no longer sent to the graphics card**, by itself, for every mesh, posed ones too. Things left out still
+  cast their shadows.
+- **What walls hide can be left out too:** `arc_set_occlusion_culling(true)`. No rooms, portals or baking: the biggest solid meshes near the
+  camera are drawn into a small depth picture on the CPU each frame, and whatever lies wholly behind them is skipped, the same on every
+  renderer and never a frame late. The FPS template uses it: a typical view there draws a third of the triangles.
+  `arc_mesh_set_occluder` for a mesh ARC judges wrongly.
+- `stats.out_of_view`, `stats.hidden`; `stats.triangles` counts what is in the picture. The `cull` command prints them, `cull off` / `view` / `on`
+  to compare.
+- The self-test stopped at frame 10, so a dozen older checks planned for later frames never ran. They do now.
+
+## 0.10.66 — 27 Dec 2026: drifting
+
+- **Vehicles drift.** The handbrake in a bend with the throttle down starts it, the throttle keeps it going, and letting go straightens the
+  car. Steering into the bend takes the back further round, steering against swings it to the other side, so drifts can be linked.
+  `arc_vehicle_desc.drift` sets the angle (below 0: none), `arc_vehicle_state.drift` gives it for scores. Driving without the handbrake
+  is as in 0.10.65. Replays with the handbrake play differently.
+- `samples/drive` shows the drift angle.
+
 ## 0.10.65 — 27 Dec 2026: faster tests, vehicles that hold the road
 
 - **`build.bat test` and `build.sh test` use every core** and compile the engine once instead of about 28 times: about 20 minutes became

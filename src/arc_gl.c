@@ -1710,7 +1710,7 @@ static void gl_draw_batches(const arc__frame_data *f, int first, int count, GLen
     int state = -1;
     for (int b = first; b < first + count; b++) {
         const arc__mesh_batch *mb = &f->mesh_batches[b]; gl_mesh *m = &GL.meshes[mb->mesh];
-        if (!m->vao) continue;
+        if (!m->vao || !mb->vis) continue;
         const arc__mesh_rec *M = &arc__meshes[mb->mesh];
         uint32_t tex = M->texture && GL.tex[M->texture] ? M->texture : 1;   /* 1 = white */
         const arc__shader_rec *S; const arc__shad *sd = gl_shad(f, mb, &S);   /* 0.10.52 */
@@ -1755,7 +1755,7 @@ static void gl_draw_batches(const arc__frame_data *f, int first, int count, GLen
         glFrontFace(mb->flip == 1 ? back_front : front);
         if (M->double_sided || (GL.cut_on && M->cutaway) || mb->flip == 2) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);   /* (0.9.9 cut meshes show their backs: the cap; 0.10.30 flip 2: mixed windings) */
         if (mb->ibuf) { float bt[4]; arc__unpack_rgb(mb->btint, bt); bt[0] -= 1.0f; bt[1] -= 1.0f; bt[2] -= 1.0f; bt[3] = 0; glUniform4fv(GL.u_btm, 1, bt); }
-        if (have) glDrawElementsInstanced(GL_TRIANGLES, m->icount, GL_UNSIGNED_INT, 0, mb->count);
+        if (have) glDrawElementsInstanced(GL_TRIANGLES, m->icount, GL_UNSIGNED_INT, 0, mb->vis);
         if (mb->ibuf) { static const float z4[4] = { 0, 0, 0, 0 }; glUniform4fv(GL.u_btm, 1, z4); }
         if (wrap) { glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, GL.tex[tex]); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE); }
     }

@@ -73,6 +73,7 @@ Pass commands with `--cmd "a; b"`, `--script file.txt`, or interactively with `-
 | `fps [on\|off]` | the FPS overlay: frame rate, frame/CPU/tick ms, draw calls, a frame-time graph (also `--fps`, F3 with `--dev`) |
 | `reload` | reload every asset loaded from disk (with `--hot`) |
 | `stats` | timings, draw calls, profiler zones, culled/LOD/static counts and the frame budget (`ARC scene`, `ARC budget` lines) |
+| `cull` / `cull off\|view\|on` | 0.10.67: how many meshes were left out (out of view, hidden) / draw everything / leave out only what is out of view / all of it |
 | `cells` / `cells on\|off` / `cells draw` | cells and portals: which cells the camera sees / switch tagged-mesh culling / wireframe of cells and portals |
 | `lod` / `lod bias X` / `lod force N` | level-of-detail counts / quality bias / always draw level N (`-1` = automatic) |
 | `editor on\|off` | the tile level editor (0.7.2; the game must have called `arc_editor_begin`; also F2 with dev keys) |
@@ -521,6 +522,14 @@ Faces (0.10.64): `mesh2arcm.py` keeps a model's shape keys; `arc_mesh_morph_name
 them in the game state if tests look at them) and `arc_mesh_set_morph(m, "smile", w)`. One `arc_mesh_copy(m)` per character that
 speaks. Blink every 2 to 5 s for 0.15 s; talk by moving "jaw_open" with a couple of sines. `samples/cast/cast.c` has all three.
 
+## Culling (0.10.67)
+
+Meshes out of view are left out by themselves: don't write your own distance or view tests for `arc_draw_mesh`. Indoors, in towns and in
+canyons add `arc_set_occlusion_culling(true)` in `init`; on open ground it only costs its 0.5 to 1.5 ms. Look at `cull` (or `stats`:
+`out_of_view`, `hidden`, `triangles`) from a few places. Little hidden? Walls merged into one huge mesh hide well but are never hidden
+themselves: use `arc_static_set_chunk`; walls over 12,000 triangles or with holes in their texture don't hide unless
+`arc_mesh_set_occluder(m, 1)`. Something missing: compare with `cull off`; `arc_mesh_set_occluder(m, -1)` on the mesh that wrongly hides.
+
 ## Physics (0.9.4)
 
 `arc_physics_create`, static ground (`_add_plane`, `_add_mesh`, `_add_triangles`), bodies with `arc_physics_add`
@@ -545,7 +554,9 @@ stands (so `y` sets the ride height), +x is the left side; its mesh has the axle
 `arc_physics_wheel_matrix`. Start with the zeros and change one number at a time: `top_speed`, `pull` and `power` for the engine, `grip`
 for how much it slides, `spring` and `travel` for soft or hard. Tips over: lower the body shape or widen the wheels first.
 Keep the body's shape clear of the ground and round the wheels. Surfaces: `arc_physics_wheel_grip` per wheel each tick.
-Slides are caught before they become spins (`.stability`, 0.10.65); 0.3 for a drifting game, below 0 for none. In tests look at `arc_physics_vehicle(...)`: `speed`, `on_ground`, `upright`. For kart racing on flat tracks
+Slides are caught before they become spins (`.stability`, 0.10.65: less is looser, below 0 none). Drifting
+(0.10.66) starts with the handbrake in a bend under throttle and lasts while the throttle is held; `.drift` is the angle, and in
+`arc_physics_vehicle` the angle now, for scores. In tests look at `arc_physics_vehicle(...)`: `speed`, `on_ground`, `upright`. For kart racing on flat tracks
 `templates/racer` (no physics world) is simpler.
 
 Joints (0.9.7): `arc_physics_add_joint` with `ARC_JOINT_HINGE` (doors, wheels, levers: an axis, optional `limit` and

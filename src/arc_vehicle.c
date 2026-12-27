@@ -17,6 +17,7 @@ typedef struct {
 typedef struct ph_vehicle {
     bool used; arc_vehicle_desc d; int nw, ndrive, gear; ph_wheel wh[ARC_MAX_WHEELS];
     float throttle, steer, hand, base, speed, inv; uint32_t mask;
+    bool drifting; float drift;                 /* 0.10.66 a slide meant to go on: how far, -1 (left) to 1 (right), of d.drift */
 } ph_vehicle;
 
 static ph_vehicle *ph_veh(ph_world *w, int i) { return w && i > 0 && i < w->nv && w->v[i].used ? &w->v[i] : NULL; }
@@ -59,6 +60,7 @@ int arc_physics_add_vehicle(arc_physics h, const arc_vehicle_desc *d) {
     if (q->brake <= 0) q->brake = 1;
     if (q->roll <= 0) q->roll = 0.4f;
     if (q->stability == 0) q->stability = 1;
+    if (q->drift == 0) q->drift = 0.65f;
     const ph_hull *H = b->shape == ARC_SHAPE_HULL ? ph_hull_get(b->hull) : NULL; arc_v3 com = H ? H->com : ph_v3(0, 0, 0);
     float zlo = 1e30f, zhi = -1e30f, load[ARC_MAX_WHEELS]; bool any = false, hand = false;
     for (int i = 0; i < v->nw; i++) { v->wh[i].d = d->wheel[i]; any = any || d->wheel[i].drive; hand = hand || d->wheel[i].handbrake; zlo = fminf(zlo, d->wheel[i].pos.z); zhi = fmaxf(zhi, d->wheel[i].pos.z); }
@@ -129,7 +131,17 @@ static void ph_vehicle_prepare(ph_world *w, ph_vehicle *v, float h) {
     for (int i = 0; i < v->nw; i++) if (v->wh[i].on) { ground += v->wh[i].grip; down_n += 1; }
     ground = down_n > 0 ? ground / down_n : 1;
     if (v2 > 9) lock = fminf(lock, ((d->no_assist ? 1.3f : 1.1f) + 2.5f * v->hand) * v->base * d->grip * (d->no_assist ? 1 : ground) * 9.81f / v2 + (a > 1 && v->steer * vs > 0 ? fabsf(vs) / a : 0));
-    float want = v->steer * lock, rate = (d->no_assist ? d->max_steer : fmaxf(lock, 0.08f * d->max_steer)) * 5 * h;   /* (a fifth of a second to full lock, however little that is at speed: keys are gentle too) */
+    /* 0.10.66 a drift: begun with the handbrake in a bend, kept up by the throttle. Steering into it takes the back further round,
+       letting go brings it in, steering against it swings it over to the other side */
+    float beta = vf > 1 ? arc_atan2f(vs, vf) : 0; bool may = !d->no_assist && d->stability > 0 && d->drift > 0 && vf > 5 && down_n > 0;
+    if (!may) v->drifting = false;
+    else if (!v->drifting && v->throttle > 0.2f && fabsf(v->steer) > 0.3f && vf > 7 && (v->hand > 0.5f || fabsf(beta) > 0.2f)) { v->drifting = true; v->drift = fabsf(beta) > 0.2f ? arc_clampf(-beta / d->drift, -1, 1) : 0.35f * v->steer; }
+    if (v->drifting) {
+        float to = v->steer, by = (to * v->drift < 0 ? 2.4f : fabsf(to) < 0.1f ? 1.1f : 2.0f) * h; v->drift += arc_clampf(to - v->drift, -by, by);
+        if (v->throttle < 0.2f || (fabsf(v->drift) < 0.12f && fabsf(to) < 0.1f)) v->drifting = false;
+    } else v->drift = 0;
+    float want = v->steer * lock; if (v->drifting) { want = arc_clampf(beta + 0.12f * v->steer, -d->max_steer, d->max_steer); lock = d->max_steer; }   /* the front wheels point the way it goes */
+    float rate = (d->no_assist ? d->max_steer : fmaxf(lock, 0.08f * d->max_steer)) * 5 * h;   /* (a fifth of a second to full lock, however little that is at speed: keys are gentle too) */
     for (int i = 0; i < v->nw; i++) {
         ph_wheel *W = &v->wh[i]; float r = W->d.radius;
         if (W->d.steer != 0) { float t = want * W->d.steer; W->steer += arc_clampf(t - W->steer, -rate, rate); }
@@ -168,7 +180,7 @@ static void ph_vehicle_prepare(ph_world *w, ph_vehicle *v, float h) {
         bool fast = false, slow = false;                                          /* spinning faster, or turning slower, than the road goes by */
         if (W->on && !d->no_assist) { float road = W->omega * r + W->roll_gap, lim = 0.5f + 0.06f * fabsf(road), gap = road >= 0 ? -W->roll_gap : W->roll_gap; fast = gap > lim; slow = gap < -lim; }
         float hold = W->mu * load0 * r;                   /* the most torque the tyre can pass on */
-        if (!d->no_assist && W->on && hold > 0) { float side = arc_clampf(fabsf(W->jt) * r / (hold * h), 0, 1); hold *= fmaxf(sqrtf(1 - side * side), 0.35f); }   /* 0.10.65 less while it is busy with a bend */
+        if (!d->no_assist && W->on && hold > 0) { float side = arc_clampf(fabsf(W->jt) * r / (hold * h), 0, 1); hold *= fmaxf(sqrtf(1 - side * side), v->drifting ? 0.8f : 0.35f); }   /* 0.10.65 less while it is busy with a bend */
         float T = W->d.drive ? pull * r / (float)v->ndrive : 0;
         if (!d->no_assist) T = fast && T * W->omega > 0 ? 0 : arc_clampf(T, -0.85f * hold, 0.85f * hold);
         float ot = fmaxf(top, 1) * 1.15f / r; if (T * W->omega > 0 && fabsf(W->omega) > ot) T = 0;
@@ -183,10 +195,12 @@ static void ph_vehicle_prepare(ph_world *w, ph_vehicle *v, float h) {
     if (!d->no_assist && d->stability > 0 && vf > 3 && down_n > 0) {
         float steer = 0, n = 0; for (int i = 0; i < v->nw; i++) if (v->wh[i].d.steer > 0) { steer += v->wh[i].steer / v->wh[i].d.steer; n += 1; }
         float most = d->grip * ground * 9.81f / a, yaw = ph_vdot(C->w, up), ask = n > 0 ? -arc_clampf(vf * arc_sinf(steer / n) / (v->base * arc_cosf(steer / n)), -most, most) : 0;
-        float beta = arc_atan2f(vs, vf), side = fabsf(beta) > 0.03f ? beta - (beta > 0 ? 0.03f : -0.03f) : 0; ask -= 4 * side;
+        float side = fabsf(beta) > 0.03f ? beta - (beta > 0 ? 0.03f : -0.03f) : 0; ask -= 4 * side;
         float off = ask - yaw; if (off * yaw > 0 && fabsf(side) < 0.001f) off = 0;      /* turning less than asked is the front tyres' business */
+        float let_go = 1 - v->hand;
+        if (v->drifting) { ask = -v->drift * most * 0.9f - 5 * (beta + v->drift * d->drift); off = ask - yaw; let_go = 1; }   /* hold that angle to the way it goes, and round the bend with it */
         arc_v3 turn = ph_inv_i_mul(C, up); float easy = ph_vdot(turn, up); if (easy > 0 && !C->lock_rot && fabsf(off) > 0.03f) {
-            float J = d->stability * 0.7f * d->grip * ground * 9.81f * mass * v->base * 0.5f * (down_n / (float)v->nw) * arc_clampf((vf - 3) / 5, 0, 1) * (1 - v->hand) * h;
+            float J = d->stability * 0.7f * d->grip * ground * 9.81f * mass * v->base * 0.5f * (down_n / (float)v->nw) * arc_clampf((vf - 3) / 5, 0, 1) * let_go * h;
             C->w = ph_vadd(C->w, ph_vmul(turn, arc_clampf(off * fminf(12 * h, 1) / easy, -J, J)));
         }
     }
@@ -252,7 +266,7 @@ static void ph_vehicles_roll(ph_world *w, int body) {
 arc_vehicle_state arc_physics_vehicle(arc_physics h, int i) {
     arc_vehicle_state s; memset(&s, 0, sizeof s); ph_world *w = ph_get(h); ph_vehicle *v = ph_veh(w, i); if (!v) return s;
     const ph_body *b = &w->b[v->d.body]; arc_v3 p, ax[3]; arc_quat q; ph_to_outside(b, &p, &q); ph_qmat(q, ax);
-    s.body = v->d.body; s.wheels = v->nw; s.speed = ph_vdot(b->vel, ax[2]); s.slide = -ph_vdot(b->vel, ax[0]); s.gear = v->gear; s.upright = ax[1].y;
+    s.body = v->d.body; s.wheels = v->nw; s.speed = ph_vdot(b->vel, ax[2]); s.slide = -ph_vdot(b->vel, ax[0]); s.gear = v->gear; s.upright = ax[1].y; s.drift = v->drifting ? arc_atan2f(-s.slide, fmaxf(s.speed, 1)) : 0;
     float sp = fabsf(s.speed), wheel = 0; for (int k = 0; k < v->nw; k++) { s.on_ground += v->wh[k].on; s.slip = fmaxf(s.slip, v->wh[k].slip); if (v->wh[k].d.drive) wheel = fmaxf(wheel, fabsf(v->wh[k].omega) * v->wh[k].d.radius); }
     float g = v->gear < 0 ? 0.3f : (float)v->gear / 5; s.revs = arc_clampf(fmaxf(sp, wheel) / (v->d.top_speed * g), 0, 1); return s;
 }
