@@ -11,6 +11,7 @@ exactly as before):
 | Packs fetched on demand | `WEB_PACKS="levels music"` (or `"*"`) in the game's build.sh / build.bat | the title screen in well under a second instead of after the whole download; packs and the first package cached in the browser: a second visit downloads only the page and the code |
 | Browser image decoding | `arc_app.browser_decode = true` | JPEG/PNG decoded off the main thread by the browser's SIMD decoders, uploaded straight to the GPU; less main-thread time while loading |
 | `.arct` block-compressed textures | `mesh2arcm.py --compress` / `texcompress.py --arcm` | no image decoding at all on desktop browsers (uploaded as blocks); 4-8x less GPU memory |
+| A smaller build (0.10.74) | `build.bat web-small`, or `WEB_SMALL=1` | about a fifth less code to download: section 5 |
 | Caching of the first package | on with `WEB_PACKS`; `WEB_CACHE=1` for ARC's own build.sh | the `.data` comes from IndexedDB on later visits |
 
 Nothing here uses threads (no SharedArrayBuffer, so no cross-origin isolation headers, which itch.io does not send) and
@@ -153,6 +154,23 @@ any machine with `?--prefer-astc` (`tests/web_astc_test.py` does, in headless Ch
   the browser's to cache.
 - itch.io's "SharedArrayBuffer support" option is not needed (ARC uses no threads on the web).
 - Keep the first package small: the title screen's images, the fonts, the UI, the menu music if it must play at once.
+
+## 5. A smaller build (0.10.74)
+
+`build.bat web-small` / `./build.sh web-small` (a game's script or ARC's own), or `WEB_SMALL=1` for `web` and `release`: compiled with `-Oz -flto`, linked
+with `--closure 1 -sENVIRONMENT=web`. Sizes in KB as Brotli sends them:
+
+| | `web` (.wasm + .js) | `web-small` (.wasm + .js) |
+|---|---|---|
+| demo | 417 + 31 | 327 + 20 |
+| FPS template | 436 + 31 | 348 + 20 |
+
+In headless Chromium the main thread's drawing time is the same within noise, physics (600 boxes) 8.0 / 7.0 ms a step against 8.9 / 8.6. The maths is the
+same to the last bit (`tests/det_check.c`), so players of either build, and of desktop builds, can meet online. It takes about twice as long to build.
+
+**JavaScript of your own (`EM_JS`):** Closure renames every property it does not know, without a word, and the feature stops working. Write
+`Module['_malloc']`, `Module['_my_export']` with quotes, and list newer browser names in a `web/externs.js` in the game's folder, as ARC's `web/externs.js`
+does; the build adds it. Then try everything in the browser once, sound included.
 
 ## Measurements
 

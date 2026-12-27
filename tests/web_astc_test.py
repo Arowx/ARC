@@ -13,7 +13,7 @@ import os, shutil, subprocess, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 OUT = os.path.join(ROOT, 'build', 'webtest_astc')
-EMCC = ('source $HOME/emsdk/emsdk_env.sh >/dev/null 2>&1; emcc -std=c11 -Iinclude -Wall -Wextra -O2 -ffp-contract=off tests/web_astc.c src/arc.c '
+EMCC = ('command -v emcc >/dev/null || source "$HOME/emsdk/emsdk_env.sh" >/dev/null 2>&1; emcc -std=c11 -Iinclude -Wall -Wextra ' + os.environ.get('ARC_WEB_FLAGS', '-O2') + ' -ffp-contract=off tests/web_astc.c src/arc.c '
         '-o {out}/astc.html --shell-file web/shell.html -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=134217728 '
         '-sEXPORTED_FUNCTIONS=_main,_malloc,_free,_arc_web_audio_fill,_arc_web_command -sEXPORTED_RUNTIME_METHODS=lengthBytesUTF8,stringToUTF8,HEAPF32 {pre}')
 WALL = os.path.join(ROOT, 'templates', 'deck', 'assets', 'textures', 'wall.jpg')

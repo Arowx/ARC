@@ -6,6 +6,7 @@
 #   ./build.sh headless [game.c] [out]   no window code at all        -> build/<name>_headless
 #   ./build.sh win      [game.c] [out]   MinGW cross-compile, D3D11   -> build/<name>.exe
 #   ./build.sh web      [game.c] [out]   Emscripten, WebGL2           -> build/web/<name>.html, then offers to serve it
+#   ./build.sh web-small [game.c] [out]  the same, about a fifth less code to download; a little slower to run (0.10.74, docs/WEB.md)
 #   ./build.sh serve    [game.c]         serve build/web and open <name>.html in the browser (tools/web_serve.py)
 #                                        WEB_PACKS="levels music" (or "*"): those folders of assets/ become packs
 #                                        fetched on demand (tools/web_packs.py, docs/WEB.md); WEB_CACHE=1: keep the
@@ -40,7 +41,8 @@ case "$target" in
   headless) engine=src/arc.c; [ -f "$ARC_HEADLESS_OBJ" ] && engine=$ARC_HEADLESS_OBJ   # (tools/run_tests.py has it compiled)
             ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY "$game" "$engine" -o "build/${name}_headless" -lm ;;
   win)      x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -O2 -ffp-contract=off -Iinclude "$game" src/arc.c -o "build/$name.exe" -static -ld3d11 -ldxguid -lwinmm -luuid ;;
-  web)      mkdir -p build/web
+  web|web-small) mkdir -p build/web; WOPT="-O2"
+            [ "$target" = web-small ] && WOPT="-Oz -flto -sENVIRONMENT=web --closure 1 --closure-args=--externs=web/externs.js"
             PRE=""; [ -d assets ] && PRE="--preload-file assets"
             gdir=$(dirname "$game"); [ -z "$PRE" ] && [ "$gdir" != . ] && [ -d "$gdir/assets" ] && PRE="--preload-file $gdir/assets"   # 0.10.18: a sample's own assets (the demo)
             [ -n "$WEB_CACHE" ] && [ -d assets ] && PRE="$PRE --use-preload-cache"
@@ -48,7 +50,7 @@ case "$target" in
               python3 tools/web_packs.py assets build/web build/webstage --packs "$WEB_PACKS"
               PRE="--preload-file build/webstage@/ --use-preload-cache"
             fi
-            emcc -std=c11 -Iinclude -Wall -O2 -ffp-contract=off "$game" src/arc.c -o "build/web/$name.html" --shell-file web/shell.html \
+            emcc -std=c11 -Iinclude -Wall $WOPT -ffp-contract=off "$game" src/arc.c -o "build/web/$name.html" --shell-file web/shell.html \
               -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 \
               -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_arc_web_audio_fill,_arc_web_command \
               -sEXPORTED_RUNTIME_METHODS=lengthBytesUTF8,stringToUTF8,HEAPF32 \

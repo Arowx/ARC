@@ -114,8 +114,9 @@ static uint64_t dets_terrain(dets_trace_fn trace) {
         dets_f(arc_terrain_height(t, x, z)); dets_v(arc_terrain_normal(t, x, z));
     }
     if (trace) trace("terrain heights", 1, dets_h);
+    float d = 0; arc_v3 p = { 0, 0, 0 };   /* a miss leaves them as they were: the last hit's (0.10.74: declared inside the loop, that was up to the compiler) */
     for (int k = 0; k < 30; k++) {
-        float d; arc_v3 p; bool hit = arc_terrain_raycast(t, arc_v3_make(-30 + (float)k * 2, 20, -20 + (float)k), arc_v3_make(1, -0.6f, 0.3f + (float)k * 0.01f), 200, &d, &p);
+        bool hit = arc_terrain_raycast(t, arc_v3_make(-30 + (float)k * 2, 20, -20 + (float)k), arc_v3_make(1, -0.6f, 0.3f + (float)k * 0.01f), 200, &d, &p);
         dets_u(hit); dets_f(d); dets_v(p);
     }
     if (trace) trace("terrain rays", 2, dets_h);
