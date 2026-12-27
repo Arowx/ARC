@@ -2,6 +2,18 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.67 — 27 Dec 2026: culling
+
+- **What is outside the view is no longer sent to the graphics card**, by itself, for every mesh, posed ones too. Things left out still
+  cast their shadows.
+- **What walls hide can be left out too:** `arc_set_occlusion_culling(true)`. No rooms, portals or baking: the biggest solid meshes near the
+  camera are drawn into a small depth picture on the CPU each frame, and whatever lies wholly behind them is skipped, the same on every
+  renderer and never a frame late. The FPS template uses it: a typical view there draws a third of the triangles.
+  `arc_mesh_set_occluder` for a mesh ARC judges wrongly.
+- `stats.out_of_view`, `stats.hidden`; `stats.triangles` counts what is in the picture. The `cull` command prints them, `cull off` / `view` / `on`
+  to compare.
+- The self-test stopped at frame 10, so a dozen older checks planned for later frames never ran. They do now.
+
 ## 0.10.66 — 27 Dec 2026: drifting
 
 - **Vehicles drift.** The handbrake in a bend with the throttle down starts it, the throttle keeps it going, and letting go straightens the

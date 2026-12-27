@@ -113,7 +113,7 @@ static void copy_own(arc__mesh_rec *m, int i, bool on) { if (i == 0) m->owns_tex
 static uint32_t copy_one(uint32_t src) {
     const arc__mesh_rec *s = &arc__meshes[src]; arc_mesh c = mesh_create(s->mbase ? s->mbase : s->v, s->vcount, s->idx, s->icount, (const arc_skin_vertex *)s->skin); if (!c.id) return 0;
     arc__mesh_rec *m = &arc__meshes[c.id], fresh = *m; *m = *s;
-    m->v = fresh.v; m->idx = fresh.idx; m->skin = fresh.skin; m->lo = fresh.lo; m->hi = fresh.hi; m->part_next = m->part_of = 0; m->pending = 0; m->pend_set = 0;
+    m->v = fresh.v; m->idx = fresh.idx; m->skin = fresh.skin; m->lo = fresh.lo; m->hi = fresh.hi; m->jbox = NULL; m->part_next = m->part_of = 0; m->pending = 0; m->pend_set = 0;
     for (int i = 0; i < 5; i++) copy_own(m, i, false);
     m->copy_of = s->copy_of ? s->copy_of : src; g_copies++;
     m->morph = NULL; m->mw = NULL; m->mbase = NULL; m->mdirty = false;
@@ -151,7 +151,7 @@ static void copy_source_changed(uint32_t id, const uint32_t was[5]) {
         arc__mesh_rec *c = &arc__meshes[q]; if (!c->used || c->copy_of != id) continue;
         const arc_vertex *b = s->mbase ? s->mbase : s->v; size_t nv = sizeof(arc_vertex) * (size_t)s->vcount, ni = sizeof(uint32_t) * (size_t)s->icount;
         arc__gfx->mesh_destroy(q); if (!arc__gfx->mesh_create(q, b, s->vcount, s->idx, s->icount, s->skin)) { arc__gfx->mesh_create(q, c->v, c->vcount, c->idx, c->icount, c->skin); continue; }
-        free(c->v); free(c->idx); free(c->skin); c->v = (arc_vertex *)arc__xalloc(nv); memcpy(c->v, b, nv); c->idx = (uint32_t *)arc__xalloc(ni); memcpy(c->idx, s->idx, ni); c->skin = NULL;
+        free(c->v); free(c->idx); free(c->skin); free(c->jbox); c->jbox = NULL; c->occ = 0; c->v = (arc_vertex *)arc__xalloc(nv); memcpy(c->v, b, nv); c->idx = (uint32_t *)arc__xalloc(ni); memcpy(c->idx, s->idx, ni); c->skin = NULL;
         if (s->skin) { c->skin = (uint8_t *)arc__xalloc((size_t)s->vcount * 8); memcpy(c->skin, s->skin, (size_t)s->vcount * 8); }
         c->vcount = s->vcount; c->icount = s->icount; c->joints = s->joints; c->lo = s->lo; c->hi = s->hi;
         if (!c->has_mat && s->has_mat) { c->has_mat = true; memcpy(c->mat, s->mat, sizeof c->mat); }

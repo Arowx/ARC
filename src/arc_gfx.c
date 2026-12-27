@@ -424,6 +424,7 @@ void arc__gfx_shutdown(void) {
 
 static bool mesh_ok(arc_mesh m) { return m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used; }
 static void mesh_bounds(arc__mesh_rec *m) {
+    free(m->jbox); m->jbox = NULL; m->occ = 0;   /* 0.10.67 */
     const arc_vertex *v = m->v;
     m->lo = m->hi = arc_v3_make(v[0].px, v[0].py, v[0].pz);
     for (int i = 1; i < m->vcount; i++) {
@@ -565,7 +566,7 @@ void arc_mesh_destroy(arc_mesh mh) {
     for (uint32_t p; (p = arc__mesh_first_part(mh.id)) != 0;) arc_mesh_destroy((arc_mesh){ p });   /* each unlinks itself */
     part_unlink(mh.id);
     arc__mesh_rec *m = &arc__meshes[mh.id];
-    copy_source_gone(mh.id); morph_drop(m);   /* 0.10.64 */
+    copy_source_gone(mh.id); morph_drop(m); free(m->jbox);   /* 0.10.64, 0.10.67 */
     if (m->owns_texture && m->texture) tex_destroy_id(m->texture);
     for (int i = 0; i < 3; i++) if ((m->mat_owns >> i & 1) && m->mat_tex[i]) tex_destroy_id(m->mat_tex[i]);
     if (m->glow_owned && m->glow_tex) tex_destroy_id(m->glow_tex);   /* 0.10.15 */
@@ -1026,7 +1027,7 @@ static bool mesh_take(arc_mesh old, arc_mesh fresh) {
     bool keep_glow = !o->glow_owned && o->glow_tex && !f->glow_tex; uint32_t game_glow = o->glow_tex;   /* 0.10.15 a mask the game set stays */
     if (o->glow_owned && o->glow_tex && o->glow_tex != f->glow_tex) tex_destroy_id(o->glow_tex);
     uint32_t was[5] = { game_mat.texture, game_mat.mat_tex[0], game_mat.mat_tex[1], game_mat.mat_tex[2], game_mat.glow_tex };   /* 0.10.64 */
-    free(o->v); free(o->idx); free(o->skin); free(o->mbase);
+    free(o->v); free(o->idx); free(o->skin); free(o->mbase); free(o->jbox);
     *o = *f;                                   /* the new data, now under the old id */
     o->part_next = game_mat.part_next; o->part_of = game_mat.part_of; o->cutaway = cut;   /* 0.10.61 */
     if (keep_glow) { o->glow_tex = game_glow; o->glow_owned = false; }
@@ -1035,7 +1036,7 @@ static bool mesh_take(arc_mesh old, arc_mesh fresh) {
     if (keep_tex) { o->texture = game_tex; o->owns_texture = false; }
     if (keep_mat) { o->has_mat = true; o->mat_owns = 0; memcpy(o->mat_tex, game_mat.mat_tex, sizeof o->mat_tex); memcpy(o->mat, game_mat.mat, sizeof o->mat); }
     if (o->morph) morph_carry(o, game_mat.morph, game_mat.mw);   /* 0.10.64 the face it was making */
-    arc__morph_release(game_mat.morph); free(game_mat.mw); o->copy_of = game_mat.copy_of;
+    arc__morph_release(game_mat.morph); free(game_mat.mw); o->copy_of = game_mat.copy_of; o->occ_user = game_mat.occ_user;
     arc__gfx->mesh_destroy(fresh.id);
     memset(f, 0, sizeof *f);
     copy_source_changed(old.id, was);
@@ -1194,7 +1195,7 @@ void arc_texture_update(arc_texture t, const uint8_t *rgba) {
         if (!tex_create_id(t.id, w, h, rgba, flags)) { tex_free_mips(r); free(r->rgba); memset(r, 0, sizeof *r); }
         return;
     }
-    memcpy(r->rgba, rgba, (size_t)r->w * (size_t)r->h * 4);
+    memcpy(r->rgba, rgba, (size_t)r->w * (size_t)r->h * 4); r->solid = 0;
     arc__tex_build_mips(r);
     arc__gfx->tex_update(t.id, r->w, r->h, r->rgba);
 }
@@ -3476,7 +3477,7 @@ static int refl_pass_one(int nb, int vport) {
         for (int b = ranges[r][0]; b < ranges[r][0] + ranges[r][1] && nb < ARC__MAX_BATCHES3D; b++) {
             const arc__mesh_rec *mr = &arc__meshes[R.mesh_batches[b].mesh];
             if (mr->reflect > 0 || mr->unreflected) continue;
-            R.mesh_batches[nb++] = R.mesh_batches[b];
+            R.mesh_batches[nb] = R.mesh_batches[b]; R.mesh_batches[nb].vis = R.mesh_batches[nb].count; nb++;   /* (0.10.67: another view) */
         }
         if (r == 0) { M->mb_first = mb0; M->mb_count = nb - start; } else M->tb_count = nb - start;
     }
@@ -3494,6 +3495,7 @@ static int refl_pass(int nb) {
     for (int v = 1; v <= R.vp_count; v++) nb = refl_pass_one(nb, v);
     return nb;
 }
+#include "arc_cull.c"
 static void gfx_end_mode(int mode) {
     if (R.vp_cur >= 0) arc_viewport_end();   /* 0.10.2: one left open */
     R.vpl_count = R.vp_count; memcpy(R.vpl, R.vps, sizeof R.vps);
@@ -3512,10 +3514,12 @@ static void gfx_end_mode(int mode) {
         g_tsort = (int *)arc__xalloc(sizeof(int) * (size_t)g_tsort_cap); g_tmerge = (int *)arc__xalloc(sizeof(int) * (size_t)g_tsort_cap);
     }
     int *tsort = g_tsort, *tmerge = g_tmerge;
-    int nb = 0, tris = R.imm_count / 3;
+    int nb = 0, tris = R.imm_count / 3; OC.out_n = OC.hid_n = OC.occ_n = OC.occ_tris = 0;
     for (int pi = 0; pi < R.pass_count; pi++) {
         arc__pass *p = &R.passes[pi];
         int lo = p->inst_first, hi = p->inst_first + p->inst_count, nt = 0;
+        int prof_cull = arc_prof_begin("gfx.cull"); const uint8_t *hide = cull_pass(p, lo, hi); arc_prof_end(prof_cull);   /* 0.10.67 */
+        #define HIDDEN(I) (hide && hide[(I) - lo])
         for (int i = lo; i < hi; i++) if (R.raw[i].slot != SL_FAST) tsort[nt++] = i;
         /* stable merge sort: slot, order, then far to near for see-through */
         for (int width = 1; width < nt; width *= 2) {
@@ -3525,7 +3529,7 @@ static void gfx_end_mode(int mode) {
                     const raw_instance *x = &R.raw[tsort[j]], *y = &R.raw[tsort[i]];   /* take x first only if strictly before y */
                     bool first = x->slot != y->slot ? x->slot < y->slot : x->order != y->order ? x->order < y->order
                                : x->slot == SL_TRANS ? x->depth > y->depth
-                               : x->slot == SL_PAINT && (x->paint != y->paint ? x->paint < y->paint : x->paint2 != y->paint2 ? x->paint2 < y->paint2 : x->paint3 != y->paint3 ? x->paint3 < y->paint3 : x->shd != y->shd ? x->shd < y->shd : x->pat != y->pat ? x->pat < y->pat : x->glw != y->glw ? x->glw < y->glw : x->key < y->key);
+                               : x->slot == SL_PAINT && (x->paint != y->paint ? x->paint < y->paint : x->paint2 != y->paint2 ? x->paint2 < y->paint2 : x->paint3 != y->paint3 ? x->paint3 < y->paint3 : x->shd != y->shd ? x->shd < y->shd : x->pat != y->pat ? x->pat < y->pat : x->glw != y->glw ? x->glw < y->glw : x->key != y->key ? x->key < y->key : hide && HIDDEN(tsort[j]) < HIDDEN(tsort[i]));
                     tmerge[o++] = first ? tsort[j++] : tsort[i++];
                 }
                 while (i < m) tmerge[o++] = tsort[i++];
@@ -3536,15 +3540,15 @@ static void gfx_end_mode(int mode) {
         int at = lo, k = 0, b0 = nb;
         #define EMIT_SPECIALS(cond) \
             for (int run0 = nb; k < nt && (cond); k++) { \
-                const raw_instance *ri = &R.raw[tsort[k]]; \
+                const raw_instance *ri = &R.raw[tsort[k]]; bool gone = HIDDEN(tsort[k]); \
                 R.sorted[at] = ri->inst; \
                 arc__mesh_batch *last = nb > run0 ? &R.mesh_batches[nb - 1] : NULL; \
                 if (last && last->mesh == (ri->key >> 1) && last->flip == (int)(ri->key & 1) && last->blend == ri->blend && last->depth == ri->z && last->first + last->count == at \
-                    && last->paint_tex == ri->paint && last->tint2 == ri->paint2 && last->tint3 == ri->paint3 && last->pat == ri->pat && last->glow == ri->glw && last->shd == ri->shd) last->count++; \
+                    && last->paint_tex == ri->paint && last->tint2 == ri->paint2 && last->tint3 == ri->paint3 && last->pat == ri->pat && last->glow == ri->glw && last->shd == ri->shd && (gone || last->vis == last->count)) { last->count++; if (!gone) last->vis++; } \
                 else if (nb < ARC__MAX_BATCHES3D) { \
                     arc__mesh_batch *mb = &R.mesh_batches[nb++]; \
                     mb->mesh = ri->key >> 1; mb->flip = (int)(ri->key & 1); mb->blend = ri->blend; mb->depth = ri->z; mb->first = at; mb->count = 1; \
-                    mb->paint_tex = ri->paint; mb->tint2 = ri->paint2; mb->tint3 = ri->paint3; mb->pat = ri->pat; mb->glow = ri->glw; mb->shd = ri->shd; mb->ibuf = mb->btint = 0; \
+                    mb->paint_tex = ri->paint; mb->tint2 = ri->paint2; mb->tint3 = ri->paint3; mb->pat = ri->pat; mb->glow = ri->glw; mb->shd = ri->shd; mb->ibuf = mb->btint = 0; mb->vis = !gone; \
                 } \
                 at++; tris += arc__meshes[ri->key >> 1].icount / 3; \
             }
@@ -3559,7 +3563,9 @@ static void gfx_end_mode(int mode) {
             }
         }
         for (int b = f0; b < nb; b++) { R.mesh_batches[b].first = at; at += R.mesh_counts[batch_key[b]]; R.mesh_counts[batch_key[b]] = R.mesh_batches[b].first; }
-        for (int i = lo; i < hi; i++) { if (R.raw[i].slot != SL_FAST) continue; int dst = R.mesh_counts[R.raw[i].key]++; R.sorted[dst] = R.raw[i].inst; }
+        for (int i = lo; i < hi; i++) { if (R.raw[i].slot != SL_FAST || HIDDEN(i)) continue; int dst = R.mesh_counts[R.raw[i].key]++; R.sorted[dst] = R.raw[i].inst; }
+        for (int b = f0; b < nb; b++) R.mesh_batches[b].vis = R.mesh_counts[batch_key[b]] - R.mesh_batches[b].first;   /* 0.10.67 the seen ones first, then the rest (for shadows) */
+        if (hide) for (int i = lo; i < hi; i++) { if (R.raw[i].slot != SL_FAST || !HIDDEN(i)) continue; int dst = R.mesh_counts[R.raw[i].key]++; R.sorted[dst] = R.raw[i].inst; }
         for (int b = f0; b < nb; b++) {
             arc__mesh_batch *mb = &R.mesh_batches[b];
             mb->count = R.mesh_counts[batch_key[b]] - mb->first; R.mesh_counts[batch_key[b]] = 0;
@@ -3570,7 +3576,7 @@ static void gfx_end_mode(int mode) {
             if (rd->pass != pi || nb >= ARC__MAX_BATCHES3D || !arc__meshes[rd->mesh].used) continue;
             arc__mesh_batch *mb = &R.mesh_batches[nb++];
             memset(mb, 0, sizeof *mb);
-            mb->mesh = rd->mesh; mb->first = rd->first; mb->count = rd->count; mb->flip = rd->flip; mb->ibuf = rd->buf; mb->btint = rd->tint; mb->shd = arc__meshes[rd->mesh].shader ? shad_index(arc__meshes[rd->mesh].shader, NULL) : 0;
+            mb->mesh = rd->mesh; mb->first = rd->first; mb->count = mb->vis = rd->count; mb->flip = rd->flip; mb->ibuf = rd->buf; mb->btint = rd->tint; mb->shd = arc__meshes[rd->mesh].shader ? shad_index(arc__meshes[rd->mesh].shader, NULL) : 0;
             long long t = (long long)tris + (long long)rd->count * (arc__meshes[rd->mesh].icount / 3);
             tris = t > 2000000000LL ? 2000000000 : (int)t;
         }
@@ -3579,6 +3585,7 @@ static void gfx_end_mode(int mode) {
         int tb0 = nb;
         EMIT_SPECIALS(true)
         #undef EMIT_SPECIALS
+        #undef HIDDEN
         p->tb_count = nb - tb0;
         p->soft = 0;   /* 0.7: does any see-through instance want the depth behind it (soft particles)? */
         if (tb0 < nb) for (int i = R.mesh_batches[tb0].first; i < at; i++) if (R.sorted[i].fx[1] < 0 && R.sorted[i].fx[0] <= 0) { p->soft = 1; break; }
@@ -3650,12 +3657,15 @@ static void gfx_end_mode(int mode) {
         const arc__pass *p = &R.passes[pi];
         if (p->mb_count || p->tb_count || p->imm_count || p->line_count || p->ltri_count || p->b2_count || p->clear) passes_drawn++;
     }
-    R.stats.draw_calls = nb + R.b2_count + (R.imm_count ? 1 : 0) + (R.line_count ? 1 : 0) + (R.ltri_count ? 1 : 0);
+    long long less = 0; for (int b = 0; b < R.mesh_batch_count; b++) less += (long long)(R.mesh_batches[b].count - R.mesh_batches[b].vis) * (arc__meshes[R.mesh_batches[b].mesh].icount / 3);
+    tris = (int)(tris - less > 0 ? tris - less : 0);   /* those in the picture */
+    int unseen = 0; for (int pi = 0; pi < R.pass_count; pi++) { const arc__pass *p = &R.passes[pi]; if (!(p->shadow[0] > 0) && !p->lsh_n) for (int b = p->mb_first; b < p->mb_first + p->mb_count + p->tb_count; b++) unseen += !R.mesh_batches[b].vis; }   /* 0.10.67 */
+    R.stats.draw_calls = nb - unseen + R.b2_count + (R.imm_count ? 1 : 0) + (R.line_count ? 1 : 0) + (R.ltri_count ? 1 : 0);
     R.stats.instances = (long long)R.raw_count + g_rd_inst > 2000000000LL ? 2000000000 : (int)((long long)R.raw_count + g_rd_inst); R.stats.triangles = tris + R.v2_count / 3;   /* (0.10.30: resident copies too) */
     R.stats.lines = R.line_count / 2 + g_lines_thick; R.stats.quads = R.v2_count / 6; R.stats.passes = passes_drawn;
     R.stats.vertices_2d = R.v2_count; R.stats.vertices_2d_max = arc__max_v2;   /* 0.10.13 */
     R.stats.dropped = g_dropped; g_dropped = 0;
-    R.stats.culled = g_culled; memcpy(R.stats.lod_instances, g_lod_n, sizeof g_lod_n); R.stats.static_draws = g_static_draws;
+    R.stats.out_of_view = OC.out_n; R.stats.hidden = OC.hid_n; R.stats.culled = g_culled; memcpy(R.stats.lod_instances, g_lod_n, sizeof g_lod_n); R.stats.static_draws = g_static_draws;
     for (int i = 0; i < R.pending_shot_count; i++) { bool ok = arc_screenshot(R.pending_shots[i]); printf(ok ? "ARC ok shot %s\n" : "ARC error shot %s\n", R.pending_shots[i]); }
     R.pending_shot_count = 0;
 }

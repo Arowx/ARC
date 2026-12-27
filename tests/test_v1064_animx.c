@@ -154,5 +154,5 @@ static int p64_diff(int a, int b) { const uint8_t *A = arc__textures[p64_t[a].id
 static void v1064_tick(int f) {
     if (f == 1) CHECK(!arc__textures[p64_gone].used);   /* (textures go at the end of the frame) */
     if (f == 9) { int d = p64_diff(0, 1); if (d < 250) printf("ARC note faces: %d pixels differ\n", d); CHECK(d >= 250 && p64_diff(1, 2) == 0 && p64_diff(0, 3) == 0); arc_mesh_set_morph(p64_two, "jaw_open", 0); arc_mesh_set_morph(p64_two, "blink", 0); }
-    if (f == 12) CHECK(p64_diff(0, 1) == 0);   /* back at rest */
+    if (f == 12) { arc__gfx_begin(); v1064_draw(); arc__gfx_end(true); CHECK(p64_diff(0, 1) == 0); }   /* back at rest */
 }

@@ -1989,7 +1989,7 @@ ARC_API void arc_screenshot_after_frame(const char *path);
 ```c
 ARC_API void arc_sheet_add(arc_mesh mesh, arc_m4 model, const arc_mesh_style *style, const char *label);
 ARC_API int arc_sheet_count(void);    // items registered while collecting
-typedef struct { int draw_calls, instances, triangles, lines, quads, passes; float cpu_ms, frame_ms; float tick_ms; double avg_frame_ms; const char *backend; int dropped; int culled; int lod_instances[4]; int cells_visible; int static_draws; int textures, textures_compressed; long long texture_bytes; int vertices_2d, vertices_2d_max; } arc_gfx_stats;
+typedef struct { int draw_calls, instances, triangles, lines, quads, passes; float cpu_ms, frame_ms; float tick_ms; double avg_frame_ms; const char *backend; int dropped; int culled; int lod_instances[4]; int cells_visible; int static_draws; int textures, textures_compressed; long long texture_bytes; int vertices_2d, vertices_2d_max; int out_of_view, hidden; } arc_gfx_stats;
 ARC_API arc_gfx_stats arc_stats(void);
 ```
 
@@ -2068,6 +2068,23 @@ ARC_API void arc_set_draw_cell(int id);
 ARC_API int arc_get_draw_cell(void);
 ARC_API void arc_cells_set_culling(bool on);    // default on; off = tagged meshes always drawn
 ARC_API void arc_cells_debug_draw(void);    // the wireframe above, as 3D lines now
+```
+
+0.10.67 culling without any setting up. Meshes outside the view are left out by themselves. arc_set_occlusion_culling(true) also leaves out
+   those wholly behind others: rooms behind walls, a town behind its first row of houses. The biggest solid meshes near the camera are
+   drawn into a small depth picture on the CPU each frame (about 0.5 to 1.5 ms), so turn it on where a lot is hidden, not for open
+   fields. Hidden things keep their shadows, and nothing of the game may depend on it (it is only about drawing).
+   - What hides: solid, unposed meshes without holes in their texture, up to 12,000 triangles each. arc_mesh_set_occluder(m, 1) says a mesh
+     does (a texture ARC can't look into, a bigger mesh), -1 that it never does; 0 = ARC decides.
+   - What is hidden goes by whole meshes: merge a level in pieces (arc_static_set_chunk), not as one.
+   - Seen through a gap a pixel or so wide between two walls, what is close behind it may be missing (what lies beyond shows).
+   - Not left out: arc_instances buffers, custom vertex shaders, clouds of over 20,000 small meshes.
+   stats.out_of_view and stats.hidden count them; the `cull` command prints them, `cull off` / `view` / `on` switch it to compare.
+
+```c
+ARC_API void arc_set_occlusion_culling(bool on);
+ARC_API bool arc_occlusion_culling(void);
+ARC_API void arc_mesh_set_occluder(arc_mesh m, int mode);
 ```
 
 Levels of detail: lower-detail meshes drawn in place of `base` for instances that look small. Up to 3 levels

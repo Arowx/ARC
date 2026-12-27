@@ -73,6 +73,7 @@ Pass commands with `--cmd "a; b"`, `--script file.txt`, or interactively with `-
 | `fps [on\|off]` | the FPS overlay: frame rate, frame/CPU/tick ms, draw calls, a frame-time graph (also `--fps`, F3 with `--dev`) |
 | `reload` | reload every asset loaded from disk (with `--hot`) |
 | `stats` | timings, draw calls, profiler zones, culled/LOD/static counts and the frame budget (`ARC scene`, `ARC budget` lines) |
+| `cull` / `cull off\|view\|on` | 0.10.67: how many meshes were left out (out of view, hidden) / draw everything / leave out only what is out of view / all of it |
 | `cells` / `cells on\|off` / `cells draw` | cells and portals: which cells the camera sees / switch tagged-mesh culling / wireframe of cells and portals |
 | `lod` / `lod bias X` / `lod force N` | level-of-detail counts / quality bias / always draw level N (`-1` = automatic) |
 | `editor on\|off` | the tile level editor (0.7.2; the game must have called `arc_editor_begin`; also F2 with dev keys) |
@@ -520,6 +521,14 @@ it logs that joints don't match, print `arc_anim_match(to, from, NULL, map)` and
 Faces (0.10.64): `mesh2arcm.py` keeps a model's shape keys; `arc_mesh_morph_name(m, i)` lists them. Ease weights yourself in tick (keep
 them in the game state if tests look at them) and `arc_mesh_set_morph(m, "smile", w)`. One `arc_mesh_copy(m)` per character that
 speaks. Blink every 2 to 5 s for 0.15 s; talk by moving "jaw_open" with a couple of sines. `samples/cast/cast.c` has all three.
+
+## Culling (0.10.67)
+
+Meshes out of view are left out by themselves: don't write your own distance or view tests for `arc_draw_mesh`. Indoors, in towns and in
+canyons add `arc_set_occlusion_culling(true)` in `init`; on open ground it only costs its 0.5 to 1.5 ms. Look at `cull` (or `stats`:
+`out_of_view`, `hidden`, `triangles`) from a few places. Little hidden? Walls merged into one huge mesh hide well but are never hidden
+themselves: use `arc_static_set_chunk`; walls over 12,000 triangles or with holes in their texture don't hide unless
+`arc_mesh_set_occluder(m, 1)`. Something missing: compare with `cull off`; `arc_mesh_set_occluder(m, -1)` on the mesh that wrongly hides.
 
 ## Physics (0.9.4)
 

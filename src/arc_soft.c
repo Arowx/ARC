@@ -922,7 +922,7 @@ static void draw_batch(const arc__frame_data *f, const arc__pass *P, const arc__
     const arc__mesh_rec *M = mb ? &arc__meshes[mb->mesh] : NULL;
     const arc_vertex *verts = M ? M->v : f->imm + P->imm_first;
     const uint32_t *idx = M ? M->idx : NULL;
-    int vcount = M ? M->vcount : P->imm_count, icount = M ? M->icount : P->imm_count, count = mb ? mb->count : 1;
+    int vcount = M ? M->vcount : P->imm_count, icount = M ? M->icount : P->imm_count, count = mb ? mb->vis : 1;   /* 0.10.67 */
     if (!verts || vcount <= 0) return;
     shade_ctx C; C.P = P; C.blend = blend;
     C.zf = mb ? (mb->depth & ARC__Z_FUNC) : ARC__Z_LESS; C.zw = mb ? !(mb->depth & ARC__Z_NOWRITE) : 1; C.zrev = P->zrev;

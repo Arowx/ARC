@@ -50,6 +50,23 @@ ARC_API void arc_cells_set_culling(bool on);    // default on; off = tagged mesh
 ARC_API void arc_cells_debug_draw(void);    // the wireframe above, as 3D lines now
 ```
 
+0.10.67 culling without any setting up. Meshes outside the view are left out by themselves. arc_set_occlusion_culling(true) also leaves out
+   those wholly behind others: rooms behind walls, a town behind its first row of houses. The biggest solid meshes near the camera are
+   drawn into a small depth picture on the CPU each frame (about 0.5 to 1.5 ms), so turn it on where a lot is hidden, not for open
+   fields. Hidden things keep their shadows, and nothing of the game may depend on it (it is only about drawing).
+   - What hides: solid, unposed meshes without holes in their texture, up to 12,000 triangles each. arc_mesh_set_occluder(m, 1) says a mesh
+     does (a texture ARC can't look into, a bigger mesh), -1 that it never does; 0 = ARC decides.
+   - What is hidden goes by whole meshes: merge a level in pieces (arc_static_set_chunk), not as one.
+   - Seen through a gap a pixel or so wide between two walls, what is close behind it may be missing (what lies beyond shows).
+   - Not left out: arc_instances buffers, custom vertex shaders, clouds of over 20,000 small meshes.
+   stats.out_of_view and stats.hidden count them; the `cull` command prints them, `cull off` / `view` / `on` switch it to compare.
+
+```c
+ARC_API void arc_set_occlusion_culling(bool on);
+ARC_API bool arc_occlusion_culling(void);
+ARC_API void arc_mesh_set_occluder(arc_mesh m, int mode);
+```
+
 Levels of detail: lower-detail meshes drawn in place of `base` for instances that look small. Up to 3 levels
    (1..3) besides the base. With arc_mesh_set_lod, level k is used when the instance's bounding sphere covers less than
    screen_size of the view's height (0.1 = a tenth; the same across field of view and resolution); with

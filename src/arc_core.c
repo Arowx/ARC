@@ -2398,6 +2398,7 @@ static bool run_command(const char *line) {
         bool hide = argc > 1 ? (!strcmp(argv[1], "off") || !strcmp(argv[1], "0")) : !arc_hud_hidden();
         arc_set_hud_hidden(hide); printf("ARC ok hud %s\n", hide ? "off" : "on"); fflush(stdout); return false;
     }
+    if (!strcmp(c, "cull")) { arc__cull_command(argc, argv); return false; }   /* 0.10.67 */
     if (!strcmp(c, "cells") || !strcmp(c, "lod")) { arc__scene_command(argc, argv); return false; }
     if (!strcmp(c, "editor")) { arc__editor_command(argc, argv); return false; }                 /* 0.7.2 */
     if (!strcmp(c, "net")) { arc__net_agent(argc, argv, line); return arc__net_waiting(); }       /* 0.8 */

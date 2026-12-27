@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.66"
-#define ARC_VERSION_NUM 1066  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.67"
+#define ARC_VERSION_NUM 1067  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_OCCLUSION      1067  /* arc_set_occlusion_culling, arc_mesh_set_occluder; meshes out of view are left out by themselves */
 #define ARC_HAS_VEHICLE_DRIFT  1066  /* arc_vehicle_desc.drift, arc_vehicle_state.drift */
 #define ARC_HAS_VEHICLE_STABILITY 1065  /* arc_vehicle_desc.stability */
 #define ARC_HAS_ROOT_MOTION    1064  /* arc_anim_root_motion, arc_animator.travel, arc_anim_walk_speed, arc_anim_add_clips */
@@ -1997,6 +1998,7 @@ typedef struct {
                                         compressed as stored; render targets included) */
     int vertices_2d, vertices_2d_max;   /* 0.10.13: 2D vertices this frame and the limit (arc_app.max_2d_vertices):
                                         lower the detail before vertices_2d reaches it */
+    int out_of_view, hidden;         /* 0.10.67 mesh instances left out of the picture (they still cast shadows): outside the view; behind others (arc_set_occlusion_culling) */
 } arc_gfx_stats;
 ARC_API arc_gfx_stats arc_stats(void);
 /* The engine's FPS overlay (top left): frame rate, frame-time percentiles and the worst frame of the last 10 s,
@@ -2059,6 +2061,19 @@ ARC_API void arc_set_draw_cell(int id);
 ARC_API int  arc_get_draw_cell(void);
 ARC_API void arc_cells_set_culling(bool on);                 /* default on; off = tagged meshes always drawn */
 ARC_API void arc_cells_debug_draw(void);                     /* the wireframe above, as 3D lines now */
+/* 0.10.67 culling without any setting up. Meshes outside the view are left out by themselves. arc_set_occlusion_culling(true) also leaves out
+   those wholly behind others: rooms behind walls, a town behind its first row of houses. The biggest solid meshes near the camera are
+   drawn into a small depth picture on the CPU each frame (about 0.5 to 1.5 ms), so turn it on where a lot is hidden, not for open
+   fields. Hidden things keep their shadows, and nothing of the game may depend on it (it is only about drawing).
+   - What hides: solid, unposed meshes without holes in their texture, up to 12,000 triangles each. arc_mesh_set_occluder(m, 1) says a mesh
+     does (a texture ARC can't look into, a bigger mesh), -1 that it never does; 0 = ARC decides.
+   - What is hidden goes by whole meshes: merge a level in pieces (arc_static_set_chunk), not as one.
+   - Seen through a gap a pixel or so wide between two walls, what is close behind it may be missing (what lies beyond shows).
+   - Not left out: arc_instances buffers, custom vertex shaders, clouds of over 20,000 small meshes.
+   stats.out_of_view and stats.hidden count them; the `cull` command prints them, `cull off` / `view` / `on` switch it to compare. */
+ARC_API void arc_set_occlusion_culling(bool on);
+ARC_API bool arc_occlusion_culling(void);
+ARC_API void arc_mesh_set_occluder(arc_mesh m, int mode);
 /* Levels of detail: lower-detail meshes drawn in place of `base` for instances that look small. Up to 3 levels
    (1..3) besides the base. With arc_mesh_set_lod, level k is used when the instance's bounding sphere covers less than
    screen_size of the view's height (0.1 = a tenth; the same across field of view and resolution); with

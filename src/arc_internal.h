@@ -81,7 +81,9 @@ enum { ARC__MB_OPAQUE = 0, ARC__MB_ALPHA = 1, ARC__MB_ADD = 2 };
 enum { ARC__Z_LESS = 0, ARC__Z_ALWAYS = 1, ARC__Z_GREATER = 2, ARC__Z_FUNC = 3, ARC__Z_NOWRITE = 4 };
 typedef struct { uint32_t mesh; int first, count; int flip; int blend; int depth;
                  uint32_t paint_tex, tint2, tint3; int pat; int glow; int shd;
-                 uint32_t ibuf, btint; } arc__mesh_batch;
+                 uint32_t ibuf, btint;
+                 int vis;                    /* 0.10.67 the first vis of count can be seen: colour passes draw those, shadows all of them */
+ } arc__mesh_batch;
 /* 0.10.30 ibuf: 0 = the copies are the frame's instances[first .. first + count - 1]; else a GPU-resident buffer
    (arc_instances id) and first / count index into it (the backend's own copy, see arc__backend.ibuf_*); such
    batches are solid (blend 0, depth 0) and sit in the pass's mb range. btint (resident only): each copy's tint is
@@ -403,6 +405,7 @@ typedef struct {
     bool screen_only;                        /* the reverse: targets already hold this frame's drawing */
 } arc__frame_data;
 
+void arc__cull_command(int argc, const char **argv);   /* 0.10.67 arc_cull.c: cull [on|view|off] */
 arc_v3 arc__view_eye(void);   /* 0.9.6 the camera's eye as last set (scatter culling) */
 /* 0.9.7 for culling: the direction toward the sun, whether sun shadows are on, whether a reflection plane is (its
    mirrored view sees what the camera doesn't) */
@@ -494,6 +497,8 @@ typedef struct {
     float see;                             /* 0.10.61 1 - opacity (0 = solid): arc_mesh_set_opacity */
     uint32_t glow_tex; bool glow_owned;    /* 0.10.15 the mesh's own glow mask (arc_mesh_set_glow_mask; owned when loaded from the .arcm) */
     arc__morph *morph; float *mw; arc_vertex *mbase; bool mdirty;   /* 0.10.64 shapes, their weights, v without them (NULL = v is it), v to be mixed again */
+    float *jbox;                           /* 0.10.67 culling: each joint's vertices' box (NULL: not made yet) */
+    uint8_t occ; int8_t occ_user;          /* its vertices are opaque (0 not looked yet, 1 yes, 2 no); arc_mesh_set_occluder */
     uint32_t copy_of;                      /* 0.10.64 arc_mesh_copy: whose pictures these are (0 = its own) */
 } arc__mesh_rec;
 /* mat[]: has normal map, normal scale, pbr, occlusion | metallic, roughness, has orm, has emissive map | emissive rgb, 0.
@@ -544,6 +549,7 @@ typedef struct {
        (rgba and mips, no GPU texture of their own; the software renderer samples them), freed with the array */
     int layers; uint32_t layer_id[ARC__MAX_LAYERS]; bool cpu_only;
     uint8_t avg[4];   /* 0.10.46: compressed on the GPU: its average colour (alpha 0 = not known) */
+    uint8_t solid;    /* 0.10.67 (arc_cull.c) no holes in it: 0 not looked yet, 1 yes, 2 no */
     int vw, vh;   /* 0.9.8 --no-assets: the file's size (the pixels are a 1 x 1 stand-in); 0 = w, h */
 } arc__tex_rec;
 extern bool arc__no_assets;

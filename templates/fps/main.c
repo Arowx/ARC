@@ -559,6 +559,7 @@ static void options_load(void) {
 }
 
 static void init(void) {
+    arc_set_occlusion_culling(true);   /* 0.10.67: what the walls hide is not drawn */
     SPEED = arc_var("speed", &v_speed, 5.0f); SENS = arc_var("sensitivity", &v_sens, 1.0f);
     FOV = arc_var("fov", &v_fov, 75.0f); DAMAGE = arc_var("damage", &v_damage, 20.0f);
     FIRE_RATE = arc_var("fire_rate", &v_rate, 5.0f); ENEMY_SPEED = arc_var("enemy_speed", &v_espeed, 1.0f);
