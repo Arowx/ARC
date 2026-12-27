@@ -2,6 +2,14 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.73 — 27 Dec 2026: open a web page from a game
+
+- **`arc_open_url("https://...")`** opens the player's browser: "Play on itch.io", "Rate it", credits, a Discord invite (#82). Web: a new tab, also in a
+  game embedded in an itch.io page; if the browser refuses, it opens at the player's next click, tap or key. Windows and Linux: the default browser.
+- Only `https://`, `http://` and `mailto:` addresses; it lets go of a captured mouse first; a held key opens one page.
+- Headless runs and replays open nothing. They print `ARC url ADDRESS`, and `url_opened` and `urls_opened` are in the dump, so a check can test a button's
+  link. Agent command: `open_url ADDRESS`.
+
 ## 0.10.72 — 27 Dec 2026: many lamps, and haze with lamps, cost less
 
 - **Haze with many lamps is several times faster.** It worked out every lamp at every step along every ray; now each lamp only at the steps inside its reach.

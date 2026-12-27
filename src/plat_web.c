@@ -69,11 +69,30 @@ EM_JS(void, web_expose_api, (void), {
     Module.arcCommand = function(s) { var n = lengthBytesUTF8(s) + 1, p = Module._malloc(n); stringToUTF8(s, p, n); Module._arc_web_command(p); Module._free(p); };
 });
 
+/* 0.10.73 arc_open_url. The game's tick runs after the click's event, but browsers allow a new tab for a moment after one: tried at once,
+   and if refused again inside the next click, tap or key (web_url_now). (Not "noopener": then a refusal can't be told from a success.) */
+EM_JS(void, web_url_now, (void), {
+    var q = Module['arcUrl']; if (!q) return;
+    Module['arcUrl'] = null; if (Date.now() - q.t > 10000) return;
+    var w = null; try { w = window.open(q.u, '_blank'); } catch (e) {}
+    if (w) { try { w.opener = null; } catch (e) {} return; }
+    if (window.top === window) window.location.href = q.u;   /* no tabs at all here: this one goes there */
+});
+EM_JS(int, web_url_open, (const char *url), {
+    var u = UTF8ToString(url);
+    if (/^mailto:/i.test(u)) { window.location.href = u; return 1; }
+    var a = navigator.userActivation, w = null;
+    if (!a || a.isActive) try { w = window.open(u, '_blank'); } catch (e) {}
+    if (w) { try { w.opener = null; } catch (e) {} } else Module['arcUrl'] = { u: u, t: Date.now() };
+    return 1;
+});
+static bool web_open_url(const char *url) { return web_url_open(url) != 0; }
 static bool on_key(int type, const EmscriptenKeyboardEvent *e, void *u) {
     (void)u; arc_key k = map_code(e->code);
     if (!WB.audio && !arc_arg_flag("mute")) { web_audio_start(); WB.audio = true; }
     if (k == ARC_KEY_ESCAPE && type == EMSCRIPTEN_EVENT_KEYDOWN) WB.esc_at = emscripten_get_now();   /* 0.10.60 */
     if (k) arc__input_key(k, type == EMSCRIPTEN_EVENT_KEYDOWN);
+    if (type == EMSCRIPTEN_EVENT_KEYUP) web_url_now();
     if (type == EMSCRIPTEN_EVENT_KEYDOWN && !e->ctrlKey && !e->metaKey) {   /* typed text: e.key is one character */
         const char *q = e->key; uint32_t cp = arc_utf8_next(&q);
         if (cp && !*q) arc__input_char(cp);
@@ -140,6 +159,7 @@ static bool on_mouse(int type, const EmscriptenMouseEvent *e, void *u) {
         bool d = type == EMSCRIPTEN_EVENT_MOUSEDOWN;
         if (d && !WB.audio && !arc_arg_flag("mute")) { web_audio_start(); WB.audio = true; }
         arc__input_key(e->button == 0 ? ARC_MOUSE_LEFT : e->button == 2 ? ARC_MOUSE_RIGHT : ARC_MOUSE_MIDDLE, d);
+        if (!d) web_url_now();
     }
     return true;
 }
@@ -159,6 +179,7 @@ static bool on_touch(int type, const EmscriptenTouchEvent *e, void *u) {
             if (type == EMSCRIPTEN_EVENT_TOUCHEND || type == EMSCRIPTEN_EVENT_TOUCHCANCEL) { arc__input_key(ARC_MOUSE_LEFT, false); WB.touch_id = -1; }
         }
     }
+    if (type == EMSCRIPTEN_EVENT_TOUCHEND) web_url_now();
     return true;                                       /* no emulated mouse events or page scrolling */
 }
 static bool on_wheel(int type, const EmscriptenWheelEvent *e, void *u) { (void)type; (void)u; arc__input_wheel(e->deltaY < 0 ? 1.0f : -1.0f); return true; }
@@ -345,7 +366,7 @@ static void web_sleep(double s) { (void)s; }
 static const arc__platform plat_web = { "web", web_init, web_poll, web_present, web_shutdown, web_time, web_sleep,
                                         NULL, web_toggle_fullscreen, web_fullscreen, web_save, web_load, web_save_remove,
                                         web_mouse_capture, web_mouse_captured, NULL,   /* no threads: the loader slices on the main thread */
-                                        web_key_label, web_mouse_raw, NULL, NULL, NULL, NULL, NULL, web_pad_rumble };
+                                        web_key_label, web_mouse_raw, NULL, NULL, NULL, NULL, NULL, web_pad_rumble, web_open_url };
 
 static void web_frame(void) {
     if (!arc__frame()) { arc__shutdown(); emscripten_cancel_main_loop(); }

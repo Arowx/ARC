@@ -35,7 +35,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Math (header-only, inlined)](api/math.md) - 62 names
 - [Random numbers (deterministic, PCG32)](api/random-numbers.md) - 13 names
 - [Memory](api/memory.md) - 28 names
-- [App, time and the main loop](api/app-time-and-the-main-loop.md) - 39 names
+- [App, time and the main loop](api/app-time-and-the-main-loop.md) - 40 names
 - [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 41 names
 - [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md) - 4 names
 - [JSON writer (for dump() and tools)](api/json-writer.md) - 14 names
@@ -216,6 +216,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_load` - NULL if none; zero-terminated
 - `arc_save_remove`
 - `arc_quit`
+- `arc_open_url` - 0.10.73 open a web page in the player's browser ("Play on itch.io", credits, Discord): if…
 - `arc_log` - prints "ARC log <text>" to stdout
 - `arc_argc`
 - `arc_argv`

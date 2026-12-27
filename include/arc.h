@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.72"
-#define ARC_VERSION_NUM 1072  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.73"
+#define ARC_VERSION_NUM 1073  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_OPEN_URL       1073  /* arc_open_url */
 #define ARC_HAS_FAST_LAMPS     1072  /* nothing to call: haze with lamps, and lamps behind the camera, cost far less */
 #define ARC_HAS_PARALLAX       1071  /* arc_material.height_depth, height_shadow; arc_texture_with_height, arc_texture_height_from_color */
 #define ARC_HAS_TAA            1069  /* arc_post.taa, taa_sharpen; arc_set_gpu_timing, stats.gpu_ms, stats.gpu; build.bat bench */
@@ -546,6 +547,12 @@ ARC_API bool     arc_save(const char *key, const void *data, size_t size);
 ARC_API uint8_t *arc_load(const char *key, arc_arena *a, size_t *size_out);   /* NULL if none; zero-terminated */
 ARC_API bool     arc_save_remove(const char *key);
 ARC_API void     arc_quit(void);
+/* 0.10.73 open a web page in the player's browser ("Play on itch.io", credits, Discord): if (arc_ui_button("Rate it")) arc_open_url("https://...");
+   https://, http:// and mailto: only; anything else, and spaces or quotes (write %20), returns false with an ARC warn line. True = handed over.
+   It lets go of a captured mouse first. The same address again within a second of the last call is ignored, so a held key opens one page.
+   Web: a new tab. Browsers allow that only just after a click, tap or key press; if this one says no, it opens at the player's next one (within 10
+   seconds; a gamepad button does not count as one). Headless runs and replays open nothing: they print ARC url ADDRESS and dump url_opened, urls_opened. */
+ARC_API bool     arc_open_url(const char *url);
 ARC_API void     arc_log(const char *fmt, ...);         /* prints "ARC log <text>" to stdout */
 ARC_API int      arc_argc(void);
 ARC_API const char *arc_argv(int i);

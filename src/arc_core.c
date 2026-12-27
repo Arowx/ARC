@@ -1393,6 +1393,7 @@ static void rec_close(void) {
 static void write_dump(arc_json *j);
 void arc__net_rec_open(const char *rec_path);   /* 0.8: input.rec.net beside a recording */
 static struct { bool on; char dir[600]; FILE *ev, *log; int marks, events; double start; float toast; char toast_text[96]; } SES;
+static char g_url[2048]; static int g_urls; static uint64_t g_url_tick;   /* 0.10.73 arc_open_url */
 static bool g_resim, g_in_past;   /* re-simulating silently / a live game replaying its own past after going back (0.7.2) */
 static void tl_add_mark(uint64_t tick, const char *name, bool bookmark);
 static bool saves_going_over_past(void) { return g_resim || g_in_past; }
@@ -1663,6 +1664,7 @@ static void write_dump(arc_json *j) {
         for (int i = 0; i < g_prof_count; i++) arc_json_num_k(j, g_prof[i].name, g_prof[i].last * 1000.0);
         arc_json_end(j);
     }
+    if (g_urls) { arc_json_str_k(j, "url_opened", g_url); arc_json_num_k(j, "urls_opened", g_urls); }   /* 0.10.73 */
     arc_json_num_k(j, "vars_count", g_var_count); arc_json_num_k(j, "vars_max", ARC_VARS_MAX);   /* 0.10.27 */
     if (g_var_dropped) arc_json_num_k(j, "vars_dropped", g_var_dropped);
     if (g_var_count) {
@@ -1692,6 +1694,7 @@ static void print_help(const char *word) {   /* 0.10.57: word: only the lines wi
          "ARC help   press K | release K     hold / let go of a key (A..Z 0..9 SPACE LEFT UP ESC MOUSE_LEFT ...)\n"
          "ARC help   tap K [N]               hold K for N ticks (default 1) then release\n"
          "ARC help   mouse X Y               move the mouse (pixels); click [K] taps MOUSE_LEFT\n"
+         "ARC help   open_url ADDRESS        a web page in the player's browser (headless: only says so)\n"
          "ARC help   wheel N                 turn the mouse wheel N steps next tick (+ up, - down)\n"
          "ARC help   tap PAD_A | axis LX 0.5  gamepad buttons and sticks (LX LY RX RY LT RT; axis LX 0 lets go)\n"
          "ARC help   type TEXT               typed text (arc_text_input) next tick;  touch on|off  finger mode\n"
@@ -2130,6 +2133,24 @@ static void tl_command(int argc, const char **argv) {
 }
 bool arc__dev_keys(void) { return G.app.dev_keys || g_dev_flag; }
 bool arc__sim_replaying(void) { return g_resim || g_in_past || g_replaying; }
+/* 0.10.73 arc_open_url. The address goes to the system's shell on Windows, so only what a URL may hold gets through */
+static bool url_ok(const char *u) {
+    static const char *const K[3] = { "https://", "http://", "mailto:" }; size_t n = strlen(u), k = 0;
+    for (int i = 0; i < 3 && !k; i++) { size_t m = strlen(K[i]), j = 0; while (j < m && (u[j] >= 'A' && u[j] <= 'Z' ? u[j] + 32 : u[j]) == K[i][j]) j++; if (j == m) k = m; }
+    if (!k || n <= k || n >= sizeof g_url) return false;
+    for (const char *p = u; *p; p++) if ((unsigned char)*p <= 32 || *p == 127 || strchr("\"<>\\^`{|}", *p)) return false;
+    return true;
+}
+bool arc_open_url(const char *url) {
+    if (!url || !url_ok(url)) { printf("ARC warn arc_open_url: not opened: \"%.200s\" (https://, http:// or mailto:, without spaces or quotes)\n", url ? url : ""); fflush(stdout); return false; }
+    if (g_resim || g_in_past) return true;                          /* it was opened the first time round */
+    if (g_urls && !strcmp(url, g_url) && G.ticks >= g_url_tick && G.ticks - g_url_tick < (uint64_t)G.tick_hz) { g_url_tick = G.ticks; return true; }   /* (held down: counted from the last call) */
+    snprintf(g_url, sizeof g_url, "%s", url); g_urls++; g_url_tick = G.ticks;
+    printf("ARC url %s\n", url); fflush(stdout);
+    arc_mouse_capture(false);
+    if (g_replaying || G.plat == &arc__platform_headless) return true;
+    return G.plat && G.plat->open_url && G.plat->open_url(url);
+}
 
 /* ---- capture: GIF animations, PNG sequences, screenshot comparison ---- */
 typedef struct { int mode; int left, every, index, maxw; char path[512]; arc__gif gif; } capture;   /* mode 1 gif, 2 png sequence */
@@ -2416,6 +2437,11 @@ static bool run_command(const char *line) {
         void arc__cam_command(int argc, const char **argv); arc__cam_command(argc, argv); return false;
     }
     if (!strcmp(c, "fps")) { g_fps_on = argc > 1 ? !strcmp(argv[1], "on") || !strcmp(argv[1], "1") : !g_fps_on; printf("ARC ok fps %s\n", g_fps_on ? "on" : "off"); fflush(stdout); return false; }
+    if (!strcmp(c, "open_url") && argc > 1) {   /* 0.10.73; a game's own `open_url` wins */
+        if (G.app.command && G.app.command(c, argc - 1, argv + 1)) return false;
+        if (arc_open_url(argv[1])) { printf("ARC ok open_url\n"); fflush(stdout); }
+        return false;
+    }
     if (!strcmp(c, "fullscreen")) {   /* 0.10.49; a game's own `fullscreen` wins */
         if (G.app.command && G.app.command(c, argc - 1, argv + 1)) return false;
         if (!G.plat || !G.plat->toggle_fullscreen) { printf("ARC error fullscreen: no window\n"); fflush(stdout); return false; }
@@ -3103,4 +3129,4 @@ static bool hl_init(const arc_app *app, int w, int h) { (void)app; return arc__g
 static void hl_poll(void) {}
 static void hl_present(void) {}
 static void hl_shutdown(void) {}
-const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };

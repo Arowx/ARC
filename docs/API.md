@@ -361,6 +361,16 @@ ARC_API bool arc_save(const char *key, const void *data, size_t size);
 ARC_API uint8_t *arc_load(const char *key, arc_arena *a, size_t *size_out);    // NULL if none; zero-terminated
 ARC_API bool arc_save_remove(const char *key);
 ARC_API void arc_quit(void);
+```
+
+0.10.73 open a web page in the player's browser ("Play on itch.io", credits, Discord): if (arc_ui_button("Rate it")) arc_open_url("https://...");
+   https://, http:// and mailto: only; anything else, and spaces or quotes (write %20), returns false with an ARC warn line. True = handed over.
+   It lets go of a captured mouse first. The same address again within a second of the last call is ignored, so a held key opens one page.
+   Web: a new tab. Browsers allow that only just after a click, tap or key press; if this one says no, it opens at the player's next one (within 10
+   seconds; a gamepad button does not count as one). Headless runs and replays open nothing: they print ARC url ADDRESS and dump url_opened, urls_opened.
+
+```c
+ARC_API bool arc_open_url(const char *url);
 ARC_API void arc_log(const char *fmt, ...);    // prints "ARC log <text>" to stdout
 ARC_API int arc_argc(void);
 ARC_API const char *arc_argv(int i);

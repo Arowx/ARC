@@ -413,8 +413,15 @@ static const char *w_key_label(arc_key k) {
     return out;
 }
 static bool w_mouse_raw(void) { return W.cap_on && W.raw_seen; }   /* 0.10.27 */
+/* 0.10.73 (shell32 is loaded here, so no game's build needs another library) */
+static bool w_open_url(const char *url) {
+    typedef HINSTANCE (WINAPI *exec_fn)(HWND, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, INT);
+    wchar_t w[2048]; HMODULE m = LoadLibraryA("shell32.dll"); exec_fn go = m ? (exec_fn)(void *)GetProcAddress(m, "ShellExecuteW") : NULL;
+    if (!go || !MultiByteToWideChar(CP_UTF8, 0, url, -1, w, 2048)) return false;
+    return (INT_PTR)go(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL) > 32;
+}
 static const arc__platform plat_win32 = { "win32", w_init, w_poll, w_present, w_shutdown, w_time, w_sleep,
-                                          w_set_icon, w_toggle_fullscreen, w_fullscreen, NULL, NULL, NULL, w_mouse_capture, w_mouse_captured, &w_threads, w_key_label, w_mouse_raw, w_set_size, w_display_modes, w_display_current, w_fullscreen_mode, w_set_vsync, w_pad_rumble };
+                                          w_set_icon, w_toggle_fullscreen, w_fullscreen, NULL, NULL, NULL, w_mouse_capture, w_mouse_captured, &w_threads, w_key_label, w_mouse_raw, w_set_size, w_display_modes, w_display_current, w_fullscreen_mode, w_set_vsync, w_pad_rumble, w_open_url };
 
 int main(int argc, char **argv) {
     /* make stdout line-buffered so agents see ARC lines immediately even when piped */
