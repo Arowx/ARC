@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.65"
-#define ARC_VERSION_NUM 1065  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.66"
+#define ARC_VERSION_NUM 1066  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_VEHICLE_DRIFT  1066  /* arc_vehicle_desc.drift, arc_vehicle_state.drift */
 #define ARC_HAS_VEHICLE_STABILITY 1065  /* arc_vehicle_desc.stability */
 #define ARC_HAS_ROOT_MOTION    1064  /* arc_anim_root_motion, arc_animator.travel, arc_anim_walk_speed, arc_anim_add_clips */
 #define ARC_HAS_MORPHS         1064  /* arc_mesh_set_morph: faces; arc_mesh_copy */
@@ -2664,6 +2665,9 @@ ARC_API void arc_physics_wake(arc_physics w, int body);
    - Everything left at 0 gives an easy car: the engine and the brakes never ask more than the tyres hold (.no_assist lets them:
      wheelspin and locked wheels), and at speed the front wheels turn no further than is useful, and a slide
      is caught (.stability, 0.10.65). The handbrake breaks the back loose.
+   - Drifting (0.10.66): the handbrake in a bend with the throttle down starts it, the throttle keeps it going (let go and it straightens).
+     Steering into the bend takes the back further round, no steering brings it in, steering against swings it to the other side. .drift
+     sets how far; .drift in arc_physics_vehicle says how far it is now.
    - It tips over in bends? Lower the body's shape (its centre of mass), widen the wheels, or lower .roll or .grip.
    - The wheels touch only the ground under them: let the body's shape reach round them, clear of the ground, or they poke into walls.
    - Mud, ice, a kerb of grass: arc_physics_wheel_grip each tick, from where arc_physics_wheel says the wheel stands. */
@@ -2690,7 +2694,8 @@ typedef struct {
     float roll;               /* how much it leans in bends: 1 = as in life, near 0 = flat (0 = 0.4) */
     bool no_assist;
     uint32_t mask;            /* layers the wheels stand on (0 = all) */
-    float stability;          /* 0.10.65 catches a slide before it becomes a spin, except on the handbrake: 0 = 1, 0.3 for drifting, below 0 = not at all (nor with .no_assist) */
+    float stability;          /* 0.10.65 catches a slide before it becomes a spin, except on the handbrake and in a drift: 0 = 1, less is looser, below 0 = not at all (nor with .no_assist) */
+    float drift;              /* 0.10.66 how far round the back goes in a drift, radians (0 = 0.65, below 0 = no drifting) */
 } arc_vehicle_desc;
 typedef struct {
     int body, wheels, on_ground;   /* on_ground: how many wheels */
@@ -2698,6 +2703,7 @@ typedef struct {
     float slip;               /* m/s, the most any tyre slides over the ground: over 2 or so it squeals */
     float revs; int gear;     /* 0..1 and 1..5 (-1 reverse), for the engine's sound and a dial */
     float upright;            /* 1 on its wheels, 0 on its side, -1 on its roof */
+    float drift;              /* 0.10.66 how far sideways it is while drifting, radians, right bend positive (0 = not drifting): for scores, smoke */
 } arc_vehicle_state;
 typedef struct {
     bool on_ground; int body;  /* the body it stands on (0 = the ground) */

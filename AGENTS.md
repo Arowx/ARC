@@ -545,7 +545,9 @@ stands (so `y` sets the ride height), +x is the left side; its mesh has the axle
 `arc_physics_wheel_matrix`. Start with the zeros and change one number at a time: `top_speed`, `pull` and `power` for the engine, `grip`
 for how much it slides, `spring` and `travel` for soft or hard. Tips over: lower the body shape or widen the wheels first.
 Keep the body's shape clear of the ground and round the wheels. Surfaces: `arc_physics_wheel_grip` per wheel each tick.
-Slides are caught before they become spins (`.stability`, 0.10.65); 0.3 for a drifting game, below 0 for none. In tests look at `arc_physics_vehicle(...)`: `speed`, `on_ground`, `upright`. For kart racing on flat tracks
+Slides are caught before they become spins (`.stability`, 0.10.65: less is looser, below 0 none). Drifting
+(0.10.66) starts with the handbrake in a bend under throttle and lasts while the throttle is held; `.drift` is the angle, and in
+`arc_physics_vehicle` the angle now, for scores. In tests look at `arc_physics_vehicle(...)`: `speed`, `on_ground`, `upright`. For kart racing on flat tracks
 `templates/racer` (no physics world) is simpler.
 
 Joints (0.9.7): `arc_physics_add_joint` with `ARC_JOINT_HINGE` (doors, wheels, levers: an axis, optional `limit` and

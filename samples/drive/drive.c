@@ -234,7 +234,8 @@ static void draw(float alpha) {
     arc_draw_particles(); if (G.debug) arc_physics_draw(phys, 0x40FF80);
     float y = (float)arc_height() - 74; arc_draw_textf(24, y, 6, 0xFFFFFF, "%.0f", fabsf(st.speed) * 3.6f); arc_draw_textf(190, y + 26, 2, 0xE0E8F0, "km/h  %s", st.gear < 0 ? "R" : arc_fmt("%d", st.gear));
     arc_draw_rect(190, y + 8, 160, 10, 0x60000000); arc_draw_rect(190, y + 8, 160 * st.revs, 10, st.revs > 0.9f ? 0xFFFF5030 : 0xFFFFC040);
-    arc_draw_text(16, 14, 2, 0xFFFFFF, arc_fmt("%s     WASD drive   SPACE handbrake", KIND[G.now].name));
+    arc_draw_text(16, 14, 2, 0xFFFFFF, arc_fmt("%s     WASD drive   SPACE handbrake   DRIFT: tap it in a bend, stay on the throttle", KIND[G.now].name));
+    if (st.drift != 0) arc_draw_textf(24, (float)arc_height() - 128, 4, 0xFFD040, "DRIFT %.0f", fabsf(st.drift) * 57.3f);
     arc_draw_text(16, 36, 2, 0xD8E4F0, "1 2 3 car, truck, buggy   R back on its wheels   C camera   F1 physics");
 }
 static void dump(arc_json *j) {
