@@ -44,6 +44,18 @@ static const bench_case CASES[] = {
     { "cpu", "physics, 600 boxes", { .bodies = 600 } },
     { "cpu", "5,000 sprites", { .sprites = 5000 } },
     { "all", "everything at once", { .sun = 1, .slices = 3, .soft = 1, .lamps = 32, .shadow_lamps = 2, .linear = true, .haze = true, .water = true, .ssao = 0.6f, .bloom = true, .taa = true, .people = 30, .particles = 3000, .occlude = true } },
+    { "all", "all but haze", { .sun = 1, .slices = 3, .soft = 1, .lamps = 32, .shadow_lamps = 2, .linear = true, .water = true, .ssao = 0.6f, .bloom = true, .taa = true, .people = 30, .particles = 3000, .occlude = true } },
+    { "all", "all but sun shadow", { .lamps = 32, .shadow_lamps = 2, .linear = true, .haze = true, .water = true, .ssao = 0.6f, .bloom = true, .taa = true, .people = 30, .particles = 3000, .occlude = true } },
+    { "all", "all but lamps", { .sun = 1, .slices = 3, .soft = 1, .linear = true, .haze = true, .water = true, .ssao = 0.6f, .bloom = true, .taa = true, .people = 30, .particles = 3000, .occlude = true } },
+    { "all", "all but lamp shadows", { .sun = 1, .slices = 3, .soft = 1, .lamps = 32, .linear = true, .haze = true, .water = true, .ssao = 0.6f, .bloom = true, .taa = true, .people = 30, .particles = 3000, .occlude = true } },
+    { "all", "all but people", { .sun = 1, .slices = 3, .soft = 1, .lamps = 32, .shadow_lamps = 2, .linear = true, .haze = true, .water = true, .ssao = 0.6f, .bloom = true, .taa = true, .particles = 3000, .occlude = true } },
+    { "all", "all but water", { .sun = 1, .slices = 3, .soft = 1, .lamps = 32, .shadow_lamps = 2, .linear = true, .haze = true, .ssao = 0.6f, .bloom = true, .taa = true, .people = 30, .particles = 3000, .occlude = true } },
+    { "all", "all but ambient occlusion", { .sun = 1, .slices = 3, .soft = 1, .lamps = 32, .shadow_lamps = 2, .linear = true, .haze = true, .water = true, .bloom = true, .taa = true, .people = 30, .particles = 3000, .occlude = true } },
+    { "all", "all but bloom", { .sun = 1, .slices = 3, .soft = 1, .lamps = 32, .shadow_lamps = 2, .linear = true, .haze = true, .water = true, .ssao = 0.6f, .taa = true, .people = 30, .particles = 3000, .occlude = true } },
+    { "all", "all but taa", { .sun = 1, .slices = 3, .soft = 1, .lamps = 32, .shadow_lamps = 2, .linear = true, .haze = true, .water = true, .ssao = 0.6f, .bloom = true, .people = 30, .particles = 3000, .occlude = true } },
+    { "all", "all but particles", { .sun = 1, .slices = 3, .soft = 1, .lamps = 32, .shadow_lamps = 2, .linear = true, .haze = true, .water = true, .ssao = 0.6f, .bloom = true, .taa = true, .people = 30, .occlude = true } },
+    { "all", "all but linear light", { .sun = 1, .slices = 3, .soft = 1, .lamps = 32, .shadow_lamps = 2, .haze = true, .water = true, .ssao = 0.6f, .bloom = true, .taa = true, .people = 30, .particles = 3000, .occlude = true } },
+    { "all", "all but hiding", { .sun = 1, .slices = 3, .soft = 1, .lamps = 32, .shadow_lamps = 2, .linear = true, .haze = true, .water = true, .ssao = 0.6f, .bloom = true, .taa = true, .people = 30, .particles = 3000 } },
 };
 #define NC ((int)(sizeof CASES / sizeof CASES[0]))
 static int WARM = 24;
@@ -88,6 +100,7 @@ static void init(void) {
     arc_set_gpu_timing(true);
 }
 static bool chosen(const char *group, const char *name) {
+    if (arc_arg_flag("bench-short") && !strncmp(name, "all but ", 8) && strcmp(name, "all but haze")) return false;   /* (the test suite) */
     if (!only || !*only) return true;
     char b[256]; snprintf(b, sizeof b, "%s", only); for (char *w = strtok(b, ","); w; w = strtok(NULL, ",")) if (!strcmp(group, w) || strstr(name, w)) return true;
     return false;

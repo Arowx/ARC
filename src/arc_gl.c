@@ -261,11 +261,12 @@ static const char *MESH_FS =
     "  for (int k = 0; k < 64; k++) {\n"
     "    if (k >= cnt) break;\n"
     "    int at = first + k, li = int(texelFetch(u_ltile, ivec2((at >> 2) & 63, at >> 8), 0)[at & 3]);\n"
-    "    vec4 a = lt_get(li, 0), b = lt_get(li, 1), c = lt_get(li, 2);\n"
+    "    vec4 a = lt_get(li, 0);\n"
     "    vec3 Lv = a.xyz - wp; float d2 = dot(Lv, Lv), x = d2 * abs(a.w), q = clamp(1.0 - (a.w < 0.0 ? x * x : x), 0.0, 1.0);\n"
     "    if (q <= 0.0) continue;\n"
     "    vec3 L = Lv / sqrt(max(d2, 1e-12)); float NdotL = max(dot(n, L), 0.0);\n"
     "    if (NdotL <= 0.0) continue;\n"
+    "    vec4 b = lt_get(li, 1), c = lt_get(li, 2);\n"   /* (0.10.72: only for a lamp that reaches it) */
     "    float t = clamp((-dot(L, c.xyz) - c.w) / (b.w - c.w), 0.0, 1.0);\n"
     "    float w = q * q * t * t * (3.0 - 2.0 * t); if (a.w < 0.0) w /= d2 + 0.04;\n"   /* 0.10.47 arc__lt_fade */
     "    if (u_lsh > 0) { vec4 s4 = lt_get(li, 3); if (s4.x >= 0.0 && int(s4.x) < u_lsh) { w *= lsh_vis(a, b, c, s4, wp, g_sn); if (w <= 0.0) continue; } }\n"

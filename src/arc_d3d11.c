@@ -80,11 +80,12 @@ static const char *HLSL =
     "  [loop] for (int k = 0; k < 64; k++) {\n"
     "    if (k >= cnt) break;\n"
     "    int at = first + k, li = (int)lidx.Load(int3(at & 255, at >> 8, 0));\n"
-    "    float4 a = ltex.Load(int3(0, li, 0)), b = ltex.Load(int3(1, li, 0)), c = ltex.Load(int3(2, li, 0));\n"
+    "    float4 a = ltex.Load(int3(0, li, 0));\n"
     "    float3 Lv = a.xyz - wp; float d2 = dot(Lv, Lv), x = d2 * abs(a.w), q = saturate(1.0 - (a.w < 0.0 ? x * x : x));\n"
     "    if (q <= 0.0) continue;\n"
     "    float3 L = Lv / sqrt(max(d2, 1e-12)); float NdotL = max(dot(n, L), 0.0);\n"
     "    if (NdotL <= 0.0) continue;\n"
+    "    float4 b = ltex.Load(int3(1, li, 0)), c = ltex.Load(int3(2, li, 0));\n"   /* (0.10.72: only for a lamp that reaches it) */
     "    float t = saturate((-dot(L, c.xyz) - c.w) / (b.w - c.w));\n"
     "    float w = q * q * t * t * (3.0 - 2.0 * t); if (a.w < 0.0) w /= d2 + 0.04;\n"   /* 0.10.47 arc__lt_fade */
     "    if (nlt.y > 0.5) { float4 s4 = ltex.Load(int3(3, li, 0)); if (s4.x >= 0.0 && s4.x + 0.5 < nlt.y) { w *= lsh_vis(a, b, c, s4, wp, g_sn); if (w <= 0.0) continue; } }\n"

@@ -1389,18 +1389,23 @@ static void hz_march(const arc__frame_data *f, const arc__pass *P, int hx, int h
     float dep = S.depth[(size_t)fy * S.cw + fx]; bool scene = P->zrev ? dep > 0 : dep < 1;
     arc_v3 O = hz_unp(P->ivp, nx, ny, P->zrev ? 1.0f : -1.0f), D = arc_v3_norm(arc_v3_sub(hz_unp(P->ivp, nx, ny, 0), O)); float len = hz[3];
     if (scene) len = arc_minf(len, arc_maxf(arc_v3_dot(arc_v3_sub(hz_unp(P->ivp, nx, ny, hz_ndc(P, dep)), O), D), 0));
-    int xy = hx ^ hy, N = (int)hz[13]; float off = ((float)((xy & 1) * 8 + (hy & 1) * 4 + (xy & 2) + ((hy & 2) >> 1)) + 0.5f) / 16.0f, ds = len / (float)N, T = 1, sm[3] = { 0, 0, 0 };
+    int xy = hx ^ hy, N = (int)hz[13]; float off = ((float)((xy & 1) * 8 + (hy & 1) * 4 + (xy & 2) + ((hy & 2) >> 1)) + 0.5f) / 16.0f, ds = len / (float)N, T = 1, sm[3] = { 0, 0, 0 }, W[64];
     float sp = hz[7] * hz_ph(hz[12], D.x * P->light_dir[0] + D.y * P->light_dir[1] + D.z * P->light_dir[2]); const uint8_t *idx = NULL; int cnt = 0;
     if (P->nlights > 0 && P->lt_tiles >= 0 && f->lights && f->light_tiles && hz[11] > 0) {
         int tx = arc_clampi((int)floorf((nx * 0.5f + 0.5f) * ARC__LT_TX), 0, ARC__LT_TX - 1), ty = arc_clampi((int)floorf((ny * 0.5f + 0.5f) * ARC__LT_TY), 0, ARC__LT_TY - 1);
-        uint32_t e = f->light_tiles[P->lt_tiles + ty * ARC__LT_TX + tx]; idx = f->light_index + P->lt_idx + (e >> 8); cnt = arc_mini((int)(e & 255u), 24);
+        uint32_t e = f->light_tiles[P->lt_tiles + ty * ARC__LT_TX + tx]; idx = f->light_index + P->lt_idx + (e >> 8); cnt = (int)(e & 255u);
     }
     for (int k = 0; k < N; k++) {
         arc_v3 p = arc_v3_madd(O, D, ((float)k + off) * ds); float tr = expf(-hz_den(hz, p) * ds), L[3] = { hz[8], hz[9], hz[10] };
         if (hz[7] > 0) { float v = sp * hz_sun(P, p); for (int i = 0; i < 3; i++) L[i] += P->mlight[i] * v; }
-        for (int j = 0; j < cnt; j++) hz_lamp(P, f->lights + (size_t)idx[j] * ARC__LT_FLOATS, p, D, L);
-        for (int i = 0; i < 3; i++) sm[i] += T * (1 - tr) * L[i];
+        W[k] = T * (1 - tr); for (int i = 0; i < 3; i++) sm[i] += W[k] * L[i];
         T *= tr;
+    }
+    for (int j = 0; j < cnt; j++) {   /* 0.10.72: a lamp at a time, only the steps inside its reach */
+        const float *q = f->lights + (size_t)idx[j] * ARC__LT_FLOATS; arc_v3 to = arc_v3_make(q[0] - O.x, q[1] - O.y, q[2] - O.z); float mid = arc_v3_dot(to, D), h = 1.0f / fabsf(q[3]) - (arc_v3_dot(to, to) - mid * mid);
+        if (h <= 0) continue;
+        h = sqrtf(h); float di = arc_maxf(ds, 1e-9f); int k1 = (int)arc_minf(floorf((mid + h) / di - off), (float)(N - 1)), k0 = (int)arc_clampf(ceilf((mid - h) / di - off), 0, 64);
+        for (int k = k0; k <= k1; k++) { float L[3] = { 0, 0, 0 }; hz_lamp(P, q, arc_v3_madd(O, D, ((float)k + off) * ds), D, L); for (int i = 0; i < 3; i++) sm[i] += W[k] * L[i]; }
     }
     for (int i = 0; i < 3; i++) o[i] = sm[i] * hz[4 + i];
     o[3] = T;

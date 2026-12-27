@@ -377,8 +377,7 @@ typedef struct {
     "  float zf = 1.0 / sqrt(abs(a.w)); float zr = max(z - 2.0 * t * z * tx, zn); float rf = zf / (zf - zn) * (1.0 - zn / zr);\n" \
     "  u = clamp(u, 1.5 * tx, 1.0 - 1.5 * tx); v = clamp(v, 1.5 * tx, 1.0 - 1.5 * tx);\n" \
     "  return HZ_LCMP(vec2((face + u) / 6.0, (s.x + v) / 4.0), rf);\n}\n" \
-    "vec3 hz_lamp(vec3 p, vec3 D, int li) {\n" \
-    "  vec4 a = HZ_LT(li, 0); vec4 b = HZ_LT(li, 1); vec4 c = HZ_LT(li, 2); vec4 s = HZ_LT(li, 3);\n" \
+    "vec3 hz_lamp(vec3 p, vec3 D, vec4 a, vec4 b, vec4 c, vec4 s) {\n" \
     "  vec3 Lv = a.xyz - p; float d2 = dot(Lv, Lv); float x = d2 * abs(a.w); float q = clamp(1.0 - (a.w < 0.0 ? x * x : x), 0.0, 1.0);\n" \
     "  vec3 L = Lv / sqrt(max(d2, 1e-12)); float t = clamp((-dot(L, c.xyz) - c.w) / (b.w - c.w), 0.0, 1.0);\n" \
     "  float w = q * q * t * t * (3.0 - 2.0 * t); if (a.w < 0.0) w /= d2 + 0.25;\n" \
@@ -392,13 +391,19 @@ typedef struct {
     "  if (scene) len = min(len, max(dot(hz_unp(nd, dep * 2.0 - 1.0) - O, D), 0.0));\n" \
     "  int xy = hp.x ^ hp.y; float off = (float((xy & 1) * 8 + (hp.y & 1) * 4 + (xy & 2) + ((hp.y & 2) >> 1)) + 0.5) / 16.0;\n" \
     "  float ds = len / hz[3].y; vec3 S = vec3(0.0, 0.0, 0.0); float T = 1.0; vec3 sun = mlc.rgb * (hz[1].w * hz_ph(dot(D, ld.xyz)));\n" \
-    "  int first = 0; int cnt = 0;\n" \
-    "  if (hz[7].w > 0.5 && hz[2].w > 0.0) { uint e = HZ_TILE(clamp(int(floor((nd.x * 0.5 + 0.5) * 16.0)), 0, 15), clamp(int(floor((nd.y * 0.5 + 0.5) * 9.0)), 0, 8)); first = int(e >> 8u); cnt = min(int(e & 255u), 24); }\n" \
+    "  int first = 0; int cnt = 0; float W[64];\n" \
+    "  if (hz[7].w > 0.5 && hz[2].w > 0.0) { uint e = HZ_TILE(clamp(int(floor((nd.x * 0.5 + 0.5) * 16.0)), 0, 15), clamp(int(floor((nd.y * 0.5 + 0.5) * 9.0)), 0, 8)); first = int(e >> 8u); cnt = int(e & 255u); }\n" \
     "  HZ_LOOP for (int k = 0; k < 64; k++) { if (float(k) >= hz[3].y) break;\n" \
     "    vec3 p = O + D * ((float(k) + off) * ds); float tr = exp(-hz_den(p) * ds); vec3 L = hz[2].rgb;\n" \
     "    if (hz[1].w > 0.0) L += sun * hz_sun(p);\n" \
-    "    HZ_LOOP for (int j = 0; j < 24; j++) { if (j >= cnt) break; L += hz_lamp(p, D, HZ_IDX(first + j)) * hz[2].w; }\n" \
-    "    S += T * (1.0 - tr) * L; T *= tr; }\n" \
+    "    W[k] = T * (1.0 - tr); S += W[k] * L; T *= tr; }\n" \
+    /* 0.10.72 a lamp at a time, and only the steps inside its reach: most lamps of a tile are off most of the ray */ \
+    "  HZ_LOOP for (int j = 0; j < 64; j++) { if (j >= cnt) break;\n" \
+    "    int li = HZ_IDX(first + j); vec4 a = HZ_LT(li, 0); vec3 to = a.xyz - O; float mid = dot(to, D); float hh = 1.0 / abs(a.w) - (dot(to, to) - mid * mid);\n" \
+    "    if (hh > 0.0) { float hw = sqrt(hh); float di = max(ds, 1e-9); int k1 = int(min(floor((mid + hw) / di - off), hz[3].y - 1.0)); int k0 = int(clamp(ceil((mid - hw) / di - off), 0.0, 64.0));\n" \
+    "      if (k0 <= k1) { vec4 b = HZ_LT(li, 1); vec4 c = HZ_LT(li, 2); vec4 s = HZ_LT(li, 3); vec3 G = vec3(0.0, 0.0, 0.0);\n" \
+    "        HZ_LOOP for (int k = k0; k <= k1; k++) G += hz_lamp(O + D * ((float(k) + off) * ds), D, a, b, c, s) * W[k];\n" \
+    "        S += G * hz[2].w; } } }\n" \
     "  return vec4(S * hz[1].rgb, T);\n}\n" \
     "float hz_lin(float dep) { float z = dep * 2.0 - 1.0; return hz[5].z > 0.5 ? min(1.0 / max(hz[5].x * z + hz[5].y, 1e-9), hz[0].w) : z * hz[5].w; }\n" \
     "vec4 hz_join(ivec2 q) {\n" \
@@ -860,6 +865,7 @@ extern const arc__backend *arc__gfx;     /* active render backend */
 void arc__spatial_stats_line(void);       /* 0.10.34 `stats` */
 extern int arc__max_inst;                /* 0.10.29 mesh instances a frame (arc_app.max_instances) */
 extern bool arc__taa_live;               /* 0.10.69 every frame is drawn, so pictures can be joined (a window, or --render-all) */
+extern int arc__lamp_tiles;
 bool arc__inverse_d(const float *m, double *out);   /* 0.10.69 a 4 x 4 matrix's inverse, in doubles; false: it has none */
 double arc__seconds(void); float arc__prof_ms(const char *zone);   /* 0.10.69 for bench/bench.c: the clock; a profiler zone's time in the last frame */
 extern bool arc__gpu_timing; extern float arc__gpu_ms; extern char arc__gpu_name[128];   /* 0.10.69 set by the GPU backends */

@@ -2,6 +2,14 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.72 — 27 Dec 2026: many lamps, and haze with lamps, cost less
+
+- **Haze with many lamps is several times faster.** It worked out every lamp at every step along every ray; now each lamp only at the steps inside its reach.
+  Here (OpenGL on a processor, no graphics card) haze in the benchmark's "everything at once" went from 676 to about 150-220 ms. The picture is the same.
+- **Lamps behind the camera cost nothing now.** A lamp whose reach came anywhere behind the camera was put on every tile of the screen, even one wholly
+  behind you; now only where it can light something. Haze also shows all of a tile's lamps, not just the first 24.
+- `build.bat bench` ends with a new table: with everything on, what leaving each feature out saves. That is how this was found.
+
 ## 0.10.71 — 27 Dec 2026: parallax mapping, textures with real depth
 
 - **Parallax mapping:** give a texture a height map and its relief has depth as you move past it: mortar sinks in, cobbles stand up and hide what lies

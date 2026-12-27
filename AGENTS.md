@@ -537,8 +537,8 @@ view. What still counts: each point lamp with shadows draws six faces, so keep r
 
 3D games: `arc_post.taa = true` (not with `fxaa` or `msaa`). Thin wires against the sky matter most and memory is no worry: `.msaa = 4` instead. 2D and
 pixel art: neither. One headless `shot` shows a frame without taa; pictures of it need `--render-all`. After a cut to another camera it settles in about
-8 frames by itself. `build.bat bench --only aa` compares them on the machine at hand; run `build.bat bench --note "before"` and again after a change to
-the engine. In a game look at `stats.gpu_ms` (`arc_set_gpu_timing(true)`, or the FPS overlay): `frame_ms` also waits for the screen.
+8 frames by itself. `build.bat bench --only aa` compares them on the machine at hand, `build.bat bench --only all` shows what each
+feature costs when all are on (0.10.72); run `build.bat bench --note "before"` and again after a change to the engine. In a game look at `stats.gpu_ms` (`arc_set_gpu_timing(true)`, or the FPS overlay): `frame_ms` also waits for the screen.
 
 ## Physics (0.9.4)
 
