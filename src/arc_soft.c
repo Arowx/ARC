@@ -1467,8 +1467,8 @@ static void shadow_cascade(const arc__frame_data *f, const arc__pass *P, int ci,
     arc_m4 svp; memcpy(svp.m, P->shadow_n > 1 ? P->shadow_cvp + ci * 16 : P->shadow_vp, sizeof svp.m);
     S.sx0 = (int)(P->shadow_cp[ci * 4 + 2] * (float)S.sres + 0.5f); S.sy0 = (int)(P->shadow_cp[ci * 4 + 3] * (float)S.sres + 0.5f); S.scn = n;
     if (P->shadow_n <= 1) S.sx0 = S.sy0 = 0;
-    for (int bi = P->mb_first; bi < P->mb_first + P->mb_count; bi++) {
-        const arc__mesh_batch *mb = &f->mesh_batches[bi]; const arc__mesh_rec *M = &arc__meshes[mb->mesh];
+    for (int bi = arc__shadow_first(P, ci); bi < arc__shadow_end(P, ci); bi++) {
+        const arc__mesh_batch sb = arc__shadow_batch(f, P, bi), *mb = &sb; const arc__mesh_rec *M = &arc__meshes[mb->mesh];
         if (!M->used || M->no_shadow || !M->v || mb->blend || mb->depth) continue;
         const arc__tex_rec *tex = (M->texture && arc__textures[M->texture].used && !M->layers_tex) ? &arc__textures[M->texture] : NULL;   /* (0.9.6 a splat map is no cut-out) */
         if (M->vcount > tv_cap) { tv_cap = M->vcount; tv = (float *)realloc(tv, sizeof(float) * 8 * (size_t)tv_cap); }
@@ -1531,8 +1531,8 @@ static void lshadow_pass(const arc__frame_data *f, const arc__pass *P) {
     for (int sl = 0; sl < P->lsh_n; sl++) for (int fi = 0; fi < f->lsh_faces[sl]; fi++) {
         arc_m4 svp; memcpy(svp.m, f->lsh_vp + (sl * 6 + fi) * 16, sizeof svp.m);
         S.sx0 = fi * r; S.sy0 = sl * r;
-        for (int bi = P->mb_first; bi < P->mb_first + P->mb_count; bi++) {
-            const arc__mesh_batch *mb = &f->mesh_batches[bi]; const arc__mesh_rec *M = &arc__meshes[mb->mesh];
+        for (int bi = arc__shadow_first(P, 3 + sl * 6 + fi); bi < arc__shadow_end(P, 3 + sl * 6 + fi); bi++) {
+            const arc__mesh_batch sb = arc__shadow_batch(f, P, bi), *mb = &sb; const arc__mesh_rec *M = &arc__meshes[mb->mesh];
             if (!M->used || M->no_shadow || !M->v || mb->blend || mb->depth) continue;
             g_lsh_tex = (M->texture && arc__textures[M->texture].used && !M->layers_tex) ? &arc__textures[M->texture] : NULL;
             if (M->vcount > cv_cap) { cv_cap = M->vcount; cv = (float *)realloc(cv, sizeof(float) * 9 * (size_t)cv_cap); }

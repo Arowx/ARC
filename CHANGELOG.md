@@ -2,6 +2,13 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.68 — 27 Dec 2026: shadow culling
+
+- **Shadow maps draw only what can cast into the picture**, by itself, for the sun (each slice) and for lamps (each face): a mesh outside
+  that part of the map is skipped, and so is one whose shadow falls nowhere in view. A lamp whose reach is out of view draws no shadow map.
+  The picture is the same; in test scenes with a sun and lamps nine in ten shadow draws go.
+- `stats.shadow_casters`, `stats.shadow_skipped`, also printed by `cull`; `cull off` draws everything, to compare.
+
 ## 0.10.67 — 27 Dec 2026: culling
 
 - **What is outside the view is no longer sent to the graphics card**, by itself, for every mesh, posed ones too. Things left out still

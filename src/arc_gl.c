@@ -1465,8 +1465,8 @@ static void gl_shadow_pass(const arc__frame_data *f, const arc__pass *P) {
     if (P->shadow_n > 1) glViewport((GLint)(P->shadow_cp[ci * 4 + 2] * (float)atlas + 0.5f), (GLint)(P->shadow_cp[ci * 4 + 3] * (float)atlas + 0.5f), P->shadow_res, P->shadow_res);
     const float *svp = P->shadow_n > 1 ? P->shadow_cvp + ci * 16 : P->shadow_vp; uint32_t now = 0;
     glUniformMatrix4fv(GL.us_vp, 1, GL_FALSE, svp);
-    for (int b = P->mb_first; b < P->mb_first + P->mb_count; b++) {
-        const arc__mesh_batch *mb = &f->mesh_batches[b]; gl_mesh *m = &GL.meshes[mb->mesh];
+    for (int b = arc__shadow_first(P, ci); b < arc__shadow_end(P, ci); b++) {
+        const arc__mesh_batch sb = arc__shadow_batch(f, P, b), *mb = &sb;   /* 0.10.68 */ gl_mesh *m = &GL.meshes[mb->mesh];
         const arc__mesh_rec *M = &arc__meshes[mb->mesh];
         if (!m->vao || M->no_shadow || mb->blend || mb->depth) continue;
         uint32_t tex = M->texture && GL.tex[M->texture] && !M->layers_tex ? M->texture : 1;   /* (0.9.6 a splat map is no cut-out) */
@@ -1510,8 +1510,8 @@ static void gl_lshadow_pass(const arc__frame_data *f, const arc__pass *P) {
         glViewport(fi * r, sl * r, r, r);
         const float *svp = f->lsh_vp + (sl * 6 + fi) * 16; uint32_t now = 0;
         glUniformMatrix4fv(GL.us_vp, 1, GL_FALSE, svp);
-        for (int b = P->mb_first; b < P->mb_first + P->mb_count; b++) {
-            const arc__mesh_batch *mb = &f->mesh_batches[b]; gl_mesh *m = &GL.meshes[mb->mesh];
+        for (int b = arc__shadow_first(P, 3 + sl * 6 + fi); b < arc__shadow_end(P, 3 + sl * 6 + fi); b++) {
+            const arc__mesh_batch sb = arc__shadow_batch(f, P, b), *mb = &sb;   /* 0.10.68 */ gl_mesh *m = &GL.meshes[mb->mesh];
             const arc__mesh_rec *M = &arc__meshes[mb->mesh];
             if (!m->vao || M->no_shadow || mb->blend || mb->depth) continue;
             uint32_t tex = M->texture && GL.tex[M->texture] && !M->layers_tex ? M->texture : 1;   /* (0.9.6 a splat map is no cut-out) */

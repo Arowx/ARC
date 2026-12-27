@@ -92,7 +92,7 @@ static struct {
     uint8_t *lt_idx; int lt_nidx, lt_cidx;                               /* light lists */
     /* per-frame lists */
     float *bones; int bone_count;
-    raw_instance *raw; int raw_count, raw_cap;   /* 0.10.29 raw_cap: room in raw / sorted (grows up to arc__max_inst) */
+    raw_instance *raw; int raw_count, raw_cap, sorted_cap;   /* (0.10.68 sorted has shadow casters' copies behind the rest) */   /* 0.10.29 raw_cap: room in raw / sorted (grows up to arc__max_inst) */
     arc__instance *sorted; arc__mesh_batch *mesh_batches; int mesh_batch_count;
     int *mesh_counts;
     arc_vertex *imm; int imm_count;
@@ -378,7 +378,7 @@ bool arc__gfx_init(const arc__backend *backend, int w, int h) {
     if (arc__max_inst > ARC__MAX_INSTANCES_TOP) arc__max_inst = ARC__MAX_INSTANCES_TOP;
     R.raw_cap = ARC__MAX_INSTANCES;   /* (grown on demand: inst_room) */
     R.raw = (raw_instance *)arc__xalloc(sizeof(raw_instance) * (size_t)R.raw_cap);
-    R.sorted = (arc__instance *)arc__xalloc(sizeof(arc__instance) * (size_t)R.raw_cap);
+    R.sorted = (arc__instance *)arc__xalloc(sizeof(arc__instance) * (size_t)R.raw_cap); R.sorted_cap = R.raw_cap;
     R.mesh_batches = (arc__mesh_batch *)arc__xalloc(sizeof(arc__mesh_batch) * ARC__MAX_BATCHES3D);
     R.mesh_counts = (int *)arc__xalloc(sizeof(int) * ARC__MAX_MESHES * 2);
     R.imm = (arc_vertex *)arc__xalloc(sizeof(arc_vertex) * ARC__MAX_IMM);
@@ -2261,9 +2261,12 @@ static bool inst_room(int k) {
     raw_instance *nr = (raw_instance *)realloc(R.raw, sizeof(raw_instance) * (size_t)want);
     if (!nr) return false;
     R.raw = nr;
-    arc__instance *ns = (arc__instance *)realloc(R.sorted, sizeof(arc__instance) * (size_t)want);
-    if (!ns) return false;
-    R.sorted = ns; R.raw_cap = (int)want;
+    if (want > R.sorted_cap) {
+        arc__instance *ns = (arc__instance *)realloc(R.sorted, sizeof(arc__instance) * (size_t)want);
+        if (!ns) return false;
+        R.sorted = ns; R.sorted_cap = (int)want;
+    }
+    R.raw_cap = (int)want;
     printf("ARC log mesh instances: room grown to %d a frame (arc_app.max_instances %d)\n", R.raw_cap, arc__max_inst); fflush(stdout);
     return true;
 }
@@ -3634,7 +3637,8 @@ static void gfx_end_mode(int mode) {
     arc__frame_data f; memset(&f, 0, sizeof f);
     f.width = R.w; f.height = R.h;
     f.passes = R.passes; f.pass_count = R.pass_count;
-    f.instances = R.sorted; f.instance_count = R.raw_count;
+    shadow_lists();   /* 0.10.68 */
+    f.instances = R.sorted; f.instance_count = R.raw_count + SHC.extra; f.sdraws = SHC.d;
     f.mesh_batches = R.mesh_batches; f.mesh_batch_count = nb; f.pats = R.pats; f.pat_count = R.npats; f.glows = R.glows; f.glow_count = R.nglows; f.shads = R.shads; f.shad_count = R.nshads;
     f.imm = R.imm; f.imm_count = R.imm_count;
     f.lines = R.lines; f.line_vertex_count = R.line_count;
@@ -3665,7 +3669,7 @@ static void gfx_end_mode(int mode) {
     R.stats.lines = R.line_count / 2 + g_lines_thick; R.stats.quads = R.v2_count / 6; R.stats.passes = passes_drawn;
     R.stats.vertices_2d = R.v2_count; R.stats.vertices_2d_max = arc__max_v2;   /* 0.10.13 */
     R.stats.dropped = g_dropped; g_dropped = 0;
-    R.stats.out_of_view = OC.out_n; R.stats.hidden = OC.hid_n; R.stats.culled = g_culled; memcpy(R.stats.lod_instances, g_lod_n, sizeof g_lod_n); R.stats.static_draws = g_static_draws;
+    R.stats.shadow_casters = SHC.cast; R.stats.shadow_skipped = SHC.skip; R.stats.out_of_view = OC.out_n; R.stats.hidden = OC.hid_n; R.stats.culled = g_culled; memcpy(R.stats.lod_instances, g_lod_n, sizeof g_lod_n); R.stats.static_draws = g_static_draws;
     for (int i = 0; i < R.pending_shot_count; i++) { bool ok = arc_screenshot(R.pending_shots[i]); printf(ok ? "ARC ok shot %s\n" : "ARC error shot %s\n", R.pending_shots[i]); }
     R.pending_shot_count = 0;
 }

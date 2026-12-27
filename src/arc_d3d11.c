@@ -1369,8 +1369,8 @@ static void d3d_shadow_pass(const arc__frame_data *f, const arc__pass *P) {
     ID3D11DeviceContext_IASetInputLayout(c, D.il_mesh); ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D11DeviceContext_VSSetShader(c, D.vs_mesh, NULL, 0); ID3D11DeviceContext_PSSetShader(c, D.ps_shadow, NULL, 0);
     ID3D11DeviceContext_RSSetState(c, D.rs_none);
-    for (int b = P->mb_first; b < P->mb_first + P->mb_count; b++) {
-        const arc__mesh_batch *mb = &f->mesh_batches[b]; d3d_mesh *dm = &D.meshes[mb->mesh];
+    for (int b = arc__shadow_first(P, ci); b < arc__shadow_end(P, ci); b++) {
+        const arc__mesh_batch sb = arc__shadow_batch(f, P, b), *mb = &sb;   /* 0.10.68 */ d3d_mesh *dm = &D.meshes[mb->mesh];
         const arc__mesh_rec *M = &arc__meshes[mb->mesh];
         if (!dm->vb || M->no_shadow || mb->blend || mb->depth) continue;
         d3d_tex *t = &D.texs[M->texture && D.texs[M->texture].srv && !M->layers_tex ? M->texture : 1];   /* (0.9.6 a splat map is no cut-out) */
@@ -1420,8 +1420,8 @@ static void d3d_lshadow_pass(const arc__frame_data *f, const arc__pass *P) {
         ID3D11DeviceContext_IASetInputLayout(c, D.il_mesh); ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ID3D11DeviceContext_VSSetShader(c, D.vs_mesh, NULL, 0); ID3D11DeviceContext_PSSetShader(c, D.ps_shadow, NULL, 0);
         ID3D11DeviceContext_RSSetState(c, D.rs_none);
-        for (int b = P->mb_first; b < P->mb_first + P->mb_count; b++) {
-            const arc__mesh_batch *mb = &f->mesh_batches[b]; d3d_mesh *dm = &D.meshes[mb->mesh];
+        for (int b = arc__shadow_first(P, 3 + sl * 6 + fi); b < arc__shadow_end(P, 3 + sl * 6 + fi); b++) {
+            const arc__mesh_batch sb = arc__shadow_batch(f, P, b), *mb = &sb;   /* 0.10.68 */ d3d_mesh *dm = &D.meshes[mb->mesh];
             const arc__mesh_rec *M = &arc__meshes[mb->mesh];
             if (!dm->vb || M->no_shadow || mb->blend || mb->depth) continue;
             d3d_tex *t = &D.texs[M->texture && D.texs[M->texture].srv && !M->layers_tex ? M->texture : 1];   /* (0.9.6 a splat map is no cut-out) */

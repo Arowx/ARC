@@ -1989,7 +1989,7 @@ ARC_API void arc_screenshot_after_frame(const char *path);
 ```c
 ARC_API void arc_sheet_add(arc_mesh mesh, arc_m4 model, const arc_mesh_style *style, const char *label);
 ARC_API int arc_sheet_count(void);    // items registered while collecting
-typedef struct { int draw_calls, instances, triangles, lines, quads, passes; float cpu_ms, frame_ms; float tick_ms; double avg_frame_ms; const char *backend; int dropped; int culled; int lod_instances[4]; int cells_visible; int static_draws; int textures, textures_compressed; long long texture_bytes; int vertices_2d, vertices_2d_max; int out_of_view, hidden; } arc_gfx_stats;
+typedef struct { int draw_calls, instances, triangles, lines, quads, passes; float cpu_ms, frame_ms; float tick_ms; double avg_frame_ms; const char *backend; int dropped; int culled; int lod_instances[4]; int cells_visible; int static_draws; int textures, textures_compressed; long long texture_bytes; int vertices_2d, vertices_2d_max; int out_of_view, hidden; int shadow_casters, shadow_skipped; } arc_gfx_stats;
 ARC_API arc_gfx_stats arc_stats(void);
 ```
 
@@ -2079,7 +2079,9 @@ ARC_API void arc_cells_debug_draw(void);    // the wireframe above, as 3D lines 
    - What is hidden goes by whole meshes: merge a level in pieces (arc_static_set_chunk), not as one.
    - Seen through a gap a pixel or so wide between two walls, what is close behind it may be missing (what lies beyond shows).
    - Not left out: arc_instances buffers, custom vertex shaders, clouds of over 20,000 small meshes.
-   stats.out_of_view and stats.hidden count them; the `cull` command prints them, `cull off` / `view` / `on` switch it to compare.
+   Shadow maps too draw only what matters (0.10.68): a mesh is left out of a sun slice or a lamp's face when it is outside it, or when its
+   shadow falls nowhere in view, and a lamp whose reach is out of view draws no shadows at all.
+   stats.out_of_view and stats.hidden (stats.shadow_casters and shadow_skipped) count them; the `cull` command prints them, `cull off` / `view` / `on` switch it to compare.
 
 ```c
 ARC_API void arc_set_occlusion_culling(bool on);

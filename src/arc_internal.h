@@ -197,6 +197,7 @@ typedef struct {
        +x -x +y -y +z -z, forward F with up (0,1,0) for x and z, (0,0,1) for y; spots one face along dir with up
        (0,1,0), or (1,0,0) when dir is nearly vertical; right R = normalize(cross(F, up)), up' = cross(R, F). */
     int lsh_n;
+    int sh_cull, sd[3 + ARC__MAX_SHADOW_LIGHTS * 6 + 1];   /* 0.10.68 sh_cull: a shadow view's draws are arc__frame_data.sdraws[sd[v] .. sd[v + 1]); v = the sun's slice, or 3 + slot * 6 + face. 0: all of mb_count */
     float time;   /* seconds (wrapped at 1000): hologram lines */
     /* mesh batches: mb_count drawn before immediate triangles and lines (background layer, solid meshes), then
        tb_count after them (see-through/additive sorted back to front, then the overlay layer) */
@@ -383,6 +384,7 @@ static inline int arc__water_covers(const arc__pass *P, int si, float out[24]) {
    scaled by what the mirror picture, flash, mask and fog leave of it; blended things move it toward 1 by their alpha.
    In the composite: scene *= 1 + (ao - 1) * ssao * alpha. Otherwise the alpha is 1 and not read. */
 #define ARC__BLOOM_LEVELS 5
+typedef struct { int batch, first, count; } arc__sdraw;   /* 0.10.68 one draw into a shadow map */
 #define ARC__TILT_LEVELS 4
 typedef struct {
     int width, height;                       /* the screen */
@@ -401,10 +403,18 @@ typedef struct {
     const arc__pattern *pats; int pat_count; /* 0.10.1 paint patterns (arc__mesh_batch.pat) */
     const arc__shad *shads; int shad_count;  /* 0.10.52 custom shaders (arc__mesh_batch.shd) */
     const arc__glow *glows; int glow_count;  /* 0.10.15 glow schemes (arc__mesh_batch.glow) */
+    const arc__sdraw *sdraws;                /* 0.10.68 (see arc__pass.sh_cull) */
     bool targets_only;                       /* run passes into render targets, leave the screen alone */
     bool screen_only;                        /* the reverse: targets already hold this frame's drawing */
 } arc__frame_data;
 
+/* 0.10.68 the draws of shadow view v: for (int i = i0; i < i1; i++) with arc__shadow_batch(f, P, i): a batch with the casters that matter there */
+static inline int arc__shadow_first(const arc__pass *P, int v) { return P->sh_cull ? P->sd[v] : P->mb_first; }
+static inline int arc__shadow_end(const arc__pass *P, int v) { return P->sh_cull ? P->sd[v + 1] : P->mb_first + P->mb_count; }
+static inline arc__mesh_batch arc__shadow_batch(const arc__frame_data *f, const arc__pass *P, int i) {
+    if (!P->sh_cull) return f->mesh_batches[i];
+    arc__mesh_batch b = f->mesh_batches[f->sdraws[i].batch]; b.first = f->sdraws[i].first; b.count = b.vis = f->sdraws[i].count; return b;
+}
 void arc__cull_command(int argc, const char **argv);   /* 0.10.67 arc_cull.c: cull [on|view|off] */
 arc_v3 arc__view_eye(void);   /* 0.9.6 the camera's eye as last set (scatter culling) */
 /* 0.9.7 for culling: the direction toward the sun, whether sun shadows are on, whether a reflection plane is (its

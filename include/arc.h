@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.67"
-#define ARC_VERSION_NUM 1067  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.68"
+#define ARC_VERSION_NUM 1068  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_SHADOW_CULL    1068  /* meshes that cannot cast into the picture are left out of the shadow maps by themselves; stats.shadow_casters, shadow_skipped */
 #define ARC_HAS_OCCLUSION      1067  /* arc_set_occlusion_culling, arc_mesh_set_occluder; meshes out of view are left out by themselves */
 #define ARC_HAS_VEHICLE_DRIFT  1066  /* arc_vehicle_desc.drift, arc_vehicle_state.drift */
 #define ARC_HAS_VEHICLE_STABILITY 1065  /* arc_vehicle_desc.stability */
@@ -1999,6 +2000,7 @@ typedef struct {
     int vertices_2d, vertices_2d_max;   /* 0.10.13: 2D vertices this frame and the limit (arc_app.max_2d_vertices):
                                         lower the detail before vertices_2d reaches it */
     int out_of_view, hidden;         /* 0.10.67 mesh instances left out of the picture (they still cast shadows): outside the view; behind others (arc_set_occlusion_culling) */
+    int shadow_casters, shadow_skipped;   /* 0.10.68 meshes drawn into shadow maps (once for each sun slice or lamp face they are in) / left out there: outside it, or their shadow falls out of view */
 } arc_gfx_stats;
 ARC_API arc_gfx_stats arc_stats(void);
 /* The engine's FPS overlay (top left): frame rate, frame-time percentiles and the worst frame of the last 10 s,
@@ -2070,7 +2072,9 @@ ARC_API void arc_cells_debug_draw(void);                     /* the wireframe ab
    - What is hidden goes by whole meshes: merge a level in pieces (arc_static_set_chunk), not as one.
    - Seen through a gap a pixel or so wide between two walls, what is close behind it may be missing (what lies beyond shows).
    - Not left out: arc_instances buffers, custom vertex shaders, clouds of over 20,000 small meshes.
-   stats.out_of_view and stats.hidden count them; the `cull` command prints them, `cull off` / `view` / `on` switch it to compare. */
+   Shadow maps too draw only what matters (0.10.68): a mesh is left out of a sun slice or a lamp's face when it is outside it, or when its
+   shadow falls nowhere in view, and a lamp whose reach is out of view draws no shadows at all.
+   stats.out_of_view and stats.hidden (stats.shadow_casters and shadow_skipped) count them; the `cull` command prints them, `cull off` / `view` / `on` switch it to compare. */
 ARC_API void arc_set_occlusion_culling(bool on);
 ARC_API bool arc_occlusion_culling(void);
 ARC_API void arc_mesh_set_occluder(arc_mesh m, int mode);
