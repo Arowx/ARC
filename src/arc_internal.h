@@ -294,8 +294,9 @@ typedef struct {
     "vec3 ta_to(vec3 c) { float m = max(c.r, max(c.g, c.b)); if (m > 1.0) c = c * ((2.0 - 1.0 / m) / m); return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }\n" \
     "vec3 ta_back(vec3 y) { float t = y.x - y.z; vec3 c = max(vec3(t + y.y, y.x + y.z, t - y.y), vec3(0.0, 0.0, 0.0)); float m = max(c.r, max(c.g, c.b)); return m > 1.0 ? c / (max(2.0 - m, 1.0 / 256.0) * m) : c; }\n" \
     "bool ta_mv(ivec2 p) { int x = int(float(p.x) * ta_r.z * 64.0); int y = int(float(TA_S > 0.0 ? int(ta_r.y) - 1 - p.y : p.y) * ta_r.w * 36.0); int i = y * 4 + (x >> 4); return ((int(ta_k[i >> 2][i & 3] + 0.5) >> (x & 15)) & 1) != 0; }\n" \
+    "TA_VAR float ta_go;\n"   /* how fast the pixel moves, 0..1 pixel a frame: kept for the next picture (TA_W) */ \
     "vec4 ta_run(ivec2 p) {\n" \
-    "  vec4 mid = TA_C(p); if (ta_p.z >= 1.0) return mid;\n" \
+    "  ta_go = 0.0; vec4 mid = TA_C(p); if (ta_p.z >= 1.0) return mid;\n" \
     "  ivec2 last = ivec2(int(ta_r.x) - 1, int(ta_r.y) - 1); float best = TA_D(p); ivec2 bo = ivec2(0, 0);\n" \
     "  vec3 m1 = vec3(0.0, 0.0, 0.0); vec3 m2 = m1; vec3 now = m1; float ws = 0.0; float alo = 1.0; float ahi = 0.0; float an = 0.0;\n" \
     "  TA_LOOP for (int j = -1; j <= 1; j++) TA_LOOP for (int i = -1; i <= 1; i++) {\n" \
@@ -314,12 +315,15 @@ typedef struct {
     "  vec2 w12 = w1 + w2; vec2 p0 = (t1 - 1.0) * ta_r.zw; vec2 p3 = (t1 + 2.0) * ta_r.zw; vec2 p12 = (t1 + w2 / w12) * ta_r.zw;\n" \
     "  float k0 = w12.x * w0.y; float k1 = w0.x * w12.y; float k2 = w12.x * w12.y; float k3 = w3.x * w12.y; float k4 = w12.x * w3.y;\n" \
     "  vec4 h = (TA_H(vec2(p12.x, p0.y)) * k0 + TA_H(vec2(p0.x, p12.y)) * k1 + TA_H(p12) * k2 + TA_H(vec2(p3.x, p12.y)) * k3 + TA_H(vec2(p12.x, p3.y)) * k4) / (k0 + k1 + k2 + k3 + k4);\n" \
-    "  vec3 o = ta_to(max(h.rgb, vec3(0.0, 0.0, 0.0))); float go = clamp(length(mv * ta_r.xy), 0.0, 1.0); bool mo = ta_mv(p); vec3 e = mo ? dv + 0.01 : dv * mix(3.0, 1.25, go) + 0.04;\n" \
-    "  vec3 v = o - m1; vec3 av = abs(v) / e;\n"   /* held within so many deviations of the colours around it: 3 standing still, 1.25 moving a pixel or more,
+    "  vec3 o = ta_to(max(h.rgb, vec3(0.0, 0.0, 0.0))); bool mo = ta_mv(p); float was_go = TA_W(clamp(ivec2(int(hu.x * ta_r.x), int(hu.y * ta_r.y)), ivec2(0, 0), last));\n" \
+    "  if (mo) { vec4 h2 = TA_H(uv); vec3 o2 = ta_to(max(h2.rgb, vec3(0.0, 0.0, 0.0)));\n"   /* what is carried along (a gun in the hand) stays where it was on the screen: the nearer of the two pasts */ \
+    "    if (dot(abs(o2 - now), vec3(1.0, 1.0, 1.0)) < dot(abs(o - now), vec3(1.0, 1.0, 1.0))) { o = o2; h.a = h2.a; mv = vec2(0.0, 0.0); } }\n" \
+    "  ta_go = clamp(length(mv * ta_r.xy), 0.0, 1.0); float go = max(ta_go, was_go); vec3 e = mo ? dv + 0.01 : dv * mix(3.0, 1.0, go) + mix(0.04, 0.01, go);\n"   /* was_go: what a moving thing has just uncovered is taken strictly too */ \
+    "  vec3 v = o - m1; vec3 av = abs(v) / e;\n"   /* held within so many deviations of the colours around it: 3 standing still, 1 moving a pixel or more,
         and a little, so that things thinner than a pixel, which many frames miss, stay; a thing further out
         fades in a few frames instead of going at once, or thin masts would blink. Where something moves by itself (ta_k): strictly, or it would leave trails */ \
     "  float k = max(av.x, max(av.y, av.z)); if (k > 1.0) o = mix(o, m1 + v / k, mo ? 1.0 : mix(0.35, 1.0, go));\n" \
-    "  float s = max(ta_p.z, mo ? 0.25 : mix(0.1, 0.18, go)); vec3 r = mix(o, now, s); return vec4(ta_back(r), clamp(mix(clamp(h.a, alo, ahi), an, s), 0.0, 1.0));\n}\n"
+    "  float s = max(ta_p.z, mo ? 0.3 : mix(0.1, 0.4, ta_go)); s = mix(s, 1.0, clamp((k - 1.0) * 0.5, 0.0, 1.0) * (mo ? 1.0 : go)); vec3 r = mix(o, now, s); return vec4(ta_back(r), clamp(mix(clamp(h.a, alo, ahi), an, s), 0.0, 1.0));\n}\n"
 #define ARC__HAZE_SRC \
     "float hz_hc(ivec3 c) { uint h = (uint(c.x) * 73856093u) ^ (uint(c.y) * 19349663u) ^ (uint(c.z) * 83492791u); h = h ^ (h >> 13u); h = h * 0x5bd1e995u; h = h ^ (h >> 15u); return float(h & 0xFFFFFFu) / 16777215.0; }\n" \
     "float hz_vn(vec3 p) {\n" \

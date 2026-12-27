@@ -2,6 +2,13 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.70 — 27 Dec 2026: temporal anti-aliasing stays sharp up close
+
+- **Near things no longer go soft with `arc_post.taa`** while you run, turn or carry something (a gun). What moves with the camera is joined with where it
+  was on the screen; things that move take more of the new picture; and what a near wall has just uncovered shows no trail of it.
+- The benchmark has a second anti-aliasing test for exactly that, close up and moving: error 6.42 before, 2.93 now (fxaa 3.29); detail kept 0.91 before,
+  0.99 now (fxaa 0.98). Results tables have both tests.
+
 ## 0.10.69 — 27 Dec 2026: a benchmark, and temporal anti-aliasing
 
 - **`build.bat bench`** (`./build.sh bench`): one small town, ARC's features switched on one at a time: shadows, lamps, haze, ambient occlusion,

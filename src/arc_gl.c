@@ -775,13 +775,13 @@ static const char *COMP_FS =
     "}\n";
 /* 0.10.69 temporal anti-aliasing: ARC__TAA_SRC with this language's names */
 static const char *TAA_FS =
-    "in vec2 v_uv; uniform highp sampler2D u_now, u_past, u_depth; uniform vec4 ta_p, ta_r, ta_k[36]; uniform mat4 ta_m; out vec4 o_col;\n"
+    "in vec2 v_uv; uniform highp sampler2D u_now, u_past, u_depth, u_pgo; uniform vec4 ta_p, ta_r, ta_k[36]; uniform mat4 ta_m; layout(location=0) out vec4 o_col; layout(location=1) out vec4 o_go;\n"
     "#ifdef ARC_ZREV\n#define TA_NEARER(a, b) ((a) > (b))\n#else\n#define TA_NEARER(a, b) ((a) < (b))\n#endif\n"
-    "#define TA_S 1.0\n#define TA_LOOP\n#define TA_MUL(m, v) ((m) * (v))\n#define TA_D(p) texelFetch(u_depth, p, 0).r\n#define TA_H(p) textureLod(u_past, p, 0.0)\n"
+    "#define TA_VAR\n#define TA_S 1.0\n#define TA_LOOP\n#define TA_MUL(m, v) ((m) * (v))\n#define TA_D(p) texelFetch(u_depth, p, 0).r\n#define TA_H(p) textureLod(u_past, p, 0.0)\n#define TA_W(p) texelFetch(u_pgo, p, 0).r\n"
     "bool badf(float x) { highp uint u = floatBitsToUint(x); return (u & 0x7F800000u) == 0x7F800000u; }\n"
     "vec4 TA_C(ivec2 p) { vec4 c = texelFetch(u_now, p, 0); return vec4(badf(c.r) ? 0.0 : max(c.r, 0.0), badf(c.g) ? 0.0 : max(c.g, 0.0), badf(c.b) ? 0.0 : max(c.b, 0.0), badf(c.a) ? 1.0 : c.a); }\n"
     ARC__TAA_SRC
-    "void main() { o_col = ta_run(ivec2(gl_FragCoord.xy)); }\n";
+    "void main() { o_col = ta_run(ivec2(gl_FragCoord.xy)); o_go = vec4(ta_go, 0.0, 0.0, 1.0); }\n";
 static const char *LINE_VS =
     "layout(location=0) in vec3 a_pos; layout(location=1) in vec4 a_col; layout(location=2) in float a_gain; uniform mat4 u_vp; uniform float u_flip; out vec4 v_col;\n"
     "void main() { v_col = vec4(a_col.rgb * a_gain, a_col.a); gl_Position = u_vp * vec4(a_pos, 1.0); gl_Position.y *= u_flip;\n"
@@ -832,7 +832,7 @@ static struct {
     GLint uk_ivp, uk_top, uk_hor, uk_bot;
     GLuint haze_prog, hz_tex, hz_fbo; int hz_w, hz_h; GLint uz[16];   /* 0.10.54 haze: its program, half-size picture and uniforms */
     GLint ud_src, ud_texel, ud_thr, uu_src, uu_down, uu_texel, uc_scene, uc_bloom, uc_p0, uc_p1, uc_p2, uc_tilt, uc_ao, uc_lut, uc_p3, uc_p4, uc_res, uc_nan;
-    GLuint taa_prog; GLint ut[7]; GLuint tq[4]; bool tq_on[4], tq_open; int tq_at;   /* 0.10.69: joining frames; the card's own time, a ring of queries */
+    GLuint taa_prog; GLint ut[8]; GLuint tq[4]; bool tq_on[4], tq_open; int tq_at;   /* 0.10.69: joining frames; the card's own time, a ring of queries */
     GLuint ssao_prog; GLint ua_depth, ua_ivp, ua_vp, ua_ss;
     /* the post buffers: ps[0] the screen's, the rest render targets' own (0.8.2, arc_target_set_post; ps_id: the target) */
     struct gl_pset {
@@ -840,7 +840,7 @@ static struct {
         GLuint bl_tex[ARC__BLOOM_LEVELS], bl_fbo[ARC__BLOOM_LEVELS], bu_tex[ARC__BLOOM_LEVELS], bu_fbo[ARC__BLOOM_LEVELS]; int bl_w[ARC__BLOOM_LEVELS], bl_h[ARC__BLOOM_LEVELS];
         GLuint tl_tex[ARC__TILT_LEVELS], tl_fbo[ARC__TILT_LEVELS], tu_tex[ARC__TILT_LEVELS], tu_fbo[ARC__TILT_LEVELS];   /* tilt-shift blur (sizes as bl_w/bl_h) */
         GLuint ao_tex, ao_fbo;
-        GLuint past_tex[2], past_fbo[2], col; int past_w, past_h, past_at;   /* 0.10.69 the picture so far, this one and the last; col: what the post effects read: scene_tex, or the joined picture */
+        GLuint past_tex[2], past_go[2], past_fbo[2], col; int past_w, past_h, past_at;   /* 0.10.69 the picture so far, this one and the last (past_go: how fast each pixel moved); col: what the post effects read: scene_tex, or the joined picture */
         GLuint us_tex[2], us_fbo[2]; int us_w, us_h;   /* 0.10.58 the finished picture on its way through the game's full-screen shaders */
     } ps[1 + ARC__PSET_MAX];
     uint32_t ps_id[1 + ARC__PSET_MAX];
@@ -1142,7 +1142,7 @@ static bool gl_init(void) {
         }
     }
     GL.taa_prog = gl_program(POST_VS, TAA_FS);   /* 0.10.69 */
-    if (GL.taa_prog) { static const char *const UN[7] = { "u_now", "u_past", "u_depth", "ta_p", "ta_r", "ta_m", "ta_k" }; for (int i = 0; i < 7; i++) GL.ut[i] = glGetUniformLocation(GL.taa_prog, UN[i]); }
+    if (GL.taa_prog) { static const char *const UN[8] = { "u_now", "u_past", "u_depth", "ta_p", "ta_r", "ta_m", "ta_k", "u_pgo" }; for (int i = 0; i < 8; i++) GL.ut[i] = glGetUniformLocation(GL.taa_prog, UN[i]); }
     { const char *rn = (const char *)glGetString(GL_RENDERER); snprintf(arc__gpu_name, sizeof arc__gpu_name, "%s", rn ? rn : ""); }
     glGenVertexArrays(1, &GL.post_vao);
     GL.water_prog = gl_program(POST_VS, WATER_FS);   /* 0.10.37 */
@@ -1568,7 +1568,7 @@ static GLuint gl_fbo_for(GLuint tex) {
     return fb;
 }
 static void gl_us_free(void) { for (int i = 0; i < 2; i++) if (PS->us_fbo[i]) { glDeleteFramebuffers(1, &PS->us_fbo[i]); glDeleteTextures(1, &PS->us_tex[i]); PS->us_fbo[i] = PS->us_tex[i] = 0; } PS->us_w = PS->us_h = 0; }
-static void gl_past_free(void) { for (int i = 0; i < 2; i++) if (PS->past_fbo[i]) { glDeleteFramebuffers(1, &PS->past_fbo[i]); glDeleteTextures(1, &PS->past_tex[i]); PS->past_fbo[i] = PS->past_tex[i] = 0; } PS->past_w = PS->past_h = 0; }
+static void gl_past_free(void) { for (int i = 0; i < 2; i++) if (PS->past_fbo[i]) { glDeleteFramebuffers(1, &PS->past_fbo[i]); glDeleteTextures(1, &PS->past_tex[i]); glDeleteTextures(1, &PS->past_go[i]); PS->past_fbo[i] = PS->past_tex[i] = 0; } PS->past_w = PS->past_h = 0; }
 static void gl_post_free(void) {
     gl_us_free(); gl_past_free();
     if (PS->scene_fbo) { glDeleteFramebuffers(1, &PS->scene_fbo); glDeleteTextures(1, &PS->scene_tex); glDeleteTextures(1, &PS->scene_depth); }
@@ -1686,10 +1686,11 @@ static void gl_user_screen(uint32_t id, const arc__pass *P, GLuint src, GLuint f
 static bool gl_taa(const arc__pass *P, int w, int h) {
     if (!GL.taa_prog) return false;
     bool fresh = P->taa[2] >= 1;
-    if (PS->past_w != w || PS->past_h != h) { gl_past_free(); for (int i = 0; i < 2; i++) { PS->past_tex[i] = gl_color_tex(w, h, PS->scene_fmt); PS->past_fbo[i] = gl_fbo_for(PS->past_tex[i]); } PS->past_w = w; PS->past_h = h; fresh = true; }
+    if (PS->past_w != w || PS->past_h != h) { gl_past_free(); for (int i = 0; i < 2; i++) { PS->past_tex[i] = gl_color_tex(w, h, PS->scene_fmt); PS->past_go[i] = gl_color_tex(w, h, GL_RGBA8); PS->past_fbo[i] = gl_fbo_for(PS->past_tex[i]); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, PS->past_go[i], 0); const GLenum both[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 }; glDrawBuffers(2, both); } PS->past_w = w; PS->past_h = h; fresh = true; }
     int to = PS->past_at ^= 1; float p[4] = { P->taa[0], P->taa[1], fresh ? 1.0f : P->taa[2], 0 }, r[4] = { (float)w, (float)h, 1.0f / (float)w, 1.0f / (float)h };
     glBindFramebuffer(GL_FRAMEBUFFER, PS->past_fbo[to]); glViewport(0, 0, w, h); glUseProgram(GL.taa_prog); for (int i = 0; i < 3; i++) glUniform1i(GL.ut[i], i);
     glUniform4fv(GL.ut[3], 1, p); glUniform4fv(GL.ut[4], 1, r); glUniformMatrix4fv(GL.ut[5], 1, GL_FALSE, P->taa_m); glUniform4fv(GL.ut[6], 36, P->taa_k);
+    glUniform1i(GL.ut[7], 3); glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, PS->past_go[to ^ 1]);
     glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, PS->scene_depth); glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, PS->past_tex[to ^ 1]); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, PS->scene_tex);
     gl_fullscreen(); PS->col = PS->past_tex[to]; return true;
 }

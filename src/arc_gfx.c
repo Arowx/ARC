@@ -1816,7 +1816,7 @@ static void post_pack(const arc_post *q, float *out) {
         out[ARC__POST_SSAO_AMB] = q->ssao > 0 && q->ssao_ambient ? 1.0f : 0.0f;   /* 0.10.47 */
         out[ARC__POST_SSAO_RADIUS] = q->ssao_radius > 0 ? q->ssao_radius : 0.5f;
         out[ARC__POST_FXAA] = q->fxaa ? 1.0f : 0.0f;
-        out[ARC__POST_TAA] = q->taa ? 1.0f : 0.0f; out[ARC__POST_TAA_SHARP] = q->taa_sharpen < 0 ? 0 : q->taa_sharpen > 0 ? arc_minf(q->taa_sharpen, 1) : 0.5f;   /* 0.10.69 */
+        out[ARC__POST_TAA] = q->taa ? 1.0f : 0.0f; out[ARC__POST_TAA_SHARP] = q->taa_sharpen < 0 ? 0 : q->taa_sharpen > 0 ? arc_minf(q->taa_sharpen, 1) : 0.6f;   /* 0.10.69 */
         if (lut) {
             if (!arc__textures[q->lut.id].smooth) arc_texture_set_smooth(q->lut, true);
             out[ARC__POST_LUT] = (float)q->lut.id; out[ARC__POST_LUT_N] = (float)arc__textures[q->lut.id].h;
