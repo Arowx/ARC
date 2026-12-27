@@ -1524,6 +1524,7 @@ static void pass_copy_view(arc__pass *p) {
 }
 /* 0.9.5 tiled lights (see arc__pass): which of the first n lights can reach each screen tile. 0.10.2: only lights
    added outside viewports (owner 0) and those added inside viewport owner - 1 (owner = its index + 1) */
+int arc__lamp_tiles;   /* lamps on tiles in the last pass that had any (tests) */
 static void pass_lights(arc__pass *p, int n, int owner) {
     p->nlights = n; p->lt_tiles = -1; p->lt_idx = p->lt_idx_count = 0;
     if (n <= 0 || R.lt_ntiles + ARC__LT_TILES > ARC__MAX_PASSES * ARC__LT_TILES) return;
@@ -1540,26 +1541,26 @@ static void pass_lights(arc__pass *p, int n, int owner) {
     for (int i = 0; i < n; i++) {
         if (R.lt_owner[i] && R.lt_owner[i] != owner) continue;   /* 0.10.2 another viewport's */
         const float *L = R.lt[i]; float r = 1.0f / sqrtf(fabsf(L[3]));
-        /* the screen rectangle of the light's box (all 8 corners in front: their projections; else the whole screen) */
-        float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f; bool behind = false; int outl = 0, outr = 0, outb = 0, outt = 0;
+        /* the screen rectangle of the light's box. 0.10.72: the part in front of the camera only (corners in front, and where its edges
+           pass the camera's plane); a light with a corner behind the camera used to go on every tile, even one wholly behind it */
+        float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f, cc[8][3]; const float wmin = 1e-4f;
         for (int k = 0; k < 8; k++) {
             float wx = L[0] + (k & 1 ? r : -r), wy = L[1] + (k & 2 ? r : -r), wz = L[2] + (k & 4 ? r : -r);
-            float cx = m[0] * wx + m[4] * wy + m[8] * wz + m[12], cy = m[1] * wx + m[5] * wy + m[9] * wz + m[13];
-            float cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
-            if (cw <= 1e-6f) { behind = true; continue; }
-            float nx = cx / cw, ny = cy / cw;
-            x0 = arc_minf(x0, nx); x1 = arc_maxf(x1, nx); y0 = arc_minf(y0, ny); y1 = arc_maxf(y1, ny);
-            outl += nx < -1; outr += nx > 1; outb += ny < -1; outt += ny > 1;
+            cc[k][0] = m[0] * wx + m[4] * wy + m[8] * wz + m[12]; cc[k][1] = m[1] * wx + m[5] * wy + m[9] * wz + m[13]; cc[k][2] = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
         }
-        int tx0, tx1, ty0, ty1;
-        if (behind) { tx0 = 0; ty0 = 0; tx1 = ARC__LT_TX - 1; ty1 = ARC__LT_TY - 1; }
-        else {
-            if (outl == 8 || outr == 8 || outb == 8 || outt == 8) continue;   /* off screen */
-            const float e = 1e-3f;
-            tx0 = (int)floorf(((x0 - e) * 0.5f + 0.5f) * ARC__LT_TX); tx1 = (int)floorf(((x1 + e) * 0.5f + 0.5f) * ARC__LT_TX);
-            ty0 = (int)floorf(((y0 - e) * 0.5f + 0.5f) * ARC__LT_TY); ty1 = (int)floorf(((y1 + e) * 0.5f + 0.5f) * ARC__LT_TY);
-            tx0 = arc_maxi(tx0, 0); ty0 = arc_maxi(ty0, 0); tx1 = arc_mini(tx1, ARC__LT_TX - 1); ty1 = arc_mini(ty1, ARC__LT_TY - 1);
+        for (int k = 0; k < 8; k++) for (int ax = 0; ax < 4; ax++) {   /* ax 3: the corner itself; else its edge along x, y or z */
+            float q[3] = { cc[k][0], cc[k][1], cc[k][2] };
+            if (ax < 3) {
+                const float *o = cc[k ^ (1 << ax)]; if ((k & (1 << ax)) || (q[2] < wmin) == (o[2] < wmin)) continue;
+                float t = (wmin - q[2]) / (o[2] - q[2]); q[0] += (o[0] - q[0]) * t; q[1] += (o[1] - q[1]) * t; q[2] = wmin;
+            } else if (q[2] < wmin) continue;
+            float nx = q[0] / q[2], ny = q[1] / q[2]; x0 = arc_minf(x0, nx); x1 = arc_maxf(x1, nx); y0 = arc_minf(y0, ny); y1 = arc_maxf(y1, ny);
         }
+        if (x0 > x1 || x1 < -1 || x0 > 1 || y1 < -1 || y0 > 1) continue;   /* behind the camera, or off screen */
+        const float e = 1e-3f;
+        int tx0 = (int)floorf((arc_clampf(x0 - e, -1, 1) * 0.5f + 0.5f) * ARC__LT_TX), tx1 = (int)floorf((arc_clampf(x1 + e, -1, 1) * 0.5f + 0.5f) * ARC__LT_TX);
+        int ty0 = (int)floorf((arc_clampf(y0 - e, -1, 1) * 0.5f + 0.5f) * ARC__LT_TY), ty1 = (int)floorf((arc_clampf(y1 + e, -1, 1) * 0.5f + 0.5f) * ARC__LT_TY);
+        tx0 = arc_mini(tx0, ARC__LT_TX - 1); ty0 = arc_mini(ty0, ARC__LT_TY - 1); tx1 = arc_mini(tx1, ARC__LT_TX - 1); ty1 = arc_mini(ty1, ARC__LT_TY - 1);
         for (int ty = ty0; ty <= ty1; ty++) for (int tx = tx0; tx <= tx1; tx++) {
             int t = ty * ARC__LT_TX + tx;
             if (cnt[t] < ARC__LT_CAP) { list[t][cnt[t]++] = (int16_t)i; continue; }
@@ -1570,6 +1571,7 @@ static void pass_lights(arc__pass *p, int n, int owner) {
     }
     if (overflow) { static bool told; if (!told) { arc_log("more than %d lights reach one part of the screen: the strongest are used there", ARC__LT_CAP); told = true; } }
     int total = 0; for (int t = 0; t < ARC__LT_TILES; t++) total += cnt[t];
+    arc__lamp_tiles = total;
     if (R.lt_nidx + total > R.lt_cidx) {
         int c = R.lt_cidx ? R.lt_cidx : 16384; while (c < R.lt_nidx + total) c *= 2;
         uint8_t *nb2 = (uint8_t *)realloc(R.lt_idx, (size_t)c); if (!nb2) return;

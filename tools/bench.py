@@ -54,6 +54,9 @@ def before(folder, r, given):
     return None, ''
 
 
+def BUT(c): return c['name'].startswith('all but ')
+
+
 def report(r, old, oldname):
     """the lines of latest.md"""
     gpu = any(c['gpu_ms'] > 0 for c in r['cases']); m = 'gpu_ms' if gpu else 'frame_ms'
@@ -64,7 +67,7 @@ def report(r, old, oldname):
     head = ['feature', 'frame ms', 'fps', 'graphics card ms', 'adds ms', 'CPU ms', 'slowest 1% ms', 'triangles'] + (['change'] if old else [])
     out += ['| ' + ' | '.join(head) + ' |', '|' + '---|' * len(head)]
     changed = []
-    for c in r['cases']:
+    for c in (c for c in r['cases'] if not BUT(c)):
         row = [key(c), '%.2f' % c['frame_ms'], '%.0f' % (1000 / c['frame_ms']) if c['frame_ms'] > 0 else '-', '%.2f' % c['gpu_ms'] if gpu else '-',
                '%+.2f' % (c[m] - base[m]) if base and c is not base else '-', '%.2f' % c['cpu_ms'], '%.2f' % c['p99_ms'], '{:,}'.format(c['triangles'])]
         if c['group'] == 'cpu' and c['tick_ms'] > 0.05: row[5] += ' + %.2f tick' % c['tick_ms']
@@ -77,6 +80,12 @@ def report(r, old, oldname):
             row.append(t)
         out.append('| ' + ' | '.join(row) + ' |')
     out += ['', '"adds" is the time over the plain town (%s). Changes under 10%% or 0.05 ms are noise.' % ('on the graphics card' if gpu else 'the whole frame: no graphics card timer here')]
+    full = next((c for c in r['cases'] if c['name'] == 'everything at once'), None); less = [c for c in r['cases'] if BUT(c)]
+    if full and less:   # 0.10.72: what a feature costs among the others can be far from what it costs alone
+        out += ['', '## With everything on: what each feature costs there', '', 'Everything at once, with one thing left out: the time that saves. Much more than the feature adds alone = it is slow together with another.', '',
+                '| left out | %s ms | saves ms | CPU ms |' % ('graphics card' if gpu else 'frame') + (' before |' if old else ''), '|---|---|---|---|' + ('---|' if old else '')]
+        for c in sorted(less, key=lambda c: c[m]):
+            o = was.get(key(c)); out.append('| %s | %.2f | %+.2f | %.2f |' % (c['name'][8:], c[m], full[m] - c[m], c['cpu_ms']) + (' %s |' % ('%.2f' % o[m] if o else '-') if old else ''))
     if r['quality']:
         qwas = {q['aa']: q for q in old.get('quality', [])} if old else {}
         out += ['', '## Anti-aliasing: how close to the true picture', '', 'Far: the camera drifts slowly past thin aerials, fences and brick. Close: running and turning past brick with something held in front. error: how',
@@ -99,7 +108,7 @@ def main():
     o = a.parse_args(); exe = os.path.abspath(o.exe)
     if o.list: return subprocess.call([exe, '--headless', '--bench-list'], cwd=os.path.join(ARC, 'bench'))
     if not re.fullmatch(r'\d+x\d+', o.size): print('ARC error bench: --size wants something like 1920x1080'); return 1
-    base = ['--headless', '--render-all', '--size', '160x90', '--bench-frames', '2'] if o.test else ['--size', o.size, '--bench-frames', str(o.frames or (60 if o.quick else 240))]
+    base = ['--headless', '--render-all', '--size', '160x90', '--bench-frames', '2', '--bench-short'] if o.test else ['--size', o.size, '--bench-frames', str(o.frames or (60 if o.quick else 240))]
     r = play(exe, base + (['--bench-only', o.only] if o.only else []), 'ARC benchmark: a window opens and closes by itself; leave it alone meanwhile')
     if not r: return 1
     names = [c['name'] for c in r['cases']]; aa = 'fxaa' in names or 'taa' in names or bool(r['quality'])
@@ -121,7 +130,9 @@ def main():
     gpu = any(c['gpu_ms'] > 0 for c in r['cases']); b = next((c for c in r['cases'] if c['group'] == 'base'), None)
     print('\n==== ARC benchmark: %s, %s, %d x %d ====' % (r['version'], r['gpu'] or r['backend'], r['width'], r['height']))
     print('  %-40s %9s %9s %9s %9s' % ('', 'fps', 'frame ms', 'card ms', 'adds ms')); m = 'gpu_ms' if gpu else 'frame_ms'
-    for c in r['cases']: print('  %-40s %9.0f %9.2f %9s %9s' % (key(c), 1000 / max(c['frame_ms'], 1e-3), c['frame_ms'], '%.2f' % c['gpu_ms'] if gpu else '-', '%+.2f' % (c[m] - b[m]) if b and c is not b else ''))
+    for c in (c for c in r['cases'] if not BUT(c)): print('  %-40s %9.0f %9.2f %9s %9s' % (key(c), 1000 / max(c['frame_ms'], 1e-3), c['frame_ms'], '%.2f' % c['gpu_ms'] if gpu else '-', '%+.2f' % (c[m] - b[m]) if b and c is not b else ''))
+    full = next((c for c in r['cases'] if c['name'] == 'everything at once'), None); less = sorted((c for c in r['cases'] if BUT(c)), key=lambda c: c[m])
+    if full and less: print('  with everything on, leaving one out saves (ms): ' + ', '.join('%s %.2f' % (c['name'][8:], full[m] - c[m]) for c in less))
     for q in r['quality']: print('  picture, %-10s far: error %5.2f  shimmer %5.2f   close: error %5.2f  sharp %4.2f' % (q['aa'], q['error'], q['shimmer'], q['close_error'], q['close_sharp']))
     if old: print('  against %s: %s' % (oldname, 'nothing changed by 10% or more' if not changed else '')); [print('    ' + c) for c in changed]
     print('saved: %s and latest.md in %s' % (name, os.path.relpath(folder, ARC) if folder.startswith(ARC) else folder))

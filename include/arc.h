@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.71"
-#define ARC_VERSION_NUM 1071  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.72"
+#define ARC_VERSION_NUM 1072  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_FAST_LAMPS     1072  /* nothing to call: haze with lamps, and lamps behind the camera, cost far less */
 #define ARC_HAS_PARALLAX       1071  /* arc_material.height_depth, height_shadow; arc_texture_with_height, arc_texture_height_from_color */
 #define ARC_HAS_TAA            1069  /* arc_post.taa, taa_sharpen; arc_set_gpu_timing, stats.gpu_ms, stats.gpu; build.bat bench */
 #define ARC_HAS_SHADOW_CULL    1068  /* meshes that cannot cast into the picture are left out of the shadow maps by themselves; stats.shadow_casters, shadow_skipped */
