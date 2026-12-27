@@ -35,7 +35,7 @@ static void v1067_tick(int f) {
     CHECK(differ <= 1 && worst <= 2);   /* (a slit of one pixel may lose what is right behind it) */
     CHECK(out > all / 3 && hid > all / 20 && less > 10000);
     /* a wall right in front hides all behind it, but not when it is told not to; its shadow-casting is another matter (above) */
-    p67_n = 0; for (int i = 0; i < 40; i++) { p67_o[p67_n].m = i ? p67_ball : p67_cube; p67_o[p67_n].at = arc_m4_trs_y(arc_v3_make(i ? (float)(i % 8) - 3.5f : 0, 1 + (float)(i / 8) * 0.3f, i ? 6 : 2), 0, i ? arc_v3_make(0.4f, 0.4f, 0.4f) : arc_v3_make(12, 8, 0.2f)); p67_o[p67_n].c = 0xFFFFFF; p67_o[p67_n++].kind = 0; }
+    p67_n = 0; for (int i = 0; i < 40; i++) { p67_o[p67_n].m = i ? p67_ball : p67_cube; p67_o[p67_n].at = arc_m4_trs_y(arc_v3_make(i ? (float)(i % 8) - 3.5f : 0, 1 + (float)(i / 8) * 0.3f, i ? 6.0f : 2.0f), 0, i ? arc_v3_make(0.4f, 0.4f, 0.4f) : arc_v3_make(12, 8, 0.2f)); p67_o[p67_n].c = 0xFFFFFF; p67_o[p67_n++].kind = 0; }
     p67_cam = (arc_camera){ { 0, 1.5f, -4 }, { 0, 1.5f, 0 }, { 0, 1, 0 }, 1.0f, 0, 0.1f, 100 }; free(p67_shot()); CHECK(arc_stats().hidden >= 39);
     arc_mesh_set_occluder(p67_cube, -1); free(p67_shot()); CHECK(arc_stats().hidden == 0); arc_mesh_set_occluder(p67_cube, 0);
     p67_cam.eye.z = 1.5f; p67_cam.target.z = 9; p67_o[0].at.m[14] = 1.7f; free(p67_shot()); CHECK(arc_stats().hidden >= 39);   /* the wall across the near plane */
