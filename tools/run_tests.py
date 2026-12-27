@@ -201,6 +201,8 @@ def plan(workers):
     script('headless tools', ['tests/headless_tools_test.py', os.path.join(B, 'headless_game' + X)], ['link headless_game'], 15)
     script('MCP server', ['tests/mcp_test.py', os.path.join(B, 'target_headless' + X)], L('target'))
     script('agent tools', ['tests/agent_tools_test.py', '--exe', os.path.join(B, 'board_headless' + X)], L('board'), 60, prebuilt)
+    program('bench_headless', 'bench/bench.c')   # 0.10.69
+    script('benchmark', ['tools/bench.py', '--test', '--exe', os.path.join(B, 'bench_headless' + X), '--out', os.path.join(OBJ, 'bench'), '--compare', 'none'], ['link bench_headless'], 12)
     job('post and shadow', post, [program('arc_test_post', 'tests/test_post.c', cost=3)], 10)
 
 

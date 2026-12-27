@@ -38,9 +38,16 @@
     X(void, glDrawBuffers, (GLsizei, const GLenum *)) \
     X(void, glTexImage3D, (GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *)) \
     X(void, glTexSubImage3D, (GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLenum, const void *)) \
-    X(const GLubyte *, glGetStringi, (GLenum, GLuint)) X(void, glCompressedTexImage2D, (GLenum, GLint, GLenum, GLsizei, GLsizei, GLint, GLsizei, const void *))
+    X(const GLubyte *, glGetStringi, (GLenum, GLuint)) X(void, glCompressedTexImage2D, (GLenum, GLint, GLenum, GLsizei, GLsizei, GLint, GLsizei, const void *)) \
+    X(void, glGenQueries, (GLsizei, GLuint *)) X(void, glBeginQuery, (GLenum, GLuint)) X(void, glEndQuery, (GLenum)) \
+    X(void, glGetQueryObjectuiv, (GLuint, GLenum, GLuint *)) X(void, glGetQueryObjectui64v, (GLuint, GLenum, GLuint64 *))
 #define GLDECL(ret, name, args) static ret (APIENTRYP p_##name) args;
 ARC_GL_FUNCS(GLDECL)
+#define glGenQueries p_glGenQueries
+#define glBeginQuery p_glBeginQuery
+#define glEndQuery p_glEndQuery
+#define glGetQueryObjectuiv p_glGetQueryObjectuiv
+#define glGetQueryObjectui64v p_glGetQueryObjectui64v
 #define glCreateShader p_glCreateShader
 #define glShaderSource p_glShaderSource
 #define glCompileShader p_glCompileShader
@@ -210,7 +217,7 @@ static const char *MESH_FS =
     "  return W.x * col[0] + W.y * col[1] + W.z * col[2];\n"
     "}\n"   /* material (arc__mesh_rec.mat; u_m2.w = has one), environment */
     "uniform highp usampler2D u_ltile; uniform int u_nlt; uniform mat4 u_vp;\n"   /* 0.9.5 tiled point / spot lights (see arc__pass) */
-    "uniform highp sampler2DShadow u_lshadow; uniform int u_lsh;\n"   /* 0.9.5 light shadows (see arc__pass.lsh_n; as the software renderer's lsh_vis) */
+    "uniform highp sampler2DShadow u_lshadow; uniform int u_lsh; uniform float u_mb;\n"   /* 0.9.5 light shadows (see arc__pass.lsh_n; as the software renderer's lsh_vis) */
     "vec4 lt_get(int li, int k) { int i = li * 4 + k; return uintBitsToFloat(texelFetch(u_ltile, ivec2(i & 63, 37 + (i >> 6)), 0)); }\n"
     "float lsh_vis(vec4 a, vec4 b, vec4 c, vec4 s, vec3 wp, vec3 n) {\n"
     "  vec3 d = wp - a.xyz, F, up; float face = 0.0; bool spot = b.w > -0.25;\n"
@@ -340,7 +347,7 @@ static const char *MESH_FS =
     "vec4 splat_tex(vec4 w) {\n"   /* every layer sampled (uniform control flow), the unweighted ones then left out */
     "  int n = int(u_spl2.y + 0.5); float sh = u_spl2.x, sum = 0.0; vec4 c[4]; float b[4], v[4];\n"
     "  for (int i = 0; i < 4; i++) if (i < n) sum += w[i];\n"
-    "  for (int i = 0; i < 4; i++) { c[i] = vec4(0.0); b[i] = 0.0; if (i < n) { b[i] = sum < 1e-4 ? (i == 0 ? 1.0 : 0.0) : w[i]; c[i] = texture(u_layers, vec3(v_wp.xz * u_spl[i], float(i))); } }\n"
+    "  for (int i = 0; i < 4; i++) { c[i] = vec4(0.0); b[i] = 0.0; if (i < n) { b[i] = sum < 1e-4 ? (i == 0 ? 1.0 : 0.0) : w[i]; c[i] = texture(u_layers, vec3(v_wp.xz * u_spl[i], float(i)), u_mb); } }\n"
     "  if (sh > 0.0) { float mx = -1e30, d = 1.0 - 0.95 * sh;\n"
     "    for (int i = 0; i < 4; i++) { v[i] = b[i] > 0.0 ? b[i] + c[i].a * sh : -1e30; mx = max(mx, v[i]); }\n"
     "    for (int i = 0; i < 4; i++) b[i] = b[i] > 0.0 ? max(v[i] - (mx - d), 0.0) : 0.0; }\n"
@@ -380,9 +387,9 @@ static const char *MESH_FS =
     "  if (u_m6.x > 0.0) { vec3 bn = abs(cross(dFdx(v_wp), dFdy(v_wp)));\n"   /* 0.8.8 world-mapped colour: the face's plane */
     "    buv = ((bn.y >= bn.x && bn.y >= bn.z) ? v_wp.xz : (bn.x >= bn.z ? v_wp.zy : v_wp.xy)) * u_m6.x; }\n"
     "  vec4 tx = u_m4.x > 1.5 ? hex_tex(u_tex, buv, u_m4.y, u_m4.z, u_mflip > 0.5)\n"
-    "                         : texture(u_tex, vec2(buv.x, u_mflip > 0.5 ? 1.0 - buv.y : buv.y));\n"   /* render targets are stored bottom-up */
+    "                         : texture(u_tex, vec2(buv.x, u_mflip > 0.5 ? 1.0 - buv.y : buv.y), u_mb);\n"   /* render targets are stored bottom-up */
     "  if (u_spl2.z > 0.5) tx = splat_tex(tx);\n"
-    "  if (u_spl2.w > 0.5) tx = texture(u_layers, vec3(buv, e_layer));\n"   /* 0.9.9 the colour from this draw's layer of the mesh's array */
+    "  if (u_spl2.w > 0.5) tx = texture(u_layers, vec3(buv, e_layer), u_mb);\n"   /* 0.9.9 the colour from this draw's layer of the mesh's array */
     "  if (u_opaque > 0.5 && tx.a < 0.5) discard;\n"
     "  vec3 c = v_col.rgb * tx.rgb;\n"
     "#ifndef ARC_USER\n"   /* (a custom shader's two textures sit where the detail map and its mask do) */
@@ -390,10 +397,10 @@ static const char *MESH_FS =
     "    vec2 du = v_uv;\n"
     "    if (u_m3.y > 0.0) { vec3 fn = abs(cross(dFdx(v_wp), dFdy(v_wp)));\n"
     "      du = (fn.y >= fn.x && fn.y >= fn.z) ? v_wp.xz : (fn.x >= fn.z ? v_wp.zy : v_wp.xy); du *= u_m3.y; }\n"
-    "    vec4 d = u_m3.x > 1.5 ? hex_tex(u_dtex, du, u_m3.w, u_m4.w, false) : texture(u_dtex, du);\n"
+    "    vec4 d = u_m3.x > 1.5 ? hex_tex(u_dtex, du, u_m3.w, u_m4.w, false) : texture(u_dtex, du, u_mb);\n"
     "    float k = u_m3.z * d.a;\n"
     "    if (u_m5.w > 0.5) { vec2 mu = du * u_m5.x;\n"   /* breakup mask: the same mapping at its own scale */
-    "      float mk = (u_m3.x > 1.5 ? hex_tex(u_mtex, mu, u_m3.w, u_m4.w, false) : texture(u_mtex, mu)).r;\n"
+    "      float mk = (u_m3.x > 1.5 ? hex_tex(u_mtex, mu, u_m3.w, u_m4.w, false) : texture(u_mtex, mu, u_mb)).r;\n"
     "      k *= clamp((mk - u_m5.y) / u_m5.z, 0.0, 1.0); }\n"
     "    c *= 1.0 + (2.0 * d.rgb - 1.0) * k;\n"
     "  }\n"
@@ -418,11 +425,11 @@ static const char *MESH_FS =
     "      vec3 T = (t2.y * e1 - t1.y * e2) / det, B = -(t1.x * e2 - t2.x * e1) / det;\n"
     "      T -= n * dot(n, T); float tl = length(T);\n"
     "      if (tl > 1e-12) { T /= tl; vec3 Bo = cross(n, T); if (dot(Bo, B) < 0.0) Bo = -Bo;\n"
-    "        vec3 nm = texture(u_ntex, v_uv).xyz * 2.0 - 1.0; if (u_m2.w > 1.5) nm.z = sqrt(max(1.0 - dot(nm.xy, nm.xy), 0.0));\n"   /* BC5: Z rebuilt */
+    "        vec3 nm = texture(u_ntex, v_uv, u_mb).xyz * 2.0 - 1.0; if (u_m2.w > 1.5) nm.z = sqrt(max(1.0 - dot(nm.xy, nm.xy), 0.0));\n"   /* BC5: Z rebuilt */
     "        n = normalize(T * (nm.x * u_m0.y) + Bo * (nm.y * u_m0.y) + n * nm.z); }\n"
     "    }\n"
     "  }\n"
-    "  vec4 orm = u_m1.z > 0.5 ? texture(u_otex, v_uv) : vec4(1.0);\n"
+    "  vec4 orm = u_m1.z > 0.5 ? texture(u_otex, v_uv, u_mb) : vec4(1.0);\n"
     "  float ao = u_m2.w > 0.5 ? 1.0 - u_m0.w * (1.0 - orm.r) : 1.0, s_met = u_m1.x * orm.b, s_rgh = u_m1.y * orm.g, s_al = 1.0; bool s_pbr = u_m0.z > 0.5; vec3 s_em = vec3(0.0);\n"
     "#ifdef ARC_USER_S\n"   /* 0.10.52 the game's surface() */
     "  if (u_m2.w < 0.5) { s_met = 0.0; s_rgh = 1.0; }\n"
@@ -457,8 +464,8 @@ static const char *MESH_FS =
     "  }\n"
     "  if (ln) lit += eb;\n"
     "#ifdef ARC_USER_S\n  lit += ln ? toL(s_em) : s_em;\n#endif\n"
-    "  if (u_glow[0].w > 0.5) { vec3 gm = texture(u_etex, v_uv).rgb, g = u_glow[0].rgb * gm.r + u_glow[1].rgb * gm.g + u_glow[2].rgb * gm.b; lit += ln ? toL(g) : g; }\n"   /* 0.10.15 */
-    "  else if (u_m2.w > 0.5) { vec3 g = u_m2.rgb * (u_m1.w > 0.5 ? texture(u_etex, v_uv).rgb : vec3(1.0)); lit += ln ? toL(g) : g; }\n"
+    "  if (u_glow[0].w > 0.5) { vec3 gm = texture(u_etex, v_uv, u_mb).rgb, g = u_glow[0].rgb * gm.r + u_glow[1].rgb * gm.g + u_glow[2].rgb * gm.b; lit += ln ? toL(g) : g; }\n"   /* 0.10.15 */
+    "  else if (u_m2.w > 0.5) { vec3 g = u_m2.rgb * (u_m1.w > 0.5 ? texture(u_etex, v_uv, u_mb).rgb : vec3(1.0)); lit += ln ? toL(g) : g; }\n"
     "  if (glow > 0.0) { int e = int(v_fx1.z); vec3 g = vec3(float(e & 255), float((e >> 8) & 255), float((e >> 16) & 255)) / 255.0 * glow; lit += ln ? toL(g) : g; }\n"
     "  if (u_rpar.x > 0.0 && u_ramt > 0.0) {\n"   /* the mirror pass's picture at this pixel (rows bottom-up, as gl_FragCoord) */
     "    float F = 0.6 + 0.4 * pow5(1.0 - max(dot(n, normalize(u_eye.xyz - v_wp)), 0.0));\n"
@@ -693,9 +700,13 @@ static const char *COMP_FS =
     "vec3 fin(vec3 c) { return vec3(badf(c.r) ? 0.0 : max(c.r, 0.0), badf(c.g) ? 0.0 : max(c.g, 0.0), badf(c.b) ? 0.0 : max(c.b, 0.0)); }\n"
 
     /* p0: bloom, exposure, tonemap, desaturate; p1: contrast, vignette, aspect, scanline period; p2: tilt, focus, width, 1/levels;
-       p3: ssao, fxaa, crt, pixelate; p4: aberration, scanlines, lut strength (0 = none), lut size; res: w, h, 1/w, 1/h.
+       p3: ssao, fxaa (below 0: taa's sharpening), crt, pixelate; p4: aberration, scanlines, lut strength (0 = none), lut size; res: w, h, 1/w, 1/h.
        q: top-down screen uv (as the soft renderer); tc: texture coordinates (bottom-up) */
     "vec3 S(vec2 tc) { return fin(texture(u_scene, tc).rgb); }\n"
+    "vec3 sharp(vec2 tc) {\n"   /* 0.10.69 as soft_sharp */
+    "  vec3 c = S(tc), a = S(tc - vec2(u_res.z, 0.0)), b = S(tc + vec2(u_res.z, 0.0)), d = S(tc - vec2(0.0, u_res.w)), e = S(tc + vec2(0.0, u_res.w));\n"
+    "  return clamp(c - u_p3.y * (c - 0.25 * (a + b + d + e)), min(min(min(a, b), min(d, e)), c), max(max(max(a, b), max(d, e)), c));\n"
+    "}\n"
     "vec3 toL(vec3 c) { c = max(c, 0.0); return mix(c, pow(c, vec3(2.2)), lessThan(c, vec3(1.0))); }\n"   /* 0.10.44 */
     "vec3 toE(vec3 c) { c = max(c, 0.0); return mix(c, pow(c, vec3(1.0 / 2.2)), lessThan(c, vec3(1.0))); }\n"
     "float luma(vec3 c) { return sqrt(dot(clamp(c, 0.0, 1.0), vec3(0.299, 0.587, 0.114))); }\n"
@@ -747,7 +758,7 @@ static const char *COMP_FS =
     "  }\n"
     "  float vs = q.y;\n"
     "  if (u_p3.w > 1.0) { q = (floor(q * u_res.xy / u_p3.w) + 0.5) * u_p3.w * u_res.zw; tc = vec2(q.x, 1.0 - q.y); }\n"
-    "  vec3 s = u_p3.y > 0.5 ? fxaa(tc) : S(tc);\n"
+    "  vec3 s = u_p3.y > 0.5 ? fxaa(tc) : u_p3.y < 0.0 ? sharp(tc) : S(tc);\n"
     "  if (u_p4.x > 0.0) { vec2 o = 0.02 * u_p4.x * (q - 0.5); o.y = -o.y; s.r = S(tc + o).r; s.b = S(tc - o).b; }\n"
     "  if (u_p2.x > 0.0) s = mix(s, texture(u_tilt, tc).rgb * u_p2.w, u_p2.x * smoothstep(0.0, 1.0, clamp((abs(q.y - u_p2.y) - u_p2.z) / 0.2, 0.0, 1.0)));\n"
     "  bool ln = u_p0.z > 1.5;\n"   /* 0.10.44: p0.z = tonemap + 2 x linear light */
@@ -762,6 +773,15 @@ static const char *COMP_FS =
     "  if (u_p4.y > 0.0) c *= 1.0 - u_p4.y * (0.5 - 0.5 * cos(6.28318531 * (vs * u_res.y - 0.5) / u_p1.w));\n"
     "  o_col = vec4(clamp(c, 0.0, 1.0), 1.0);\n"
     "}\n";
+/* 0.10.69 temporal anti-aliasing: ARC__TAA_SRC with this language's names */
+static const char *TAA_FS =
+    "in vec2 v_uv; uniform highp sampler2D u_now, u_past, u_depth; uniform vec4 ta_p, ta_r, ta_k[36]; uniform mat4 ta_m; out vec4 o_col;\n"
+    "#ifdef ARC_ZREV\n#define TA_NEARER(a, b) ((a) > (b))\n#else\n#define TA_NEARER(a, b) ((a) < (b))\n#endif\n"
+    "#define TA_S 1.0\n#define TA_LOOP\n#define TA_MUL(m, v) ((m) * (v))\n#define TA_D(p) texelFetch(u_depth, p, 0).r\n#define TA_H(p) textureLod(u_past, p, 0.0)\n"
+    "bool badf(float x) { highp uint u = floatBitsToUint(x); return (u & 0x7F800000u) == 0x7F800000u; }\n"
+    "vec4 TA_C(ivec2 p) { vec4 c = texelFetch(u_now, p, 0); return vec4(badf(c.r) ? 0.0 : max(c.r, 0.0), badf(c.g) ? 0.0 : max(c.g, 0.0), badf(c.b) ? 0.0 : max(c.b, 0.0), badf(c.a) ? 1.0 : c.a); }\n"
+    ARC__TAA_SRC
+    "void main() { o_col = ta_run(ivec2(gl_FragCoord.xy)); }\n";
 static const char *LINE_VS =
     "layout(location=0) in vec3 a_pos; layout(location=1) in vec4 a_col; layout(location=2) in float a_gain; uniform mat4 u_vp; uniform float u_flip; out vec4 v_col;\n"
     "void main() { v_col = vec4(a_col.rgb * a_gain, a_col.a); gl_Position = u_vp * vec4(a_pos, 1.0); gl_Position.y *= u_flip;\n"
@@ -783,9 +803,9 @@ static const char *QUAD_FS =
 typedef struct { GLuint vao, vbo, ibo, sbo; int icount; } gl_mesh;
 static struct {
     GLuint mesh_prog, line_prog, quad_prog;
-    union { struct { GLint u_amb, u_bones, u_btm, u_clip, u_cp, u_cut0, u_cut1, u_cut2, u_cut3, u_cvp, u_dtex, u_em, u_emap, u_env_bot, u_env_hor, u_env_top, u_etex, u_eye, u_fc, u_flip, u_fog, u_glow, u_ivp, u_layers, u_lc, u_ld, u_lg, u_lgrid, u_lsh, u_lshadow, u_ltile, u_m0, u_m1, u_m2, u_m3, u_m4, u_m5, u_m6, u_mflip, u_mtex, u_nlt, u_ntex, u_opaque, u_otex, u_paint, u_paint3, u_pat_fs, u_pat_vs, u_pjm, u_ptex, u_ramt, u_rim, u_rpar, u_rtex, u_sdepth, u_sh, u_shadow, u_shc, u_soft, u_spl, u_spl2, u_svp, u_tex, u_time, u_vp, u_wm0, u_wm1, u_wmask, u_us, u_hz0; }; GLint locs[70]; };   /* the mesh program's uniforms, together: a custom shader's program has its own (0.10.52) */
-    struct { GLuint prog, sprog; int ver; GLint locs[70], s_vp, s_flip, s_bones, s_tex, s_us; } ush[ARC__MAX_SHADERS]; int ush_now;   /* 0.10.52 custom shaders' programs, and which one is in use (0: ARC's own) */
-    GLint locs0[70]; const arc__pass *up; float uflip; bool uopaque, usoft; float usoft4[4];   /* what gl_mesh_uniforms was last given */
+    union { struct { GLint u_amb, u_bones, u_btm, u_clip, u_cp, u_cut0, u_cut1, u_cut2, u_cut3, u_cvp, u_dtex, u_em, u_emap, u_env_bot, u_env_hor, u_env_top, u_etex, u_eye, u_fc, u_flip, u_fog, u_glow, u_ivp, u_layers, u_lc, u_ld, u_lg, u_lgrid, u_lsh, u_lshadow, u_ltile, u_m0, u_m1, u_m2, u_m3, u_m4, u_m5, u_m6, u_mflip, u_mtex, u_nlt, u_ntex, u_opaque, u_otex, u_paint, u_paint3, u_pat_fs, u_pat_vs, u_pjm, u_ptex, u_ramt, u_rim, u_rpar, u_rtex, u_sdepth, u_sh, u_shadow, u_shc, u_soft, u_spl, u_spl2, u_svp, u_tex, u_time, u_vp, u_wm0, u_wm1, u_wmask, u_us, u_hz0, u_mb; }; GLint locs[72]; };   /* the mesh program's uniforms, together: a custom shader's program has its own (0.10.52) */
+    struct { GLuint prog, sprog; int ver; GLint locs[72], s_vp, s_flip, s_bones, s_tex, s_us; } ush[ARC__MAX_SHADERS]; int ush_now;   /* 0.10.52 custom shaders' programs, and which one is in use (0: ARC's own) */
+    GLint locs0[72]; const arc__pass *up; float uflip; bool uopaque, usoft; float usoft4[4];   /* what gl_mesh_uniforms was last given */
     GLuint soft_tex, soft_fbo; int soft_w, soft_h; GLenum soft_fmt; int soft_win;   /* 0.7 soft particles; soft_win: */
                                                                                                                   /* the window's format (index + 1, -1 = none) */
     GLuint dummy_arr; bool cut_on; float cut2[4]; 
@@ -812,6 +832,7 @@ static struct {
     GLint uk_ivp, uk_top, uk_hor, uk_bot;
     GLuint haze_prog, hz_tex, hz_fbo; int hz_w, hz_h; GLint uz[16];   /* 0.10.54 haze: its program, half-size picture and uniforms */
     GLint ud_src, ud_texel, ud_thr, uu_src, uu_down, uu_texel, uc_scene, uc_bloom, uc_p0, uc_p1, uc_p2, uc_tilt, uc_ao, uc_lut, uc_p3, uc_p4, uc_res, uc_nan;
+    GLuint taa_prog; GLint ut[7]; GLuint tq[4]; bool tq_on[4], tq_open; int tq_at;   /* 0.10.69: joining frames; the card's own time, a ring of queries */
     GLuint ssao_prog; GLint ua_depth, ua_ivp, ua_vp, ua_ss;
     /* the post buffers: ps[0] the screen's, the rest render targets' own (0.8.2, arc_target_set_post; ps_id: the target) */
     struct gl_pset {
@@ -819,6 +840,7 @@ static struct {
         GLuint bl_tex[ARC__BLOOM_LEVELS], bl_fbo[ARC__BLOOM_LEVELS], bu_tex[ARC__BLOOM_LEVELS], bu_fbo[ARC__BLOOM_LEVELS]; int bl_w[ARC__BLOOM_LEVELS], bl_h[ARC__BLOOM_LEVELS];
         GLuint tl_tex[ARC__TILT_LEVELS], tl_fbo[ARC__TILT_LEVELS], tu_tex[ARC__TILT_LEVELS], tu_fbo[ARC__TILT_LEVELS];   /* tilt-shift blur (sizes as bl_w/bl_h) */
         GLuint ao_tex, ao_fbo;
+        GLuint past_tex[2], past_fbo[2], col; int past_w, past_h, past_at;   /* 0.10.69 the picture so far, this one and the last; col: what the post effects read: scene_tex, or the joined picture */
         GLuint us_tex[2], us_fbo[2]; int us_w, us_h;   /* 0.10.58 the finished picture on its way through the game's full-screen shaders */
     } ps[1 + ARC__PSET_MAX];
     uint32_t ps_id[1 + ARC__PSET_MAX];
@@ -1034,7 +1056,7 @@ static void gl_mesh_locs(GLuint p) {   /* into GL.locs */
     GL.u_em = glGetUniformLocation(p, "u_em");
     GL.u_nlt = glGetUniformLocation(p, "u_nlt");
     GL.u_lshadow = glGetUniformLocation(p, "u_lshadow");
-    GL.u_lsh = glGetUniformLocation(p, "u_lsh");
+    GL.u_lsh = glGetUniformLocation(p, "u_lsh"); GL.u_mb = glGetUniformLocation(p, "u_mb");
     GL.u_env_top = glGetUniformLocation(p, "u_env_top");
     GL.u_env_hor = glGetUniformLocation(p, "u_env_hor");
     GL.u_env_bot = glGetUniformLocation(p, "u_env_bot");
@@ -1119,6 +1141,9 @@ static bool gl_init(void) {
             GL.ua_vp = glGetUniformLocation(GL.ssao_prog, "u_vp"); GL.ua_ss = glGetUniformLocation(GL.ssao_prog, "u_ss");
         }
     }
+    GL.taa_prog = gl_program(POST_VS, TAA_FS);   /* 0.10.69 */
+    if (GL.taa_prog) { static const char *const UN[7] = { "u_now", "u_past", "u_depth", "ta_p", "ta_r", "ta_m", "ta_k" }; for (int i = 0; i < 7; i++) GL.ut[i] = glGetUniformLocation(GL.taa_prog, UN[i]); }
+    { const char *rn = (const char *)glGetString(GL_RENDERER); snprintf(arc__gpu_name, sizeof arc__gpu_name, "%s", rn ? rn : ""); }
     glGenVertexArrays(1, &GL.post_vao);
     GL.water_prog = gl_program(POST_VS, WATER_FS);   /* 0.10.37 */
     if (GL.water_prog) {
@@ -1417,7 +1442,7 @@ static void gl_mesh_uniforms_to(const arc__pass *P, float flip, bool opaque, boo
         glActiveTexture(GL_TEXTURE13); glBindTexture(GL_TEXTURE_2D, GL.tex[P->emap ? P->emap : 1]); glUniform4fv(GL.u_em, 5, P->em);   /* 0.10.45 */
         glActiveTexture(GL_TEXTURE11); glBindTexture(GL_TEXTURE_2D, GL.tex[P->lgrid ? P->lgrid : 1]); glUniform4fv(GL.u_lg, 4, P->lg);   /* 0.10.46 */
         bool lsh = on && P->lsh_n > 0 && P->mb_count && GL.lsh_ok;   /* light shadows drawn for this pass */
-        glUniform1i(GL.u_lsh, lsh ? P->lsh_n : 0); glUniform1i(GL.u_lshadow, 14);
+        glUniform1i(GL.u_lsh, lsh ? P->lsh_n : 0); glUniform1i(GL.u_lshadow, 14); glUniform1f(GL.u_mb, P->taa_bias);
         glActiveTexture(GL_TEXTURE14); glBindTexture(GL_TEXTURE_2D, lsh ? GL.lsh_tex : GL.shadow_dummy);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4); glActiveTexture(GL_TEXTURE0);
     }
@@ -1543,8 +1568,9 @@ static GLuint gl_fbo_for(GLuint tex) {
     return fb;
 }
 static void gl_us_free(void) { for (int i = 0; i < 2; i++) if (PS->us_fbo[i]) { glDeleteFramebuffers(1, &PS->us_fbo[i]); glDeleteTextures(1, &PS->us_tex[i]); PS->us_fbo[i] = PS->us_tex[i] = 0; } PS->us_w = PS->us_h = 0; }
+static void gl_past_free(void) { for (int i = 0; i < 2; i++) if (PS->past_fbo[i]) { glDeleteFramebuffers(1, &PS->past_fbo[i]); glDeleteTextures(1, &PS->past_tex[i]); PS->past_fbo[i] = PS->past_tex[i] = 0; } PS->past_w = PS->past_h = 0; }
 static void gl_post_free(void) {
-    gl_us_free();
+    gl_us_free(); gl_past_free();
     if (PS->scene_fbo) { glDeleteFramebuffers(1, &PS->scene_fbo); glDeleteTextures(1, &PS->scene_tex); glDeleteTextures(1, &PS->scene_depth); }
     if (PS->ao_fbo) { glDeleteFramebuffers(1, &PS->ao_fbo); glDeleteTextures(1, &PS->ao_tex); PS->ao_fbo = 0; }
     if (PS->scene_ms_fbo) { glDeleteFramebuffers(1, &PS->scene_ms_fbo); glDeleteRenderbuffers(1, &PS->scene_ms_color); glDeleteRenderbuffers(1, &PS->scene_ms_depth); }
@@ -1615,7 +1641,7 @@ static void gl_chain(const GLuint *dfbo, const GLuint *dtex, const GLuint *ufbo,
     for (int l = 0; l < levels; l++) {
         int sw = l ? PS->bl_w[l - 1] : w, sh = l ? PS->bl_h[l - 1] : h;
         glBindFramebuffer(GL_FRAMEBUFFER, dfbo[l]); glViewport(0, 0, PS->bl_w[l], PS->bl_h[l]);
-        glBindTexture(GL_TEXTURE_2D, l ? dtex[l - 1] : PS->scene_tex);
+        glBindTexture(GL_TEXTURE_2D, l ? dtex[l - 1] : PS->col);
         glUniform2f(GL.ud_texel, 1.0f / (float)sw, 1.0f / (float)sh); glUniform1f(GL.ud_thr, l ? -1.0f : threshold);
         gl_fullscreen();
     }
@@ -1656,6 +1682,17 @@ static void gl_user_screen(uint32_t id, const arc__pass *P, GLuint src, GLuint f
     gl_fullscreen(); glDepthMask(GL_TRUE);
 }
 /* post effects from the scene buffer onto `screen`, then the game's full-screen shaders and the 2D of the passes up to `last` */
+/* 0.10.69 the scene joined with the picture so far (arc_taa.c); false: this frame's stays as it is */
+static bool gl_taa(const arc__pass *P, int w, int h) {
+    if (!GL.taa_prog) return false;
+    bool fresh = P->taa[2] >= 1;
+    if (PS->past_w != w || PS->past_h != h) { gl_past_free(); for (int i = 0; i < 2; i++) { PS->past_tex[i] = gl_color_tex(w, h, PS->scene_fmt); PS->past_fbo[i] = gl_fbo_for(PS->past_tex[i]); } PS->past_w = w; PS->past_h = h; fresh = true; }
+    int to = PS->past_at ^= 1; float p[4] = { P->taa[0], P->taa[1], fresh ? 1.0f : P->taa[2], 0 }, r[4] = { (float)w, (float)h, 1.0f / (float)w, 1.0f / (float)h };
+    glBindFramebuffer(GL_FRAMEBUFFER, PS->past_fbo[to]); glViewport(0, 0, w, h); glUseProgram(GL.taa_prog); for (int i = 0; i < 3; i++) glUniform1i(GL.ut[i], i);
+    glUniform4fv(GL.ut[3], 1, p); glUniform4fv(GL.ut[4], 1, r); glUniformMatrix4fv(GL.ut[5], 1, GL_FALSE, P->taa_m); glUniform4fv(GL.ut[6], 36, P->taa_k);
+    glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, PS->scene_depth); glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, PS->past_tex[to ^ 1]); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, PS->scene_tex);
+    gl_fullscreen(); PS->col = PS->past_tex[to]; return true;
+}
 static void gl_post(const arc__frame_data *f, int last, const float *post, const arc__pass *P, GLuint screen, int w, int h) {
     uint32_t ids[ARC_POST_SHADERS]; bool dep = false; int nu = arc__sh_screens(post, ids, &dep), nk = 0;   /* 0.10.58 */
     for (int i = 0; i < nu; i++) if (GL.ush[ids[i]].prog) ids[nk++] = ids[i];
@@ -1663,12 +1700,14 @@ static void gl_post(const arc__frame_data *f, int last, const float *post, const
     if (nu && (PS->us_w != w || PS->us_h != h)) { gl_us_free(); for (int i = 0; i < 2; i++) { PS->us_tex[i] = gl_color_tex(w, h, GL_RGBA8); PS->us_fbo[i] = gl_fbo_for(PS->us_tex[i]); } PS->us_w = w; PS->us_h = h; }
     GLuint goal = screen; if (nu) screen = PS->us_fbo[0]; else dep = false;
     bool ssao = post[ARC__POST_SSAO] > 0 && GL.ssao_prog && P;
+    bool taa = post[ARC__POST_TAA] > 0 && P && P->taa[3] > 0; PS->col = PS->scene_tex;   /* 0.10.69 */
     if (PS->scene_ms_fbo) {   /* resolve the multisampled scene (and its depth for ssao: sample 0's) */
         glBindFramebuffer(GL_READ_FRAMEBUFFER, PS->scene_ms_fbo); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, PS->scene_fbo);
-        glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT | (ssao || dep ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
+        glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT | (ssao || dep || taa ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
     }
     glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glDepthMask(GL_FALSE);
     glActiveTexture(GL_TEXTURE0);
+    if (taa) taa = gl_taa(P, w, h);
     bool bloom = post[ARC__POST_BLOOM] > 0, tilt = post[ARC__POST_TILT] > 0;
     if (bloom) gl_chain(PS->bl_fbo, PS->bl_tex, PS->bu_fbo, PS->bu_tex, ARC__BLOOM_LEVELS, post[ARC__POST_THRESHOLD], post[ARC__POST_RADIUS], w, h);
     if (tilt) gl_chain(PS->tl_fbo, PS->tl_tex, PS->tu_fbo, PS->tu_tex, ARC__TILT_LEVELS, -1.0f, 1.0f, w, h);
@@ -1686,17 +1725,17 @@ static void gl_post(const arc__frame_data *f, int last, const float *post, const
     glUseProgram(GL.comp_prog); glUniform1i(GL.uc_scene, 0); glUniform1i(GL.uc_bloom, 1); glUniform1i(GL.uc_ao, 3); glUniform1i(GL.uc_lut, 4);
     float p0[4] = { bloom ? post[ARC__POST_BLOOM] / ARC__BLOOM_LEVELS : 0, post[ARC__POST_EXPOSURE], post[ARC__POST_TONEMAP] + 2.0f * post[ARC__POST_LINEAR], post[ARC__POST_DESAT] };
     float p1[4] = { post[ARC__POST_CONTRAST], post[ARC__POST_VIGNETTE], (float)w / (float)h, fmaxf(2.0f, roundf((float)h / 270.0f)) };
-    float p3[4] = { ssao ? post[ARC__POST_SSAO] + 2.0f * post[ARC__POST_SSAO_AMB] : 0, post[ARC__POST_FXAA], post[ARC__POST_CRT], post[ARC__POST_PIXELATE] };
+    float p3[4] = { ssao ? post[ARC__POST_SSAO] + 2.0f * post[ARC__POST_SSAO_AMB] : 0, post[ARC__POST_FXAA] > 0 ? 1.0f : taa && P->taa[2] < 1 ? -post[ARC__POST_TAA_SHARP] : 0, post[ARC__POST_CRT], post[ARC__POST_PIXELATE] };
     float p4[4] = { post[ARC__POST_ABERRATION], post[ARC__POST_SCANLINES], lut ? post[ARC__POST_LUT_STRENGTH] : 0, post[ARC__POST_LUT_N] };
     float res[4] = { (float)w, (float)h, 1.0f / (float)w, 1.0f / (float)h };
     glUniform4fv(GL.uc_p3, 1, p3); glUniform4fv(GL.uc_p4, 1, p4); glUniform4fv(GL.uc_res, 1, res); glUniform1f(GL.uc_nan, arc__post_nan ? 1.0f : 0.0f);
-    glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, ssao ? PS->ao_tex : PS->scene_tex);
-    glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, lut ? GL.tex[lut] : PS->scene_tex);
+    glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, ssao ? PS->ao_tex : PS->col);
+    glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, lut ? GL.tex[lut] : PS->col);
     float p2[4] = { tilt ? post[ARC__POST_TILT] : 0, post[ARC__POST_TILT_FOCUS], post[ARC__POST_TILT_WIDTH], 1.0f / ARC__TILT_LEVELS };
     glUniform4fv(GL.uc_p0, 1, p0); glUniform4fv(GL.uc_p1, 1, p1); glUniform4fv(GL.uc_p2, 1, p2); glUniform1i(GL.uc_tilt, 2);
-    glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, tilt ? PS->tu_tex[0] : PS->scene_tex);
-    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, bloom ? PS->bu_tex[0] : PS->scene_tex); glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, PS->scene_tex);
+    glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, tilt ? PS->tu_tex[0] : PS->col);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, bloom ? PS->bu_tex[0] : PS->col); glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, PS->col);
     gl_fullscreen();
     glDepthMask(GL_TRUE);
     uint32_t target = f->passes[last].target; bool over = nu && post[ARC__POST_SH2D] > 0;   /* 0.10.58 */
@@ -1919,7 +1958,22 @@ static void gl_target_post(const arc__frame_data *f, int pi) {
     gl_pset *ps = gl_pset_for(id, false); if (!ps) return;
     PS = ps; gl_post(f, pi, P->post, src, GL.fbo[id], P->width, P->height); PS = &GL.ps[0];
 }
+/* 0.10.69 the card's time for a frame, asked for a few frames later so nothing waits for it */
+static void gl_time(bool begin) {
+#if !defined(ARC_GLES)
+    if (!p_glGenQueries || (!arc__gpu_timing && begin)) return;
+    int i = GL.tq_at & 3;
+    if (begin) {
+        if (!GL.tq[0]) glGenQueries(4, GL.tq);
+        if (GL.tq_on[i]) { GLuint ready = 0; glGetQueryObjectuiv(GL.tq[i], GL_QUERY_RESULT_AVAILABLE, &ready); if (!ready) return; GLuint64 ns = 0; glGetQueryObjectui64v(GL.tq[i], GL_QUERY_RESULT, &ns); arc__gpu_ms = (float)((double)ns * 1e-6); GL.tq_on[i] = false; }
+        glBeginQuery(GL_TIME_ELAPSED, GL.tq[i]); GL.tq_open = true;
+    } else if (GL.tq_open) { glEndQuery(GL_TIME_ELAPSED); GL.tq_open = false; GL.tq_on[i] = true; GL.tq_at++; }
+#else
+    (void)begin;
+#endif
+}
 static void gl_render(const arc__frame_data *f) {
+    gl_time(true);
     GL.w = f->width; GL.h = f->height; GL.cur_frame = f;
     for (uint32_t i = 1; i < ARC__MAX_SHADERS; i++) { const arc__shader_rec *S = arc__sh_get(i); if (S && GL.ush[i].ver != S->ver) gl_user_ready(i, S); }   /* 0.10.52 new and changed shaders now, not when first drawn */
     if (f->light_count && f->lights) {   /* 0.9.5 the frame's lights: 4 texels each (the floats' bits), 16 lights a row */
@@ -2029,7 +2083,7 @@ static void gl_render(const arc__frame_data *f) {
         glBlitFramebuffer(0, 0, f->width, f->height, 0, 0, f->width, f->height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glBindVertexArray(0);
+    glBindVertexArray(0); gl_time(false);
 }
 static void gl_draw_2d(const arc__frame_data *f, const arc__pass *P, int pw, int ph, float flip) {
         {

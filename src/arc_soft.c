@@ -19,17 +19,19 @@ static struct {
     float sdis;                                         /* the shadow instance's dissolve */
     int sx0, sy0, scn;                                  /* the cascade being drawn: its square in the atlas */
     float *hdr; int hw, hh;                             /* HDR screen for post-processing */
+    float *past; int pw, ph;                            /* 0.10.69 the picture so far (soft_taa) */
     float *ao; int aw, ah;                              /* ssao: r = ao * geometry, g = geometry (hw x hh) */
     float *bloom[ARC__BLOOM_LEVELS], *bup[ARC__BLOOM_LEVELS]; int bw[ARC__BLOOM_LEVELS], bh[ARC__BLOOM_LEVELS];
     float *tdown[ARC__TILT_LEVELS], *tup[ARC__TILT_LEVELS]; int tw[ARC__TILT_LEVELS], th[ARC__TILT_LEVELS];   /* tilt-shift blur */
     /* 0.8.2: post buffers of targets with their own post effects (swapped into the fields above while used) */
-    struct soft_pset { float *hdr; int hw, hh; float *ao; int aw, ah; float *bloom[ARC__BLOOM_LEVELS], *bup[ARC__BLOOM_LEVELS]; int bw[ARC__BLOOM_LEVELS], bh[ARC__BLOOM_LEVELS];
+    struct soft_pset { float *hdr; int hw, hh; float *past; int pw, ph; float *ao; int aw, ah; float *bloom[ARC__BLOOM_LEVELS], *bup[ARC__BLOOM_LEVELS]; int bw[ARC__BLOOM_LEVELS], bh[ARC__BLOOM_LEVELS];
                        float *tdown[ARC__TILT_LEVELS], *tup[ARC__TILT_LEVELS]; int tw[ARC__TILT_LEVELS], th[ARC__TILT_LEVELS]; } tps[ARC__PSET_MAX];
     uint32_t tps_id[ARC__PSET_MAX];
 } S;
 typedef struct soft_pset soft_pset;
 static void pset_swap(soft_pset *p) {   /* exchange the screen's post buffers with a target's */
     soft_pset t = *p;
+    p->past = S.past; p->pw = S.pw; p->ph = S.ph; S.past = t.past; S.pw = t.pw; S.ph = t.ph;
     p->hdr = S.hdr; p->hw = S.hw; p->hh = S.hh; p->ao = S.ao; p->aw = S.aw; p->ah = S.ah;
     memcpy(p->bloom, S.bloom, sizeof S.bloom); memcpy(p->bup, S.bup, sizeof S.bup); memcpy(p->bw, S.bw, sizeof S.bw); memcpy(p->bh, S.bh, sizeof S.bh);
     memcpy(p->tdown, S.tdown, sizeof S.tdown); memcpy(p->tup, S.tup, sizeof S.tup); memcpy(p->tw, S.tw, sizeof S.tw); memcpy(p->th, S.th, sizeof S.th);
@@ -38,7 +40,7 @@ static void pset_swap(soft_pset *p) {   /* exchange the screen's post buffers wi
     memcpy(S.tdown, t.tdown, sizeof S.tdown); memcpy(S.tup, t.tup, sizeof S.tup); memcpy(S.tw, t.tw, sizeof S.tw); memcpy(S.th, t.th, sizeof S.th);
 }
 static void pset_free(soft_pset *p) {
-    free(p->hdr); free(p->ao);
+    free(p->hdr); free(p->ao); free(p->past);
     for (int i = 0; i < ARC__BLOOM_LEVELS; i++) { free(p->bloom[i]); free(p->bup[i]); }
     for (int i = 0; i < ARC__TILT_LEVELS; i++) { free(p->tdown[i]); free(p->tup[i]); }
     memset(p, 0, sizeof *p);
@@ -51,7 +53,7 @@ static soft_pset *pset_for(uint32_t id, bool make) {   /* the post buffers of ta
 
 static bool soft_init(void) { return true; }
 static void soft_shutdown(void) {
-    free(S.screen); free(S.screen_depth); free(S.smap); free(S.hdr); free(S.ao);
+    free(S.screen); free(S.screen_depth); free(S.smap); free(S.hdr); free(S.ao); free(S.past);
     for (int i = 0; i < ARC__BLOOM_LEVELS; i++) { free(S.bloom[i]); free(S.bup[i]); }
     for (int i = 0; i < ARC__TILT_LEVELS; i++) { free(S.tdown[i]); free(S.tup[i]); }
     for (int i = 0; i < ARC__MAX_TEXTURES; i++) free(S.tdepth[i]);
@@ -188,9 +190,10 @@ static float soft_fade(const arc__pass *P, int x, int y, float depth, const floa
     float dx = sx - at[0], dy = sy - at[1], dz = sz - at[2];
     return arc_clampf(sqrtf(dx * dx + dy * dy + dz * dz) / soft, 0, 1);
 }
+static float g_mip_bias;   /* 0.10.69 arc__pass.taa_bias */
 static int lod_for(const arc__tex_rec *t, float uv_ratio) {   /* mip level: texels covered per pixel */
     if (!t || t->levels <= 1 || uv_ratio <= 0) return 0;
-    float r = uv_ratio * (float)t->w * (float)t->h; int lod = r > 1 ? (int)(0.5f * log2f(r) + 0.5f) : 0;
+    float r = uv_ratio * (float)t->w * (float)t->h; int lod = r > 1 ? (int)fmaxf(0.5f * log2f(r) + 0.5f + g_mip_bias, 0) : 0;
     return lod >= t->levels ? t->levels - 1 : lod;
 }
 /* the environment gradient (pbr reflections), as the sky: t = ray.y */
@@ -844,7 +847,7 @@ static void sky_fill(const arc__pass *p, float *hdr, uint8_t *c8, float *depth, 
     }
 }
 static void bind_pass(const arc__frame_data *f, const arc__pass *p) {
-    g_sf = f; S.share = p->post[ARC__POST_ON] > 0 && p->post[ARC__POST_SSAO] > 0 && p->post[ARC__POST_SSAO_AMB] > 0;
+    g_mip_bias = p->taa_bias; g_sf = f; S.share = p->post[ARC__POST_ON] > 0 && p->post[ARC__POST_SSAO] > 0 && p->post[ARC__POST_SSAO_AMB] > 0;
     if (p->target) {
         arc__tex_rec *t = &arc__textures[p->target];
         if (!S.tdepth[p->target] || S.tdw[p->target] != t->w || S.tdh[p->target] != t->h) {
@@ -1741,6 +1744,66 @@ static void soft_lut(const float *post, float c[3]) {
     float k = post[ARC__POST_LUT_STRENGTH];
     for (int i = 0; i < 3; i++) c[i] += (a[i] + (b[i] - a[i]) * f - c[i]) * k;
 }
+/* ---- 0.10.69 temporal anti-aliasing: the reference for ARC__TAA_SRC (arc_internal.h), rows top-down ---- */
+static void ta_to(const float *c, float y[3]) {
+    float m = fmaxf(c[0], fmaxf(c[1], c[2])), k = m > 1 ? (2.0f - 1.0f / m) / m : 1.0f, r = c[0] * k, g = c[1] * k, b = c[2] * k; y[0] = 0.25f * r + 0.5f * g + 0.25f * b; y[1] = 0.5f * (r - b); y[2] = -0.25f * r + 0.5f * g - 0.25f * b;
+}
+static void ta_back(const float *y, float c[4]) {
+    float t = y[0] - y[2]; c[0] = fmaxf(t + y[1], 0); c[1] = fmaxf(y[0] + y[2], 0); c[2] = fmaxf(t - y[1], 0);
+    float m = fmaxf(c[0], fmaxf(c[1], c[2])), k = m > 1 ? 1.0f / (fmaxf(2.0f - m, 1.0f / 256.0f) * m) : 1.0f; for (int i = 0; i < 3; i++) c[i] *= k;
+}
+static bool ta_mv(const arc__pass *P, int x, int y, int w, int h) { int tx = (int)((float)x / (float)w * 64.0f), ty = (int)((float)y / (float)h * 36.0f); return ((int)(P->taa_k[ty * 4 + (tx >> 4)] + 0.5f) >> (tx & 15) & 1) != 0; }
+static void soft_taa_px(const arc__pass *P, const float *src, const float *old, int w, int h, int x, int y, float out[4]) {
+    const float jx = P->taa[0], jy = -P->taa[1], s = P->taa[2], iw = 1.0f / (float)w, ih = 1.0f / (float)h; float best = sdepth(x, y); int bx = 0, by = 0;
+    float m1[3] = { 0, 0, 0 }, m2[3] = { 0, 0, 0 }, now[3] = { 0, 0, 0 }, ws = 0, alo = 1, ahi = 0, an = 0;
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        int qx = arc_clampi(x + i, 0, w - 1), qy = arc_clampi(y + j, 0, h - 1); const float *c = src + ((size_t)qy * (size_t)w + (size_t)qx) * 4; float d = sdepth(qx, qy), q[3];
+        if (g_ssao_rev ? d > best : d < best) { best = d; bx = qx - x; by = qy - y; }
+        ta_to(c, q); float gx = (float)i - jx, gy = (float)j - jy, wt = expf(-3.5f * (gx * gx + gy * gy)), a = isfinite(c[3]) ? c[3] : 1.0f;
+        for (int k = 0; k < 3; k++) { m1[k] += q[k]; m2[k] += q[k] * q[k]; now[k] += q[k] * wt; }
+        an += a * wt; ws += wt; alo = fminf(alo, a); ahi = fmaxf(ahi, a);
+    }
+    for (int k = 0; k < 3; k++) now[k] /= ws;
+    an /= ws; ta_back(now, out); out[3] = an;
+    float u = ((float)x + 0.5f) * iw, v = ((float)y + 0.5f) * ih, au = u + (float)bx * iw, av = v + (float)by * ih, n[4] = { au * 2 - 1, 1 - av * 2, best * 2 - 1, 1 }, b[4];
+    for (int r = 0; r < 4; r++) b[r] = P->taa_m[r] * n[0] + P->taa_m[4 + r] * n[1] + P->taa_m[8 + r] * n[2] + P->taa_m[12 + r];
+    if (b[3] <= 1e-6f) return;
+    float mx = au - jx * iw - (b[0] / b[3] * 0.5f + 0.5f), my = av - jy * ih - (0.5f - b[1] / b[3] * 0.5f), hu = u - mx, hv = v - my;
+    if (!(hu >= 0 && hv >= 0 && hu <= 1 && hv <= 1)) return;
+    float sx = hu * (float)w, sy = hv * (float)h, tx = floorf(sx - 0.5f) + 0.5f, ty = floorf(sy - 0.5f) + 0.5f, f[2] = { sx - tx, sy - ty }, w0[2], w12[2], w2[2], w3[2];
+    for (int k = 0; k < 2; k++) { float g = f[k]; w0[k] = g * (-0.5f + g * (1.0f - 0.5f * g)); w2[k] = g * (0.5f + g * (2.0f - 1.5f * g)); w12[k] = 1.0f + g * g * (-2.5f + 1.5f * g) + w2[k]; w3[k] = g * g * (-0.5f + 0.5f * g); }
+    float px[3] = { (tx - 1) * iw, (tx + w2[0] / w12[0]) * iw, (tx + 2) * iw }, py[3] = { (ty - 1) * ih, (ty + w2[1] / w12[1]) * ih, (ty + 2) * ih };
+    const float tu[5] = { px[1], px[0], px[1], px[2], px[1] }, tv[5] = { py[0], py[1], py[1], py[1], py[2] }, tk[5] = { w12[0] * w0[1], w0[0] * w12[1], w12[0] * w12[1], w3[0] * w12[1], w12[0] * w3[1] };
+    float H[4] = { 0, 0, 0, 0 }, ks = 0, t4[4], o[3]; for (int i = 0; i < 5; i++) { bilin(old, w, h, tu[i], tv[i], t4); for (int k = 0; k < 4; k++) H[k] += t4[k] * tk[i]; ks += tk[i]; }
+    for (int k = 0; k < 4; k++) H[k] = k < 3 ? fmaxf(H[k] / ks, 0) : H[k] / ks;
+    ta_to(H, o); float go = arc_clampf(sqrtf(mx * mx * (float)w * (float)w + my * my * (float)h * (float)h), 0, 1), mo = ta_mv(P, x, y, w, h) ? 1.0f : 0.0f, g = mo > 0 ? 1.0f : 3.0f - 1.75f * go, sh = fmaxf(s, mo > 0 ? 0.25f : 0.1f + 0.08f * go), hold = mo > 0 ? 1.0f : 0.35f + 0.65f * go, most = 0, vv[3], cc[3];
+    for (int k = 0; k < 3; k++) {
+        float mean = m1[k] / 9, e = sqrtf(fmaxf(m2[k] / 9 - mean * mean, 0)) * g + (mo > 0 ? 0.01f : 0.04f);
+        cc[k] = mean; vv[k] = o[k] - mean; most = fmaxf(most, fabsf(vv[k]) / e);
+    }
+    for (int k = 0; k < 3; k++) { if (most > 1) o[k] += (cc[k] + vv[k] / most - o[k]) * hold; o[k] += (now[k] - o[k]) * sh; }
+    ta_back(o, out); float ha = arc_clampf(H[3], alo, ahi); out[3] = arc_clampf(ha + (an - ha) * sh, 0, 1);
+}
+static void soft_taa(const arc__pass *P) {   /* S.hdr with the picture so far joined in; kept in S.past for the next frame */
+    size_t n = (size_t)S.hw * (size_t)S.hh * 4; bool fresh = P->taa[2] >= 1 || !S.past || S.pw != S.hw || S.ph != S.hh; g_ssao_rev = P->zrev;
+    if (!S.past || S.pw != S.hw || S.ph != S.hh) { free(S.past); S.past = (float *)arc__xalloc(sizeof(float) * n); S.pw = S.hw; S.ph = S.hh; }
+    if (!fresh) {
+        float *out = (float *)arc__xalloc(sizeof(float) * n);
+        for (int y = 0; y < S.hh; y++) for (int x = 0; x < S.hw; x++) soft_taa_px(P, S.hdr, S.past, S.hw, S.hh, x, y, out + ((size_t)y * (size_t)S.hw + (size_t)x) * 4);
+        free(S.hdr); S.hdr = out;
+    }
+    memcpy(S.past, S.hdr, sizeof(float) * n);
+}
+/* what joining frames took from the edges, put back (never past the four neighbours) */
+static void soft_sharp(float u, float v, float k, float out[4]) {
+    float tx = 1.0f / (float)S.hw, ty = 1.0f / (float)S.hh, a[4][4], c[4]; bilin(S.hdr, S.hw, S.hh, u, v, c);
+    bilin(S.hdr, S.hw, S.hh, u - tx, v, a[0]); bilin(S.hdr, S.hw, S.hh, u + tx, v, a[1]); bilin(S.hdr, S.hw, S.hh, u, v - ty, a[2]); bilin(S.hdr, S.hw, S.hh, u, v + ty, a[3]);
+    for (int i = 0; i < 3; i++) {
+        float mn = fminf(fminf(a[0][i], a[1][i]), fminf(a[2][i], a[3][i])), mx = fmaxf(fmaxf(a[0][i], a[1][i]), fmaxf(a[2][i], a[3][i]));
+        out[i] = arc_clampf(c[i] + k * (c[i] - 0.25f * (a[0][i] + a[1][i] + a[2][i] + a[3][i])), fminf(mn, c[i]), fmaxf(mx, c[i]));
+    }
+    out[3] = c[3];
+}
 static void soft_post(const float *post, const arc__pass *P) {
     if (S.hdr) {   /* 0.10.12: NaN / Inf scene pixels become black (magenta with `post nan on`) and are counted */
         float *c = S.hdr; size_t n = (size_t)S.hw * (size_t)S.hh;
@@ -1750,6 +1813,8 @@ static void soft_post(const float *post, const arc__pass *P) {
             for (int q = 0; q < 3; q++) if (!isfinite(c[q]) || c[q] < 0.0f) c[q] = 0.0f;
         }
     }
+    bool taa = post[ARC__POST_TAA] > 0 && P && P->taa[3] > 0; if (taa) soft_taa(P);   /* 0.10.69 */
+    float sharp = taa && P->taa[2] < 1 ? post[ARC__POST_TAA_SHARP] : 0;
     bool bloom = post[ARC__POST_BLOOM] > 0, tilt = post[ARC__POST_TILT] > 0, ssao = post[ARC__POST_SSAO] > 0, fxaa = post[ARC__POST_FXAA] > 0;
     bool lut = post[ARC__POST_LUT] > 0 && arc__textures[(int)post[ARC__POST_LUT]].used;
     float crt = post[ARC__POST_CRT], pix = post[ARC__POST_PIXELATE], ab = post[ARC__POST_ABERRATION], scan = post[ARC__POST_SCANLINES];
@@ -1771,6 +1836,7 @@ static void soft_post(const float *post, const arc__pass *P) {
         if (pix > 1) { u = (floorf(u * (float)w / pix) + 0.5f) * pix / (float)w; v = (floorf(v * (float)h / pix) + 0.5f) * pix / (float)h; }
         float s3[4];
         if (fxaa) soft_fxaa(u, v, s3);
+        else if (sharp > 0) soft_sharp(u, v, sharp, s3);
         else if (crt > 0 || pix > 1) bilin(S.hdr, w, h, u, v, s3);
         else memcpy(s3, S.hdr + ((size_t)y * w + x) * 4, sizeof s3);   /* exactly the pixel */
         if (ab > 0) {

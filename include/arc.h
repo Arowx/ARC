@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.68"
-#define ARC_VERSION_NUM 1068  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.69"
+#define ARC_VERSION_NUM 1069  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_TAA            1069  /* arc_post.taa, taa_sharpen; arc_set_gpu_timing, stats.gpu_ms, stats.gpu; build.bat bench */
 #define ARC_HAS_SHADOW_CULL    1068  /* meshes that cannot cast into the picture are left out of the shadow maps by themselves; stats.shadow_casters, shadow_skipped */
 #define ARC_HAS_OCCLUSION      1067  /* arc_set_occlusion_culling, arc_mesh_set_occluder; meshes out of view are left out by themselves */
 #define ARC_HAS_VEHICLE_DRIFT  1066  /* arc_vehicle_desc.drift, arc_vehicle_state.drift */
@@ -1249,6 +1250,13 @@ typedef struct {
     /* 0.10.58: the game's own full-screen looks (night vision, underwater, comic lines, a CRT), after all of the above, one after
        the other: .arcshader files with a void screen(), see "full-screen shaders" at the custom shaders. {0} = none. */
     arc_shader shaders[ARC_POST_SHADERS];
+    bool  taa;                /* 0.10.69 temporal anti-aliasing: each frame is drawn a fraction of a pixel to the side and joined with the ones
+                                 before it, so edges, thin things and small bright spots come out smooth and stop shimmering as the camera
+                                 moves: much better than fxaa, for a small fixed cost that does not grow with the scene, on every renderer and
+                                 the web. It also calms glints and textures, which msaa leaves alone; msaa 4 keeps thin wires crisper and costs
+                                 memory. What moves fast by itself (not with the camera) is smoothed less. `build.bat bench` compares them.
+                                 Headless pictures show it only with --render-all */
+    float taa_sharpen;        /* joining frames softens a little; this puts it back: 0 = the usual 0.5, up to 1, negative = none */
     bool  shaders_2d;         /* they cover the 2D as well (HUD, sprites, text): a CRT over a whole game, 2D games included.
                                  With split-screen viewports they then run once, over the whole window */
 } arc_post;
@@ -2000,9 +2008,15 @@ typedef struct {
     int vertices_2d, vertices_2d_max;   /* 0.10.13: 2D vertices this frame and the limit (arc_app.max_2d_vertices):
                                         lower the detail before vertices_2d reaches it */
     int out_of_view, hidden;         /* 0.10.67 mesh instances left out of the picture (they still cast shadows): outside the view; behind others (arc_set_occlusion_culling) */
+    float gpu_ms;                    /* 0.10.69 the graphics card's own time for a frame, a few frames ago (0: not measured; see arc_set_gpu_timing) */
+    const char *gpu;                 /* 0.10.69 the graphics card's name, "" with the software renderer */
     int shadow_casters, shadow_skipped;   /* 0.10.68 meshes drawn into shadow maps (once for each sun slice or lamp face they are in) / left out there: outside it, or their shadow falls out of view */
 } arc_gfx_stats;
 ARC_API arc_gfx_stats arc_stats(void);
+/* 0.10.69: measure how long the graphics card works on each frame (stats.gpu_ms; Direct3D 11 and desktop OpenGL). frame_ms is the longer of
+   the CPU's and the card's work and waits for the screen too, so this is the number to watch when comparing effects. On by itself while the
+   FPS overlay shows (it has a line for it). */
+ARC_API void arc_set_gpu_timing(bool on);
 /* The engine's FPS overlay (top left): frame rate, frame-time percentiles and the worst frame of the last 10 s,
    frame/CPU/tick times, draw calls, triangles and a frame-time graph (green 60+, amber 30+, red below; it rescales
    so spikes fit, with a line at the 99th percentile). Also --fps, the `fps` command, or F3 with --dev /

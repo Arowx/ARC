@@ -11,6 +11,9 @@ rem                                build.bat path\game.c starts it too. ARC_NO_L
 rem                                In the game the key left of 1 opens the console (0.10.57).
 rem   build.bat test [args]     -> all of ARC's tests, on every core (0.10.65); full log in build\test.log, summary at the end
 rem                                -j 4: at most 4 at once; --only water: only those; --list: what there is
+rem   build.bat bench [args]    -> the benchmark (0.10.69): ARC's features one at a time in a window, with the graphics card's time for
+rem                                each, and the kinds of anti-aliasing compared; kept in bench\results and compared with the last run.
+rem                                --quick, --only aa,light, --size 2560x1440, --note "new driver", --list: tools\bench.py
 rem   build.bat web [game.c]    -> build\web\game.html (+ .js .wasm), WebGL2 (0.9.6; needs emsdk: emcc on PATH, in EMSDK,
 rem                                C:\emsdk or %USERPROFILE%\emsdk), then asks "Serve ... and open it in the browser now?
 rem                                [Y/N]" (0.10.19; No after 15 s; ARC_NO_LAUNCH=1 never asks): tools\web_serve.py
@@ -44,6 +47,7 @@ where cl >nul 2>nul || (echo cl.exe still not found after vcvars64.bat & exit /b
 set CFLAGS=/nologo /std:c11 /O2 /W3 /MT /D_CRT_SECURE_NO_WARNINGS /Iinclude
 set LIBS=d3d11.lib dxguid.lib winmm.lib user32.lib gdi32.lib
 if /i "%1"=="test" goto testsum
+if /i "%1"=="bench" goto bench
 if /i "%1"=="relay" goto relay
 if /i "%1"=="hot" goto hot
 if /i "%1"=="hot-host" goto hothost
@@ -76,7 +80,7 @@ for %%F in ("%GAME%") do cd /d "%%~dpF"
 exit /b %ERRORLEVEL%
 
 :usage
-echo "%GAME%" is not a game or a file. Use: build.bat [name [args] ^| game.c ^| test ^| web [game.c] ^| post-d3d ^| relay ^| hot [game.c] ^| hot-host]
+echo "%GAME%" is not a game or a file. Use: build.bat [name [args] ^| game.c ^| test ^| bench ^| web [game.c] ^| post-d3d ^| relay ^| hot [game.c] ^| hot-host]
 echo names:
 for %%D in (templates samples) do for /d %%F in (%%D\*) do echo   %%~nxF   (%%F)
 exit /b 1
@@ -91,6 +95,13 @@ rem 0.10.65: every core, the engine compiled once; the log and the summary are t
 set "ARGS="
 for /f "tokens=1,*" %%A in ("%*") do set ARGS=%%B
 python tools\run_tests.py %ARGS%
+exit /b %ERRORLEVEL%
+
+:bench
+cl %CFLAGS% bench\bench.c src\arc.c /Fo:build\ /Fe:build\bench.exe /link %LIBS% || exit /b 1
+set "ARGS="
+for /f "tokens=1,*" %%A in ("%*") do set ARGS=%%B
+python tools\bench.py --exe build\bench.exe %ARGS%
 exit /b %ERRORLEVEL%
 
 :hothost

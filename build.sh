@@ -14,6 +14,7 @@
 #                                        this again after editing and the running host loads the new code)
 #   ./build.sh hot-headless [game.c]     the same with a headless host (agents)
 #   ./build.sh test [-j N] [--only WORDS] [--list]   all of ARC's tests, on every core (tools/run_tests.py)
+#   ./build.sh bench [--quick] [--only aa,light] [--list]   the benchmark (tools/bench.py); results in bench/results
 #   ./build.sh relay                     arc_relay, the online host (0.8.5): build/arc_relay (+ build/arc_relay.exe with MinGW)
 #   ./build.sh all                       every target for the sample game
 # Default game: samples/demo/demo.c. Set DEBUG=1 for -O0 -g with sanitizers (linux/headless).
@@ -22,7 +23,7 @@ cd "$(dirname "$0")"
 target=${1:-linux}
 game=${2:-samples/demo/demo.c}
 if [ -z "$2" ] && { [ "$target" = hot ] || [ "$target" = hot-headless ]; }; then game=samples/hot/hot.c; fi
-name=${3:-$(basename "$game" .c)}
+name=${3:-$(basename -- "$game" .c)}
 mkdir -p build
 # 0.10.19: after a web build, offer to serve it and open the browser (a terminal only; No after 15 s; ARC_NO_LAUNCH=1 never)
 serve_now() { if command -v python3 >/dev/null 2>&1; then python3 tools/web_serve.py "$1" --open "$2"; else python tools/web_serve.py "$1" --open "$2"; fi; }
@@ -67,6 +68,7 @@ case "$target" in
             x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -O2 -ffp-contract=off -shared -DARC_HOT_GAME "$game" build/libarc_host.a -o build/game.dll
             echo "built build/arc_host.exe + build/game.dll" ;;
   test) shift; exec python3 tools/run_tests.py "$@" ;;   # 0.10.65: every core, the engine compiled once; -j N, --only WORDS, --list
+  bench)    shift; ${CC:-cc} $CFLAGS -D_GNU_SOURCE bench/bench.c src/arc.c -o build/bench -lX11 -lGL -ldl -lpthread -lm; exec python3 tools/bench.py --exe build/bench "$@" ;;   # 0.10.69
   relay)    ${CC:-cc} -std=c11 -Wall -Wextra -O2 tools/arc_relay/arc_relay.c -o build/arc_relay && echo "built build/arc_relay"
             if command -v x86_64-w64-mingw32-gcc >/dev/null; then
               x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -O2 tools/arc_relay/arc_relay.c -o build/arc_relay.exe -static -lws2_32 && echo "built build/arc_relay.exe"

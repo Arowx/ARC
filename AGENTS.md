@@ -533,6 +533,13 @@ themselves: use `arc_static_set_chunk`; walls over 12,000 triangles or with hole
 Shadow maps (0.10.68) draw only casters whose shadow can be seen, by themselves: no need to switch `ARC_LIGHT_SHADOW` off for lamps out of
 view. What still counts: each point lamp with shadows draws six faces, so keep ranges short (`shadow_casters` in `cull` shows the cost).
 
+## Anti-aliasing and speed (0.10.69)
+
+3D games: `arc_post.taa = true` (not with `fxaa` or `msaa`). Thin wires against the sky matter most and memory is no worry: `.msaa = 4` instead. 2D and
+pixel art: neither. One headless `shot` shows a frame without taa; pictures of it need `--render-all`. After a cut to another camera it settles in about
+8 frames by itself. `build.bat bench --only aa` compares them on the machine at hand; run `build.bat bench --note "before"` and again after a change to
+the engine. In a game look at `stats.gpu_ms` (`arc_set_gpu_timing(true)`, or the FPS overlay): `frame_ms` also waits for the screen.
+
 ## Physics (0.9.4)
 
 `arc_physics_create`, static ground (`_add_plane`, `_add_mesh`, `_add_triangles`), bodies with `arc_physics_add`
