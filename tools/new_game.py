@@ -19,7 +19,7 @@ The new project gets:
     release.json     settings for tools/arc_release.py (fill in "itch": "user/game")
     assets/          files the game loads at runtime (copied next to the exe / packed into the web build)
     build.bat        Windows (Visual Studio):  build.bat [run|headless|web|serve|release] (plain and web: offer to launch)
-    build.sh         Linux/WSL/macOS shell:    ./build.sh [linux|run|headless|win|web|serve|release]
+    build.sh         Linux/WSL/macOS shell:    ./build.sh [linux|run|headless|win|web|web-small|serve|release]
     AGENTS.md        instructions for AI agents working on this game
     arc.txt          where ARC lives (one line); build scripts read it
     .mcp.json        starts ARC's MCP server for Claude Code and other MCP clients (0.10.10, docs/MCP.md)
@@ -48,6 +48,8 @@ rem   build.bat run        -> build\{name}.exe, then launch it without asking
 rem   build.bat headless   -> build\{name}_headless.exe (no window code)
 rem   build.bat web        -> build\web\index.html (+ .js .wasm .data; needs emsdk: on PATH, in EMSDK, or C:\emsdk), then
 rem                           asks "Serve it and open it in the browser now? [Y/N]" (No after 15 s; not with ARC_NO_LAUNCH)
+rem   build.bat web-small  -> the same page with about a fifth less code to download; a little slower to run (ARC 0.10.74,
+rem                           <ARC>\docs\WEB.md). set WEB_SMALL=1 does it for web and release too
 rem   build.bat serve      -> serve build\web and open index.html in the browser (<ARC>\tools\web_serve.py; Ctrl+C stops it)
 rem   build.bat release    -> both, then dist\{zipname}-windows.zip (exe + assets) and dist\{zipname}-web.zip
 rem                           (files at the top level, ready for itch.io "This file will be played in the browser")
@@ -70,6 +72,7 @@ set HASCPP=0
 for %%F in (src\*.c) do set CSRCS=!CSRCS! "%%F"
 for %%F in (src\*.cpp) do (set CPPSRCS=!CPPSRCS! "%%F"& set HASCPP=1)
 if /i "%1"=="web" goto web_only
+if /i "%1"=="web-small" (set "WEB_SMALL=1"& goto web_only)
 if /i "%1"=="serve" goto serve
 if /i "%1"=="release" goto release
 call :find_cl
@@ -192,15 +195,23 @@ if not exist build\webobj mkdir build\webobj
 set "SHELL_HTML=%ARC%\web\shell.html"
 if exist web\shell.html set "SHELL_HTML=web\shell.html"
 set WOBJS=build\webobj\arc.o
-call emcc -std=c11 -O2 -I"%ARC%\include" -c "%ARC%\src\arc.c" -o build\webobj\arc.o
+set WOPT=-O2
+set WCLOSE=
+if "%WEB_SMALL%"=="1" (
+  copy /y "%ARC%\web\externs.js" build\webobj\arc_externs.js >nul
+  set WOPT=-Oz -flto
+  set WCLOSE=-sENVIRONMENT=web --closure 1 "--closure-args=--externs=build/webobj/arc_externs.js"
+)
+if "%WEB_SMALL%"=="1" if exist web\externs.js set WCLOSE=%WCLOSE% "--closure-args=--externs=web/externs.js"
+call emcc -std=c11 %WOPT% -I"%ARC%\include" -c "%ARC%\src\arc.c" -o build\webobj\arc.o
 if errorlevel 1 exit /b 1
 for %%F in (src\*.c) do (
-  call emcc -std=c11 -O2 -I"%ARC%\include" -c "%%F" -o build\webobj\%%~nF.o
+  call emcc -std=c11 %WOPT% -I"%ARC%\include" -c "%%F" -o build\webobj\%%~nF.o
   if errorlevel 1 exit /b 1
   set WOBJS=!WOBJS! build\webobj\%%~nF.o
 )
 for %%F in (src\*.cpp) do (
-  call em++ -std=c++17 -O2 -I"%ARC%\include" -c "%%F" -o build\webobj\%%~nF.o
+  call em++ -std=c++17 %WOPT% -I"%ARC%\include" -c "%%F" -o build\webobj\%%~nF.o
   if errorlevel 1 exit /b 1
   set WOBJS=!WOBJS! build\webobj\%%~nF.o
 )
@@ -213,7 +224,7 @@ if not "%WEB_PACKS%"=="" if exist assets (
   if errorlevel 1 exit /b 1
   set "PRELOAD=--preload-file build\webstage@/ --use-preload-cache"
 )
-call %WLINK% -O2 %WOBJS% -o build\web\index.html --shell-file "%SHELL_HTML%" -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 "-sEXPORTED_FUNCTIONS=_main,_malloc,_free,_arc_web_audio_fill,_arc_web_command" "-sEXPORTED_RUNTIME_METHODS=lengthBytesUTF8,stringToUTF8,HEAPF32" %PRELOAD%
+call %WLINK% %WOPT% %WCLOSE% %WOBJS% -o build\web\index.html --shell-file "%SHELL_HTML%" -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 "-sEXPORTED_FUNCTIONS=_main,_malloc,_free,_arc_web_audio_fill,_arc_web_command" "-sEXPORTED_RUNTIME_METHODS=lengthBytesUTF8,stringToUTF8,HEAPF32" %PRELOAD%
 if errorlevel 1 exit /b 1
 echo built build\web\index.html
 exit /b 0
@@ -227,9 +238,11 @@ exit /b 0
 '''
 
 BUILD_SH = r'''#!/usr/bin/env sh
-# Build {title} with ARC.   ./build.sh [linux|run|headless|win|web|serve|release]   (default linux)
+# Build {title} with ARC.   ./build.sh [linux|run|headless|win|web|web-small|serve|release]   (default linux)
 #   run      -> the linux build, then start it (ARC 0.10.15)
 #   web      -> build/web/index.html (+ .js .wasm .data), then offers to serve it (ARC 0.10.19; a terminal only)
+#   web-small -> the same with about a fifth less code to download, a little slower to run (ARC 0.10.74, docs/WEB.md);
+#               WEB_SMALL=1 does it for web and release too
 #   serve    -> serve build/web and open index.html in the browser (<ARC>/tools/web_serve.py; Ctrl+C stops it)
 #   release  -> win + web, then dist/{zipname}-windows.zip (exe + assets) and dist/{zipname}-web.zip (for itch.io)
 # Web packs (ARC 0.8.6, <ARC>/docs/WEB.md): WEB_PACKS lists folders of assets/ that become packs next to index.html,
@@ -252,11 +265,14 @@ native() {{  # $1 = C compiler, $2 = C++ compiler, $3 = output, $4 = extra C fla
   else $1 -std=c11 -O2 -Wall $4 -I"$ARC/include" $CS build/arc.o -o "$3" $5; fi
 }}
 web() {{
-  rm -rf build/web; mkdir -p build/web build/webobj
-  emcc -std=c11 -O2 -I"$ARC/include" -c "$ARC/src/arc.c" -o build/webobj/arc.o
+  rm -rf build/web; mkdir -p build/web build/webobj; WOPT="-O2"; WCLOSE=""
+  if [ "$WEB_SMALL" = 1 ]; then cp "$ARC/web/externs.js" build/webobj/arc_externs.js; WOPT="-Oz -flto"
+    WCLOSE="-sENVIRONMENT=web --closure 1 --closure-args=--externs=build/webobj/arc_externs.js"
+    [ -f web/externs.js ] && WCLOSE="$WCLOSE --closure-args=--externs=web/externs.js"; fi   # (names in the game's own JavaScript)
+  emcc -std=c11 $WOPT -I"$ARC/include" -c "$ARC/src/arc.c" -o build/webobj/arc.o
   OBJS=build/webobj/arc.o
-  for f in $CS; do o=build/webobj/$(basename "$f" .c).o; emcc -std=c11 -O2 -I"$ARC/include" -c "$f" -o "$o"; OBJS="$OBJS $o"; done
-  for f in $CPPS; do o=build/webobj/$(basename "$f" .cpp).o; em++ -std=c++17 -O2 -I"$ARC/include" -c "$f" -o "$o"; OBJS="$OBJS $o"; done
+  for f in $CS; do o=build/webobj/$(basename "$f" .c).o; emcc -std=c11 $WOPT -I"$ARC/include" -c "$f" -o "$o"; OBJS="$OBJS $o"; done
+  for f in $CPPS; do o=build/webobj/$(basename "$f" .cpp).o; em++ -std=c++17 $WOPT -I"$ARC/include" -c "$f" -o "$o"; OBJS="$OBJS $o"; done
   LINK=emcc; [ -n "$CPPS" ] && LINK=em++   # C++ games link with em++ (libc++)
   SHELL_HTML="$ARC/web/shell.html"; [ -f web/shell.html ] && SHELL_HTML=web/shell.html   # the game's own page, if it has one
   PRE=""; [ -d assets ] && PRE="--preload-file assets"
@@ -264,7 +280,7 @@ web() {{
     python3 "$ARC/tools/web_packs.py" assets build/web build/webstage --packs "$WEB_PACKS" || exit 1
     PRE="--preload-file build/webstage@/ --use-preload-cache"
   fi
-  $LINK -O2 $OBJS -o build/web/index.html --shell-file "$SHELL_HTML" \
+  $LINK $WOPT $WCLOSE $OBJS -o build/web/index.html --shell-file "$SHELL_HTML" \
     -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 \
     -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_arc_web_audio_fill,_arc_web_command \
     -sEXPORTED_RUNTIME_METHODS=lengthBytesUTF8,stringToUTF8,HEAPF32 \
@@ -287,7 +303,7 @@ case "$target" in
             echo "built $target"; cd build && exec "./$name" ;;
   headless) native "${{CC:-cc}}" "${{CXX:-c++}}" "build/${{name}}_headless" "-D_GNU_SOURCE -DARC_HEADLESS_ONLY" "-lm"; copy_assets build ;;
   win)      winres; native x86_64-w64-mingw32-gcc x86_64-w64-mingw32-g++ "build/$name.exe" "" "$WRES -static -ld3d11 -ldxguid -lwinmm -luuid"; copy_assets build ;;
-  web)      web
+  web|web-small) [ "$target" = web-small ] && WEB_SMALL=1; web
             if [ -n "$ARC_NO_LAUNCH" ] || [ ! -t 0 ] || [ ! -t 1 ]; then echo "built web; serve it: ./build.sh serve"; exit 0; fi
             printf 'Serve {title} and open it in the browser now? [y/N] '; ans=""
             read -t 15 ans 2>/dev/null || read ans || true; echo

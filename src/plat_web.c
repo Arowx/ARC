@@ -57,23 +57,23 @@ EM_JS(void, web_audio_start, (void), {
     var AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
     var ctx = new AC({ sampleRate: 44100 }); Module.arcAudio = ctx;
     var node = ctx.createScriptProcessor(1024, 0, 2);
-    var ptr = Module._malloc(1024 * 8);
+    var ptr = Module['_malloc'](1024 * 8);
     node.onaudioprocess = function(e) {
-        Module._arc_web_audio_fill(ptr, 1024);
+        Module['_arc_web_audio_fill'](ptr, 1024);
         var f = new Float32Array(HEAPF32.buffer, ptr, 2048), L = e.outputBuffer.getChannelData(0), R = e.outputBuffer.getChannelData(1);
         for (var i = 0; i < 1024; i++) { L[i] = f[i * 2]; R[i] = f[i * 2 + 1]; }
     };
     node.connect(ctx.destination);
 });
 EM_JS(void, web_expose_api, (void), {
-    Module.arcCommand = function(s) { var n = lengthBytesUTF8(s) + 1, p = Module._malloc(n); stringToUTF8(s, p, n); Module._arc_web_command(p); Module._free(p); };
+    Module.arcCommand = function(s) { var n = lengthBytesUTF8(s) + 1, p = Module['_malloc'](n); stringToUTF8(s, p, n); Module['_arc_web_command'](p); Module['_free'](p); };
 });
 
 /* 0.10.73 arc_open_url. The game's tick runs after the click's event, but browsers allow a new tab for a moment after one: tried at once,
    and if refused again inside the next click, tap or key (web_url_now). (Not "noopener": then a refusal can't be told from a success.) */
 EM_JS(void, web_url_now, (void), {
-    var q = Module['arcUrl']; if (!q) return;
-    Module['arcUrl'] = null; if (Date.now() - q.t > 10000) return;
+    var q = Module.arcUrl; if (!q) return;
+    Module.arcUrl = null; if (Date.now() - q.t > 10000) return;
     var w = null; try { w = window.open(q.u, '_blank'); } catch (e) {}
     if (w) { try { w.opener = null; } catch (e) {} return; }
     if (window.top === window) window.location.href = q.u;   /* no tabs at all here: this one goes there */
@@ -83,7 +83,7 @@ EM_JS(int, web_url_open, (const char *url), {
     if (/^mailto:/i.test(u)) { window.location.href = u; return 1; }
     var a = navigator.userActivation, w = null;
     if (!a || a.isActive) try { w = window.open(u, '_blank'); } catch (e) {}
-    if (w) { try { w.opener = null; } catch (e) {} } else Module['arcUrl'] = { u: u, t: Date.now() };
+    if (w) { try { w.opener = null; } catch (e) {} } else Module.arcUrl = { u: u, t: Date.now() };
     return 1;
 });
 static bool web_open_url(const char *url) { return web_url_open(url) != 0; }
@@ -314,17 +314,17 @@ EM_JS(int, web_ls_set, (const char *key, const uint8_t *data, int size), {
     var bytes = HEAPU8.slice(data, data + size), text = null;
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); if (text.indexOf('\0') >= 0 || text.indexOf('arc64:') === 0) text = null; } catch (e) { text = null; }
     if (text === null) { var b = ""; for (var i = 0; i < bytes.length; i++) b += String.fromCharCode(bytes[i]); text = 'arc64:' + btoa(b); }
-    try { localStorage.setItem(UTF8ToString(key), text); return 1; } catch (e) { return 0; }
+    try { window.localStorage.setItem(UTF8ToString(key), text); return 1; } catch (e) { return 0; }
 });
 EM_JS(uint8_t *, web_ls_get, (const char *key, int *size_out), {
-    var v = null; try { v = localStorage.getItem(UTF8ToString(key)); } catch (e) {}
+    var v = null; try { v = window.localStorage.getItem(UTF8ToString(key)); } catch (e) {}
     if (v === null) return 0;
     var bytes;
     if (v.indexOf('arc64:') === 0) { var b = atob(v.substring(6)); bytes = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) bytes[i] = b.charCodeAt(i); }
     else bytes = new TextEncoder().encode(v);
     var p = _malloc(bytes.length + 1); HEAPU8.set(bytes, p); HEAPU8[p + bytes.length] = 0; HEAP32[size_out >> 2] = bytes.length; return p;
 });
-EM_JS(int, web_ls_remove, (const char *key), { try { var k = UTF8ToString(key), had = localStorage.getItem(k) !== null; localStorage.removeItem(k); return had ? 1 : 0; } catch (e) { return 0; } });
+EM_JS(int, web_ls_remove, (const char *key), { try { var k = UTF8ToString(key), had = window.localStorage.getItem(k) !== null; window.localStorage.removeItem(k); return had ? 1 : 0; } catch (e) { return 0; } });
 /* 0.8.2 (MechBattleArc's request): keys are namespaced "<save_folder>/<key>" (save_folder defaults to the title, as on
    desktop), because itch.io serves every HTML5 game from one origin, so games shared one localStorage and overwrote each
    other's saves and arc_audio volumes. A key saved by an older build (bare) is read once and copied to the new key, so

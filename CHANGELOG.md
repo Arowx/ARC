@@ -2,6 +2,16 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.74 — 27 Dec 2026: smaller web builds
+
+- **`build.bat web-small [game.c]`** (`./build.sh web-small`, and in every game's own script): the web build with about a fifth less code to download. The
+  FPS template goes from 467 to 368 KB (Brotli), the demo from 447 to 346 KB. Drawing speed is the same here; physics about 10 to 20% slower. In a game,
+  `WEB_SMALL=1` does it for `web` and `release` too; existing games get it with `new_game.py GAME --update-scripts`.
+- ARC's JavaScript now survives the Closure compiler (#83). It stopped at `localStorage`, and with that worked round the build ran **without sound or
+  page commands**: Closure had renamed the calls. `web/externs.js` lists the names it must leave alone; a game with its own JavaScript can add one.
+- Checked in Chromium: sound, saves, key labels, packs, image loading, online matches (turn-based and real-time) against desktop builds.
+- Fixed in the tests: the determinism check's terrain scenario read a variable nothing had set after a ray that missed.
+
 ## 0.10.73 — 27 Dec 2026: open a web page from a game
 
 - **`arc_open_url("https://...")`** opens the player's browser: "Play on itch.io", "Rate it", credits, a Discord invite (#82). Web: a new tab, also in a

@@ -18,7 +18,7 @@ OUT = os.path.join(ROOT, 'build', 'webtest_mouse')
 def main():
     if '--no-build' not in sys.argv:
         os.makedirs(OUT, exist_ok=True)
-        subprocess.check_call(['bash', '-c', 'source /home/claude/emsdk/emsdk_env.sh >/dev/null 2>&1; emcc -std=c11 -Iinclude -Wall -Wextra -O2 -ffp-contract=off tests/web_mouse.c src/arc.c '
+        subprocess.check_call(['bash', '-c', 'command -v emcc >/dev/null || source "$HOME/emsdk/emsdk_env.sh" >/dev/null 2>&1; emcc -std=c11 -Iinclude -Wall -Wextra ' + os.environ.get('ARC_WEB_FLAGS', '-O2') + ' -ffp-contract=off tests/web_mouse.c src/arc.c '
                                '-o build/webtest_mouse/mouse.html --shell-file web/shell.html -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 '
                                '-sEXPORTED_FUNCTIONS=_main,_malloc,_free,_arc_web_audio_fill,_arc_web_command -sEXPORTED_RUNTIME_METHODS=lengthBytesUTF8,stringToUTF8,HEAPF32'], cwd=ROOT)
     env = dict(os.environ, NODE_PATH=subprocess.run(['npm', 'root', '-g'], capture_output=True, text=True).stdout.strip())

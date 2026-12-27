@@ -121,7 +121,7 @@ EM_JS(int, web_fetch_start, (const char *url, const char *key), {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         job.total = +(r.headers.get('Content-Length') || 0);
         if (cache) {   /* the browser stores a copy of the stream itself (off the main thread); then drops older builds' copies */
-            var path = new URL(k).pathname;
+            var path = new URL(String(k)).pathname;
             cache.put(k, r.clone()).then(function () { return cache.keys(); }).then(function (ks) {
                 for (var q = 0; q < ks.length; q++) if (new URL(ks[q].url).pathname === path && ks[q].url !== k) cache.delete(ks[q]);
             }).catch(function () {});
