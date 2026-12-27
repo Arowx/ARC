@@ -66,19 +66,21 @@ def msvc():
 
 
 def compared_into_float(cc, src, defs):
-    """(file, line) where a comparison, && || or ! goes straight into a float: MSVC's C4244, which clang has no warning for
+    """(file, line) where a comparison, && || !, or (0.10.68) a choice between two ints (`i ? 6 : 2`) goes straight into a float: MSVC's C4244, which clang has no warning for
     (0.10.53; eight of them in 0.10.52 turned up on Allan's PC). Read from clang's syntax tree."""
     cmd = [cc, '-std=c11', '-D_GNU_SOURCE', '-I' + os.path.join(ARC, 'include'), '-I' + os.path.join(ARC, 'src'), '-fsyntax-only', '-w', '-fno-color-diagnostics', '-Xclang', '-ast-dump']
     p = subprocess.Popen(cmd + ['-D' + d for d in defs] + [src], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors='replace')
-    path, line, cast, hits = '', 0, False, []
+    path, line, cast, choice, hits, up = '', 0, False, False, [], []
     for l in p.stdout:
-        for a in re.finditer(r'<?([^\s<>]+\.[ch]):(\d+):\d+|\bline:(\d+):\d+', l[:600]):   # positions are given as changes from the one before
+        for a in re.finditer(r'<?([^\s<>]+\.[ch]):(\d+):\d+|\bline:(\d+):\d+', re.sub(r"'[^']*'", '', l[:600])):   # positions are given as changes from the one before
             if a.group(1): path, line = a.group(1), int(a.group(2))
             else: line = int(a.group(3))
         node = l.lstrip(' |`-')
+        depth = len(l) - len(node); up = up[:depth // 2]; over = next((n for n in reversed(up) if not n.startswith('ParenExpr')), ''); up += [''] * (depth // 2 - len(up)) + [node]
         if cast and node.startswith('ParenExpr'): continue
-        if cast and re.match(r"BinaryOperator .*'int' '(<|>|<=|>=|==|!=|&&|\|\|)'|UnaryOperator .*'int' prefix '!'", node): hits.append((path, line))
+        if cast and re.match(r"BinaryOperator .*'int' '(<|>|<=|>=|==|!=|&&|\|\|)'|UnaryOperator .*'int' prefix '!'", node) or choice and re.match(r"ConditionalOperator .*'int'$", node): hits.append((path, line))
         cast = node.startswith('ImplicitCastExpr') and '<IntegralToFloating>' in node
+        choice = cast and "'float' <Int" in node and not (over.startswith(('BinaryOperator', 'ConditionalOperator')) and "'='" not in over)   # (MSVC is silent inside a sum, and for a double)
     p.wait(); return hits
 
 
@@ -104,7 +106,7 @@ def clang_warnings():
             full = os.path.abspath(path); rel = os.path.relpath(full, ARC).replace(os.sep, '/') if not GAME_FILES else full
             try: text = open(full, encoding='utf-8', errors='replace').read().splitlines()[line - 1].strip()
             except (OSError, IndexError): text = ''
-            found.append(('%s | compared-into-float | %s' % (rel, re.sub(r'\s+', ' ', text)), '%s:%d a comparison into a float (write (a < b) ? 1.0f : 0.0f)' % (rel, line)))
+            found.append(('%s | compared-into-float | %s' % (rel, re.sub(r'\s+', ' ', text)), '%s:%d a comparison or a choice of ints into a float (write c ? 1.0f : 0.0f)' % (rel, line)))
         return found
     with ThreadPoolExecutor(J) as pool: return [f for fs in pool.map(one, units()) for f in fs]
 
