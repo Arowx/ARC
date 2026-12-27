@@ -74,6 +74,37 @@ typedef struct { float hour; float noon_height; float turn; float clouds; float 
 typedef struct { arc_v3 sun_dir, moon_dir; arc_v3 light_dir; uint32_t light, ambient; uint32_t top, horizon, below, fog; float night; } arc_day_look;
 ARC_API void arc_set_day(const arc_day *d);
 ARC_API arc_day_look arc_day_now(const arc_day *d);    // the same numbers without setting anything
+typedef struct { uint32_t id; } arc_terrain;
+```
+
+0.10.77 wet and white surfaces: 0..1 each. Wet ones darken and shine, and level ground gets puddles that mirror the sky; snow settles on what
+   faces up, thinly at first, then on slopes too. On every lit solid mesh and terrain, by its place in the world, for the screen, viewports and
+   mirrors; kept until changed. arc_weather_draw does this for you. Not on see-through and unlit meshes; animated ones get wet but not white.
+
+```c
+ARC_API void arc_set_wet_snow(float wet, float snow);
+ARC_API void arc_mesh_set_weather(arc_mesh m, bool on);    // false: this mesh stays dry (indoor levels, things under a roof, a held gun)
+```
+
+0.10.77 weather: clouds, rain with splashes, snow, wind, fog, lightning with thunder, the sounds, wet and white ground.
+       static arc_weather w;                                        // all 0: a clear day
+       arc_weather_change(&w, ARC_WEATHER_STORM, 20);               // turns into a storm over 20 seconds (0 = at once)
+       arc_weather_tick(&w);                                        // tick()
+       arc_weather_draw(&w, &day);                                  // draw(), after arc_set_camera, instead of arc_set_day (NULL: leaves sky and light alone)
+   The ground gets wet as it rains and dries afterwards; snow builds up and melts. All of it is in the struct: save it with the game's state, and it
+   is the same on every machine (lightning too). Give it a terrain and/or floor_y so drops stop where they land, and up to 8 dry boxes for houses,
+   tunnels and porches: no rain falls in them, nothing in them gets wet, and it sounds muffled when the camera is inside.
+
+```c
+typedef enum { ARC_WEATHER_CLEAR, ARC_WEATHER_CLOUDY, ARC_WEATHER_OVERCAST, ARC_WEATHER_FOG, ARC_WEATHER_DRIZZLE, ARC_WEATHER_RAIN, ARC_WEATHER_STORM, ARC_WEATHER_SNOW, ARC_WEATHER_BLIZZARD, ARC_WEATHER_COUNT } arc_weather_kind;
+typedef struct { float clouds, rain, snow; float wind; float fog; float lightning; } arc_weather_look;
+typedef struct { arc_v3 lo, hi; } arc_weather_box;
+typedef struct { arc_weather_look now, to; float left; float wind_turn; float wet, white; float speed; float volume; float flash; arc_terrain terrain; float floor_y; bool water; float water_y; arc_weather_box dry[8]; int dry_count; int max_drops; double time; float strike_age, next_strike, strike_dir, strike_far; uint32_t seed; int strikes, thunders; } arc_weather;
+ARC_API arc_weather_look arc_weather_preset(arc_weather_kind k);
+ARC_API void arc_weather_change(arc_weather *w, arc_weather_kind k, float seconds);
+ARC_API void arc_weather_tick(arc_weather *w);
+ARC_API void arc_weather_draw(const arc_weather *w, const arc_day *day);
+ARC_API float arc_weather_flash(const arc_weather *w);    // 0..1: how bright a lightning flash is now (light a room through its windows)
 ```
 
 billboards: camera-facing pictures and text placed in the 3D world. They are depth tested (walls in front

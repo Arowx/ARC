@@ -43,6 +43,7 @@ bool arc__net_in_session(void);
 #define ARC__LT_TY 9               /* and down */
 #define ARC__LT_TILES (ARC__LT_TX * ARC__LT_TY)
 #define ARC__LT_CAP 64             /* lights a tile can list */
+#define ARC__WX_N 18   /* 0.10.77: vec4s in ARC__WX_SRC */
 #define ARC__DAY_N 9   /* 0.10.76: vec4s in ARC__DAY_SRC */
 #define ARC__LT_FLOATS 16          /* floats a light takes */
 #define ARC__MAX_FRAME_LIGHTS 256
@@ -60,7 +61,7 @@ typedef struct {            /* 160 bytes, matches the GPU instance layout */
     float params[4];        /* recolour mix, whiten, multiply (1 = tint multiplies), alpha (1 = opaque) */
     float extra[4];         /* first bone in the frame's bone list, skinned (1/0), unlit, additive fog. 0.9.9 packs more into the
                                last two (whole numbers, exact in floats): extra[2] = unlit (0/1) + 2 darken (0..255) + 512 char
-                               (0..255) + 131072 no world mask (0/1); extra[3] = additive fog (0/1) + 2 texture layer (0..63) */
+                               (0..255) + 131072 no world mask (0/1) + 262144 stays dry (0/1, 0.10.77); extra[3] = additive fog (0/1) + 2 texture layer (0..63) */
     float fx[8];            /* 0.6 effects: dissolve, edge width, hologram, outline push (> 0: this is an outline hull);
                                uv scroll offset u, v, edge rgb (r + g*256 + b*65536), edge glow */
     float uvx[4];           /* 0.8.4 UV transform's 2x2 part minus the identity, all zero = none:
@@ -178,6 +179,7 @@ typedef struct {
     float ivp[16];   /* screen passes: the inverse view-projection (ssao) */
     /* sky gradient (screen passes that clear): top rgb + on, horizon rgb, below rgb; the inverse view-projection it uses */
     float sky[12]; float sky_ivp[16];
+    float wx[ARC__WX_N * 4];         /* 0.10.77 arc_set_wet_snow (ARC__WX_SRC) */
     float day[ARC__DAY_N * 4 + 1];   /* 0.10.76 arc_set_day: the sky in detail (ARC__DAY_SRC); the last one: 1 = on */
     /* environment for pbr reflections: top rgb + intensity, horizon rgb, below rgb */
     float env[12];
@@ -378,6 +380,25 @@ typedef struct {
     "    if (dens > 0.0) { vec3 L = S.y > -0.08 ? S : M; float n2 = dy_fbm(p + L.xz * (0.16 / max(L.y + 0.4, 0.4)), 3); float n3 = dy_fbm(p, 3); float lit = clamp(0.62 + (n3 - n2) * 3.2 - (n - th) * 0.55 * dy[4].w, 0.0, 1.0);\n" \
     "      float ds = max(dot(d, L), 0.0); ds = ds * ds; ds = ds * ds; ds = ds * ds; vec3 cc = mix(dy[6].rgb, dy[5].rgb, lit) + dy[5].rgb * (ds * (1.0 - dens) * 0.6); cc = mix(hor, cc, dy_ss(0.0, 0.3, d.y)); col = mix(col, cc, dens * 0.94); } }\n" \
     "  return col + (dy_h(px) - 0.5) / 255.0;\n}\n"
+/* 0.10.77 rain and snow on surfaces (arc_set_wet_snow), one text for GLSL and HLSL (HLSL gets ARC__HAZE_NAMES); soft: wx_surf in arc_soft.c. Runs after
+   the material, before the light. wxs[ARC__WX_N]: 0 wet, snow, seconds, boxes; 1 rain falling, puddles, the height below which it is water; 2.. the dry boxes, { least x y z }, { most } */
+#define ARC__WX_SRC \
+    "float wx_h(ivec2 c) { uint h = (uint(c.x) * 73856093u) ^ (uint(c.y) * 19349663u); h = h ^ (h >> 13u); h = h * 0x5bd1e995u; h = h ^ (h >> 15u); return float(h & 0xFFFFFFu) / 16777215.0; }\n" \
+    "float wx_n(vec2 p) { vec2 fl = floor(p); vec2 f = p - fl; ivec2 i = ivec2(int(fl.x), int(fl.y)); f = f * f * (3.0 - 2.0 * f);\n" \
+    "  return mix(mix(wx_h(i), wx_h(i + ivec2(1, 0)), f.x), mix(wx_h(i + ivec2(0, 1)), wx_h(i + ivec2(1, 1)), f.x), f.y); }\n" \
+    "float wx_ss(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }\n" \
+    "vec2 wx_rip(vec2 p, float t) { vec2 c = floor(p); float h = wx_h(ivec2(int(c.x), int(c.y))); float ph = t * 1.4 + h * 7.0; float k = floor(ph); ph = ph - k; float g = wx_h(ivec2(int(c.x) + int(k) * 37, int(c.y) + 91));\n" \
+    "  vec2 d = p - c - vec2(0.3 + 0.4 * g, 0.3 + 0.4 * h); float l = max(sqrt(dot(d, d)), 1e-4); float w = (l - ph * 0.42) * 16.0; return d / l * (sin(w * 1.5) * exp(-w * w) * (1.0 - ph)); }\n" \
+    "float wx_surf(vec3 wp, vec3 g, float skinned, inout vec3 base, inout vec3 n, inout float met, inout float rgh, inout float ao) {\n"   /* returns the shine a plain material gets */ \
+    "  float o = 1.0; WX_LOOP for (int i = 0; i < 8; i++) { if (float(i) >= wxs[0].w) break; vec3 lo = wxs[2 + i * 2].xyz; vec3 hi = wxs[3 + i * 2].xyz; float e = min(min(min(wp.x - lo.x, hi.x - wp.x), min(wp.z - lo.z, hi.z - wp.z)), min(wp.y - lo.y, hi.y - wp.y)); o = min(o, 1.0 - clamp(e * 2.5, 0.0, 1.0)); }\n" \
+    "  o = o * clamp((wp.y - wxs[1].z) * 8.0 + 1.0, 0.0, 1.0); if (o <= 0.0) return 0.0;\n" \
+    "  float a = wx_n(wp.xz * 0.45); float b = wx_n(wp.xz * 2.3 + 7.0); float mixd = a * 0.65 + b * 0.35; float up = wx_ss(0.0, 0.7, g.y); float th = 1.26 - 1.0 * wxs[0].y * o;\n" \
+    "  float s = wxs[0].y > 0.0 && skinned < 0.5 ? wx_ss(th, th + 0.2, g.y + (mixd - 0.5) * 0.5) : 0.0; float k = wxs[0].x * o * (0.3 + 0.7 * up) * (1.0 - s); float pt = 0.88 - 0.42 * wxs[1].y;\n" \
+    "  float pud = wxs[1].y > 0.0 && skinned < 0.5 ? wx_ss(0.94, 0.99, g.y) * wx_ss(pt, pt + 0.07, mixd) * (1.0 - s) * o : 0.0;\n" \
+    "  base = base * ((1.0 - 0.34 * k) * (1.0 - 0.35 * pud)); rgh = mix(rgh, min(rgh, 0.3), k * 0.85); rgh = mix(rgh, 0.07, pud);\n" \
+    "  if (pud > 0.0) { vec3 m = g; if (wxs[1].x > 0.0) { vec2 r = (wx_rip(wp.xz * 2.7, wxs[0].z) + wx_rip(wp.xz * 3.9 + 5.5, wxs[0].z * 1.13 + 0.4)) * (0.16 * wxs[1].x); m.x += r.x; m.z += r.y; } n = normalize(mix(n, m, pud * 0.95)); }\n" \
+    "  if (s > 0.0) { base = mix(base, vec3(0.92, 0.94, 0.97) * (0.92 + 0.08 * b), s); met = met * (1.0 - s); rgh = mix(rgh, 0.8, s); ao = mix(ao, 1.0, s); n = normalize(mix(n, g, s * 0.8)); }\n" \
+    "  return max(k * 0.8, pud);\n}\n"
 #define ARC__HAZE_SRC \
     "float hz_hc(ivec3 c) { uint h = (uint(c.x) * 73856093u) ^ (uint(c.y) * 19349663u) ^ (uint(c.z) * 83492791u); h = h ^ (h >> 13u); h = h * 0x5bd1e995u; h = h ^ (h >> 15u); return float(h & 0xFFFFFFu) / 16777215.0; }\n" \
     "float hz_vn(vec3 p) {\n" \
@@ -587,7 +608,7 @@ int arc__bone_kind(const char *name, int *side);   /* 0.10.64 arc_animx.c: what 
 
 /* ---- CPU-side resource records (kept for the software renderer, bounds, stats) ---- */
 typedef struct {
-    bool used, double_sided, owns_texture, no_shadow;
+    bool used, double_sided, owns_texture, no_shadow, dry;
     arc_vertex *v; uint32_t *idx; int vcount, icount;
     uint8_t *skin;                         /* NULL or 8 bytes per vertex */
     int joints;                            /* skinned: highest joint index used + 1 */
@@ -670,6 +691,7 @@ extern bool arc__no_assets;
 static inline int arc__ext_unlit(const float *e) { return (int)(e[2] + 0.5f) & 1; }
 static inline float arc__ext_darken(const float *e) { return (float)(((int)(e[2] + 0.5f) >> 1) & 255) / 255.0f; }
 static inline float arc__ext_char(const float *e) { return (float)(((int)(e[2] + 0.5f) >> 9) & 255) / 255.0f; }
+static inline int arc__ext_dry(const float *e) { return ((int)(e[2] + 0.5f) >> 18) & 1; }   /* 0.10.77 */
 static inline int arc__ext_nomask(const float *e) { return ((int)(e[2] + 0.5f) >> 17) & 1; }
 static inline int arc__ext_addfog(const float *e) { return (int)(e[3] + 0.5f) & 1; }
 static inline int arc__ext_layer(const float *e) { return (int)(e[3] + 0.5f) >> 1; }   /* 0.9.8 --no-assets (headless): loaded images keep their size, not their pixels */
@@ -902,6 +924,9 @@ extern int arc__max_inst;                /* 0.10.29 mesh instances a frame (arc_
 extern bool arc__taa_live;               /* 0.10.69 every frame is drawn, so pictures can be joined (a window, or --render-all) */
 extern int arc__lamp_tiles;
 void arc__day_json(arc_json *j);
+void arc__weather_json(arc_json *j);
+void arc__weather_frame(void);
+extern int arc__wx_drops, arc__wx_rings;
 bool arc__inverse_d(const float *m, double *out);   /* 0.10.69 a 4 x 4 matrix's inverse, in doubles; false: it has none */
 double arc__seconds(void); float arc__prof_ms(const char *zone);   /* 0.10.69 for bench/bench.c: the clock; a profiler zone's time in the last frame */
 extern bool arc__gpu_timing; extern float arc__gpu_ms; extern char arc__gpu_name[128];   /* 0.10.69 set by the GPU backends */

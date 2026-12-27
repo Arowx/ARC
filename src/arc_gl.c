@@ -360,12 +360,13 @@ static const char *MESH_FS =
     "  float t = 0.0; vec3 r = vec3(0.0); for (int i = 0; i < 4; i++) { t += b[i]; r += b[i] * c[i].rgb; }\n"
     "  return vec4(t > 0.0 ? r / t : vec3(0.0), 1.0);\n"
     "}\n"
+    "uniform highp vec4 wxs[18];\n#define WX_LOOP\n" ARC__WX_SRC   /* 0.10.77 */
     "uniform highp vec4 u_hz0;\n" ARC__HAZE_VEIL   /* 0.10.54 */
     "#ifdef ARC_USER\nflat in vec3 v_org;\n#endif\n"
     "/*USER*/"
     "void main() {\n"
     "  float ez = floor(v_ext.z + 0.5), ew = floor(v_ext.w + 0.5);\n"   /* 0.9.9 packed flags (see arc__instance.extra) */
-    "  float e_unlit = mod(ez, 2.0), e_dark = mod(floor(ez * 0.5), 256.0) / 255.0, e_char = mod(floor(ez / 512.0), 256.0) / 255.0, e_nomask = floor(ez / 131072.0);\n"
+    "  float e_unlit = mod(ez, 2.0), e_dark = mod(floor(ez * 0.5), 256.0) / 255.0, e_char = mod(floor(ez / 512.0), 256.0) / 255.0, e_nomask = mod(floor(ez / 131072.0), 2.0), e_dry = floor(ez / 262144.0);\n"
     "  float e_addfog = mod(ew, 2.0), e_layer = floor(ew * 0.5);\n"
     "  if (dot(u_clip.xyz, v_wp) + u_clip.w < 0.0) discard;\n"   /* mirror passes: nothing under the plane */
     "  float wmv = 1.0;\n"   /* 0.9.9 world mask: four texels around the point, softness-shaped weights */
@@ -447,6 +448,8 @@ static const char *MESH_FS =
     "  if (u_opaque > 0.5 && s_al < 0.5) discard;\n"
     "#ifdef ARC_USER_PBR\n  s_pbr = true;\n#endif\n"
     "#endif\n"
+    "  float wg = 1.0; if (wxs[0].x + wxs[0].y > 0.0 && e_unlit < 0.5 && e_dry < 0.5 && u_opaque > 0.5) { if (!s_pbr) { s_met = 0.0; s_rgh = 1.0; }\n"   /* 0.10.77 */
+    "    float q = wx_surf(v_wp, g_sn, v_ext.y, base, n, s_met, s_rgh, ao); if (!s_pbr) { wg = q; s_pbr = q > 0.0; } }\n"
     "  float diff = max(dot(n, u_light_dir.xyz), 0.0), d = length(v_wp - u_eye.xyz), rim = 0.0;\n"
     "  float vis = (e_unlit < 0.5 && diff > 0.0) ? shadow_vis(v_wp, g_sn) * pxl : 1.0;\n"
     "  if (u_rim.r + u_rim.g + u_rim.b > 0.0) rim = pow(1.0 - max(dot(n, normalize(u_eye.xyz - v_wp)), 0.0), u_rim.w);\n"
@@ -460,12 +463,12 @@ static const char *MESH_FS =
     "    float metal = clamp(s_met, 0.0, 1.0), rough = clamp(s_rgh, 0.045, 1.0);\n"
     "    vec3 V = normalize(u_eye.xyz - v_wp); float NdotV = max(dot(n, V), 1e-4);\n"
     "    vec3 F0 = mix(vec3(0.04), base, metal), spec = vec3(0.0);\n"
-    "    if (diff > 0.0) spec = ggx(n, V, u_light_dir.xyz, diff, NdotV, rough, F0) * u_light_col.rgb * vis;\n"
+    "    if (diff > 0.0) spec = ggx(n, V, u_light_dir.xyz, diff, NdotV, rough, F0) * u_light_col.rgb * vis * wg;\n"
     "    if (u_nlt > 0) spec += local_lights(v_wp, n, base * (1.0 - metal), true, V, NdotV, rough, F0);\n"
     "    vec3 e = env_col(2.0 * NdotV * n.y - V.y), avg = (u_env_top.rgb + 2.0 * u_env_hor.rgb + u_env_bot.rgb) * 0.25;\n"
     "    e = e + (avg - e) * rough;\n"
-    "    vec3 envs = e * (F0 + (max(vec3(1.0 - rough), F0) - F0) * pow5(1.0 - NdotV)) * ao * u_env_top.w;\n"
-    "    if (u_em[0].x > 0.5) { float mr = clamp(s_rgh, 0.0, 1.0); vec2 ab = em_fit(mr, NdotV); e = em_reflect(v_wp, 2.0 * NdotV * n - V, mr); envs = (ln ? toL(e) : e) * (F0 * ab.x + ab.y) * ao * u_em[0].y; }\n"
+    "    vec3 envs = e * (F0 + (max(vec3(1.0 - rough), F0) - F0) * pow5(1.0 - NdotV)) * ao * u_env_top.w * wg;\n"
+    "    if (u_em[0].x > 0.5) { float mr = clamp(s_rgh, 0.0, 1.0); vec2 ab = em_fit(mr, NdotV); e = em_reflect(v_wp, 2.0 * NdotV * n - V, mr); envs = (ln ? toL(e) : e) * (F0 * ab.x + ab.y) * ao * u_em[0].y * wg; }\n"
     "    lit = base * (1.0 - metal) * (am * ao + u_light_col.rgb * diff * vis) + spec + envs + base * tw + rc0; ap = base * (1.0 - metal) * am * ao + envs;\n"
     "  } else {\n"
     "    lit = base * (am * ao + u_light_col.rgb * diff * vis + tw) + rc0; ap = base * am * ao;\n"
@@ -813,7 +816,7 @@ static const char *QUAD_FS =
 typedef struct { GLuint vao, vbo, ibo, sbo; int icount; } gl_mesh;
 static struct {
     GLuint mesh_prog, line_prog, quad_prog;
-    union { struct { GLint u_amb, u_bones, u_btm, u_clip, u_cp, u_cut0, u_cut1, u_cut2, u_cut3, u_cvp, u_dtex, u_em, u_emap, u_env_bot, u_env_hor, u_env_top, u_etex, u_eye, u_fc, u_flip, u_fog, u_glow, u_ivp, u_layers, u_lc, u_ld, u_lg, u_lgrid, u_lsh, u_lshadow, u_ltile, u_m0, u_m1, u_m2, u_m3, u_m4, u_m5, u_m6, u_mflip, u_mtex, u_nlt, u_ntex, u_opaque, u_otex, u_paint, u_paint3, u_pat_fs, u_pat_vs, u_pjm, u_ptex, u_ramt, u_rim, u_rpar, u_rtex, u_sdepth, u_sh, u_shadow, u_shc, u_soft, u_spl, u_spl2, u_svp, u_tex, u_time, u_vp, u_wm0, u_wm1, u_wmask, u_us, u_hz0, u_mb; }; GLint locs[72]; };   /* the mesh program's uniforms, together: a custom shader's program has its own (0.10.52) */
+    union { struct { GLint u_amb, u_bones, u_btm, u_clip, u_cp, u_cut0, u_cut1, u_cut2, u_cut3, u_cvp, u_dtex, u_em, u_emap, u_env_bot, u_env_hor, u_env_top, u_etex, u_eye, u_fc, u_flip, u_fog, u_glow, u_ivp, u_layers, u_lc, u_ld, u_lg, u_lgrid, u_lsh, u_lshadow, u_ltile, u_m0, u_m1, u_m2, u_m3, u_m4, u_m5, u_m6, u_mflip, u_mtex, u_nlt, u_ntex, u_opaque, u_otex, u_paint, u_paint3, u_pat_fs, u_pat_vs, u_pjm, u_ptex, u_ramt, u_rim, u_rpar, u_rtex, u_sdepth, u_sh, u_shadow, u_shc, u_soft, u_spl, u_spl2, u_svp, u_tex, u_time, u_vp, u_wm0, u_wm1, u_wmask, u_us, u_wx, u_hz0, u_mb; }; GLint locs[72]; };   /* the mesh program's uniforms, together: a custom shader's program has its own (0.10.52) */
     struct { GLuint prog, sprog; int ver; GLint locs[72], s_vp, s_flip, s_bones, s_tex, s_us; } ush[ARC__MAX_SHADERS]; int ush_now;   /* 0.10.52 custom shaders' programs, and which one is in use (0: ARC's own) */
     GLint locs0[72]; const arc__pass *up; float uflip; bool uopaque, usoft; float usoft4[4];   /* what gl_mesh_uniforms was last given */
     GLuint soft_tex, soft_fbo; int soft_w, soft_h; GLenum soft_fmt; int soft_win;   /* 0.7 soft particles; soft_win: */
@@ -1076,7 +1079,7 @@ static void gl_mesh_locs(GLuint p) {   /* into GL.locs */
     GL.u_svp = glGetUniformLocation(p, "u_svp");
     GL.u_sh = glGetUniformLocation(p, "u_sh");
     GL.u_shadow = glGetUniformLocation(p, "u_shadow");
-    GL.u_pat_vs = GL.u_pat_fs; GL.u_us = glGetUniformLocation(p, "u_us"); GL.u_hz0 = glGetUniformLocation(p, "u_hz0");
+    GL.u_pat_vs = GL.u_pat_fs; GL.u_us = glGetUniformLocation(p, "u_us"); GL.u_hz0 = glGetUniformLocation(p, "u_hz0"); GL.u_wx = glGetUniformLocation(p, "wxs");
 }
 static bool gl_init(void) {
     if (!ARC_GL_LOAD()) return false;
@@ -1416,7 +1419,7 @@ static void gl_mesh_uniforms_to(const arc__pass *P, float flip, bool opaque, boo
     glUniform1f(GL.u_opaque, opaque ? (GL.share ? 2.0f : 1.0f) : 0.0f);
     glUniform1i(GL.u_tex, 0); glUniform1i(GL.u_bones, 1); glUniform1i(GL.u_shadow, 2);
     glUniform1i(GL.u_ntex, 3); glUniform1i(GL.u_otex, 4); glUniform1i(GL.u_etex, 5); glUniform1i(GL.u_dtex, 7); glUniform1i(GL.u_mtex, 8);
-    glUniform1f(GL.u_time, P->time); glUniform4fv(GL.u_hz0, 1, P->hz);
+    glUniform1f(GL.u_time, P->time); glUniform4fv(GL.u_hz0, 1, P->hz); glUniform4fv(GL.u_wx, P->wx[0] + P->wx[1] > 0 ? 2 + 2 * (int)P->wx[3] : 1, P->wx);
     {   /* 0.9.9 world mask (unit 16) and cutaway */
         bool wm = P->wm[7] > 0.5f && P->wmask && GL.tex[P->wmask];
         float w0[4] = { P->wm[0], P->wm[1], P->wm[2], P->wm[3] }, w1[4] = { P->wm[4], P->wm[5], P->wm[6], wm ? 1.0f : 0.0f };

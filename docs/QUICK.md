@@ -42,7 +42,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Colours, meshes and materials](api/graphics-meshes.md) - 58 names
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
-- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 73 names
+- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 85 names
 - [Drawing meshes and mesh styles](api/graphics-drawing.md) - 46 names
 - [Skeletal animation](api/graphics-animation.md) - 56 names
 - [Particles, trails, decals and stamps](api/graphics-effects.md) - 34 names
@@ -60,7 +60,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md) - 10 names
 - [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md) - 29 names
 - [Action (0.10.0): AI brains, senses, shots, camera rigs](api/action.md) - 81 names
-- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 38 names
+- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 37 names
 - [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md) - 23 names
 - [RTS screens (0.10.36): box selection, bars over units, the minimap](api/rts-screens.md) - 10 names
 - [Profiling](api/profiling.md) - 3 names
@@ -404,6 +404,18 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_day_look` _(type)_
 - `arc_set_day`
 - `arc_day_now` - the same numbers without setting anything
+- `arc_terrain` _(type)_
+- `arc_set_wet_snow` - 0.10.77 wet and white surfaces: 0..1 each.
+- `arc_mesh_set_weather` - false: this mesh stays dry (indoor levels, things under a roof, a held gun)
+- `arc_weather_kind` _(type)_ - 0.10.77 weather: clouds, rain with splashes, snow, wind, fog, lightning with thunder, the…
+- `arc_weather_look` _(type)_
+- `arc_weather_box` _(type)_
+- `arc_weather` _(type)_
+- `arc_weather_preset`
+- `arc_weather_change`
+- `arc_weather_tick`
+- `arc_weather_draw`
+- `arc_weather_flash` - 0..1: how bright a lightning flash is now (light a room through its windows)
 - `arc_draw_billboard` - tex {0} = a soft round dot
 - `arc_draw_billboard_ex`
 - `arc_draw_billboard_text` - text: height = one line (world units, or pixels with ARC_BB_PIXELS).
@@ -1172,8 +1184,7 @@ arc_app arc_main(int argc, char **argv) {
 
 ## [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md)
 
-- `arc_terrain` _(type)_ - A terrain is a grid of heights drawn as chunks of triangles (lower detail further away, s…
-- `arc_terrain_desc` _(type)_
+- `arc_terrain_desc` _(type)_ - A terrain is a grid of heights drawn as chunks of triangles (lower detail further away, s…
 - `arc_terrain_create` - {0} on bad input (logged)
 - `arc_terrain_destroy`
 - `arc_cam_rig_set_terrain` - 0.10.36: ARC_RIG_RTS targets stand on this terrain ({0} = none)
