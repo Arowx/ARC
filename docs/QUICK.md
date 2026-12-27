@@ -39,7 +39,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 41 names
 - [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md) - 4 names
 - [JSON writer (for dump() and tools)](api/json-writer.md) - 14 names
-- [Colours, meshes and materials](api/graphics-meshes.md) - 56 names
+- [Colours, meshes and materials](api/graphics-meshes.md) - 58 names
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
 - [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 69 names
@@ -319,6 +319,8 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_material` _(type)_ - Materials (0.6): extra maps and surface settings for a mesh.
 - `arc_mesh_set_material` - NULL = none (plain shading)
 - `arc_mesh_material` - false if the mesh has none
+- `arc_texture_with_height` - 0.10.71 textures for parallax mapping (new textures, yours to destroy; make them in init,…
+- `arc_texture_height_from_color`
 - `arc_mesh_part_count` - 1 for an ordinary mesh
 - `arc_mesh_part` - 0 is the mesh itself; {0} past the end.
 - `arc_mesh_find_part` - by name; -1 = none

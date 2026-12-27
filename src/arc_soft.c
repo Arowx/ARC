@@ -196,6 +196,24 @@ static int lod_for(const arc__tex_rec *t, float uv_ratio) {   /* mip level: texe
     float r = uv_ratio * (float)t->w * (float)t->h; int lod = r > 1 ? (int)fmaxf(0.5f * log2f(r) + 0.5f + g_mip_bias, 0) : 0;
     return lod >= t->levels ? t->levels - 1 : lod;
 }
+/* 0.10.71 parallax mapping: the reference for ARC__PX_SRC (arc_internal.h); returns how much sun reaches the point */
+static float px_run(const shade_ctx *C, arc_v3 wp, arc_v3 n, float uv_ratio, float uv[2]) {
+    const arc__tex_rec *t0 = C->mt[0]; const arc__pass *P = C->P; const float dp = C->mat[ARC__MAT_HDEPTH], sh = C->mat[ARC__MAT_HSHADOW]; if (!t0 || !C->tb || uv_ratio <= 0) return 1;
+    arc_v3 Pu = arc_v3_make(C->T[0], C->T[1], C->T[2]), Pv = arc_v3_make(-C->B[0], -C->B[1], -C->B[2]), d = arc_v3_norm(arc_v3_sub(wp, P->eye)); float a = arc_v3_dot(Pu, Pu), b = arc_v3_dot(Pu, Pv), c = arc_v3_dot(Pv, Pv), D = a * c - b * b, dn = -arc_v3_dot(d, n);
+    float fade = arc_clampf(dp / sqrtf(uv_ratio) - 0.5f, 0, 1); if (D <= 0 || dn <= 0 || fade <= 0) return 1;
+    float W = dp * fade * sqrtf(sqrtf(D)), tw = (float)t0->w, th = (float)t0->h; arc_v3 o = arc_v3_madd(d, n, dn); float x = arc_v3_dot(o, Pu), y = arc_v3_dot(o, Pv), k = W / D / arc_maxf(dn, 0.15f), gu = (c * x - b * y) * k, gv = (a * y - b * x) * k, q4[4];
+    int lod = lod_for(t0, uv_ratio); float tx = exp2f(-(float)lod), N = arc_clampf(ceilf(sqrtf(gu * tw * gu * tw + gv * th * gv * th) * tx), 4, 40), t = 0; sample_lod(t0, lod, uv[0], uv[1], q4); float was = 1 - q4[3];
+    if (was > 0) {
+        t = 1;
+        for (int i = 1; i <= (int)N; i++) { float q = (float)i / N; sample_lod(t0, lod, uv[0] + gu * q, uv[1] + gv * q, q4); float g = 1 - q4[3] - q; if (g <= 0) { t = q - (1 / N) * (-g) / arc_maxf(was - g, 1e-6f); break; } was = g; }
+    }
+    uv[0] += gu * t; uv[1] += gv * t;
+    arc_v3 L = arc_v3_make(P->light_dir[0], P->light_dir[1], P->light_dir[2]); float ln = arc_v3_dot(L, n); if (sh <= 0 || ln <= 0 || t <= 0) return 1;
+    arc_v3 s = arc_v3_madd(L, n, -ln); x = arc_v3_dot(s, Pu); y = arc_v3_dot(s, Pv); k = W / D / arc_maxf(ln, 0.15f) * t; gu = (c * x - b * y) * k; gv = (a * y - b * x) * k;
+    float M = arc_clampf(ceilf(sqrtf(gu * tw * gu * tw + gv * th * gv * th) * tx), 4, 16), over = 0;
+    for (int j = 1; j < (int)M; j++) { float q = (float)j / M; sample_lod(t0, lod, uv[0] + gu * q, uv[1] + gv * q, q4); over = arc_maxf(over, q4[3] - (1 - t * (1 - q))); }
+    return 1 - sh * fade * arc_clampf(over * 8, 0, 1);
+}
 /* the environment gradient (pbr reflections), as the sky: t = ray.y */
 static void env_col(const arc__pass *P, float t, float out[3]) {
     const float *to = t >= 0 ? P->menv : P->menv + 8; float k = fminf(fabsf(t), 1.0f);
@@ -378,6 +396,7 @@ static float lsh_cmp(float u, float v, float ref) {
     }
     return r;
 }
+static arc_v3 g_sn;   /* 0.10.71 the surface's own normal at the pixel: shadow lookups step off along it (a normal map's bent one steps off too little: stripes) */
 static float lsh_vis(const float *L8, arc_v3 wp, arc_v3 n) {
     arc_v3 d = arc_v3_make(wp.x - L8[0], wp.y - L8[1], wp.z - L8[2]), F, up; int face = 0;
     bool spot = L8[7] > -0.25f;
@@ -425,7 +444,7 @@ static void local_lights(const arc__pass *P, arc_v3 wp, arc_v3 n, const float kd
         float sd = -(L.x * L8[8] + L.y * L8[9] + L.z * L8[10]);
         float t = arc_clampf((sd - L8[11]) / (L8[7] - L8[11]), 0, 1), cone = t * t * (3 - 2 * t);
         float w = q * cone, fw = 0;
-        if (L8[12] >= 0 && (int)L8[12] < P->lsh_n && P->mb_count && S.lmap) { w *= lsh_vis(L8, wp, n); if (w <= 0) continue; }
+        if (L8[12] >= 0 && (int)L8[12] < P->lsh_n && P->mb_count && S.lmap) { w *= lsh_vis(L8, wp, g_sn); if (w <= 0) continue; }
         float sp = pbr ? ggx(n, V, L, NdotL, NdotV, rough, &fw) : 0;
         for (int ch = 0; ch < 3; ch++) {
             float lc = L8[4 + ch] * w;
@@ -507,6 +526,11 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
         if (nz < fx[0]) { *discard = true; return; }
         if (fx[1] > 0 && nz < fx[0] + fx[1]) glow = fx[7] * (1.0f - (nz - fx[0]) / fx[1]);
     }
+    float pxl = 1, moved[A_COUNT];
+    if (mat && mat[ARC__MAT_HDEPTH] > 0 && fx[3] <= 0) {   /* 0.10.71 parallax mapping: everything on the mesh's UVs is looked up where the eye's ray meets the relief */
+        memcpy(moved, at, sizeof(float) * A_BASE); if (C->pat) memcpy(moved, at, sizeof moved);
+        pxl = px_run(C, arc_v3_make(at[A_WX], at[A_WY], at[A_WZ]), arc_v3_norm(arc_v3_make(at[A_NX], at[A_NY], at[A_NZ])), uv_ratio, moved + A_U); at = moved;
+    }
     const float *m2 = C->m2; float tx[4];
     if (m2 && m2[ARC__MAT2_BMODE] > 0.5f && C->tex) {   /* hex and / or world-mapped colour (0.8.8: always repeating) */
         float bu = at[A_U], bv = at[A_V], bs = m2[ARC__MAT2_BSCALE];
@@ -571,7 +595,7 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
             for (int ch = 0; ch < 3; ch++) bc[ch] = bc[ch] * (1.0f - 0.8f * ch8) * (1.0f - 0.6f * ch8 * soot) + 0.55f * sc * ch8 * (1.0f - soot);
         }
     }
-    arc_v3 n = arc_v3_norm(arc_v3_make(at[A_NX], at[A_NY], at[A_NZ]));
+    arc_v3 n = arc_v3_norm(arc_v3_make(at[A_NX], at[A_NY], at[A_NZ])); g_sn = n;
     if (mat && C->mt[0] && C->tb) {          /* normal map: bend the normal in the triangle's (T, B, N) frame */
         float nm[4]; sample_lod(C->mt[0], lod_for(C->mt[0], uv_ratio), at[A_U], at[A_V], nm);
         float tx3 = (nm[0] * 2 - 1) * mat[ARC__MAT_NSCALE], ty3 = (nm[1] * 2 - 1) * mat[ARC__MAT_NSCALE], tz3 = nm[2] * 2 - 1;
@@ -599,7 +623,7 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
     if (unl) pbr = false;
     float diff = arc_maxf(n.x * P->light_dir[0] + n.y * P->light_dir[1] + n.z * P->light_dir[2], 0.0f);
     float dist = arc_v3_dist(wp, P->eye), rim = 0;
-    float vis = (!unl && diff > 0) ? shadow_vis(P, wp, n) : 1.0f;
+    float vis = (!unl && diff > 0) ? shadow_vis(P, wp, g_sn) * pxl : 1.0f;
     if (P->rim[0] > 0 || P->rim[1] > 0 || P->rim[2] > 0) {
         arc_v3 V = arc_v3_norm(arc_v3_sub(P->eye, wp));
         rim = powf(1.0f - arc_maxf(arc_v3_dot(n, V), 0.0f), P->rim[3]);

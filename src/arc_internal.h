@@ -324,6 +324,26 @@ typedef struct {
         fades in a few frames instead of going at once, or thin masts would blink. Where something moves by itself (ta_k): strictly, or it would leave trails */ \
     "  float k = max(av.x, max(av.y, av.z)); if (k > 1.0) o = mix(o, m1 + v / k, mo ? 1.0 : mix(0.35, 1.0, go));\n" \
     "  float s = max(ta_p.z, mo ? 0.3 : mix(0.1, 0.4, ta_go)); s = mix(s, 1.0, clamp((k - 1.0) * 0.5, 0.0, 1.0) * (mo ? 1.0 : go)); vec3 r = mix(o, now, s); return vec4(ta_back(r), clamp(mix(clamp(h.a, alo, ahi), an, s), 0.0, 1.0));\n}\n"
+/* 0.10.71 parallax mapping (arc_material.height_depth), one text for GLSL and HLSL; px_run (arc_soft.c) is the reference. PX_H(uv, l): the height in the
+   normal map's alpha at mip level l. Returns the texture coordinates where the ray from the eye meets the relief, and how much sun gets there. e1, e2, t1, t2:
+   the point's and the texture coordinates' changes over a pixel; size: the normal map's; dp: depth in repeats, sh: shadow strength, bias: mip bias */
+#define ARC__PX_NEAR 0.15   /* the flattest angle followed: flatter ones would need too many steps */
+#define ARC__PX_SRC \
+    "vec3 px_run(vec3 n, vec3 wp, vec3 eye, vec3 sun, vec2 uv, vec3 e1, vec3 e2, vec2 t1, vec2 t2, vec2 size, float dp, float sh, float bias) {\n" \
+    "  float det = t1.x * t2.y - t2.x * t1.y; vec3 none = vec3(uv.x, uv.y, 1.0); if (abs(det) < 1e-30) return none;\n" \
+    "  vec3 Pu = (t2.y * e1 - t1.y * e2) / det; vec3 Pv = (t1.x * e2 - t2.x * e1) / det; float a = dot(Pu, Pu); float b = dot(Pu, Pv); float c = dot(Pv, Pv); float D = a * c - b * b;\n" \
+    "  vec3 d = normalize(wp - eye); float dn = -dot(d, n); float fade = clamp(dp / sqrt(abs(det)) - 0.5, 0.0, 1.0); if (D <= 0.0 || dn <= 0.0 || fade <= 0.0) return none;\n" \
+    "  float W = dp * fade * sqrt(sqrt(D)); vec3 o = d + n * dn; float x = dot(o, Pu); float y = dot(o, Pv); vec2 go = vec2(c * x - b * y, a * y - b * x) / D * W / max(dn, 0.15);\n" \
+    "  float lod = floor(max(0.5 * log2(max(abs(det) * size.x * size.y, 1e-12)) + 0.5 + bias, 0.0)); float N = clamp(ceil(length(go * size) / exp2(lod)), 4.0, 40.0);\n" \
+    "  float t = 0.0; float was = 1.0 - PX_H(uv, lod);\n"   /* was: how far the relief lies below the ray's last stop */ \
+    "  if (was > 0.0) { float hit = 1.0; PX_LOOP for (int i = 1; i <= 40; i++) { if (float(i) > N) break; float q = float(i) / N; float g = 1.0 - PX_H(uv + go * q, lod) - q;\n" \
+    "    if (g <= 0.0) { hit = q - (1.0 / N) * (-g) / max(was - g, 1e-6); break; } was = g; } t = hit; }\n" \
+    "  vec2 at = uv + go * t; float lit = 1.0; float ln = dot(sun, n);\n" \
+    "  if (sh > 0.0 && ln > 0.0 && t > 0.0) {\n"   /* back up toward the sun: what stands higher than the ray keeps it out */ \
+    "    vec3 s = sun - n * ln; x = dot(s, Pu); y = dot(s, Pv); vec2 up = vec2(c * x - b * y, a * y - b * x) / D * W / max(ln, 0.15) * t; float M = clamp(ceil(length(up * size) / exp2(lod)), 4.0, 16.0); float over = 0.0;\n" \
+    "    PX_LOOP for (int j = 1; j < 16; j++) { if (float(j) >= M) break; float q = float(j) / M; over = max(over, PX_H(at + up * q, lod) - (1.0 - t * (1.0 - q))); }\n" \
+    "    lit = 1.0 - sh * fade * clamp(over * 8.0, 0.0, 1.0); }\n" \
+    "  return vec3(at.x, at.y, lit);\n}\n"
 #define ARC__HAZE_SRC \
     "float hz_hc(ivec3 c) { uint h = (uint(c.x) * 73856093u) ^ (uint(c.y) * 19349663u) ^ (uint(c.z) * 83492791u); h = h ^ (h >> 13u); h = h * 0x5bd1e995u; h = h ^ (h >> 15u); return float(h & 0xFFFFFFu) / 16777215.0; }\n" \
     "float hz_vn(vec3 p) {\n" \
@@ -537,7 +557,7 @@ typedef struct {
     /* material (0.6): extra maps (normal, orm, emissive; 0 = none) and ARC__MAT_* factors; has_mat false = plain */
     bool has_mat; uint8_t mat_owns;        /* bit i: the mesh owns mat_tex[i] */
     uint32_t mat_tex[3];
-    float mat[12];
+    float mat[16];
     uint32_t detail_tex, mask_tex; float mat2[16];   /* 0.8.4: detail map and its breakup mask (never owned), ARC__MAT2_* (all zero = none) */
     uint32_t layers_tex; float mat3[8];   /* 0.9.6 splat: a texture array (never owned) and ARC__MAT3_* (layers_tex 0 = off) */
     uint8_t layers_mode;                  /* 0.9.9: 0 splat; 1 the colour from layers_tex at each instance's layer (arc_mesh_set_texture_array) */
@@ -562,7 +582,7 @@ typedef struct {
    GGX D, Smith-Schlick G (k = (r+1)^2/8), Schlick F, times pi (ARC's lights carry no 1/pi); environment = sky
    gradient at the reflected ray, blurred toward its average by roughness, times Schlick-roughness Fresnel * ao. */
 enum { ARC__MAT_HAS_N, ARC__MAT_NSCALE, ARC__MAT_PBR, ARC__MAT_OCC, ARC__MAT_METAL, ARC__MAT_ROUGH, ARC__MAT_HAS_O, ARC__MAT_HAS_E,
-       ARC__MAT_ER, ARC__MAT_EG, ARC__MAT_EB };
+       ARC__MAT_ER, ARC__MAT_EG, ARC__MAT_EB, ARC__MAT_HDEPTH, ARC__MAT_HSHADOW /* 0.10.71 */ };
 /* 0.8.4 mat2[]: detail mode (0 none, 1 repeat, 2 hex), detail scale (0 = mesh UVs), strength, rotate | contrast,
    base mode (0 plain, 2 hex), base rotate, base contrast. Shading (all renderers, see arc_soft.c):
    - detail uv: scale > 0: world position on the plane the triangle faces most (|N.y| largest: (x, z); |N.x|: (z, y);

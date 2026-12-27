@@ -87,7 +87,8 @@
   | health, ammo | `--footprint 0.6` |
 
   All use `--texture-size 512`. Walls are cubes with `textures/wall.jpg` (a seamless Ludo tile); the floor is
-  `textures/floor.jpg` repeated with `uv_scale`. The music is Opus (`arc_import.py --music --opus`).
+  `textures/floor.jpg` repeated with `uv_scale`. `wall_height.jpg` and `floor_height.jpg` (0.10.71, made from the colours: brightest of red, green and
+  blue, smoothed) give them real depth (`set_relief`; `set relief 0` = flat). The music is Opus (`arc_import.py --music --opus`).
   `assets/manifest.json` records every file; `arc_import.py --manifest --game .` re-imports the models from `art/`.
 - **Agent commands** (type them yourself in the console: the key left of 1, with `--console`; new ones go in `command_list` too): `look YAW [PITCH]` (degrees), `fire`, `reload_gun` (`reload` is ARC's own asset reload), `tp X Z`, `spawn_at X Z [walker|drone]`
   (awake at once), `barrel X Z`, `wave N`, `clear`, `health N`, `ammo MAG [RESERVE]`, `freeze` (enemies hold still),

@@ -219,6 +219,7 @@ static const char *MESH_FS =
     "uniform highp usampler2D u_ltile; uniform int u_nlt; uniform mat4 u_vp;\n"   /* 0.9.5 tiled point / spot lights (see arc__pass) */
     "uniform highp sampler2DShadow u_lshadow; uniform int u_lsh; uniform float u_mb;\n"   /* 0.9.5 light shadows (see arc__pass.lsh_n; as the software renderer's lsh_vis) */
     "vec4 lt_get(int li, int k) { int i = li * 4 + k; return uintBitsToFloat(texelFetch(u_ltile, ivec2(i & 63, 37 + (i >> 6)), 0)); }\n"
+    "vec3 g_sn;\n"   /* 0.10.71 the surface's own normal, for shadow lookups (a normal map's bent one steps off too little: stripes) */
     "float lsh_vis(vec4 a, vec4 b, vec4 c, vec4 s, vec3 wp, vec3 n) {\n"
     "  vec3 d = wp - a.xyz, F, up; float face = 0.0; bool spot = b.w > -0.25;\n"
     "  if (spot) { F = c.xyz; up = abs(F.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0); }\n"
@@ -238,6 +239,10 @@ static const char *MESH_FS =
     "  return acc / 9.0;\n"
     "}\n"
     "uniform highp sampler2D u_sdepth; uniform mat4 u_ivp; uniform vec4 u_soft;\n"   /* 0.7 soft particles: depth so far, w, h, on */
+    "#define PX_H(p, l) textureLod(u_ntex, p, l).a\n#define PX_LOOP\n"   /* 0.10.71 parallax mapping; u_m6: y depth, z shadow */
+    ARC__PX_SRC
+    "vec2 px_x, px_y;\n"
+    "vec4 px_tex(sampler2D t, vec2 q) { return u_m6.y > 0.0 ? textureGrad(t, q, px_x, px_y) : texture(t, q, u_mb); }\n"   /* the texture coordinates jump at the relief's edges: mip levels from the surface's own */
     "out vec4 o_col;\n"
     "vec3 toL(vec3 c) { c = max(c, 0.0); return mix(c, pow(c, vec3(2.2)), lessThan(c, vec3(1.0))); }\n"   /* 0.10.44 linear light (see arc__pass.mamb) */
     "vec3 toE(vec3 c) { c = max(c, 0.0); return mix(c, pow(c, vec3(1.0 / 2.2)), lessThan(c, vec3(1.0))); }\n"
@@ -263,7 +268,7 @@ static const char *MESH_FS =
     "    if (NdotL <= 0.0) continue;\n"
     "    float t = clamp((-dot(L, c.xyz) - c.w) / (b.w - c.w), 0.0, 1.0);\n"
     "    float w = q * q * t * t * (3.0 - 2.0 * t); if (a.w < 0.0) w /= d2 + 0.04;\n"   /* 0.10.47 arc__lt_fade */
-    "    if (u_lsh > 0) { vec4 s4 = lt_get(li, 3); if (s4.x >= 0.0 && int(s4.x) < u_lsh) { w *= lsh_vis(a, b, c, s4, wp, n); if (w <= 0.0) continue; } }\n"
+    "    if (u_lsh > 0) { vec4 s4 = lt_get(li, 3); if (s4.x >= 0.0 && int(s4.x) < u_lsh) { w *= lsh_vis(a, b, c, s4, wp, g_sn); if (w <= 0.0) continue; } }\n"
     "    vec3 lc = b.rgb * w;\n"
     "    acc += kd * lc * NdotL; if (pbr) acc += ggx(n, V, L, NdotL, NdotV, rough, F0) * lc;\n"
     "  }\n"
@@ -383,18 +388,21 @@ static const char *MESH_FS =
     "  float glow = 0.0;\n"
     "  if (v_fx0.x > 0.0) { float nz = dissolve_noise(v_op); if (nz < v_fx0.x) discard; if (v_fx0.y > 0.0 && nz < v_fx0.x + v_fx0.y) glow = v_fx1.w * (1.0 - (nz - v_fx0.x) / v_fx0.y); }\n"
     "  if (v_fx0.w > 0.0) { o_col = vec4(mix(v_tint.rgb, u_fog_col.rgb, fog_f(length(v_wp - u_eye.xyz))), 1.0); return; }\n"   /* outline hull */
-    "  vec2 buv = v_uv;\n"
+    "  vec2 muv = v_uv; float pxl = 1.0;\n"
+    "  if (u_m6.y > 0.0) { vec2 g1 = dFdx(v_uv), g2 = dFdy(v_uv); px_x = g1 * exp2(u_mb); px_y = g2 * exp2(u_mb);\n"
+    "    vec3 q = px_run(normalize(v_n), v_wp, u_eye.xyz, u_light_dir.xyz, v_uv, dFdx(v_wp), dFdy(v_wp), g1, g2, vec2(textureSize(u_ntex, 0)), u_m6.y, u_m6.z, u_mb); muv = q.xy; pxl = q.z; }\n"
+    "  vec2 buv = muv;\n"
     "  if (u_m6.x > 0.0) { vec3 bn = abs(cross(dFdx(v_wp), dFdy(v_wp)));\n"   /* 0.8.8 world-mapped colour: the face's plane */
     "    buv = ((bn.y >= bn.x && bn.y >= bn.z) ? v_wp.xz : (bn.x >= bn.z ? v_wp.zy : v_wp.xy)) * u_m6.x; }\n"
     "  vec4 tx = u_m4.x > 1.5 ? hex_tex(u_tex, buv, u_m4.y, u_m4.z, u_mflip > 0.5)\n"
-    "                         : texture(u_tex, vec2(buv.x, u_mflip > 0.5 ? 1.0 - buv.y : buv.y), u_mb);\n"   /* render targets are stored bottom-up */
+    "                         : px_tex(u_tex, vec2(buv.x, u_mflip > 0.5 ? 1.0 - buv.y : buv.y));\n"   /* render targets are stored bottom-up */
     "  if (u_spl2.z > 0.5) tx = splat_tex(tx);\n"
     "  if (u_spl2.w > 0.5) tx = texture(u_layers, vec3(buv, e_layer), u_mb);\n"   /* 0.9.9 the colour from this draw's layer of the mesh's array */
     "  if (u_opaque > 0.5 && tx.a < 0.5) discard;\n"
     "  vec3 c = v_col.rgb * tx.rgb;\n"
     "#ifndef ARC_USER\n"   /* (a custom shader's two textures sit where the detail map and its mask do) */
     "  if (u_m3.x > 0.5) {\n"   /* 0.8.4 detail map: colour *= mix(1, 2 d, strength); world plane from the face normal */
-    "    vec2 du = v_uv;\n"
+    "    vec2 du = muv;\n"
     "    if (u_m3.y > 0.0) { vec3 fn = abs(cross(dFdx(v_wp), dFdy(v_wp)));\n"
     "      du = (fn.y >= fn.x && fn.y >= fn.z) ? v_wp.xz : (fn.x >= fn.z ? v_wp.zy : v_wp.xy); du *= u_m3.y; }\n"
     "    vec4 d = u_m3.x > 1.5 ? hex_tex(u_dtex, du, u_m3.w, u_m4.w, false) : texture(u_dtex, du, u_mb);\n"
@@ -408,38 +416,38 @@ static const char *MESH_FS =
     "  float lum = dot(c, vec3(0.3, 0.59, 0.11));\n"
     "  vec3 base = c * mix(vec3(1.0), v_tint.rgb, v_par.z);\n"
     "  base = mix(base, v_tint.rgb * (0.35 + lum), v_par.x);\n"
-    "  if (u_paint.w > 0.5) { vec4 pm = texture(u_ptex, v_uv);\n"   /* 0.8.8 two colours through the mask: R tint, G tint2 */
+    "  if (u_paint.w > 0.5) { vec4 pm = texture(u_ptex, muv);\n"   /* 0.8.8 two colours through the mask: R tint, G tint2 */
     "    base = mix(base, v_tint.rgb * (0.35 + lum), pm.r); base = mix(base, u_paint.rgb * (0.35 + lum), pm.g);\n"
     "    if (u_paint3.w > 0.5) base = mix(base, u_paint3.rgb * (0.35 + lum), pm.b); }\n"   /* 0.8.9 blue: tint3 */
     "  vec3 pfn = cross(dFdx(v_bp), dFdy(v_bp));\n"   /* 0.10.1 paint pattern: the face's direction in the bind pose (CHECKER, DOTS) */
     "  if (u_pat[0].x > 0.5 && v_pm > 0.5) { float pmk = pat_m(v_bp, pfn);\n"
-    "    if (pmk > 0.0 && u_pat[1].w > 0.5) pmk *= u_paint.w > 0.5 ? texture(u_ptex, v_uv).r : 0.0;\n"
+    "    if (pmk > 0.0 && u_pat[1].w > 0.5) pmk *= u_paint.w > 0.5 ? texture(u_ptex, muv).r : 0.0;\n"
     "    base = mix(base, u_pat[2].rgb * (0.35 + lum), pmk); }\n"
     "  if (e_dark > 0.0) base *= 1.0 - 0.85 * e_dark;\n"   /* 0.9.9 darken and char (as the software renderer) */
     "  if (e_char > 0.0) { float n1 = dissolve_noise(v_op * 1.7), soot = smoothstep(0.35, 0.7, n1); float n2 = dissolve_noise(v_op * 7.0 + 31.0), sc = 1.0 - smoothstep(0.0, 0.035, abs(n2 - 0.5));\n"
     "    base = base * (1.0 - 0.8 * e_char) * (1.0 - 0.6 * e_char * soot) + vec3(0.55) * sc * e_char * (1.0 - soot); }\n"
-    "  vec3 n = normalize(v_n);\n"
+    "  vec3 n = normalize(v_n); g_sn = n;\n"
     "  if (u_m0.x > 0.5) {\n"   /* normal map: frame T = dP/du, B = -dP/dv from the triangle (screen derivatives) */
     "    vec3 e1 = dFdx(v_wp), e2 = dFdy(v_wp); vec2 t1 = dFdx(v_uv), t2 = dFdy(v_uv); float det = t1.x * t2.y - t2.x * t1.y;\n"
     "    if (abs(det) > 1e-30) {\n"
     "      vec3 T = (t2.y * e1 - t1.y * e2) / det, B = -(t1.x * e2 - t2.x * e1) / det;\n"
     "      T -= n * dot(n, T); float tl = length(T);\n"
     "      if (tl > 1e-12) { T /= tl; vec3 Bo = cross(n, T); if (dot(Bo, B) < 0.0) Bo = -Bo;\n"
-    "        vec3 nm = texture(u_ntex, v_uv, u_mb).xyz * 2.0 - 1.0; if (u_m2.w > 1.5) nm.z = sqrt(max(1.0 - dot(nm.xy, nm.xy), 0.0));\n"   /* BC5: Z rebuilt */
+    "        vec3 nm = px_tex(u_ntex, muv).xyz * 2.0 - 1.0; if (u_m2.w > 1.5) nm.z = sqrt(max(1.0 - dot(nm.xy, nm.xy), 0.0));\n"   /* BC5: Z rebuilt */
     "        n = normalize(T * (nm.x * u_m0.y) + Bo * (nm.y * u_m0.y) + n * nm.z); }\n"
     "    }\n"
     "  }\n"
-    "  vec4 orm = u_m1.z > 0.5 ? texture(u_otex, v_uv, u_mb) : vec4(1.0);\n"
+    "  vec4 orm = u_m1.z > 0.5 ? px_tex(u_otex, muv) : vec4(1.0);\n"
     "  float ao = u_m2.w > 0.5 ? 1.0 - u_m0.w * (1.0 - orm.r) : 1.0, s_met = u_m1.x * orm.b, s_rgh = u_m1.y * orm.g, s_al = 1.0; bool s_pbr = u_m0.z > 0.5; vec3 s_em = vec3(0.0);\n"
     "#ifdef ARC_USER_S\n"   /* 0.10.52 the game's surface() */
     "  if (u_m2.w < 0.5) { s_met = 0.0; s_rgh = 1.0; }\n"
-    "  ul_common(v_uv, v_wp, v_op, v_org, v_col, v_tint.rgb, n); ui_base = base; ui_metallic = s_met; ui_roughness = s_rgh; ui_occlusion = ao; ui_unlit = e_unlit; us_surface();\n"
+    "  ul_common(muv, v_wp, v_op, v_org, v_col, v_tint.rgb, n); ui_base = base; ui_metallic = s_met; ui_roughness = s_rgh; ui_occlusion = ao; ui_unlit = e_unlit; us_surface();\n"
     "  base = max(ui_base, vec3(0.0)); n = ul_norm(ui_normal); s_em = max(ui_emissive, vec3(0.0)); s_met = ui_metallic; s_rgh = ui_roughness; ao = ui_occlusion; s_al = ui_alpha; e_unlit = ui_unlit > 0.5 ? 1.0 : 0.0;\n"
     "  if (u_opaque > 0.5 && s_al < 0.5) discard;\n"
     "#ifdef ARC_USER_PBR\n  s_pbr = true;\n#endif\n"
     "#endif\n"
     "  float diff = max(dot(n, u_light_dir.xyz), 0.0), d = length(v_wp - u_eye.xyz), rim = 0.0;\n"
-    "  float vis = (e_unlit < 0.5 && diff > 0.0) ? shadow_vis(v_wp, n) : 1.0;\n"
+    "  float vis = (e_unlit < 0.5 && diff > 0.0) ? shadow_vis(v_wp, g_sn) * pxl : 1.0;\n"
     "  if (u_rim.r + u_rim.g + u_rim.b > 0.0) rim = pow(1.0 - max(dot(n, normalize(u_eye.xyz - v_wp)), 0.0), u_rim.w);\n"
     "  vec3 lit, eb = vec3(0.0); bool ln = u_ambient.w > 0.5 && e_unlit < 0.5; float tw = ln ? 0.0 : v_tint.w; vec3 rc0 = u_rim.rgb * rim; if (ln) rc0 = toL(rc0);\n"
     "  if (ln) { eb = toL(base * v_tint.w); base = toL(base); }\n"
@@ -464,8 +472,8 @@ static const char *MESH_FS =
     "  }\n"
     "  if (ln) lit += eb;\n"
     "#ifdef ARC_USER_S\n  lit += ln ? toL(s_em) : s_em;\n#endif\n"
-    "  if (u_glow[0].w > 0.5) { vec3 gm = texture(u_etex, v_uv, u_mb).rgb, g = u_glow[0].rgb * gm.r + u_glow[1].rgb * gm.g + u_glow[2].rgb * gm.b; lit += ln ? toL(g) : g; }\n"   /* 0.10.15 */
-    "  else if (u_m2.w > 0.5) { vec3 g = u_m2.rgb * (u_m1.w > 0.5 ? texture(u_etex, v_uv, u_mb).rgb : vec3(1.0)); lit += ln ? toL(g) : g; }\n"
+    "  if (u_glow[0].w > 0.5) { vec3 gm = px_tex(u_etex, muv).rgb, g = u_glow[0].rgb * gm.r + u_glow[1].rgb * gm.g + u_glow[2].rgb * gm.b; lit += ln ? toL(g) : g; }\n"   /* 0.10.15 */
+    "  else if (u_m2.w > 0.5) { vec3 g = u_m2.rgb * (u_m1.w > 0.5 ? px_tex(u_etex, muv).rgb : vec3(1.0)); lit += ln ? toL(g) : g; }\n"
     "  if (glow > 0.0) { int e = int(v_fx1.z); vec3 g = vec3(float(e & 255), float((e >> 8) & 255), float((e >> 16) & 255)) / 255.0 * glow; lit += ln ? toL(g) : g; }\n"
     "  if (u_rpar.x > 0.0 && u_ramt > 0.0) {\n"   /* the mirror pass's picture at this pixel (rows bottom-up, as gl_FragCoord) */
     "    float F = 0.6 + 0.4 * pow5(1.0 - max(dot(n, normalize(u_eye.xyz - v_wp)), 0.0));\n"
@@ -1368,7 +1376,7 @@ static void gl_material(const arc__mesh_rec *M) {
         m5[0] = ds > 0 ? (ms > 0 ? ms / ds : 1.0f) : (ms > 0 ? ms : 1.0f); m5[1] = M->mat2[ARC__MAT2_MTHR]; m5[2] = M->mat2[ARC__MAT2_MSOFT]; m5[3] = 1; }
     glUniform4fv(GL.u_m3, 1, m3); glUniform4fv(GL.u_m4, 1, m4); glUniform4fv(GL.u_m5, 1, m5);
     glUniform1f(GL.u_ramt, M ? M->reflect : 0.0f);
-    float m6[4] = { M ? M->mat2[ARC__MAT2_BSCALE] : 0, 0, 0, 0 }; glUniform4fv(GL.u_m6, 1, m6);
+    float m6[4] = { M ? M->mat2[ARC__MAT2_BSCALE] : 0, on ? M->mat[ARC__MAT_HDEPTH] : 0, on ? M->mat[ARC__MAT_HSHADOW] : 0, 0 }; glUniform4fv(GL.u_m6, 1, m6);
     {   /* 0.9.6 splat layers (unit 15) */
         bool sp = M && M->layers_tex && GL.tex[M->layers_tex] && GL.arr[M->layers_tex];
         float s1[4] = { 1, 1, 1, 1 }, s2[4] = { 0, 0, 0, 0 };

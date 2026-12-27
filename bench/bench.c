@@ -14,7 +14,7 @@
 #include <math.h>
 
 typedef struct {
-    int sun, slices; float soft; int lamps, shadow_lamps; bool linear, haze, water, occlude, cull_off;
+    int sun, slices; float soft; int lamps, shadow_lamps; bool linear, haze, water, occlude, cull_off, relief;
     float ssao; bool bloom, fxaa, taa;
     int props, copies, people, particles, bodies, sprites;
 } look;
@@ -31,6 +31,7 @@ static const bench_case CASES[] = {
     { "light", "sun shadow", { .sun = 1 } },
     { "light", "sun shadow, 3 slices", { .sun = 1, .slices = 3 } },
     { "light", "sun shadow, 3 slices, soft", { .sun = 1, .slices = 3, .soft = 1 } },
+    { "light", "relief on every house", { .relief = true } },
     { "light", "64 lamps", { .lamps = 64 } },
     { "light", "4 lamps with shadows", { .shadow_lamps = 4 } },
     { "light", "linear light", { .linear = true } },
@@ -94,6 +95,8 @@ static bool chosen(const char *group, const char *name) {
 static void set_look(const look *k) {
     arc_post p; memset(&p, 0, sizeof p); p.fxaa = k->fxaa; p.taa = k->taa; p.ssao = k->ssao; p.ssao_ambient = k->ssao > 0; if (k->bloom) { p.bloom = 0.4f; p.tonemap = true; }
     arc_set_post(&p); arc_set_linear_light(k->linear); arc_haze h = { .density = 0.03f }; arc_set_haze(k->haze ? &h : NULL);
+    static arc_material rel; if (k->relief && !rel.normal.id) { rel.normal = arc_texture_with_height((arc_texture){ 0 }, arc_texture_height_from_color(arc_mesh_texture(brick), 0.1f), 0.03f); rel.height_depth = 0.03f; rel.height_shadow = 0.6f; }
+    arc_mesh_set_material(brick, k->relief ? &rel : NULL);   /* 0.10.71 */
     arc_set_occlusion_culling(k->occlude); const char *a[2] = { "cull", k->cull_off ? "off" : "on" }; arc__cull_command(2, a);
     if (k->copies && !copies.id) {
         arc_m4 *m = (arc_m4 *)malloc(sizeof(arc_m4) * (size_t)k->copies); if (!m) return;
