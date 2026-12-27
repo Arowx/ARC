@@ -17,9 +17,32 @@
 #elif defined(_MSC_VER)
 #pragma fp_contract(off)
 #endif
+#if defined(ARC_LEAN)      /* 0.10.75: leave out what a web page rarely needs (arc_lean.c) */
+#define ARC_NO_AGENT
+#define ARC_NO_SOFT
+#define ARC_NO_NET
+#define ARC_NO_EDITOR
+#define ARC_NO_OPUS
+#define ARC_NO_MP3
+#endif
+#if defined(ARC_NO_AGENT) || defined(ARC_NO_SOFT) || defined(ARC_NO_NET) || defined(ARC_NO_EDITOR) || defined(ARC_NO_OPUS) || defined(ARC_NO_MP3)
+#define ARC__LEFT_OUT
+#if defined(__GNUC__)
+#pragma GCC diagnostic ignored "-Wunused-function"
+#elif defined(_MSC_VER)
+#pragma warning(disable : 4505)
+#endif
+#endif
+#if defined(ARC_NO_AGENT)
+enum { ARC__NO_AGENT = 1 };
+#else
+enum { ARC__NO_AGENT = 0 };
+#endif
 #include "arc_internal.h"
 #include "arc_core.c"
+#if !defined(ARC_NO_AGENT)
 #include "arc_console.c"  /* 0.10.57 */
+#endif
 #include "arc_texc.c"
 #include "arc_zstd.c"     /* 0.10.20 */
 #include "arc_meshopt.c"  /* 0.10.23 */
@@ -41,14 +64,24 @@
 #include "arc_ui.c"
 #include "arc_ux.c"
 #include "arc_level.c"   /* 0.10.8 */
+#if !defined(ARC_NO_EDITOR)
 #include "arc_editor.c"
+#endif
 #include "arc_gif.c"
 #include "arc_meshb.c"
 #include "arc_jpeg.c"
 #include "arc_font.c"
+#if !defined(ARC_NO_SOFT)
 #include "arc_soft.c"
+#endif
+#if !defined(ARC_NO_MP3)
 #include "arc_mp3.c"
+#else
+static void mp3_init_tables(void) {}
+#endif
+#if !defined(ARC_NO_OPUS)
 #include "arc_opus.c"     /* 0.10.24 */
+#endif
 #include "arc_audio.c"
 #include "arc_load.c"
 #include "arc_webload.c"
@@ -61,8 +94,13 @@
 #include "arc_rts.c"     /* 0.10.36 */
 #include "arc_review.c"   /* 0.10.1 */
 #include "arc_dmath.c"
+#if !defined(ARC_NO_NET)
 #include "arc_net.c"
 #include "arc_rollback.c"
+#endif
+#if defined(ARC__LEFT_OUT)
+#include "arc_lean.c"   /* 0.10.75 stand-ins for what is left out */
+#endif
 
 #if defined(ARC_HEADLESS_ONLY)
 int main(int argc, char **argv) { return arc__run(argc, argv, &arc__platform_headless); }

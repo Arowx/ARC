@@ -2,6 +2,16 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.75 — 27 Dec 2026: web builds without what the game does not use
+
+- **`build.bat web-lean`** (`./build.sh web-lean`, and in every game's own script): `web-small`, minus the parts of ARC the game does not use (#83). It
+  reads the game's code and assets and leaves out developer tools, networking, the level editor and sound formats nothing needs. Code to download:
+  FPS template 467 KB (`web`), 368 (`web-small`), **260**; the demo 447, 346, 225; a game that only draws 312 (`web-small`), 153.
+- It says what it left out and why it kept the rest. `WEB_KEEP="net opus"` keeps more; `WEB_LEAN=1` does it for `web` and `release`. A game that calls a
+  part that isn't there doesn't build, and the message names the function.
+- The switches work in any build: `ARC_NO_AGENT`, `ARC_NO_SOFT`, `ARC_NO_NET`, `ARC_NO_EDITOR`, `ARC_NO_OPUS`, `ARC_NO_MP3`, or `ARC_LEAN` for all. Without
+  them nothing changes. Sizes for each are in docs/WEB.md.
+
 ## 0.10.74 — 27 Dec 2026: smaller web builds
 
 - **`build.bat web-small [game.c]`** (`./build.sh web-small`, and in every game's own script): the web build with about a fifth less code to download. The

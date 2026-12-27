@@ -62,10 +62,10 @@ def job(name, fn, needs=(), cost=1, stage=None):
 
 
 # ---------------------------------------------------------------- programs
-def compile_c(src, obj):
+def compile_c(src, obj, *more):
     def fn(j):
         os.makedirs(os.path.join(ARC, os.path.dirname(obj)), exist_ok=True)
-        j.run(CC + (['/c', src, '/Fo' + obj] if WIN else ['-c', src, '-o', obj]))
+        j.run(CC + list(more) + (['/c', src, '/Fo' + obj] if WIN else ['-c', src, '-o', obj]))
     return fn
 
 
@@ -201,6 +201,14 @@ def plan(workers):
     script('headless tools', ['tests/headless_tools_test.py', os.path.join(B, 'headless_game' + X)], ['link headless_game'], 15)
     script('MCP server', ['tests/mcp_test.py', os.path.join(B, 'target_headless' + X)], L('target'))
     script('agent tools', ['tests/agent_tools_test.py', '--exe', os.path.join(B, 'board_headless' + X)], L('board'), 60, prebuilt)
+    lean = os.path.join(OBJ, 'lean_engine' + O)   # 0.10.75: ARC with all but the renderer left out still builds (warnings show) and runs
+    job('lean engine', compile_c('src/arc.c', lean, *['-DARC_NO_' + p for p in ('AGENT', 'NET', 'EDITOR', 'OPUS', 'MP3')]), cost=600)
+    job('compile lean_hello', compile_c('samples/hello/hello.c', os.path.join(OBJ, 'lean_hello' + O)))
+    def lean_link(j):
+        o = os.path.join(OBJ, 'lean_hello' + O); exe = os.path.join(B, 'lean_hello' + X)
+        j.run(['cl', '/nologo', '/MT', o, lean, '/Fe' + exe] if WIN else CC + [o, lean, '-o', exe, '-lm'], quiet=True)
+    job('link lean_hello', lean_link, ['lean engine', 'compile lean_hello'])
+    script('web lean', ['tests/web_lean_test.py', os.path.join(B, 'lean_hello' + X)], ['link lean_hello'])
     program('bench_headless', 'bench/bench.c')   # 0.10.69
     script('benchmark', ['tools/bench.py', '--test', '--exe', os.path.join(B, 'bench_headless' + X), '--out', os.path.join(OBJ, 'bench'), '--compare', 'none'], ['link bench_headless'], 12)
     job('post and shadow', post, [program('arc_test_post', 'tests/test_post.c', cost=3)], 10)

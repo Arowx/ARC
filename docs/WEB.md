@@ -12,6 +12,7 @@ exactly as before):
 | Browser image decoding | `arc_app.browser_decode = true` | JPEG/PNG decoded off the main thread by the browser's SIMD decoders, uploaded straight to the GPU; less main-thread time while loading |
 | `.arct` block-compressed textures | `mesh2arcm.py --compress` / `texcompress.py --arcm` | no image decoding at all on desktop browsers (uploaded as blocks); 4-8x less GPU memory |
 | A smaller build (0.10.74) | `build.bat web-small`, or `WEB_SMALL=1` | about a fifth less code to download: section 5 |
+| A lean build (0.10.75) | `build.bat web-lean`, or `WEB_LEAN=1` | a third to a half less code to download: section 6 |
 | Caching of the first package | on with `WEB_PACKS`; `WEB_CACHE=1` for ARC's own build.sh | the `.data` comes from IndexedDB on later visits |
 
 Nothing here uses threads (no SharedArrayBuffer, so no cross-origin isolation headers, which itch.io does not send) and
@@ -171,6 +172,36 @@ same to the last bit (`tests/det_check.c`), so players of either build, and of d
 **JavaScript of your own (`EM_JS`):** Closure renames every property it does not know, without a word, and the feature stops working. Write
 `Module['_malloc']`, `Module['_my_export']` with quotes, and list newer browser names in a `web/externs.js` in the game's folder, as ARC's `web/externs.js`
 does; the build adds it. Then try everything in the browser once, sound included.
+
+## 6. A lean build (0.10.75)
+
+`build.bat web-lean` / `./build.sh web-lean`, or `WEB_LEAN=1` for `web` and `release`: a small build (section 5) without the parts of ARC the game does not
+use. `tools/web_lean.py` reads the game's sources and `assets/`, says what it left out and why it kept the rest, and passes the switches on:
+
+    ARC lean: left out agent, soft, net, editor; kept opus (assets/music/music.opus in main.c); kept mp3 (assets/sfx/shot.mp3 in main.c)
+
+| Part | Switch | Kept when | Saves (KB, Brotli) |
+|---|---|---|---|
+| `agent`: agent commands, dumps, console, timeline, captures, sessions, inspector | `ARC_NO_AGENT` | the code calls `arc_timeline_*` | 48 |
+| `soft`: the software renderer and custom shaders' interpreter | `ARC_NO_SOFT` | never (the web draws with WebGL) | 30 |
+| `net`: networking, rollback | `ARC_NO_NET` | the code calls `arc_net_*` | 33 |
+| `editor`: the level editor (`arc_level` stays) | `ARC_NO_EDITOR` | the code calls `arc_editor_*` | 22 |
+| `opus`, `mp3`: that sound format | `ARC_NO_OPUS`, `ARC_NO_MP3` | a file or a name in the code ends so, or sounds come from memory | 23, 11 |
+| all | `ARC_LEAN` | | 158 of 295 |
+
+(Each measured alone on a game that only draws, `.wasm`.) `.wasm` + `.js`, in KB as Brotli sends them:
+
+| | `web` | `web-small` | `web-lean` |
+|---|---|---|---|
+| FPS template | 467 | 368 | 260 |
+| demo | 447 | 346 | 225 |
+| a game that only draws | | 312 | 153 |
+
+- **What still works without `agent`:** `Module.arcCommand` with `set`, `get`, `vars`, `quit` and the game's own commands. `arc_app.console`, `dev_keys` and
+  `sessions` do nothing, so test with an ordinary build and release the lean one.
+- **A wrong guess:** code that calls a part left out does not link, and the message names the function (`undefined symbol: arc_net_host`). A sound in a format
+  left out (downloaded from elsewhere, say) prints `ARC error this build plays no MP3 (ARC_NO_MP3)`. `WEB_KEEP="net mp3"` keeps them.
+- The switches work in every build (`-DARC_NO_NET`), but `ARC_NO_SOFT` takes `--headless` with it.
 
 ## Measurements
 
