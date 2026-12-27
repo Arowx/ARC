@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.70"
-#define ARC_VERSION_NUM 1070  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.71"
+#define ARC_VERSION_NUM 1071  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_PARALLAX       1071  /* arc_material.height_depth, height_shadow; arc_texture_with_height, arc_texture_height_from_color */
 #define ARC_HAS_TAA            1069  /* arc_post.taa, taa_sharpen; arc_set_gpu_timing, stats.gpu_ms, stats.gpu; build.bat bench */
 #define ARC_HAS_SHADOW_CULL    1068  /* meshes that cannot cast into the picture are left out of the shadow maps by themselves; stats.shadow_casters, shadow_skipped */
 #define ARC_HAS_OCCLUSION      1067  /* arc_set_occlusion_culling, arc_mesh_set_occluder; meshes out of view are left out by themselves */
@@ -800,10 +801,25 @@ typedef struct {
     arc_texture layers;                  /* {0} = no splatting */
     float layer_scale[4];
     float splat_sharpness;
+    /* 0.10.71 parallax mapping: the normal map's alpha is a height (opaque = the surface, clear = the deepest), and the texture gets real
+       depth as you move past it: mortar sinks in, cobbles stand up and hide what lies behind them. No triangles are added, so outlines and
+       corners stay straight. It follows the mesh's UVs (colour, normal, orm, emissive, mesh-UV detail; not base_scale, hex or splatting) and
+       fades out by itself where the depth is under a pixel. arc_texture_with_height puts the alpha in. */
+    float height_depth;                  /* how deep clear is, in repeats of the texture: 0.03 plaster .. 0.1 deep brick; 0 = flat (most: 0.5) */
+    float height_shadow;                 /* 0..1: how dark the relief's own shadows from the sun are; 0 = none (cheaper) */
 } arc_material;
 enum { ARC_TILE_REPEAT = 0, ARC_TILE_HEX = 1 };
 ARC_API void arc_mesh_set_material(arc_mesh m, const arc_material *mat);   /* NULL = none (plain shading) */
 ARC_API bool arc_mesh_material(arc_mesh m, arc_material *out);             /* false if the mesh has none */
+/* 0.10.71 textures for parallax mapping (new textures, yours to destroy; make them in init, from loaded pictures that aren't compressed):
+       arc_texture col = arc_texture_load("assets/bricks.png"), hi = arc_texture_load("assets/bricks_height.png");
+       arc_material q = { .normal = arc_texture_with_height((arc_texture){ 0 }, hi, 0.06f), .height_depth = 0.06f, .height_shadow = 0.7f };
+       arc_mesh_set_texture(wall, col); arc_mesh_set_material(wall, &q);
+   arc_texture_with_height: `normal` with `height` (its red: white = the surface, black = the deepest) in its alpha; normal {0} = the normals are worked
+   out from the heights at that depth. arc_texture_height_from_color guesses a height map from a colour picture that has none: brighter is higher.
+   Right for dark mortar, gaps and cracks, wrong for painted patterns; soften 0..1 smooths grain away (0 = 0.25). */
+ARC_API arc_texture arc_texture_with_height(arc_texture normal, arc_texture height, float depth);
+ARC_API arc_texture arc_texture_height_from_color(arc_texture color, float soften);
 /* 0.10.61 several materials in one model: a mesh can carry further parts, each a whole mesh with its own texture,
    material, shader and opacity. Everything that takes the mesh takes its parts with it: every arc_draw_mesh_* call, poses,
    LODs, static batches, instances, rays, collision, navmeshes, physics, bounds and arc_mesh_destroy.

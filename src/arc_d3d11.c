@@ -53,6 +53,7 @@ static const char *HLSL =
     "}\n"
     "Texture2D<float4> ltex : register(t14); Texture2D<uint> ltile : register(t15); Texture2D<uint> lidx : register(t16);\n"
     "SamplerComparisonState shadow_smp : register(s1); Texture2D lshadow_tex : register(t17);\n"   /* 0.9.5 light shadows (see arc__pass.lsh_n; as GL's lsh_vis, atlas v flipped) */
+    "static float3 g_sn;\n"   /* 0.10.71 the surface's own normal, for shadow lookups (a normal map's bent one steps off too little: stripes) */
     "float lsh_vis(float4 a, float4 b, float4 c, float4 s, float3 wp, float3 n) {\n"
     "  float3 d = wp - a.xyz, F, up; float face = 0.0; bool spot = b.w > -0.25;\n"
     "  if (spot) { F = c.xyz; up = abs(F.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0); }\n"
@@ -86,7 +87,7 @@ static const char *HLSL =
     "    if (NdotL <= 0.0) continue;\n"
     "    float t = saturate((-dot(L, c.xyz) - c.w) / (b.w - c.w));\n"
     "    float w = q * q * t * t * (3.0 - 2.0 * t); if (a.w < 0.0) w /= d2 + 0.04;\n"   /* 0.10.47 arc__lt_fade */
-    "    if (nlt.y > 0.5) { float4 s4 = ltex.Load(int3(3, li, 0)); if (s4.x >= 0.0 && s4.x + 0.5 < nlt.y) { w *= lsh_vis(a, b, c, s4, wp, n); if (w <= 0.0) continue; } }\n"
+    "    if (nlt.y > 0.5) { float4 s4 = ltex.Load(int3(3, li, 0)); if (s4.x >= 0.0 && s4.x + 0.5 < nlt.y) { w *= lsh_vis(a, b, c, s4, wp, g_sn); if (w <= 0.0) continue; } }\n"
     "    float3 lcol = b.rgb * w;\n"
     "    acc += kd * lcol * NdotL; if (pbr) acc += ggx(n, V, L, NdotL, NdotV, rough, F0) * lcol;\n"
     "  }\n"
@@ -234,6 +235,10 @@ static const char *HLSL =
     "  if (con != 0.5) { float k = log(1.0 - con) / log(0.5); W = float3(hx_gain(W.x, k), hx_gain(W.y, k), hx_gain(W.z, k)); W /= W.x + W.y + W.z; }\n"
     "  return W.x * c1 + W.y * c2 + W.z * c3;\n"
     "}\n"
+    "#define PX_H(p, l) ntex.SampleLevel(smp2, p, l).a\n#define PX_LOOP [loop]\n"   /* 0.10.71 parallax mapping; m6: z depth, w shadow */
+    ARC__HAZE_NAMES ARC__PX_SRC ARC__HAZE_UNDEF
+    "static float2 px_x, px_y;\n"
+    "float4 px_tex(Texture2D t, SamplerState s, float2 q) { if (m6.z > 0.0) return t.SampleGrad(s, q, px_x, px_y); return t.SampleBias(s, q, misc.z); }\n"
     "float4 ps_mesh(VM i, bool ffc : SV_IsFrontFace) : SV_Target {\n"
     "  float ez = floor(i.ext.z + 0.5), ew = floor(i.ext.w + 0.5);\n"   /* 0.9.9 packed flags (see arc__instance.extra) */
     "  float e_unlit = fmod(ez, 2.0), e_dark = fmod(floor(ez * 0.5), 256.0) / 255.0, e_char = fmod(floor(ez / 512.0), 256.0) / 255.0, e_nomask = floor(ez / 131072.0);\n"
@@ -258,10 +263,13 @@ static const char *HLSL =
     "  float glow = 0.0;\n"
     "  if (i.fx0.x > 0.0) { float nz = dissolve_noise(i.op); if (nz < i.fx0.x) discard; if (i.fx0.y > 0.0 && nz < i.fx0.x + i.fx0.y) glow = i.fx1.w * (1.0 - (nz - i.fx0.x) / i.fx0.y); }\n"
     "  if (i.fx0.w > 0.0) return float4(lerp(i.t.rgb, fc.rgb, fog_f(length(i.wp - eye.xyz))), 1.0);\n"   /* outline hull */
-    "  float2 buv = i.uv;\n"
+    "  float2 muv = i.uv; float pxl = 1.0;\n"
+    "  if (m6.z > 0.0) { float2 g1 = ddx(i.uv), g2 = ddy(i.uv); px_x = g1 * exp2(misc.z); px_y = g2 * exp2(misc.z); uint pw, ph; ntex.GetDimensions(pw, ph);\n"
+    "    float3 q = px_run(normalize(i.n), i.wp, eye.xyz, ld.xyz, i.uv, ddx(i.wp), ddy(i.wp), g1, g2, float2((float)pw, (float)ph), m6.z, m6.w, misc.z); muv = q.xy; pxl = q.z; }\n"
+    "  float2 buv = muv;\n"
     "  if (m6.y > 0.0) { float3 bn = abs(cross(ddx(i.wp), ddy(i.wp)));\n"   /* 0.8.8 world-mapped colour: the face's plane */
     "    buv = ((bn.y >= bn.x && bn.y >= bn.z) ? i.wp.xz : (bn.x >= bn.z ? i.wp.zy : i.wp.xy)) * m6.y; }\n"
-    "  float4 tx = m4.x > 1.5 ? hex_tex(tex0, smp0, buv, m4.y, m4.z) : tex0.SampleBias(smp0, buv, misc.z);\n"
+    "  float4 tx = m4.x > 1.5 ? hex_tex(tex0, smp0, buv, m4.y, m4.z) : px_tex(tex0, smp0, buv);\n"
     "  if (m10.z > 0.5) {\n"
     "    int n = (int)(m10.y + 0.5); float sh = m10.x, sum = 0.0; float4 cl[4]; float b[4], v[4];\n"
     "    [unroll] for (int k = 0; k < 4; k++) if (k < n) sum += tx[k];\n"
@@ -277,7 +285,7 @@ static const char *HLSL =
     "  float3 c = i.c.rgb * tx.rgb;\n"
     "#ifndef ARC_USER\n"   /* (a custom shader's two textures sit where the detail map and its mask do) */
     "  if (m3.x > 0.5) {\n"   /* 0.8.4 detail map: colour *= lerp(1, 2 d, strength); world plane from the face normal */
-    "    float2 du = i.uv;\n"
+    "    float2 du = muv;\n"
     "    if (m3.y > 0.0) { float3 fn = abs(cross(ddx(i.wp), ddy(i.wp)));\n"
     "      du = (fn.y >= fn.x && fn.y >= fn.z) ? i.wp.xz : (fn.x >= fn.z ? i.wp.zy : i.wp.xy); du *= m3.y; }\n"
     "    float4 d = m3.x > 1.5 ? hex_tex(dtex, smp2, du, m3.w, m4.w) : dtex.SampleBias(smp2, du, misc.z);\n"
@@ -291,38 +299,38 @@ static const char *HLSL =
     "  float lum = dot(c, float3(0.3, 0.59, 0.11));\n"
     "  float3 base = c * lerp(float3(1, 1, 1), i.t.rgb, i.par.z);\n"
     "  base = lerp(base, i.t.rgb * (0.35 + lum), i.par.x);\n"
-    "  if (m7.w > 0.5) { float4 pm = ptex.Sample(smp4, i.uv);\n"   /* 0.8.8 two colours through the mask: R tint, G tint2 */
+    "  if (m7.w > 0.5) { float4 pm = ptex.Sample(smp4, muv);\n"   /* 0.8.8 two colours through the mask: R tint, G tint2 */
     "    base = lerp(base, i.t.rgb * (0.35 + lum), pm.r); base = lerp(base, m7.rgb * (0.35 + lum), pm.g);\n"
     "    if (m8.w > 0.5) base = lerp(base, m8.rgb * (0.35 + lum), pm.b); }\n"   /* 0.8.9 blue: tint3 */
     "  float3 pfn = cross(ddx(i.bp), ddy(i.bp));\n"   /* 0.10.1 paint pattern: the face's direction in the bind pose (CHECKER, DOTS) */
     "  if (pat[0].x > 0.5 && i.pm > 0.5) { float pmk = pat_m(i.bp, pfn);\n"
-    "    if (pmk > 0.0 && pat[1].w > 0.5) pmk *= m7.w > 0.5 ? ptex.Sample(smp4, i.uv).r : 0.0;\n"
+    "    if (pmk > 0.0 && pat[1].w > 0.5) pmk *= m7.w > 0.5 ? ptex.Sample(smp4, muv).r : 0.0;\n"
     "    base = lerp(base, pat[2].rgb * (0.35 + lum), pmk); }\n"
     "  if (e_dark > 0.0) base *= 1.0 - 0.85 * e_dark;\n"   /* 0.9.9 darken and char (as the software renderer) */
     "  if (e_char > 0.0) { float n1 = dissolve_noise(i.op * 1.7), soot = smoothstep(0.35, 0.7, n1); float n2 = dissolve_noise(i.op * 7.0 + 31.0), sc = 1.0 - smoothstep(0.0, 0.035, abs(n2 - 0.5));\n"
     "    base = base * (1.0 - 0.8 * e_char) * (1.0 - 0.6 * e_char * soot) + float3(0.55, 0.55, 0.55) * sc * e_char * (1.0 - soot); }\n"
-    "  float3 n = normalize(i.n);\n"
+    "  float3 n = normalize(i.n); g_sn = n;\n"
     "  if (m0.x > 0.5) {\n"   /* normal map: frame T = dP/du, B = -dP/dv from the triangle (screen derivatives) */
     "    float3 e1 = ddx(i.wp), e2 = ddy(i.wp); float2 t1 = ddx(i.uv), t2 = ddy(i.uv); float det = t1.x * t2.y - t2.x * t1.y;\n"
     "    if (abs(det) > 1e-30) {\n"
     "      float3 T = (t2.y * e1 - t1.y * e2) / det, B = -(t1.x * e2 - t2.x * e1) / det;\n"
     "      T -= n * dot(n, T); float tl = length(T);\n"
     "      if (tl > 1e-12) { T /= tl; float3 Bo = cross(n, T); if (dot(Bo, B) < 0.0) Bo = -Bo;\n"
-    "        float3 nm = ntex.SampleBias(smp2, i.uv, misc.z).xyz * 2.0 - 1.0; if (m2.w > 1.5) nm.z = sqrt(max(1.0 - dot(nm.xy, nm.xy), 0.0));\n"   /* BC5: Z rebuilt */
+    "        float3 nm = px_tex(ntex, smp2, muv).xyz * 2.0 - 1.0; if (m2.w > 1.5) nm.z = sqrt(max(1.0 - dot(nm.xy, nm.xy), 0.0));\n"   /* BC5: Z rebuilt */
     "        n = normalize(T * (nm.x * m0.y) + Bo * (nm.y * m0.y) + n * nm.z); }\n"
     "    }\n"
     "  }\n"
-    "  float4 orm = m1.z > 0.5 ? otex.SampleBias(smp2, i.uv, misc.z) : float4(1, 1, 1, 1);\n"
+    "  float4 orm = m1.z > 0.5 ? px_tex(otex, smp2, muv) : float4(1, 1, 1, 1);\n"
     "  float ao = m2.w > 0.5 ? 1.0 - m0.w * (1.0 - orm.r) : 1.0, s_met = m1.x * orm.b, s_rgh = m1.y * orm.g, s_al = 1.0; bool s_pbr = m0.z > 0.5; float3 s_em = float3(0, 0, 0);\n"
     "#ifdef ARC_USER_S\n"   /* 0.10.52 the game's surface() */
     "  if (m2.w < 0.5) { s_met = 0.0; s_rgh = 1.0; }\n"
-    "  ul_common(i.uv, i.wp, i.op, i.org, i.c, i.t.rgb, n); ui_base = base; ui_metallic = s_met; ui_roughness = s_rgh; ui_occlusion = ao; ui_unlit = e_unlit; us_surface();\n"
+    "  ul_common(muv, i.wp, i.op, i.org, i.c, i.t.rgb, n); ui_base = base; ui_metallic = s_met; ui_roughness = s_rgh; ui_occlusion = ao; ui_unlit = e_unlit; us_surface();\n"
     "  base = max(ui_base, 0.0); n = ul_norm(ui_normal); s_em = max(ui_emissive, 0.0); s_met = ui_metallic; s_rgh = ui_roughness; ao = ui_occlusion; s_al = ui_alpha; e_unlit = ui_unlit > 0.5 ? 1.0 : 0.0;\n"
     "  if (misc.x > 0.5 && s_al < 0.5) discard;\n"
     "#ifdef ARC_USER_PBR\n  s_pbr = true;\n#endif\n"
     "#endif\n"
     "  float diff = max(dot(n, ld.xyz), 0.0), d = length(i.wp - eye.xyz), r = 0.0;\n"
-    "  float vis = (e_unlit < 0.5 && diff > 0.0) ? shadow_vis(i.wp, n) : 1.0;\n"
+    "  float vis = (e_unlit < 0.5 && diff > 0.0) ? shadow_vis(i.wp, g_sn) * pxl : 1.0;\n"
     "  if (rim.r + rim.g + rim.b > 0.0) r = pow(1.0 - max(dot(n, normalize(eye.xyz - i.wp)), 0.0), rim.w);\n"
     "  float3 lit, eb = float3(0, 0, 0); bool ln = mamb.w > 0.5 && e_unlit < 0.5; float tw = ln ? 0.0 : i.t.w; float3 rc0 = rim.rgb * r; if (ln) rc0 = toL(rc0);\n"
     "  if (ln) { eb = toL(base * i.t.w); base = toL(base); }\n"
@@ -347,8 +355,8 @@ static const char *HLSL =
     "  }\n"
     "  if (ln) lit += eb;\n"
     "#ifdef ARC_USER_S\n  if (ln) s_em = toL(s_em); lit += s_em;\n#endif\n"
-    "  if (glw[0].w > 0.5) { float3 gm = etex.SampleBias(smp2, i.uv, misc.z).rgb, g = glw[0].rgb * gm.r + glw[1].rgb * gm.g + glw[2].rgb * gm.b; if (ln) g = toL(g); lit += g; }\n"   /* 0.10.15 */
-    "  else if (m2.w > 0.5) { float3 g = m2.rgb * (m1.w > 0.5 ? etex.SampleBias(smp2, i.uv, misc.z).rgb : float3(1, 1, 1)); if (ln) g = toL(g); lit += g; }\n"
+    "  if (glw[0].w > 0.5) { float3 gm = px_tex(etex, smp2, muv).rgb, g = glw[0].rgb * gm.r + glw[1].rgb * gm.g + glw[2].rgb * gm.b; if (ln) g = toL(g); lit += g; }\n"   /* 0.10.15 */
+    "  else if (m2.w > 0.5) { float3 g = m2.rgb * (m1.w > 0.5 ? px_tex(etex, smp2, muv).rgb : float3(1, 1, 1)); if (ln) g = toL(g); lit += g; }\n"
     "  if (glow > 0.0) { int e = (int)i.fx1.z; float3 g = float3(e & 255, (e >> 8) & 255, (e >> 16) & 255) / 255.0 * glow; if (ln) g = toL(g); lit += g; }\n"
     "  if (rpar.x > 0.0 && m6.x > 0.0) {\n"   /* 0.8.7 planar reflection: the mirror pass's picture at this pixel */
     "    float F = 0.6 + 0.4 * pow5(1.0 - max(dot(n, normalize(eye.xyz - i.wp)), 0.0));\n"
@@ -1226,7 +1234,8 @@ static void d3d_material(const arc__mesh_rec *M) {
             m[20] = ds > 0 ? (ms > 0 ? ms / ds : 1.0f) : (ms > 0 ? ms : 1.0f); m[21] = q[ARC__MAT2_MTHR]; m[22] = q[ARC__MAT2_MSOFT]; m[23] = 1; }
     }
     D3D11_MAPPED_SUBRESOURCE mm;
-    if (SUCCEEDED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)D.cb_mat, 0, D3D11_MAP_WRITE_DISCARD, 0, &mm))) { m[24] = M ? M->reflect : 0; m[25] = M ? M->mat2[ARC__MAT2_BSCALE] : 0;
+    if (SUCCEEDED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)D.cb_mat, 0, D3D11_MAP_WRITE_DISCARD, 0, &mm))) { m[24] = M ? M->reflect : 0; m[25] = M ? M->mat2[ARC__MAT2_BSCALE] : 0; m[26] = on ? M->mat[ARC__MAT_HDEPTH] : 0; m[27] = on ? M->mat[ARC__MAT_HSHADOW] : 0;   /* 0.10.71 */
+
     uint32_t pt = g_paint.paint_tex && D.texs[g_paint.paint_tex].srv ? g_paint.paint_tex : 0;   /* 0.8.8 the batch's paint scheme */
     if (pt) { arc__unpack_rgb(g_paint.tint2, m + 28); m[31] = 1; if (g_paint.tint3 >> 24) { arc__unpack_rgb(g_paint.tint3 & 0xFFFFFF, m + 32); m[35] = 1; } }
     {   /* 0.9.6 splat */

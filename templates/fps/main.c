@@ -35,7 +35,7 @@
  *   command()        agent commands: look YAW [PITCH], fire, reload_gun, tp X Z, spawn_at X Z [walker|drone],
  *                    barrel X Z, wave N, clear, health N, ammo MAG [RESERVE], power KIND, drop KIND X Z [HEIGHT],
  *                    freeze, god, restart. KIND: triple blast rapid rail damage mag.
- *   arc_var          tunables: speed, sensitivity, fov, damage, fire_rate, enemy_speed, haze, rumble (0 = off).
+ *   arc_var          tunables: speed, sensitivity, fov, damage, fire_rate, enemy_speed, haze, rumble (0 = off), taa, relief.
  * Grow it: more guns (a row in a table like KINDS, switched with 1-3), a level per wave (MAP strings), doors,
  * a minimap from MAP, online co-op (docs/MULTIPLAYER.md).
  */
@@ -558,16 +558,30 @@ static void options_load(void) {
     options_apply(&o);
 }
 
+static float *RELIEF, v_relief = 1, relief_now = -1;
+static void set_relief(void) {   /* the depth is a material setting, so it can change at any time */
+    static arc_material wall, floor_;
+    if (!wall.normal.id) {
+        wall.normal = arc_texture_with_height((arc_texture){ 0 }, arc_texture_load_ex("assets/textures/wall_height.jpg", ARC_TEX_MESH), 0.05f);
+        floor_.normal = arc_texture_with_height((arc_texture){ 0 }, arc_texture_load_ex("assets/textures/floor_height.jpg", ARC_TEX_MESH), 0.02f);
+        wall.height_shadow = floor_.height_shadow = 0.6f;
+    }
+    relief_now = *RELIEF; wall.height_depth = 0.05f * relief_now; floor_.height_depth = 0.02f * relief_now;
+    arc_mesh_set_material(m_wall, &wall); arc_mesh_set_material(m_floor, &floor_);
+}
+
 static void init(void) {
     arc_set_occlusion_culling(true);   /* 0.10.67: what the walls hide is not drawn */
     SPEED = arc_var("speed", &v_speed, 5.0f); SENS = arc_var("sensitivity", &v_sens, 1.0f);
     FOV = arc_var("fov", &v_fov, 75.0f); DAMAGE = arc_var("damage", &v_damage, 20.0f);
     FIRE_RATE = arc_var("fire_rate", &v_rate, 5.0f); ENEMY_SPEED = arc_var("enemy_speed", &v_espeed, 1.0f);
-    HAZE = arc_var("haze", &v_haze, 1.0f); RUMBLE = arc_var("rumble", &v_rumble, 1.0f);   /* 0 = off */ TAA = arc_var("taa", &v_taa, 1.0f);   /* 0: fxaa instead (0.10.69) */
+    HAZE = arc_var("haze", &v_haze, 1.0f); RUMBLE = arc_var("rumble", &v_rumble, 1.0f);   /* 0 = off */ TAA = arc_var("taa", &v_taa, 1.0f);   /* 0: fxaa instead (0.10.69) */ RELIEF = arc_var("relief", &v_relief, 1.0f);   /* 0: flat walls and floor (0.10.71) */
     m_floor = arc_mesh_plane(0xFFFFFF, 1, 0xFFFFFF); arc_mesh_set_name(m_floor, "floor");
     arc_mesh_set_texture(m_floor, arc_texture_load_ex("assets/textures/floor.jpg", ARC_TEX_MESH));
     m_wall = arc_mesh_cube(0xFFFFFF); arc_mesh_set_name(m_wall, "wall");   /* a unit cube, drawn 2 x 3 x 2 with the scrap texture */
     arc_mesh_set_texture(m_wall, arc_texture_load_ex("assets/textures/wall.jpg", ARC_TEX_MESH));
+    /* 0.10.71 parallax mapping: the height pictures give the scrap walls and the cracked floor real depth. `set relief 0` = flat again */
+    set_relief();
     m_crate = arc_mesh_load("assets/meshes/crate.arcm"); arc_mesh_set_name(m_crate, "crate");
     m_barrel = arc_mesh_load("assets/meshes/barrel.arcm"); arc_mesh_set_name(m_barrel, "barrel");
     m_walker = arc_mesh_load("assets/meshes/walker.arcm"); arc_mesh_set_name(m_walker, "walker");
@@ -1016,6 +1030,7 @@ static void add_lamps(void) {   /* a hood on the wall with a warm light that shi
 static void draw_level(void *user) {   /* what stays put: drawn each frame, and once for the light grid's bake */
     (void)user;
     float W = (float)MW * CELL, H = (float)MH * CELL;
+    if (relief_now != *RELIEF) set_relief();   /* 0.10.71 `set relief ...` */
     arc_draw_mesh_styled(m_floor, arc_m4_trs_y(arc_v3_make(W / 2, 0, H / 2), 0, arc_v3_make(W, 1, H)), &(arc_mesh_style){ .uv_scale = 10 });
     for (int z = 0; z < MH; z++) for (int x = 0; x < MW; x++) {
         char c = MAP[z][x]; arc_v3 p = cell_centre(x, z);

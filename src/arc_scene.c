@@ -314,7 +314,7 @@ static void static_free_out(st_rec *S) {
     free(S->out); S->out = NULL; S->nout = 0;
 }
 /* the merge key: everything that must match for two draws to share one mesh */
-typedef struct { uint32_t tex; int cell, cx, cz; uint8_t dbl, noshadow, has_mat, unrefl; uint32_t mat_tex[3]; float mat[12]; uint32_t detail_tex, mask_tex; float mat2[16]; float reflect, see; } st_key;
+typedef struct { uint32_t tex; int cell, cx, cz; uint8_t dbl, noshadow, has_mat, unrefl; uint32_t mat_tex[3]; float mat[16]; uint32_t detail_tex, mask_tex; float mat2[16]; float reflect, see; } st_key;
 static void static_key(const st_item *it, st_key *k) {
     const arc__mesh_rec *M = &arc__meshes[it->mesh];
     memset(k, 0, sizeof *k);

@@ -51,6 +51,9 @@ Materials (ARC 0.6; glTF maps are kept by default):
   --metallic F / --roughness F               override the factors (0..1); either turns pbr on
   --normal-map IMG   a tangent-space normal map (OpenGL convention: green = up the texture)
   --normal-from-height IMG [--normal-strength S]   make one from an image's brightness (light = raised; S 2)
+  --relief IMG [--relief-depth D] [--relief-shadow S]   0.10.71 parallax mapping: IMG's brightness is the surface's height (white = level,
+                                                   black = D repeats of the texture deep, 0.05); goes into the normal map's alpha, and
+                                                   makes the normal map too if there is none
   --orm-map IMG      packed red occlusion, green roughness, blue metallic
   --emissive-map IMG [--emissive-strength F]       glowing parts (F: brightness, above 1 blooms)
   --glow-mask IMG                                  0.10.15: lamps switched per draw: red, green and blue mark three groups
@@ -409,7 +412,7 @@ def build_material(g, parts, atlas, a):
     any_emis = any(max(M(i).get('emissiveFactor', [0, 0, 0])) > 0 for i in used)
     any_pbr = any('pbrMetallicRoughness' in M(i) and ('metallicFactor' in M(i)['pbrMetallicRoughness'] or 'roughnessFactor' in M(i)['pbrMetallicRoughness']
                   or 'metallicRoughnessTexture' in M(i)['pbrMetallicRoughness']) for i in used)
-    extra = a.normal_map or a.normal_from_height or a.orm_map or a.emissive_map
+    extra = a.normal_map or a.normal_from_height or a.relief or a.orm_map or a.emissive_map
     if not (any_maps or any_emis or any_pbr or extra or a.metallic is not None or a.roughness is not None): return None
     first = M(used[0]) if used else {}
     pbr_info = first.get('pbrMetallicRoughness', {})
@@ -451,6 +454,13 @@ def build_material(g, parts, atlas, a):
     n_img = packed('n'); o_img = packed('o'); r_img = packed('r'); e_img = packed('e')
     if a.normal_map: n_img = Image.open(a.normal_map).convert('RGBA')
     if a.normal_from_height: n_img = normal_from_height(Image.open(a.normal_from_height), a.normal_strength)
+    if a.relief:   # 0.10.71 heights for parallax mapping, in the normal map's alpha
+        hi = Image.open(a.relief).convert('L'); d = min(max(a.relief_depth, 0.0), 0.5)
+        if n_img is None:   # the slopes at that depth
+            from PIL import ImageFilter
+            w3 = Image.new('L', (hi.width * 3, hi.height * 3)); [w3.paste(hi, (i * hi.width, j * hi.height)) for i in range(3) for j in range(3)]
+            n_img = normal_from_height(w3.filter(ImageFilter.GaussianBlur(1.4)).crop((hi.width, hi.height, hi.width * 2, hi.height * 2)), d * 64.0)
+        n_img = n_img.convert('RGBA'); hi = hi if hi.size == n_img.size else hi.resize(n_img.size, Image.LANCZOS); n_img.putalpha(hi); mat['relief'] = (d, min(max(a.relief_shadow, 0.0), 1.0))
     if a.emissive_map: e_img = Image.open(a.emissive_map).convert('RGBA'); mat['emissive'] = [a.emissive_strength] * 3 if max(mat['emissive']) <= 0 else mat['emissive']
     if a.orm_map: o_img = r_img = None; orm = Image.open(a.orm_map).convert('RGBA')
     elif o_img is not None or r_img is not None:
@@ -469,7 +479,7 @@ def build_material(g, parts, atlas, a):
         return im
     n_img, orm, e_img = fit(n_img), fit(orm), fit(e_img)
     if e_img is not None and max(mat['emissive']) <= 0: e_img = None   # an emissive map with factor 0 adds nothing
-    mat['maps'] = [encode_map(n_img, a, lossless=a.normal_png, kind='normal') if n_img is not None else None,
+    mat['maps'] = [encode_map(n_img, a, lossless=a.normal_png or 'relief' in mat, kind='normal') if n_img is not None else None,
                    encode_map(orm, a) if orm is not None else None, encode_map(e_img, a) if e_img is not None else None]
     if not any(mat['maps']) and not mat['pbr'] and max(mat['emissive']) <= 0: return None
     return mat
@@ -478,7 +488,8 @@ def build_material(g, parts, atlas, a):
 def material_block(mat):
     if not mat: return b''
     maps = [m or b'' for m in mat['maps']]
-    hdr = b'MATL' + struct.pack('<2I7f3I', 1, 1 if mat['pbr'] else 0, mat['nscale'], mat['metallic'], mat['roughness'], mat['occlusion'],
+    rd, rs = mat.get('relief', (0, 0)); fl = (1 if mat['pbr'] else 0) | int(round(rs * 255)) << 8 | int(round(rd * 100000)) << 16   # 0.10.71
+    hdr = b'MATL' + struct.pack('<2I7f3I', 1, fl, mat['nscale'], mat['metallic'], mat['roughness'], mat['occlusion'],
                                 *mat['emissive'], *[len(m) for m in maps])
     return hdr + b''.join(maps)
 
@@ -639,14 +650,14 @@ def skin_weights(J, Wt):
 def convert_gltf(src, dst, a):
     np = need_np()
     g = GLTF(src)
-    if g.j.get('images') or a.normal_map or a.normal_from_height or a.orm_map or a.emissive_map or a.glow_mask:
+    if g.j.get('images') or a.normal_map or a.normal_from_height or a.relief or a.orm_map or a.emissive_map or a.glow_mask:
         try: import PIL.Image  # noqa
         except ImportError: sys.exit('%s has textures, and reading them needs Pillow: python -m pip install numpy pillow' % src)
     parts, skin_index, skinned_nodes = gather_gltf(g, a)
     groups = split_looks(g, parts, a) if not a.axm else [parts]
     parts = [p for ps in groups for p in ps]   # each group's vertices and triangles in one run
     several = len(groups) > 1
-    if several and (a.glow_mask or a.normal_map or a.normal_from_height or a.orm_map or a.emissive_map or a.metallic is not None or a.roughness is not None):
+    if several and (a.glow_mask or a.normal_map or a.normal_from_height or a.relief or a.orm_map or a.emissive_map or a.metallic is not None or a.roughness is not None):
         print('  note: map and factor options go to the first part of %d (--one-material: to the whole model)' % len(groups))
     if several:
         atlas = None
@@ -755,7 +766,7 @@ def convert_gltf(src, dst, a):
     blob = b''; names = []; tmp = dst + '.part'; opts = a
     for k, ps in enumerate(groups):
         at_, a = atlases[k], opts
-        if k: a = copy.copy(opts); a.glow_mask = a.normal_map = a.normal_from_height = a.orm_map = a.emissive_map = a.metallic = a.roughness = None
+        if k: a = copy.copy(opts); a.glow_mask = a.normal_map = a.normal_from_height = a.relief = a.orm_map = a.emissive_map = a.metallic = a.roughness = None
         png = None; kind = ''
         if at_ is not None and not a.bake_colors and not a.color: png, kind = encode_texture(at_, a)
         g.arc_layout = ps[0].get('layout') if several else getattr(g, 'arc_layout', None)
@@ -1037,6 +1048,9 @@ def main():
     ap.add_argument('--metallic', type=float, default=None); ap.add_argument('--roughness', type=float, default=None)
     ap.add_argument('--normal-map', default=None, help='a tangent-space normal map image (OpenGL convention: green up)')
     ap.add_argument('--normal-from-height', default=None, help='make the normal map from this image\'s brightness (light = raised)')
+    ap.add_argument('--relief', default=None, help='parallax mapping: this image\'s brightness is the height of the surface (0.10.71)')
+    ap.add_argument('--relief-depth', type=float, default=0.05, help='how deep black is, in repeats of the texture (0.05)')
+    ap.add_argument('--relief-shadow', type=float, default=0.0, help='0..1: the relief shades itself from the sun')
     ap.add_argument('--normal-strength', type=float, default=2.0, help='bump strength for --normal-from-height (2)')
     ap.add_argument('--normal-png', action='store_true', help='store the normal map as PNG (lossless) instead of JPEG')
     ap.add_argument('--map-size', type=int, default=0, help='largest side of the material maps (0 = as the colour texture)')

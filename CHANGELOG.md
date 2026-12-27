@@ -2,6 +2,20 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.71 — 27 Dec 2026: parallax mapping, textures with real depth
+
+- **Parallax mapping:** give a texture a height map and its relief has depth as you move past it: mortar sinks in, cobbles stand up and hide what lies
+  behind them, potholes have sides. `arc_material.height_depth` is how deep (in repeats of the texture), `height_shadow` lets the relief shade itself
+  from the sun. On all renderers and the web. No triangles are added, so outlines and corners stay straight; it fades out by itself far away.
+- `arc_texture_with_height` puts a height map into a normal map, or makes the normal map from it. `arc_texture_height_from_color` guesses heights from a
+  colour picture that has none.
+- Importing models: `arc_import.py car.glb --relief heights.png --relief-depth 0.05 --relief-shadow 0.6` (also `mesh2arcm.py`). Texture compression keeps
+  the heights (BC7).
+- **Fixed: fine stripes in the shadows on every mesh with a normal map.** Sun and lamp shadows were looked up along the bumpy normal instead of the
+  surface's own.
+- The FPS template's walls and floor have real depth; `set relief 0` in the console is flat, to compare. New sample: `build.bat relief`. The benchmark
+  has a case for it, "relief on every house".
+
 ## 0.10.70 — 27 Dec 2026: temporal anti-aliasing stays sharp up close
 
 - **Near things no longer go soft with `arc_post.taa`** while you run, turn or carry something (a gun). What moves with the camera is joined with where it

@@ -582,6 +582,20 @@ frame `arc_ragdoll_pose` gives the pose to draw the skinned mesh with. `arc_ragd
 skeleton (draw it with `arc_ragdoll_draw`). Keep the `arc_ragdoll` struct in the game state next to the physics save;
 put a part's position (`arc_physics_pos(phys, G.rag.body[ARC_RAG_HEAD])`) in `dump()`.
 
+## Textures with depth: parallax mapping (0.10.71)
+
+For brick, cobbles, planks, plates, cracked ground, anything seen close and at a slant. A height map is grey: white = the surface, black = deepest.
+
+    arc_texture hi = arc_texture_load_ex("assets/textures/wall_height.jpg", ARC_TEX_MESH);
+    arc_material q = { .normal = arc_texture_with_height((arc_texture){ 0 }, hi, 0.05f), .height_depth = 0.05f, .height_shadow = 0.6f };
+    arc_mesh_set_material(wall, &q);
+
+Depth is in repeats of the texture: 0.02 cracks, 0.05 brick, 0.09 cobbles; more looks stretched. No height map: `arc_texture_height_from_color(colour, 0)`
+takes bright for high, right for dark gaps and wrong for painted colours (a dark red panel sinks): then make one by hand, as the FPS template's
+`wall_height.jpg` was (brightest of red, green and blue, smoothed). Models: `arc_import.py x.glb --relief heights.png --relief-depth 0.05`.
+Outlines stay straight, so model what sticks out by more than a hand. It follows mesh UVs, not world-mapped or splatted textures. It costs the graphics
+card per pixel: use it on what the player stands next to, and measure with `build.bat bench --only relief,town`. `samples/relief` shows it.
+
 ## Lights and light shadows (0.9.5)
 
 Add lights in draw() like drawing: `arc_light_point` / `arc_light_spot`, up to 256 a frame (each pixel only pays for

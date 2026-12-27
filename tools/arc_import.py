@@ -14,6 +14,7 @@ What each kind of file becomes (the folder is under DIR/assets, DIR = --game, de
                                             --compress: block-compressed textures inside (texcompress.py --arcm);
                                             0.10.14 --texture-size N: textures at most N pixels a side (512 for props)
                                             0.10.15 --glow-mask IMG: lamps switched per draw (arc_mesh_style.glow)
+                                            0.10.71 --relief IMG [--relief-depth D]: a height map, for textures with real depth
                                             0.10.61 a part for each material (glass see-through); --one-material: one
   .png .jpg .jpeg .qoi .tga .bmp .webp      textures/NAME.png (or .jpg kept as is); larger than --max-size are
                                             shrunk; --compress: textures/NAME.arct (BC1/BC3, mipmapped);
@@ -148,7 +149,8 @@ def preview(asset, out_png):
 def import_options(a):
     o = []
     for flag, v in (('--into', a.into), ('--height', a.height), ('--footprint', a.footprint), ('--yaw', a.yaw),
-                    ('--origin', a.origin), ('--texture-size', a.texture_size or None), ('--glow-mask', a.glow_mask)):
+                    ('--origin', a.origin), ('--texture-size', a.texture_size or None), ('--glow-mask', a.glow_mask), ('--relief', a.relief),
+                    ('--relief-depth', a.relief_depth if a.relief else None), ('--relief-shadow', a.relief_shadow if a.relief and a.relief_shadow else None)):
         if v is not None: o += [flag, ('%g' % v) if isinstance(v, float) else str(v)]
     for flag, v in (('--fit', a.fit), ('--fit-uniform', a.fit_uniform)):
         if v: o += [flag] + ['%g' % x for x in v]
@@ -225,6 +227,8 @@ def main():
     ap.add_argument('--astc', action='store_true', help='0.10.22: with --compress, also write the phone copy (x.astc.arct / x.astc.arcm, ASTC 4x4) that ARC loads where the GPU takes ASTC but not BC')
     ap.add_argument('--rdo', type=float, nargs='?', const=1.0, default=0.0, help='0.10.21: with --compress, smaller files for a little accuracy (texcompress.py --rdo; 1 = about 39%% smaller)')
     ap.add_argument('--max-size', type=int, default=2048)
+    ap.add_argument('--relief', default=None, help='models: a height picture (white = level, black = deepest) for parallax mapping; stored in the .arcm (0.10.71)')
+    ap.add_argument('--relief-depth', type=float, default=0.05, help='how deep black is, in repeats of the texture'); ap.add_argument('--relief-shadow', type=float, default=0.0, help='0..1: the relief shades itself')
     ap.add_argument('--glow-mask', default=None, help='models: an image whose red, green and blue mark glowing parts (lamps switched per draw with arc_mesh_style.glow); stored in the .arcm')
     ap.add_argument('--texture-size', type=int, default=0, help='models: shrink their textures to at most this many pixels a side (512 suits small props)')
     ap.add_argument('--music', action='store_true')
@@ -275,6 +279,7 @@ def main():
             if a.origin: cmd += ['--origin', a.origin]
             if a.texture_size: cmd += ['--texture-size', str(a.texture_size)]   # 0.10.14
             if a.glow_mask: cmd += ['--glow-mask', a.glow_mask]   # 0.10.15
+            if a.relief: cmd += ['--relief', a.relief, '--relief-depth', '%g' % a.relief_depth, '--relief-shadow', '%g' % a.relief_shadow]   # 0.10.71
             if a.anim:
                 arca = dest('meshes', name + '.arca'); cmd += ['--anim', arca] + a.anim; r['outputs'].append(arca)
             ok, out = run(cmd, a.dry_run)

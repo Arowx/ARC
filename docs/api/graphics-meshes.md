@@ -80,10 +80,23 @@ Materials (0.6): extra maps and surface settings for a mesh. .arcm files made by
    The mesh owns maps loaded with it; maps the game sets stay the game's.
 
 ```c
-typedef struct { arc_texture normal, orm, emissive; float normal_scale; bool pbr; float metallic, roughness; float occlusion; float emissive_rgb[3]; arc_texture detail; float detail_scale, detail_strength; int detail_tiling, base_tiling; float detail_rotate, base_rotate; float detail_contrast, base_contrast; arc_texture detail_mask; float mask_scale, mask_threshold, mask_softness; float base_scale; arc_texture layers; float layer_scale[4]; float splat_sharpness; } arc_material;
+typedef struct { arc_texture normal, orm, emissive; float normal_scale; bool pbr; float metallic, roughness; float occlusion; float emissive_rgb[3]; arc_texture detail; float detail_scale, detail_strength; int detail_tiling, base_tiling; float detail_rotate, base_rotate; float detail_contrast, base_contrast; arc_texture detail_mask; float mask_scale, mask_threshold, mask_softness; float base_scale; arc_texture layers; float layer_scale[4]; float splat_sharpness; float height_depth; float height_shadow; } arc_material;
 enum { ARC_TILE_REPEAT = 0, ARC_TILE_HEX = 1 };
 ARC_API void arc_mesh_set_material(arc_mesh m, const arc_material *mat);    // NULL = none (plain shading)
 ARC_API bool arc_mesh_material(arc_mesh m, arc_material *out);    // false if the mesh has none
+```
+
+0.10.71 textures for parallax mapping (new textures, yours to destroy; make them in init, from loaded pictures that aren't compressed):
+       arc_texture col = arc_texture_load("assets/bricks.png"), hi = arc_texture_load("assets/bricks_height.png");
+       arc_material q = { .normal = arc_texture_with_height((arc_texture){ 0 }, hi, 0.06f), .height_depth = 0.06f, .height_shadow = 0.7f };
+       arc_mesh_set_texture(wall, col); arc_mesh_set_material(wall, &q);
+   arc_texture_with_height: `normal` with `height` (its red: white = the surface, black = the deepest) in its alpha; normal {0} = the normals are worked
+   out from the heights at that depth. arc_texture_height_from_color guesses a height map from a colour picture that has none: brighter is higher.
+   Right for dark mortar, gaps and cracks, wrong for painted patterns; soften 0..1 smooths grain away (0 = 0.25).
+
+```c
+ARC_API arc_texture arc_texture_with_height(arc_texture normal, arc_texture height, float depth);
+ARC_API arc_texture arc_texture_height_from_color(arc_texture color, float soften);
 ```
 
 0.10.61 several materials in one model: a mesh can carry further parts, each a whole mesh with its own texture,

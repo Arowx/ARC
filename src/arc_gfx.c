@@ -610,6 +610,9 @@ static void material_pack(arc__mesh_rec *m, const arc_material *q) {
     m->mat[ARC__MAT_HAS_O] = t[1] ? 1.0f : 0.0f;
     m->mat[ARC__MAT_HAS_E] = t[2] ? 1.0f : 0.0f;
     for (int i = 0; i < 3; i++) m->mat[ARC__MAT_ER + i] = arc_maxf(q->emissive_rgb[i], 0);
+    m->mat[ARC__MAT_HDEPTH] = t[0] ? arc_clampf(q->height_depth, 0, 0.5f) : 0.0f; m->mat[ARC__MAT_HSHADOW] = arc_clampf(q->height_shadow, 0, 1);   /* 0.10.71 */
+    if (q->height_depth > 0 && !t[0]) arc_log("arc_material.height_depth: no normal map (its alpha is the height: arc_texture_with_height makes one)");
+    else if (t[0] && q->height_depth > 0 && arc__textures[t[0]].fmt == ARC_TEXFMT_BC5) arc_log("arc_material.height_depth: this normal map is BC5, which has no alpha for the height (compress it as BC7)");
     /* 0.8.4 detail layer and hex tiling */
     memset(m->mat2, 0, sizeof m->mat2); m->detail_tex = tex_ok(q->detail) ? q->detail.id : 0;
     if (m->detail_tex) {
@@ -686,9 +689,62 @@ bool arc_mesh_material(arc_mesh mh, arc_material *out) {
         out->normal_scale = m->mat[ARC__MAT_NSCALE]; out->pbr = m->mat[ARC__MAT_PBR] > 0.5f;
         out->metallic = m->mat[ARC__MAT_METAL]; out->roughness = m->mat[ARC__MAT_ROUGH]; out->occlusion = m->mat[ARC__MAT_OCC];
         for (int i = 0; i < 3; i++) out->emissive_rgb[i] = m->mat[ARC__MAT_ER + i];
+        out->height_depth = m->mat[ARC__MAT_HDEPTH]; out->height_shadow = m->mat[ARC__MAT_HSHADOW];
         material_unpack2(m, out);
     }
     return true;
+}
+
+/* ---- 0.10.71 heights for parallax mapping ---- */
+static uint8_t *px_pixels(arc_texture t, int *w, int *h, const char *who) {   /* a texture's pixels, to free */
+    if (!tex_ok(t) || arc__textures[t.id].pending || !arc__textures[t.id].rgba || arc__textures[t.id].target) { arc_log("%s: needs a picture that has finished loading and isn't compressed or a target", who); return NULL; }
+    const arc__tex_rec *r = &arc__textures[t.id]; size_t n = (size_t)r->w * (size_t)r->h * 4; uint8_t *p = (uint8_t *)arc__xalloc(n); memcpy(p, r->rgba, n); *w = r->w; *h = r->h; return p;
+}
+static void px_at(const uint8_t *p, int w, int h, int W, int H, int x, int y, float o[4]) {   /* pixel x, y of a W x H picture out of a w x h one that repeats */
+    float fx = ((float)x + 0.5f) * (float)w / (float)W - 0.5f, fy = ((float)y + 0.5f) * (float)h / (float)H - 0.5f; int ix = (int)floorf(fx), iy = (int)floorf(fy); float ax = fx - (float)ix, ay = fy - (float)iy;
+    for (int c = 0; c < 4; c++) o[c] = 0;
+    for (int k = 0; k < 4; k++) { const uint8_t *q = p + ((size_t)((iy + (k >> 1) + h) % h) * (size_t)w + (size_t)((ix + (k & 1) + w) % w)) * 4; float g = (k & 1 ? ax : 1 - ax) * (k >> 1 ? ay : 1 - ay); for (int c = 0; c < 4; c++) o[c] += (float)q[c] * g; }
+}
+arc_texture arc_texture_with_height(arc_texture normal, arc_texture height, float depth) {
+    int w = 0, h = 0, nw = 0, nh = 0; uint8_t *hp = px_pixels(height, &w, &h, "arc_texture_with_height"), *np = NULL; arc_texture none = { 0 }; if (!hp) return none;
+    if (normal.id && (np = px_pixels(normal, &nw, &nh, "arc_texture_with_height")) == NULL) { free(hp); return none; }
+    int W = arc_maxi(w, nw), H = arc_maxi(h, nh); uint8_t *o = (uint8_t *)arc__xalloc((size_t)W * (size_t)H * 4); float *g = (float *)arc__xalloc(sizeof(float) * (size_t)W * (size_t)H);
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { float q[4]; px_at(hp, w, h, W, H, x, y, q); g[(size_t)y * (size_t)W + (size_t)x] = q[0]; }
+    uint8_t *up = (uint8_t *)arc__xalloc((size_t)W * (size_t)H); for (size_t i = 0; i < (size_t)W * (size_t)H; i++) up[i] = (uint8_t)(g[i] + 0.5f);
+    if (!np) {   /* heights have only 256 steps, which would show as stripes in the slopes: smooth them for those (1 2 1, each way, four times) */
+        float *t = (float *)arc__xalloc(sizeof(float) * (size_t)W * (size_t)H);
+        for (int k = 0; k < 4; k++) {
+            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { const float *r = g + (size_t)y * (size_t)W; t[(size_t)y * (size_t)W + (size_t)x] = 0.25f * (r[(x + W - 1) % W] + r[(x + 1) % W]) + 0.5f * r[x]; }
+            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) g[(size_t)y * (size_t)W + (size_t)x] = 0.25f * (t[(size_t)((y + H - 1) % H) * (size_t)W + (size_t)x] + t[(size_t)((y + 1) % H) * (size_t)W + (size_t)x]) + 0.5f * t[(size_t)y * (size_t)W + (size_t)x];
+        }
+        free(t);
+    }
+    float k = depth / 255.0f * 0.5f;
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        size_t i = (size_t)y * (size_t)W + (size_t)x; uint8_t *p = o + i * 4; float q[4];
+        if (np) { px_at(np, nw, nh, W, H, x, y, q); for (int c = 0; c < 3; c++) p[c] = (uint8_t)(q[c] + 0.5f); }
+        else {   /* the slopes themselves; green is up the picture */
+            float dx = (g[(size_t)y * (size_t)W + (size_t)((x + 1) % W)] - g[(size_t)y * (size_t)W + (size_t)((x + W - 1) % W)]) * k * (float)W, dy = (g[(size_t)((y + 1) % H) * (size_t)W + (size_t)x] - g[(size_t)((y + H - 1) % H) * (size_t)W + (size_t)x]) * k * (float)H;
+            float l = 1.0f / sqrtf(dx * dx + dy * dy + 1); p[0] = (uint8_t)((-dx * l * 0.5f + 0.5f) * 255.0f + 0.5f); p[1] = (uint8_t)((dy * l * 0.5f + 0.5f) * 255.0f + 0.5f); p[2] = (uint8_t)((l * 0.5f + 0.5f) * 255.0f + 0.5f);
+        }
+        p[3] = up[i];
+    }
+    arc_texture t = arc_texture_create_ex(W, H, o, ARC_TEX_MESH); free(o); free(up); free(g); free(hp); free(np); return t;
+}
+arc_texture arc_texture_height_from_color(arc_texture color, float soften) {
+    int w = 0, h = 0; arc_texture none = { 0 }; uint8_t *p = px_pixels(color, &w, &h, "arc_texture_height_from_color"); if (!p) return none;
+    size_t n = (size_t)w * (size_t)h; float *a = (float *)arc__xalloc(sizeof(float) * n), *b = (float *)arc__xalloc(sizeof(float) * n), *wide = (float *)arc__xalloc(sizeof(float) * n);
+    for (size_t i = 0; i < n; i++) a[i] = (float)p[i * 4] * 0.3f + (float)p[i * 4 + 1] * 0.59f + (float)p[i * 4 + 2] * 0.11f;
+    int rad[2] = { arc_maxi(w / 6, 1), arc_maxi((int)(arc_clampf(soften <= 0 ? 0.25f : soften, 0, 1) * (float)w / 64.0f + 0.5f), 0) };
+    for (int pass = 0; pass < 2; pass++) {   /* box blurs that wrap: a wide one, whose slow changes of light are not relief, and a small one against grain */
+        int r = rad[pass]; float *src = a, *dst = pass ? a : wide;
+        for (int y = 0; y < h; y++) { float s = 0; for (int x = -r; x <= r; x++) s += src[(size_t)y * (size_t)w + (size_t)((x % w + w) % w)]; for (int x = 0; x < w; x++) { b[(size_t)y * (size_t)w + (size_t)x] = s / (float)(2 * r + 1); s += src[(size_t)y * (size_t)w + (size_t)((x + r + 1) % w)] - src[(size_t)y * (size_t)w + (size_t)(((x - r) % w + w) % w)]; } }
+        for (int x = 0; x < w; x++) { float s = 0; for (int y = -r; y <= r; y++) s += b[(size_t)((y % h + h) % h) * (size_t)w + (size_t)x]; for (int y = 0; y < h; y++) { dst[(size_t)y * (size_t)w + (size_t)x] = s / (float)(2 * r + 1); s += b[(size_t)((y + r + 1) % h) * (size_t)w + (size_t)x] - b[(size_t)(((y - r) % h + h) % h) * (size_t)w + (size_t)x]; } }
+    }
+    long hist[511] = { 0 }; for (size_t i = 0; i < n; i++) { a[i] = arc_clampf(a[i] - wide[i], -255, 255); hist[(int)(a[i] + 255.0f)]++; }
+    int lo = 0, hi = 510; long s = 0; while (lo < 510 && (s += hist[lo]) < (long)(n / 50)) lo++; s = 0; while (hi > lo + 1 && (s += hist[hi]) < (long)(n / 20)) hi--;   /* the darkest 2% are the bottom, the brightest 5% the top */
+    for (size_t i = 0; i < n; i++) { uint8_t v = (uint8_t)(arc_clampf((a[i] + 255.0f - (float)lo) / (float)arc_maxi(hi - lo, 1), 0, 1) * 255.0f + 0.5f); p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = v; p[i * 4 + 3] = 255; }
+    arc_texture t = arc_texture_create_ex(w, h, p, ARC_TEX_MESH); free(a); free(b); free(wide); free(p); return t;
 }
 
 /* procedural builders: flat-shaded triangles appended to a growable list */
@@ -904,6 +960,7 @@ static bool mesh_parse_rest(const uint8_t *d, size_t n, arc__mesh_data *o, bool 
         arc_material *mat = &o->mat; o->has_mat = true;
         mat->pbr = (mflags & 1) != 0; mat->normal_scale = f[0]; mat->metallic = f[1]; mat->roughness = f[2]; mat->occlusion = f[3];
         mat->emissive_rgb[0] = f[4]; mat->emissive_rgb[1] = f[5]; mat->emissive_rgb[2] = f[6];
+        if (mflags >> 16) { mat->height_depth = (float)(mflags >> 16) / 100000.0f; mat->height_shadow = (float)(mflags >> 8 & 255) / 255.0f; }   /* 0.10.71 the normal map's alpha is a height */
         size_t off = 52;
         for (int i = 0; i < 3; i++) {
             if (!sz[i] || off + sz[i] > mat_bytes) { off += sz[i]; continue; }
@@ -1342,6 +1399,7 @@ bool arc__mesh_finish(uint32_t id, uint32_t serial, arc__mesh_data *md, const ch
         q.normal_scale = saved.mat[ARC__MAT_NSCALE]; q.pbr = saved.mat[ARC__MAT_PBR] > 0.5f; q.metallic = saved.mat[ARC__MAT_METAL];
         q.roughness = saved.mat[ARC__MAT_ROUGH]; q.occlusion = saved.mat[ARC__MAT_OCC];
         for (int i = 0; i < 3; i++) q.emissive_rgb[i] = saved.mat[ARC__MAT_ER + i];
+        q.height_depth = saved.mat[ARC__MAT_HDEPTH]; q.height_shadow = saved.mat[ARC__MAT_HSHADOW];
         material_unpack2(&saved, &q);
         arc_mesh_set_material(m, saved.has_mat ? &q : NULL);
     }

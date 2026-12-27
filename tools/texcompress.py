@@ -642,6 +642,7 @@ def recompress_mesh(d, src, a, astc):
         sz = struct.unpack('<3I', rest[40:52]); off = 52; maps = []
         for i in range(3):
             maps.append(rest[off:off + sz[i]]); off += sz[i]
+        if struct.unpack('<I', rest[8:12])[0] >> 16 and a.normal_format in ('bc5', 'bc1'): a = argparse.Namespace(**vars(a)); a.normal_format = 'bc7'   # 0.10.71 its alpha is a height: BC5 has none
         maps2 = [conv(maps[0], 'normal'), conv(maps[1], 'map'), conv(maps[2], 'map')]
         mat2 = rest[:40] + struct.pack('<3I', *[len(m) for m in maps2]) + b''.join(maps2)
     # version 4 = the compact (v3) layout with .arct images; a version 2 file (36-byte vertices) keeps its number and layout

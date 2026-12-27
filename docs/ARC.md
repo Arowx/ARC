@@ -273,7 +273,7 @@ Tips:
 
 Make them with `tools/mesh2arcm.py`. Its glTF/GLB reader is built in (numpy and Pillow): textures (kept as JPEG when
 possible), vertex colours, skins and animations. `--footprint/--height/--size`, `--yaw`, `--flat`, `--texture-size`,
-`--glow-mask IMG`, `--batch DIR OUT`. OBJ is read too, and other formats through `trimesh` if it is installed.
+`--glow-mask IMG`, `--relief IMG` (a height map for parallax mapping, 0.10.71), `--batch DIR OUT`. OBJ is read too, and other formats through `trimesh` if it is installed.
 
 **`.arca` animation**: `"ARCA"`, `u32` version = 1, joint and clip counts, a root matrix, then per joint a name, parent,
 inverse bind matrix and rest transform, then per clip a name, rate, frame count and every joint's translation, rotation
@@ -329,7 +329,7 @@ are decoded whole when loaded; music stays compressed in memory and is decoded a
 
 ## Limits and roadmap
 
-As of 0.10.70 ARC does not have:
+As of 0.10.71 ARC does not have:
 
 - macOS, iOS, Android, consoles or VR (Windows, Linux and the web only), and one render backend each: no Vulkan, Metal or D3D12;
 - custom shaders for single sprites, particles, water or terrain (meshes have them, 0.10.52, and the whole screen, 0.10.58);
