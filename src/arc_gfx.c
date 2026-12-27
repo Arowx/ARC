@@ -1799,7 +1799,7 @@ static void post_pack(const arc_post *q, float *out) {
         for (int i = 0; i < ARC_POST_SHADERS; i++) if (q->shaders[i].id && q->shaders[i].id < ARC__MAX_SHADERS && arc__shaders[q->shaders[i].id].used) { shaders = true; out[ARC__POST_SH0 + i] = (float)q->shaders[i].id; }
         out[ARC__POST_SH2D] = shaders && q->shaders_2d ? 1.0f : 0.0f;
         bool on = q->bloom > 0 || q->tonemap || q->vignette > 0 || q->desaturate != 0 || q->contrast != 0 || ex != 1.0f || q->tilt_shift > 0
-               || q->ssao > 0 || q->fxaa || lut || shaders || q->scanlines > 0 || q->crt_curve > 0 || q->pixelate > 1 || q->aberration > 0;
+               || q->ssao > 0 || q->fxaa || q->taa || lut || shaders || q->scanlines > 0 || q->crt_curve > 0 || q->pixelate > 1 || q->aberration > 0;
         out[ARC__POST_ON] = on ? 1.0f : 0.0f;
         out[ARC__POST_BLOOM] = arc_maxf(q->bloom, 0);
         out[ARC__POST_THRESHOLD] = q->bloom_threshold > 0 ? q->bloom_threshold : 1.0f;
@@ -1816,6 +1816,7 @@ static void post_pack(const arc_post *q, float *out) {
         out[ARC__POST_SSAO_AMB] = q->ssao > 0 && q->ssao_ambient ? 1.0f : 0.0f;   /* 0.10.47 */
         out[ARC__POST_SSAO_RADIUS] = q->ssao_radius > 0 ? q->ssao_radius : 0.5f;
         out[ARC__POST_FXAA] = q->fxaa ? 1.0f : 0.0f;
+        out[ARC__POST_TAA] = q->taa ? 1.0f : 0.0f; out[ARC__POST_TAA_SHARP] = q->taa_sharpen < 0 ? 0 : q->taa_sharpen > 0 ? arc_minf(q->taa_sharpen, 1) : 0.5f;   /* 0.10.69 */
         if (lut) {
             if (!arc__textures[q->lut.id].smooth) arc_texture_set_smooth(q->lut, true);
             out[ARC__POST_LUT] = (float)q->lut.id; out[ARC__POST_LUT_N] = (float)arc__textures[q->lut.id].h;
@@ -3499,6 +3500,7 @@ static int refl_pass(int nb) {
     return nb;
 }
 #include "arc_cull.c"
+#include "arc_taa.c"
 static void gfx_end_mode(int mode) {
     if (R.vp_cur >= 0) arc_viewport_end();   /* 0.10.2: one left open */
     R.vpl_count = R.vp_count; memcpy(R.vpl, R.vps, sizeof R.vps);
@@ -3621,6 +3623,7 @@ static void gfx_end_mode(int mode) {
         memcpy(p->sky, src->sky, sizeof p->sky);
         if (p->sky[3] > 0) memcpy(p->sky_ivp, arc_m4_inverse(src->view_proj_std).m, sizeof p->sky_ivp);
     }
+    taa_passes(mode);   /* 0.10.69 */
     for (int pi = 0; pi < R.pass_count; pi++) if (!R.passes[pi].target || R.passes[pi].vport || R.passes[pi].soft || R.passes[pi].water || R.passes[pi].post[ARC__POST_ON] > 0) {
         arc__pass *p = &R.passes[pi]; arc_m4 iv = arc_m4_inverse(p->view_proj);
         if (p->zrev) {   /* reversed: fold depth * 2 - 1 -> depth into it (see arc__pass.zrev) */
@@ -3669,6 +3672,7 @@ static void gfx_end_mode(int mode) {
     R.stats.lines = R.line_count / 2 + g_lines_thick; R.stats.quads = R.v2_count / 6; R.stats.passes = passes_drawn;
     R.stats.vertices_2d = R.v2_count; R.stats.vertices_2d_max = arc__max_v2;   /* 0.10.13 */
     R.stats.dropped = g_dropped; g_dropped = 0;
+    R.stats.gpu_ms = arc__gpu_ms; R.stats.gpu = arc__gpu_name;
     R.stats.shadow_casters = SHC.cast; R.stats.shadow_skipped = SHC.skip; R.stats.out_of_view = OC.out_n; R.stats.hidden = OC.hid_n; R.stats.culled = g_culled; memcpy(R.stats.lod_instances, g_lod_n, sizeof g_lod_n); R.stats.static_draws = g_static_draws;
     for (int i = 0; i < R.pending_shot_count; i++) { bool ok = arc_screenshot(R.pending_shots[i]); printf(ok ? "ARC ok shot %s\n" : "ARC error shot %s\n", R.pending_shots[i]); }
     R.pending_shot_count = 0;

@@ -157,8 +157,8 @@ typedef struct {
 } Game;
 static Game G;
 
-static float *SPEED, *SENS, *FOV, *DAMAGE, *FIRE_RATE, *ENEMY_SPEED, *HAZE, *RUMBLE;
-static float v_speed, v_sens, v_fov, v_damage, v_rate, v_espeed, v_haze, v_rumble;
+static float *SPEED, *SENS, *FOV, *DAMAGE, *FIRE_RATE, *ENEMY_SPEED, *HAZE, *RUMBLE, *TAA;
+static float v_speed, v_sens, v_fov, v_damage, v_rate, v_espeed, v_haze, v_rumble, v_taa;
 static arc_mesh m_floor, m_wall, m_crate, m_barrel, m_walker, m_drone, m_gun, m_pickup[2], m_ball, m_hood, m_cage;
 static arc_anim a_walker; static int clip_idle = -1, clip_walk = -1, clip_shoot = -1, clip_punch = -1, clip_hit = -1, clip_death = -1;
 static arc_sound s_shot, s_hit, s_boom, s_hurt, s_pickup, s_reload, s_plasma, s_wave, s_empty, s_power, s_combo, s_rail, s_beat, s_blast, s_fail;
@@ -563,7 +563,7 @@ static void init(void) {
     SPEED = arc_var("speed", &v_speed, 5.0f); SENS = arc_var("sensitivity", &v_sens, 1.0f);
     FOV = arc_var("fov", &v_fov, 75.0f); DAMAGE = arc_var("damage", &v_damage, 20.0f);
     FIRE_RATE = arc_var("fire_rate", &v_rate, 5.0f); ENEMY_SPEED = arc_var("enemy_speed", &v_espeed, 1.0f);
-    HAZE = arc_var("haze", &v_haze, 1.0f); RUMBLE = arc_var("rumble", &v_rumble, 1.0f);   /* 0 = off */
+    HAZE = arc_var("haze", &v_haze, 1.0f); RUMBLE = arc_var("rumble", &v_rumble, 1.0f);   /* 0 = off */ TAA = arc_var("taa", &v_taa, 1.0f);   /* 0: fxaa instead (0.10.69) */
     m_floor = arc_mesh_plane(0xFFFFFF, 1, 0xFFFFFF); arc_mesh_set_name(m_floor, "floor");
     arc_mesh_set_texture(m_floor, arc_texture_load_ex("assets/textures/floor.jpg", ARC_TEX_MESH));
     m_wall = arc_mesh_cube(0xFFFFFF); arc_mesh_set_name(m_wall, "wall");   /* a unit cube, drawn 2 x 3 x 2 with the scrap texture */
@@ -1152,7 +1152,7 @@ static void draw(float alpha) {
         if (hit > 0 || low > 0) { arc_shader_set(sh_hurt, "hit", hit); arc_shader_set(sh_hurt, "low", low > 0 ? 0.4f + 0.6f * low : 0); look[n++] = sh_hurt; }
         if (G.menu_t > 0) { arc_shader_set(sh_pause, "on", G.menu_t * G.menu_t * (3 - 2 * G.menu_t)); look[n++] = sh_pause; }   /* out of focus behind the menu */
         float bright = 1.9f * (1 + 15.0f * on * G.dark * (G.muzzle > 0 ? 0.03f : 1));   /* the goggles' tube: far brighter in the dark, less so for a shot's flash */
-        arc_set_post(&(arc_post){ .shaders = { look[0], look[1], look[2] }, .bloom = 0.4f, .bloom_threshold = 1.6f, .tonemap = true, .exposure = bright, .vignette = 0.25f + 0.3f * low, .contrast = 0.05f, .fxaa = true,
+        arc_set_post(&(arc_post){ .shaders = { look[0], look[1], look[2] }, .bloom = 0.4f, .bloom_threshold = 1.6f, .tonemap = true, .exposure = bright, .vignette = 0.25f + 0.3f * low, .contrast = 0.05f, .taa = *TAA > 0, .fxaa = *TAA <= 0,
                                   .aberration = arc_clampf(G.hurt_fx * 0.8f + 0.15f * low, 0, 1), .ssao = 0.9f, .ssao_radius = 0.5f, .ssao_ambient = true });
     }
     float dk = light_baked ? G.dark * G.dark * (3 - 2 * G.dark) : 0;   /* lights out; the light grid is baked with everything lit, whichever wave it is */

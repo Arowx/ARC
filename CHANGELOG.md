@@ -2,6 +2,18 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.69 — 27 Dec 2026: a benchmark, and temporal anti-aliasing
+
+- **`build.bat bench`** (`./build.sh bench`): one small town, ARC's features switched on one at a time: shadows, lamps, haze, ambient occlusion,
+  water, crowds of meshes, particles, physics, each kind of anti-aliasing. It gives frame rate, the graphics card's own time and what each feature adds,
+  keeps every run in `bench/results` and says what got slower or faster than last time. `--quick`, `--only aa,light`, `--size`, `--note`, `--list`.
+- It also **measures how good each anti-aliasing looks**: against the true picture (drawn 4 x 4 times as large), how far off and how much shimmer.
+- **Temporal anti-aliasing:** `arc_post.taa = true`, `taa_sharpen`. Each frame is drawn a fraction of a pixel to the side and joined with the ones before it.
+  On all renderers and the web. In the benchmark's scene it takes 45% off the error and 59% off the shimmer; fxaa takes 17% and 34%.
+  Mesh textures get sharper with it. ARC finds the meshes that move by themselves and joins strictly there, so they leave no trails.
+- `arc_set_gpu_timing`, `stats.gpu_ms` and `stats.gpu` (the card's name); the FPS overlay shows the card's time.
+- The FPS template uses it: `set taa 0` in the console goes back to fxaa, to compare.
+
 ## 0.10.68 — 27 Dec 2026: shadow culling
 
 - **Shadow maps draw only what can cast into the picture**, by itself, for the sun (each slice) and for lamps (each face): a mesh outside

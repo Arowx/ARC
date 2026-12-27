@@ -25,7 +25,8 @@ ARC is a small game engine written from scratch in C11, with no external librari
 include/arc.h        the whole public API (read this first)
 src/arc.c            unity build: #includes everything below for the current platform
 src/arc_core.c       math, RNG, arenas, pools, input, vars, JSON, profiler, main loop, agent interface, headless platform
-src/arc_gfx.c        resources, draw lists, camera, text, procedural meshes, PNG/QOI codecs; src/arc_morph.c and arc_cull.c (included by it): morph targets, mesh copies, culling
+src/arc_gfx.c        resources, draw lists, camera, text, procedural meshes, PNG/QOI codecs; src/arc_morph.c, arc_cull.c and arc_taa.c (included by it): morph targets, mesh copies, culling, temporal anti-aliasing
+bench/bench.c        the benchmark (build.bat bench, tools/bench.py); results in bench/results
 src/arc_env.c        environment maps (reflections and sky light from a picture)
 src/arc_lightgrid.c  light grids: bounced light baked into probes
 src/arc_soft.c       software renderer (headless screenshots; reference for the GPU paths)
@@ -328,11 +329,11 @@ are decoded whole when loaded; music stays compressed in memory and is decoded a
 
 ## Limits and roadmap
 
-As of 0.10.68 ARC does not have:
+As of 0.10.69 ARC does not have:
 
 - macOS, iOS, Android, consoles or VR (Windows, Linux and the web only), and one render backend each: no Vulkan, Metal or D3D12;
 - custom shaders for single sprites, particles, water or terrain (meshes have them, 0.10.52, and the whole screen, 0.10.58);
-- temporal anti-aliasing, motion blur, real depth of field, live bounced light
+- motion blur, real depth of field, motion vectors for single meshes (temporal anti-aliasing follows the camera only), live bounced light
   (`arc_light_grid` is baked);
 - facial animation clips from files (shapes are kept, 0.10.64, but their weights are set by the game), animation compression, motion matching;
 - several shapes in one physics body, tracked vehicles, motorbikes that balance, cloth, soft bodies, 2D physics;

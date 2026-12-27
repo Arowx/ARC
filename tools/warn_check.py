@@ -39,7 +39,7 @@ def units():
     u += [(p, []) for p in sorted(glob.glob(os.path.join(ARC, 'samples', '*', '*.c')))]
     u += [(p, []) for p in sorted(glob.glob(os.path.join(ARC, 'templates', '*', 'main.c')))]
     u += [('tests/' + n, ['ARC_HEADLESS_ONLY']) for n in ('test_core.c', 'test_post.c', 'check_game.c', 'det_check.c', 'headless_game.c')]
-    u += [('tools/arc_view.c', [])]
+    u += [('tools/arc_view.c', []), ('bench/bench.c', [])]
     return [(os.path.join(ARC, p), d) for p, d in u]
 
 

@@ -139,7 +139,7 @@ enum { ARC__POST_ON, ARC__POST_BLOOM, ARC__POST_THRESHOLD, ARC__POST_RADIUS, ARC
        ARC__POST_DESAT, ARC__POST_CONTRAST, ARC__POST_VIGNETTE, ARC__POST_TILT, ARC__POST_TILT_FOCUS, ARC__POST_TILT_WIDTH,
        ARC__POST_SSAO, ARC__POST_SSAO_RADIUS, ARC__POST_FXAA, ARC__POST_LUT, ARC__POST_LUT_N, ARC__POST_LUT_STRENGTH,
        ARC__POST_SCANLINES, ARC__POST_CRT, ARC__POST_PIXELATE, ARC__POST_ABERRATION, ARC__POST_LINEAR /* 0.10.44: the pass's linear light */, ARC__POST_SSAO_AMB /* 0.10.47 */,
-       ARC__POST_SH0 /* 0.10.58 full-screen shaders: ids, in order, 0 = none */, ARC__POST_SH2D = ARC__POST_SH0 + ARC_POST_SHADERS /* they cover the 2D too */, ARC__POST_COUNT };
+       ARC__POST_SH0 /* 0.10.58 full-screen shaders: ids, in order, 0 = none */, ARC__POST_SH2D = ARC__POST_SH0 + ARC_POST_SHADERS /* they cover the 2D too */, ARC__POST_TAA /* 0.10.69 */, ARC__POST_TAA_SHARP, ARC__POST_COUNT };
 #define ARC__WATER_N 68   /* floats in arc__water_surf.w */
 typedef struct { float w[ARC__WATER_N]; uint32_t nmap, fmap, shore; } arc__water_surf;   /* 0.10.40 one water surface (see arc__pass.water) */
 typedef struct {
@@ -197,6 +197,10 @@ typedef struct {
        +x -x +y -y +z -z, forward F with up (0,1,0) for x and z, (0,0,1) for y; spots one face along dir with up
        (0,1,0), or (1,0,0) when dir is nearly vertical; right R = normalize(cross(F, up)), up' = cross(R, F). */
     int lsh_n;
+    /* 0.10.69 temporal anti-aliasing (arc_taa.c): the pass's shift in pixels x, y (up; already in view_proj and ivp), the new picture's share
+       (1 = no picture before this one), and 0 = off; taa_m takes this picture's (ndc x, y, depth * 2 - 1, 1) to the last one's clip space */
+    float taa[4], taa_m[16], taa_bias;
+    float taa_k[144];   /* where something moves by itself: 64 x 36 areas of the picture, from the top left, 16 to a number (bit 0 the leftmost) */
     int sh_cull, sd[3 + ARC__MAX_SHADOW_LIGHTS * 6 + 1];   /* 0.10.68 sh_cull: a shadow view's draws are arc__frame_data.sdraws[sd[v] .. sd[v + 1]); v = the sun's slice, or 3 + slot * 6 + face. 0: all of mb_count */
     float time;   /* seconds (wrapped at 1000): hologram lines */
     /* mesh batches: mb_count drawn before immediate triangles and lines (background layer, solid meshes), then
@@ -280,6 +284,42 @@ typedef struct {
    to what the depth holds (at most `distance`), each pixel starting at one of 16 offsets (a 4 x 4 pattern) inside its first step; gives
    the light scattered toward the camera and what is left of the light behind. Pass 2, hz_join: a square of 4 x 4 of them centred on each full pixel
    averaged (which takes the pattern out again: the parts of pixels at its ends add up to one), those at another depth left out, and laid over the picture premultiplied. */
+/* 0.10.69 temporal anti-aliasing, one text for GLSL and HLSL; soft_taa (arc_soft.c) is the reference. Works in texture pixels; TA_S = 1 where
+   texture rows go up (GL), -1 where they go down. ta_p: shift x, y in texture pixels, the new picture's share, 0; ta_r: w, h, 1/w, 1/h;
+   ta_k: arc__pass.taa_k.
+   Colours are joined as they are up to 1; brighter ones count as 2 - 1 / brightest channel, so one bright pixel does not
+   sparkle. Compared in YCoCg. */
+#define ARC__TAA_BIAS (-0.75f)   /* mesh textures: that much sharper a mip level, as many shifted looks can hold it (arc__pass.taa_bias) */
+#define ARC__TAA_SRC \
+    "vec3 ta_to(vec3 c) { float m = max(c.r, max(c.g, c.b)); if (m > 1.0) c = c * ((2.0 - 1.0 / m) / m); return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }\n" \
+    "vec3 ta_back(vec3 y) { float t = y.x - y.z; vec3 c = max(vec3(t + y.y, y.x + y.z, t - y.y), vec3(0.0, 0.0, 0.0)); float m = max(c.r, max(c.g, c.b)); return m > 1.0 ? c / (max(2.0 - m, 1.0 / 256.0) * m) : c; }\n" \
+    "bool ta_mv(ivec2 p) { int x = int(float(p.x) * ta_r.z * 64.0); int y = int(float(TA_S > 0.0 ? int(ta_r.y) - 1 - p.y : p.y) * ta_r.w * 36.0); int i = y * 4 + (x >> 4); return ((int(ta_k[i >> 2][i & 3] + 0.5) >> (x & 15)) & 1) != 0; }\n" \
+    "vec4 ta_run(ivec2 p) {\n" \
+    "  vec4 mid = TA_C(p); if (ta_p.z >= 1.0) return mid;\n" \
+    "  ivec2 last = ivec2(int(ta_r.x) - 1, int(ta_r.y) - 1); float best = TA_D(p); ivec2 bo = ivec2(0, 0);\n" \
+    "  vec3 m1 = vec3(0.0, 0.0, 0.0); vec3 m2 = m1; vec3 now = m1; float ws = 0.0; float alo = 1.0; float ahi = 0.0; float an = 0.0;\n" \
+    "  TA_LOOP for (int j = -1; j <= 1; j++) TA_LOOP for (int i = -1; i <= 1; i++) {\n" \
+    "    ivec2 q = clamp(p + ivec2(i, j), ivec2(0, 0), last); vec4 c = TA_C(q); float d = TA_D(q);\n" \
+    "    if (TA_NEARER(d, best)) { best = d; bo = q - p; }\n" \
+    "    vec3 y = ta_to(c.rgb); vec2 g = vec2(float(i), float(j)) - ta_p.xy; float w = exp(-3.5 * dot(g, g));\n" \
+    "    m1 += y; m2 += y * y; now += y * w; an += c.a * w; ws += w; alo = min(alo, c.a); ahi = max(ahi, c.a);\n" \
+    "  }\n" \
+    "  now /= ws; an /= ws; m1 /= 9.0; vec3 dv = sqrt(max(m2 / 9.0 - m1 * m1, vec3(0.0, 0.0, 0.0)));\n" \
+    "  vec2 uv = (vec2(float(p.x), float(p.y)) + 0.5) * ta_r.zw; vec2 at = uv + vec2(float(bo.x), float(bo.y)) * ta_r.zw;\n" \
+    "  vec4 b = TA_MUL(ta_m, vec4(at.x * 2.0 - 1.0, (at.y * 2.0 - 1.0) * TA_S, best * 2.0 - 1.0, 1.0)); if (b.w <= 1e-6) return vec4(ta_back(now), an);\n" \
+    "  vec2 was = vec2(b.x / b.w * 0.5 + 0.5, b.y / b.w * 0.5 * TA_S + 0.5); vec2 mv = at - ta_p.xy * ta_r.zw - was; vec2 hu = uv - mv;\n" \
+    "  if (hu.x < 0.0 || hu.y < 0.0 || hu.x > 1.0 || hu.y > 1.0) return vec4(ta_back(now), an);\n" \
+    "  vec2 sp = hu * ta_r.xy; vec2 t1 = floor(sp - 0.5) + 0.5; vec2 f = sp - t1;\n"   /* Catmull-Rom in five bilinear taps: the picture so far stays sharp as it moves */ \
+    "  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f); vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)); vec2 w3 = f * f * (-0.5 + 0.5 * f);\n" \
+    "  vec2 w12 = w1 + w2; vec2 p0 = (t1 - 1.0) * ta_r.zw; vec2 p3 = (t1 + 2.0) * ta_r.zw; vec2 p12 = (t1 + w2 / w12) * ta_r.zw;\n" \
+    "  float k0 = w12.x * w0.y; float k1 = w0.x * w12.y; float k2 = w12.x * w12.y; float k3 = w3.x * w12.y; float k4 = w12.x * w3.y;\n" \
+    "  vec4 h = (TA_H(vec2(p12.x, p0.y)) * k0 + TA_H(vec2(p0.x, p12.y)) * k1 + TA_H(p12) * k2 + TA_H(vec2(p3.x, p12.y)) * k3 + TA_H(vec2(p12.x, p3.y)) * k4) / (k0 + k1 + k2 + k3 + k4);\n" \
+    "  vec3 o = ta_to(max(h.rgb, vec3(0.0, 0.0, 0.0))); float go = clamp(length(mv * ta_r.xy), 0.0, 1.0); bool mo = ta_mv(p); vec3 e = mo ? dv + 0.01 : dv * mix(3.0, 1.25, go) + 0.04;\n" \
+    "  vec3 v = o - m1; vec3 av = abs(v) / e;\n"   /* held within so many deviations of the colours around it: 3 standing still, 1.25 moving a pixel or more,
+        and a little, so that things thinner than a pixel, which many frames miss, stay; a thing further out
+        fades in a few frames instead of going at once, or thin masts would blink. Where something moves by itself (ta_k): strictly, or it would leave trails */ \
+    "  float k = max(av.x, max(av.y, av.z)); if (k > 1.0) o = mix(o, m1 + v / k, mo ? 1.0 : mix(0.35, 1.0, go));\n" \
+    "  float s = max(ta_p.z, mo ? 0.25 : mix(0.1, 0.18, go)); vec3 r = mix(o, now, s); return vec4(ta_back(r), clamp(mix(clamp(h.a, alo, ahi), an, s), 0.0, 1.0));\n}\n"
 #define ARC__HAZE_SRC \
     "float hz_hc(ivec3 c) { uint h = (uint(c.x) * 73856093u) ^ (uint(c.y) * 19349663u) ^ (uint(c.z) * 83492791u); h = h ^ (h >> 13u); h = h * 0x5bd1e995u; h = h ^ (h >> 15u); return float(h & 0xFFFFFFu) / 16777215.0; }\n" \
     "float hz_vn(vec3 p) {\n" \
@@ -795,6 +835,10 @@ typedef struct arc__threads {
 extern const arc__backend *arc__gfx;     /* active render backend */
 void arc__spatial_stats_line(void);       /* 0.10.34 `stats` */
 extern int arc__max_inst;                /* 0.10.29 mesh instances a frame (arc_app.max_instances) */
+extern bool arc__taa_live;               /* 0.10.69 every frame is drawn, so pictures can be joined (a window, or --render-all) */
+bool arc__inverse_d(const float *m, double *out);   /* 0.10.69 a 4 x 4 matrix's inverse, in doubles; false: it has none */
+double arc__seconds(void); float arc__prof_ms(const char *zone);   /* 0.10.69 for bench/bench.c: the clock; a profiler zone's time in the last frame */
+extern bool arc__gpu_timing; extern float arc__gpu_ms; extern char arc__gpu_name[128];   /* 0.10.69 set by the GPU backends */
 extern bool arc__vsync_on;               /* 0.10.29 vsync wanted (the platform reads it at start; arc_set_vsync) */
 extern int arc__max_v2;                  /* 0.10.13 2D vertices a frame (arc_app.max_2d_vertices) */
 extern int arc__msaa;                    /* screen samples asked for (arc_app.msaa or --msaa N), read by GPU backends */

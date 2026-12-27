@@ -523,6 +523,8 @@ void     arc__window_size(int *w, int *h) { *w = G.width; *h = G.height; }
 float    arc_aspect(void) { int w = arc_width(), h = arc_height(); return h > 0 ? (float)w / (float)h : 1.0f; }
 float    arc__dpi = 1.0f;   /* set by the web platform with arc_app.hidpi */
 int      arc__msaa = 0;
+bool     arc__taa_live, arc__gpu_timing; float arc__gpu_ms; char arc__gpu_name[128]; static bool g_gpu_timing;   /* 0.10.69 */
+void arc_set_gpu_timing(bool on) { g_gpu_timing = on; if (!on) arc__gpu_ms = 0; }
 int      arc__depth_mode = 0;   /* 0.7.2 ARC_DEPTH_* */
 float    arc_dpi_scale(void) { return arc__dpi > 0 ? arc__dpi : 1.0f; }
 bool     arc_headless(void) { return G.headless; }
@@ -1194,6 +1196,8 @@ static void budget_frame(float frame_ms) {   /* after prof_roll: this frame's pa
     for (int i = 0; i < BG.avg.zone_count; i++) { BG.avg.zone_name[i] = zname[i]; BG.avg.zone_ms[i] = zm[i]; }
     BG.primed = true;
 }
+double arc__seconds(void) { return G.plat ? G.plat->time() : 0; }
+float arc__prof_ms(const char *zone) { return prof_last_ms(zone); }
 arc_frame_budget arc_get_frame_budget(void) {
     arc_frame_budget b = BG.avg;
     b.budget_ms = BG.target > 0 ? BG.target : 1000.0f / 60.0f;
@@ -1209,12 +1213,14 @@ static void fps_render(void) {
     double ms = st.avg_frame_ms > 0 ? st.avg_frame_ms : st.frame_ms;
     char rbl[96]; int rbn = arc__rb_fps_line(rbl, sizeof rbl);   /* 0.8.1: a rollback match adds a line */
     arc_blend b = arc_get_blend(); arc_set_blend(ARC_BLEND_ALPHA);
-    arc_draw_rect(x, y, w, lh * (float)(6 + rbn) + gh + 10 * k, arc_rgba(0x000000, 0.65f));
+    bool gt = st.gpu_ms > 0;   /* 0.10.69 */
+    arc_draw_rect(x, y, w, lh * (float)(6 + rbn + (gt ? 1 : 0)) + gh + 10 * k, arc_rgba(0x000000, 0.65f));
     float ty = y + 4 * k, tx = x + 4 * k;
     arc_draw_textf(tx, ty, ts, fps_col((float)ms), "%.0f FPS  %.2f ms", ms > 0 ? 1000.0 / ms : 0.0, ms); ty += lh;
     arc_draw_textf(tx, ty, ts, fps_col(ft.p99), "1%% low %.0f  max %.1f ms", ft.low1_fps, ft.max); ty += lh;
     arc_draw_textf(tx, ty, ts, 0xE0E0E0, "p50 %.1f p95 %.1f p99 %.1f", ft.p50, ft.p95, ft.p99); ty += lh;
     arc_draw_textf(tx, ty, ts, 0xE0E0E0, "cpu %.2f  tick %.2f ms", st.cpu_ms, st.tick_ms); ty += lh;
+    if (gt) { arc_draw_textf(tx, ty, ts, 0xE0E0E0, "gpu %.2f ms", st.gpu_ms); ty += lh; }
     arc_draw_textf(tx, ty, ts, 0xE0E0E0, "%d draws  %d inst", st.draw_calls, st.instances); ty += lh;
     arc_draw_textf(tx, ty, ts, 0xA0A0A0, "%d tris  %s", st.triangles, st.backend ? st.backend : "?"); ty += lh;
     if (rbn) { arc_draw_text(tx, ty, ts, 0x80D0FF, rbl); ty += lh; }
@@ -2743,7 +2749,7 @@ int arc__startup(int argc, char **argv, const arc__platform *plat) {
     G.dt = 1.0f / (float)G.tick_hz;
     arc_rng_seed(&g_rng, g_seed, 54u);
     G.headless = arc_arg_flag("headless") || plat == &arc__platform_headless;
-    G.render_all = arc_arg_flag("render-all");
+    G.render_all = arc_arg_flag("render-all"); arc__taa_live = !G.headless || G.render_all;
     if ((v = arc_arg_value("draw-last"))) G.draw_last = arc_maxi(1, atoi(v));
     if ((v = arc_arg_value("shot-at"))) { shot_at_parse(v); g_shot_at_quit = !G.max_ticks; }
     if (G.headless) plat = &arc__platform_headless;
@@ -2873,7 +2879,7 @@ bool arc__frame(void) {
     hot_code_check(now);
 #endif
     double cpu0 = now;
-    BG.tick = BG.audio = BG.present = 0;
+    BG.tick = BG.audio = BG.present = 0; arc__gpu_timing = g_gpu_timing || g_fps_on;
     arc_arena_reset(&g_frame);
     G.plat->poll();
     fs_apply();                                     /* 0.10.49 */
