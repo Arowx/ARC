@@ -356,6 +356,11 @@ static const char *MESH_FS =
     "  int n = int(u_spl2.y + 0.5); float sh = u_spl2.x, sum = 0.0; vec4 c[4]; float b[4], v[4];\n"
     "  for (int i = 0; i < 4; i++) if (i < n) sum += w[i];\n"
     "  for (int i = 0; i < 4; i++) { c[i] = vec4(0.0); b[i] = 0.0; if (i < n) { b[i] = sum < 1e-4 ? (i == 0 ? 1.0 : 0.0) : w[i]; c[i] = texture(u_layers, vec3(v_wp.xz * u_spl[i], float(i)), u_mb); } }\n"
+    "  if (u_spl2.z > 1.5) {\n"   /* 0.10.79 cliffs: steep ground takes its layers from the side (x / z against height); gradients taken outside the branches */
+    "    vec3 dx = dFdx(v_wp) * exp2(u_mb), dy = dFdy(v_wp) * exp2(u_mb), a = abs(normalize(v_n)); float top = clamp((a.y - 0.62) / 0.18, 0.0, 1.0); top = top * top * (3.0 - 2.0 * top); float qx = a.x * a.x * a.x * a.x, qz = a.z * a.z * a.z * a.z; qx = qx / max(qx + qz, 1e-6);\n"
+    "    if (top < 1.0) for (int i = 0; i < 4; i++) if (i < n && b[i] > 0.0) { float s = u_spl[i]; vec4 e = vec4(0.0);\n"
+    "      if (qx > 0.02) e += qx * textureGrad(u_layers, vec3(v_wp.zy * s, float(i)), dx.zy * s, dy.zy * s); if (qx < 0.98) e += (1.0 - qx) * textureGrad(u_layers, vec3(v_wp.xy * s, float(i)), dx.xy * s, dy.xy * s);\n"
+    "      c[i] = mix(e / ((qx > 0.02 ? qx : 0.0) + (qx < 0.98 ? 1.0 - qx : 0.0)), c[i], top); } }\n"
     "  if (sh > 0.0) { float mx = -1e30, d = 1.0 - 0.95 * sh;\n"
     "    for (int i = 0; i < 4; i++) { v[i] = b[i] > 0.0 ? b[i] + c[i].a * sh : -1e30; mx = max(mx, v[i]); }\n"
     "    for (int i = 0; i < 4; i++) b[i] = b[i] > 0.0 ? max(v[i] - (mx - d), 0.0) : 0.0; }\n"
@@ -1388,7 +1393,7 @@ static void gl_material(const arc__mesh_rec *M) {
         bool sp = M && M->layers_tex && GL.tex[M->layers_tex] && GL.arr[M->layers_tex];
         float s1[4] = { 1, 1, 1, 1 }, s2[4] = { 0, 0, 0, 0 };
         if (sp && M->layers_mode == 1) s2[3] = 1;   /* 0.9.9 the colour by layer */
-        else if (sp) { for (int i = 0; i < 4; i++) s1[i] = M->mat3[ARC__MAT3_S0 + i]; s2[0] = M->mat3[ARC__MAT3_SHARP]; s2[1] = M->mat3[ARC__MAT3_N]; s2[2] = 1; }
+        else if (sp) { for (int i = 0; i < 4; i++) s1[i] = M->mat3[ARC__MAT3_S0 + i]; s2[0] = M->mat3[ARC__MAT3_SHARP]; s2[1] = M->mat3[ARC__MAT3_N]; s2[2] = M->mat3[ARC__MAT3_CLIFFS] > 0 ? 2.0f : 1.0f; }
         glUniform4fv(GL.u_spl, 1, s1); glUniform4fv(GL.u_spl2, 1, s2); glUniform1i(GL.u_layers, 15);
         float c2[4] = { GL.cut2[0], GL.cut2[1], GL.cut2[2], GL.cut_on && M && M->cutaway ? 1.0f : 0.0f }; glUniform4fv(GL.u_cut2, 1, c2);   /* 0.9.9 */
         glActiveTexture(GL_TEXTURE15); glBindTexture(GL_TEXTURE_2D_ARRAY, sp ? GL.tex[M->layers_tex] : GL.dummy_arr);

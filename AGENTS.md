@@ -615,6 +615,17 @@ levels; indoors only, don't call the draw. `w.wet = 1` or `w.white = 1` starts a
 (no lightning flashes) and `w.volume`. Phones: `w.max_drops = 800`. Slippery roads: use `w.wet` and `w.white` in tick. `build.bat day`, keys 1 to 9;
 checks: `expect frame.weather.rain > 0.5`, `frame.weather.wet`, `.white`, `.drops`, `.flash`.
 
+## Landscapes (0.10.79)
+
+    ter = arc_land_create(&(arc_land_desc){ .kind = ARC_LAND_VALLEY, .seed = 7, .size = 400, .flat = { { 40, 15, 0 } }, .flat_count = 1 });   // init
+    arc_terrain_road(ter, points, n, 5, 1);                             // before the plants
+    wood = arc_flora_create(ter, &(arc_flora_desc){ .kind = ARC_FLORA_WOODLAND, .water = true });   // layer 0; water_y = 0
+    w.level = 0; arc_draw_water(&w);                                    // VALLEY, BASIN, ISLAND, CANYON have water at y = 0; the others none
+
+Kinds: HILLS MOUNTAINS VALLEY BASIN ISLAND CANYON DUNES; it spans -size/2 .. size/2 round (0, 0). About half a second to make (257 samples, 513: four times
+the heights): do it at a level's start. Layers: 0 open ground, 1 earth, 2 rock, 3 snow (`arc_terrain_layer_weight` for footsteps). Online: send the seed, not
+the heights. Own heights: `arc_terrain_create` with `arc_land_textures` and `.cliffs = true`, then `arc_land_paint`. `build.bat land`, keys 1 to 7.
+
 ## Plants and wind (0.10.78)
 
     wood = arc_flora_create(ter, &(arc_flora_desc){ .kind = ARC_FLORA_WOODLAND, .seed = 1, .water = true, .water_y = 0.6f });   // init, after splat rules

@@ -680,7 +680,7 @@ enum { ARC__MAT_HAS_N, ARC__MAT_NSCALE, ARC__MAT_PBR, ARC__MAT_OCC, ARC__MAT_MET
    repeating, trilinear. SHARP 0: b_i = w_i; else (height blend, layer alpha = height h_i) v_i = w_i + h_i SHARP for
    w_i > 0, d = 1 - 0.95 SHARP, b_i = max(v_i - (max v - d), 0) where w_i > 0. Colour = sum b_i layer_i.rgb / sum b_i,
    alpha 1; then vertex colour, detail, tint and light as usual. */
-enum { ARC__MAT3_S0, ARC__MAT3_S1, ARC__MAT3_S2, ARC__MAT3_S3, ARC__MAT3_SHARP, ARC__MAT3_N };
+enum { ARC__MAT3_S0, ARC__MAT3_S1, ARC__MAT3_S2, ARC__MAT3_S3, ARC__MAT3_SHARP, ARC__MAT3_N, ARC__MAT3_CLIFFS };   /* 0.10.79 CLIFFS 1: steep ground is mapped from the side */
 enum { ARC__MAT2_DMODE, ARC__MAT2_DSCALE, ARC__MAT2_DSTR, ARC__MAT2_DROT, ARC__MAT2_DCON, ARC__MAT2_BMODE, ARC__MAT2_BROT, ARC__MAT2_BCON,
        ARC__MAT2_MSCALE, ARC__MAT2_MTHR, ARC__MAT2_MSOFT, ARC__MAT2_MON, ARC__MAT2_BSCALE };
 /* 0.8.8 BMODE 1: the colour texture plain but world-mapped; BSCALE > 0: the colour texture's uv = the face's world

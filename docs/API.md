@@ -623,7 +623,7 @@ Materials (0.6): extra maps and surface settings for a mesh. .arcm files made by
    The mesh owns maps loaded with it; maps the game sets stay the game's.
 
 ```c
-typedef struct { arc_texture normal, orm, emissive; float normal_scale; bool pbr; float metallic, roughness; float occlusion; float emissive_rgb[3]; arc_texture detail; float detail_scale, detail_strength; int detail_tiling, base_tiling; float detail_rotate, base_rotate; float detail_contrast, base_contrast; arc_texture detail_mask; float mask_scale, mask_threshold, mask_softness; float base_scale; arc_texture layers; float layer_scale[4]; float splat_sharpness; float height_depth; float height_shadow; } arc_material;
+typedef struct { arc_texture normal, orm, emissive; float normal_scale; bool pbr; float metallic, roughness; float occlusion; float emissive_rgb[3]; arc_texture detail; float detail_scale, detail_strength; int detail_tiling, base_tiling; float detail_rotate, base_rotate; float detail_contrast, base_contrast; arc_texture detail_mask; float mask_scale, mask_threshold, mask_softness; float base_scale; arc_texture layers; float layer_scale[4]; float splat_sharpness; float height_depth; float height_shadow; bool splat_cliffs; } arc_material;
 enum { ARC_TILE_REPEAT = 0, ARC_TILE_HEX = 1 };
 ARC_API void arc_mesh_set_material(arc_mesh m, const arc_material *mat);    // NULL = none (plain shading)
 ARC_API bool arc_mesh_material(arc_mesh m, arc_material *out);    // false if the mesh has none
@@ -3320,7 +3320,7 @@ A terrain is a grid of heights drawn as chunks of triangles (lower detail furthe
    For physics and navmeshes hand over its triangles (arc_terrain_triangles). All handles are freed with _destroy.
 
 ```c
-typedef struct { const float *heights; int samples_x, samples_z; float size_x, size_z; arc_v3 origin; int chunk; int splat_res; arc_texture layers[4]; int layer_count; float layer_scale[4]; float splat_sharpness; const arc_material *material; float lod_distance; arc_texture color_map; } arc_terrain_desc;
+typedef struct { const float *heights; int samples_x, samples_z; float size_x, size_z; arc_v3 origin; int chunk; int splat_res; arc_texture layers[4]; int layer_count; float layer_scale[4]; float splat_sharpness; const arc_material *material; float lod_distance; arc_texture color_map; bool cliffs; } arc_terrain_desc;
 ARC_API arc_terrain arc_terrain_create(const arc_terrain_desc *d);    // {0} on bad input (logged)
 ARC_API void arc_terrain_destroy(arc_terrain t);
 ARC_API void arc_cam_rig_set_terrain(arc_terrain t);    // 0.10.36: ARC_RIG_RTS targets stand on this terrain ({0} = none)
@@ -3373,6 +3373,13 @@ ARC_API void arc_terrain_flatten(arc_terrain t, float x, float z, float radius, 
 ARC_API void arc_terrain_set_heights(arc_terrain t, const float *heights);    // samples_x * samples_z
 ```
 
+0.10.79 a road or path along points (y not used): a smooth curve through them, levelled across, with gentle slopes along, and painted with a layer
+   (-1 = none). Before scatters and floras are made, or rebuild them; keep plants off with the layer: they grow on theirs only.
+
+```c
+ARC_API void arc_terrain_road(arc_terrain t, const arc_v3 *points, int n, float width, int layer);
+```
+
 the splat map: paint a layer in (strength 0..1, smooth falloff; the other layers make room), fill from rules, or
    ask a layer's weight 0..1 at a point (footstep sounds, what grows where)
 
@@ -3408,6 +3415,36 @@ ARC_API void arc_scatter_draw(arc_scatter s);    // from draw(): copies in view 
 ARC_API int arc_scatter_count(arc_scatter s);    // copies placed (drawn or not)
 ARC_API arc_m4 arc_scatter_matrix(arc_scatter s, int i);    // copy i's model matrix (0 .. count - 1): obstacles, picking
 ARC_API int arc_scatter_drawn(arc_scatter s);    // copies the last arc_scatter_draw drew
+```
+
+0.10.79 landscapes made by ARC: ground shaped by running water (rivers cut the valleys and leave the ridges), and coloured by height and slope with
+   four textures made to match. The same seed gives the same land on every machine: safe for online games.
+       ter = arc_land_create(&(arc_land_desc){ .kind = ARC_LAND_VALLEY, .seed = 7, .size = 400 });                                  // init
+       wood = arc_flora_create(ter, &(arc_flora_desc){ .kind = ARC_FLORA_WOODLAND, .water = true });                              // it grows on layer 0
+       arc_terrain_draw(ter, ARC_WHITE); arc_flora_draw(wood); then arc_draw_water with .level = 0                                // draw
+   It lies round (0, 0), and y = 0 is the water: sea, lake or river beds are below it, all other ground above. Layers: 0 the open ground (grass, sand ..),
+   1 earth and shores, 2 rock, 3 snow or what lies high. It is an arc_terrain like any other: sculpt it, add roads, free it with arc_terrain_destroy.
+
+```c
+typedef enum { ARC_LAND_HILLS, ARC_LAND_MOUNTAINS, ARC_LAND_VALLEY, ARC_LAND_BASIN, ARC_LAND_ISLAND, ARC_LAND_CANYON, ARC_LAND_DUNES, ARC_LAND_COUNT } arc_land_kind;
+typedef enum { ARC_LOOK_AUTO, ARC_LOOK_GREEN, ARC_LOOK_ALPINE, ARC_LOOK_TROPICAL, ARC_LOOK_DESERT, ARC_LOOK_SNOW, ARC_LOOK_VOLCANIC, ARC_LOOK_COUNT } arc_land_look;
+typedef struct { arc_land_kind kind; uint32_t seed; int samples; float size; float height; float worn; float rough; arc_land_look look; arc_v3 flat[16]; int flat_count; } arc_land_desc;
+ARC_API arc_terrain arc_land_create(const arc_land_desc *d);
+```
+
+Only the heights (samples * samples, as arc_terrain_desc wants them); flow (may be NULL): the square metres of land whose rain runs through each
+   place, large along streams. Returns the samples a side. With out = NULL only that.
+
+```c
+ARC_API int arc_land_heights(const arc_land_desc *d, float *out, float *flow);
+```
+
+The four textures of a look (free them with arc_texture_destroy after giving them to a terrain), and painting any terrain that has them by height and
+   slope: your own heights, or after sculpting. water: y of the water (shores); snow: 0..1 how far up snow starts (0 = the look's own, -1 = none)
+
+```c
+ARC_API void arc_land_textures(arc_land_look look, uint32_t seed, arc_texture out[4]);
+ARC_API void arc_land_paint(arc_terrain t, arc_land_look look, uint32_t seed, float water, float snow);
 ```
 
 0.10.78 plants made by ARC: no files needed. Each is one mesh with its picture, two simpler versions for further away (arc_mesh_set_lod)

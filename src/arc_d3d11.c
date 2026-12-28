@@ -276,6 +276,11 @@ static const char *HLSL =
     "    int n = (int)(m10.y + 0.5); float sh = m10.x, sum = 0.0; float4 cl[4]; float b[4], v[4];\n"
     "    [unroll] for (int k = 0; k < 4; k++) if (k < n) sum += tx[k];\n"
     "    [unroll] for (int k2 = 0; k2 < 4; k2++) { cl[k2] = float4(0, 0, 0, 0); b[k2] = 0.0; if (k2 < n) { b[k2] = sum < 1e-4 ? (k2 == 0 ? 1.0 : 0.0) : tx[k2]; cl[k2] = layers_tex.SampleBias(smp2, float3(i.wp.xz * m9[k2], (float)k2), misc.z); } }\n"
+    "    if (m10.z > 1.5) {\n"   /* 0.10.79 cliffs (as GL) */
+    "      float3 dx = ddx(i.wp) * exp2(misc.z), dy = ddy(i.wp) * exp2(misc.z), a = abs(normalize(i.n)); float top = saturate((a.y - 0.62) / 0.18); top = top * top * (3.0 - 2.0 * top); float qx = a.x * a.x * a.x * a.x, qz = a.z * a.z * a.z * a.z; qx = qx / max(qx + qz, 1e-6);\n"
+    "      [unroll] for (int k6 = 0; k6 < 4; k6++) { [branch] if (top < 1.0 && k6 < n && b[k6] > 0.0) { float s = m9[k6]; float4 e = float4(0, 0, 0, 0);\n"
+    "        [branch] if (qx > 0.02) e += qx * layers_tex.SampleGrad(smp2, float3(i.wp.zy * s, (float)k6), dx.zy * s, dy.zy * s); [branch] if (qx < 0.98) e += (1.0 - qx) * layers_tex.SampleGrad(smp2, float3(i.wp.xy * s, (float)k6), dx.xy * s, dy.xy * s);\n"
+    "        cl[k6] = lerp(e / ((qx > 0.02 ? qx : 0.0) + (qx < 0.98 ? 1.0 - qx : 0.0)), cl[k6], top); } } }\n"
     "    if (sh > 0.0) { float mx = -1e30, d = 1.0 - 0.95 * sh;\n"
     "      [unroll] for (int k3 = 0; k3 < 4; k3++) { v[k3] = b[k3] > 0.0 ? b[k3] + cl[k3].a * sh : -1e30; mx = max(mx, v[k3]); }\n"
     "      [unroll] for (int k4 = 0; k4 < 4; k4++) b[k4] = b[k4] > 0.0 ? max(v[k4] - (mx - d), 0.0) : 0.0; }\n"
@@ -1248,7 +1253,7 @@ static void d3d_material(const arc__mesh_rec *M) {
         bool sp = M && M->layers_tex && D.texs[M->layers_tex].srv && D.arr[M->layers_tex];
         for (int i = 0; i < 4; i++) m[36 + i] = sp ? M->mat3[ARC__MAT3_S0 + i] : 1;
         if (sp && M->layers_mode == 1) m[43] = 1;   /* 0.9.9 the colour by layer */
-        else if (sp) { m[40] = M->mat3[ARC__MAT3_SHARP]; m[41] = M->mat3[ARC__MAT3_N]; m[42] = 1; }
+        else if (sp) { m[40] = M->mat3[ARC__MAT3_SHARP]; m[41] = M->mat3[ARC__MAT3_N]; m[42] = M->mat3[ARC__MAT3_CLIFFS] > 0 ? 2.0f : 1.0f; }
         ID3D11ShaderResourceView *ls = sp ? D.texs[M->layers_tex].srv : D.dummy_arr; ID3D11DeviceContext_PSSetShaderResources(c, 18, 1, &ls);
     }
     m[44] = D.cut_on && M && M->cutaway ? 1.0f : 0.0f;   /* 0.9.9 */

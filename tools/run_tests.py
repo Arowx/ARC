@@ -176,14 +176,14 @@ def plan(workers):
     for name, src in (('check_game', 'tests/check_game.c'), ('board', 'samples/board/board.c'), ('terrain', 'samples/terrain/terrain.c'), ('lights', 'samples/lights/lights.c'),
                       ('action', 'samples/action/action.c'), ('rts', 'samples/rts/rts.c'), ('netarena', 'samples/netarena/netarena.c'), ('water', 'samples/water/water.c'),
                       ('looks', 'samples/looks/looks.c'), ('screens', 'samples/screens/screens.c'), ('haze', 'samples/haze/haze.c'), ('review', 'tests/review_game.c'),
-                      ('target', 'tests/target_game.c'), ('level', 'tests/level_game.c'), ('split', 'tests/split_game.c'), ('demo', 'samples/demo/demo.c'), ('day', 'samples/day/day.c'), ('plants', 'samples/plants/plants.c')):
+                      ('target', 'tests/target_game.c'), ('level', 'tests/level_game.c'), ('split', 'tests/split_game.c'), ('demo', 'samples/demo/demo.c'), ('day', 'samples/day/day.c'), ('plants', 'samples/plants/plants.c'), ('land', 'samples/land/land.c')):
         program(name + '_headless', src)
     L = lambda n: ['link %s_headless' % n]
     for name, exe, cost in (('request', 'check_game', 1), ('board', 'board', 1), ('terrain_colour', 'terrain', 1), ('glow_mask', 'lights', 2), ('action', 'action', 1), ('rts', 'rts', 2),
                             ('net16', 'netarena', 1), ('water_island', 'water', 1), ('water_style', 'water', 3), ('looks', 'looks', 1), ('screens', 'screens', 1), ('haze', 'haze', 1),
                             ('review', 'review', 1), ('card', 'review', 1), ('target', 'target', 1), ('target_immediate', 'target', 1), ('level', 'level', 1), ('level_launch', 'level', 1),
                             ('split', 'split', 3), ('line', 'demo', 1), ('touch', 'demo', 1), ('nan', 'demo', 1), ('text', 'demo', 1), ('save_path', 'demo', 1), ('command_clash', 'demo', 1),
-                            ('offset2d', 'demo', 1), ('lines2d', 'demo', 4), ('open_url', 'demo', 1), ('day', 'day', 2), ('weather', 'day', 2), ('plants', 'plants', 2), ('music_loop', 'demo', 1), ('scroll_panel', 'demo', 7), ('demo', 'demo', 7), ('water', 'demo', 1)):
+                            ('offset2d', 'demo', 1), ('lines2d', 'demo', 4), ('open_url', 'demo', 1), ('day', 'day', 2), ('weather', 'day', 2), ('plants', 'plants', 2), ('land', 'land', 2), ('music_loop', 'demo', 1), ('scroll_panel', 'demo', 7), ('demo', 'demo', 7), ('water', 'demo', 1)):
         check(name if name != 'request' else 'request file', 'tests/check_request.md' if name == 'request' else 'tests/%s_check.md' % name, exe + '_headless', L(exe) + (['fixtures'] if name == 'request' else []), cost)
     job('--do flag', do_flag, L('haze'))
     job('every block runs', two_blocks, ['engine'], cost=40)
