@@ -96,7 +96,7 @@ static void lg_add_instance(lg_grid *G, const raw_instance *r) {
     if (r->blend != ARC__MB_OPAQUE || I->extra[1] > 0.5f || I->fx[3] > 0 || !M->used || !M->v || !M->idx) return;   /* see-through, posed, outlines: no */
     bool unlit = arc__ext_unlit(I->extra); const float *m = I->model; float layers[4][3]; int nl = 0;
     if (M->layers_tex && !M->layers_mode) { nl = arc_mini((int)M->mat3[ARC__MAT3_N], 4); for (int i = 0; i < nl; i++) lg_layer_avg(M->layers_tex, i, layers[i]); }
-    else if (M->layers_tex) { nl = -1; lg_layer_avg(M->layers_tex, (int)(I->extra[3] * 0.5f), layers[0]); }
+    else if (M->layers_tex) { nl = -1; lg_layer_avg(M->layers_tex, arc__ext_layer(I->extra), layers[0]); }
     const arc__glow *gw = r->glw ? &R.glows[r->glw - 1] : NULL;
     for (int t = 0; t + 2 < M->icount; t += 3) {
         const arc_vertex *v[3]; arc_v3 p[3]; float alb[3] = { 0, 0, 0 }, glow[3] = { 0, 0, 0 };

@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.79"
-#define ARC_VERSION_NUM 1079  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.80"
+#define ARC_VERSION_NUM 1080  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_LOD_FADE       1080  /* arc_mesh_set_lod_fade */
 #define ARC_HAS_LAND           1079  /* arc_land_*, arc_terrain_road, cliffs */
 #define ARC_HAS_PLANTS         1078  /* arc_set_wind, arc_mesh_set_sway, arc_push_plants, arc_plant_make, arc_flora_* */
 #define ARC_HAS_WEATHER        1077  /* arc_weather_*, arc_set_wet_snow, arc_mesh_set_weather */
@@ -2211,6 +2212,8 @@ ARC_API void arc_mesh_set_occluder(arc_mesh m, int mode);
    queued, so shadows use the same level. Each level is a mesh of its own (texture, material, shadow casting): a level
    with no texture or material borrows the base's when set. Destroying a mesh removes it from any LOD list. */
 ARC_API void arc_mesh_set_lod(arc_mesh base, int level, arc_mesh lod, float screen_size);
+ARC_API void arc_mesh_set_lod_fade(arc_mesh base, bool on);   /* 0.10.80: levels set with arc_mesh_set_lod melt into each other over the next 16% of size instead of swapping
+                                       (both are drawn meanwhile). After arc_mesh_set_lod; on for arc_plant_make's. Plain arc_draw_mesh and scatters */
 ARC_API void arc_mesh_set_lod_distance(arc_mesh base, int level, arc_mesh lod, float distance);
 /* Quality setting: bias 2 keeps detail to twice the distance, 0.5 drops it at half (0 = 1). force: -1 automatic, else
    always draw that level (or the nearest the mesh has): for tests and comparisons. Agents: `lod`, `lod bias X`,

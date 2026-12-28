@@ -31,6 +31,7 @@ int arc__draw_cell;
 static int g_culled, g_lod_n[4], g_static_draws; static uint32_t g_cam_version = 1;
 static bool scene_cell_drawable(int cell);
 static uint32_t scene_lod_pick(uint32_t mesh, const float *model);
+static int scene_lod_fade(uint32_t mesh, const float *model, uint32_t *near_m, uint32_t *far_m);   /* 0.10.80 */
 static void scene_lod_forget(uint32_t mesh);
 static int g_lines_thick, g_lines2d_frame; static float g_lines_wmax, g_lines_gmax;
 bool arc__post_nan; int arc__post_nan_count; int arc__max_v2 = ARC__MAX_VERTS2D; int arc__max_inst = ARC__MAX_INSTANCES;   /* 0.10.12 (see arc_internal.h) */   /* 0.10.11 this frame's thick lines, widest, brightest */
@@ -1489,7 +1490,7 @@ static void lg_pass(arc__pass *p);
 static void lg_json(arc_json *j);
 static void pass_copy_view(arc__pass *p) {
     p->zrev = arc__depth_mode != ARC_DEPTH_STANDARD; p->view_proj_std = R.view_proj;
-    p->view_proj = p->zrev ? R.vp_rev : R.view_proj; p->eye = R.eye; p->time = (float)fmod(arc_time(), 1000.0);
+    p->view_proj = p->zrev ? R.vp_rev : R.view_proj; p->eye = R.eye; p->time = (float)fmod(arc__draw_time(), 1000.0);
     memcpy(p->light_dir, R.light_dir, 16); memcpy(p->light_col, R.light_col, 16); memcpy(p->ambient, R.ambient, 16);
     memcpy(p->fog_col, R.fog_col, 16); memcpy(p->fog, R.fog, 16); memcpy(p->rim, R.rim, 16);
     p->wmask = R.wmask && R.wmask < ARC__MAX_TEXTURES && arc__textures[R.wmask].used ? R.wmask : 0;
@@ -1859,7 +1860,7 @@ void arc_mesh_set_sway(arc_mesh m, float lean, float flutter, bool pushed) {
     arc__meshes[m.id].sway = k; arc__meshes[m.id].flutter = f; EACH_PART(p, m.id) { arc__meshes[p].sway = k; arc__meshes[p].flutter = f; }
 }
 static void sway_passes(void) {
-    arc_v3 w = arc_wind(); float v = sqrtf(w.x * w.x + w.z * w.z); double t = arc_time(); static const double RATE[4] = { 0.9, 0.23, 1.9, 5.3 };
+    arc_v3 w = arc_wind(); float v = sqrtf(w.x * w.x + w.z * w.z); double t = arc__draw_time(); static const double RATE[4] = { 0.9, 0.23, 1.9, 5.3 };
     R.wds[0] = v > 1e-6f ? w.x / v : 1; R.wds[1] = v > 1e-6f ? w.z / v : 0; R.wds[2] = arc_minf(v / 12, 1.6f); R.wds[3] = (float)R.npush; for (int i = 0; i < 4; i++) R.wds[4 + i] = (float)fmod(t * RATE[i], 6.283185307179586);
     for (int i = 0; i < R.pass_count; i++) memcpy(R.passes[i].wds, R.wds, sizeof R.wds);
 }
@@ -2257,7 +2258,7 @@ static void haze_pass(arc__pass *p) {
     for (int i = 0; i < 3; i++) z[8 + i] = a[i] * amb;
     z[11] = hz_def(h->lamps, 1); z[12] = arc_minf(hz_def(h->forward, 0.5f), 0.9f); z[13] = (float)arc_clampi(h->steps > 0 ? h->steps : 32, 8, 64);
     z[14] = arc_clampf(h->noise, 0, 1); z[15] = h->noise_scale > 0 ? h->noise_scale : 0.5f;
-    double t = arc_time() * z[15]; z[16] = (float)(h->wind.x * t); z[17] = (float)(h->wind.y * t); z[18] = (float)(h->wind.z * t); z[19] = ln ? 1.0f : 0.0f;
+    double t = arc__draw_time() * z[15]; z[16] = (float)(h->wind.x * t); z[17] = (float)(h->wind.y * t); z[18] = (float)(h->wind.z * t); z[19] = ln ? 1.0f : 0.0f;
     const float *m = p->ivp; bool persp = fabsf(m[11]) > 1e-9f; z[20] = m[11]; z[21] = m[15]; z[22] = persp ? 1.0f : 0.0f; z[23] = sqrtf(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
 }
 static void haze_passes(void) {   /* once a view: with its last pass that draws 3D (a view can be split by a render target drawn in the middle) */
@@ -2400,6 +2401,14 @@ static raw_instance *draw_mesh_full(arc_mesh m, arc_m4 model, uint32_t tint, flo
    on the whole mesh was given to every part, and an LOD level's parts take the full mesh's as the level itself does.
    A part with no skin in a posed model stays where the model is. */
 static void draw_mesh_parts(arc_mesh m, arc_m4 model, uint32_t tint, float multiply, float mix, float emissive, float whiten, int blend, float alpha, int bone_base) {
+    if (g_lod_any && !blend && bone_base < 0 && !g_draw_shader && mesh_ok(m) && R.in_frame && !arc__meshes[m.id].shader) {   /* 0.10.80 between two levels: both, sharing the pixels */
+        uint32_t a = 0, b = 0; int q = scene_lod_fade(m.id, model.m, &a, &b);
+        if (q && !arc__meshes[a].part_next && !arc__meshes[b].part_next && !arc__meshes[a].skin && !arc__meshes[b].skin && arc__meshes[a].see <= 0 && arc__meshes[b].see <= 0) {
+            g_draw_part = true; raw_instance *r = draw_mesh_full((arc_mesh){ a }, model, tint, multiply, mix, emissive, whiten, 0, 1, -1); if (r) r->inst.extra[3] += 128.0f * (float)(16 + q);
+            r = draw_mesh_full((arc_mesh){ b }, model, tint, multiply, mix, emissive, whiten, 0, 1, -1); if (r) r->inst.extra[3] += 128.0f * (float)q;
+            g_draw_part = false; return;
+        }
+    }
     draw_mesh_full(m, model, tint, multiply, mix, emissive, whiten, blend, alpha, bone_base >= 0 && mesh_ok(m) && !arc__meshes[m.id].skin ? -1 : bone_base);
     uint32_t id = g_drawn_mesh, p = arc__mesh_first_part(id); if (!p) return;
     uint32_t keep = g_draw_shader; if (!keep && id != m.id) g_draw_shader = arc__meshes[m.id].shader;
@@ -2758,7 +2767,7 @@ static void draw_styled_one(arc_mesh m, arc_m4 model, const arc_mesh_style *st, 
     raw_instance *r = draw_mesh_full(m, model, tint, (float)(st->recolour > 0 ? 0 : 1), st->recolour, st->emissive, st->whiten, blend, alpha, bones);
     uint32_t shader = g_draw_shader ? g_draw_shader : m.id < ARC__MAX_MESHES ? arc__meshes[m.id].shader : 0; g_draw_shader = 0;
     if (!r) return;
-    float *fx = r->inst.fx; double t = arc_time();
+    float *fx = r->inst.fx; double t = arc__draw_time();
     if (st->dissolve > 0) {
         uint32_t e = st->dissolve_rgb ? st->dissolve_rgb : 0xFF8020;
         fx[0] = arc_clampf(st->dissolve, 0, 1.001f); fx[1] = st->dissolve_width > 0 ? st->dissolve_width : 0.04f;

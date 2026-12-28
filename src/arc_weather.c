@@ -3,7 +3,7 @@
  * from its clock and the camera, so nothing about them needs saving. Included after arc_gfx.c, arc_day.c, arc_fx.c, arc_terrain.c and arc_audio.c. */
 
 void arc_set_wet_snow(float wet, float snow) {
-    float *x = R.wx; memset(x, 0, sizeof R.wx); x[0] = arc_clampf(wet, 0, 1); x[1] = arc_clampf(snow, 0, 1); x[2] = (float)fmod(arc_time(), 1024.0); x[5] = arc_clampf((x[0] - 0.35f) / 0.65f, 0, 1); x[6] = -1e6f;
+    float *x = R.wx; memset(x, 0, sizeof R.wx); x[0] = arc_clampf(wet, 0, 1); x[1] = arc_clampf(snow, 0, 1); x[2] = (float)fmod(arc__draw_time(), 1024.0); x[5] = arc_clampf((x[0] - 0.35f) / 0.65f, 0, 1); x[6] = -1e6f;
     if (R.in_frame && R.pass_count) pass_copy_view(cur_pass());
 }
 static const arc_weather_look WX_KIND[ARC_WEATHER_COUNT] = {
@@ -158,7 +158,7 @@ void arc_weather_draw(const arc_weather *w, const arc_day *day) {
         if (flash > 0) { static const float C[3] = { 0.75f, 0.80f, 1 }; for (int i = 0; i < 3; i++) { R.ambient[i] += C[i] * flash * 0.55f; R.day[20 + i] += C[i] * flash * 0.6f; R.day[24 + i] += C[i] * flash * 0.5f; R.sky[i] += (C[i] - R.sky[i]) * flash * 0.4f; R.sky[4 + i] += (C[i] - R.sky[4 + i]) * flash * 0.35f; R.fog_col[i] = R.sky[4 + i]; } }
     }
     /* t runs on between ticks, for smooth drops on fast screens */
-    float t = (float)fmod(w->time + (double)(arc__frame_alpha * arc_dt()), 3600.0);
+    float t = (float)fmod(fmax(w->time + ((double)arc__frame_alpha - 1) * (double)arc_dt(), 0), 3600.0);
     float *x = R.wx; memset(x, 0, sizeof R.wx); x[0] = arc_clampf(w->wet, 0, 1); x[1] = arc_clampf(w->white, 0, 1); x[2] = (float)fmod((double)t, 1024.0); x[4] = arc_clampf(w->now.rain * 1.4f, 0, 1); x[5] = arc_clampf((x[0] - 0.35f) / 0.65f, 0, 1); x[6] = w->water ? w->water_y : -1e6f;
     int nb = arc_clampi(w->dry_count, 0, 8); x[3] = (float)nb; for (int i = 0; i < nb; i++) { const arc_weather_box *b = &w->dry[i]; float *o = x + 8 + i * 8; o[0] = b->lo.x; o[1] = b->lo.y; o[2] = b->lo.z; o[4] = b->hi.x; o[5] = b->hi.y; o[6] = b->hi.z; }
     if (R.pass_count) pass_copy_view(cur_pass());

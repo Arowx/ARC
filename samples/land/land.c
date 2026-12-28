@@ -7,7 +7,7 @@
 #include <string.h>
 
 static arc_terrain ter; static arc_flora flora; static int kind = 3, look, samples = 257; static uint32_t seed = 1; static bool plants = true, walk, grab, lake; static float ms;
-static arc_v3 pos; static float yaw, pitch; static arc_day day = { .hour = 9.5f, .clouds = 0.4f, .fog = 0.0012f, .ambient = 1.25f }; static arc_weather sky;
+static arc_v3 pos, was; static float yaw, pitch; static arc_day day = { .hour = 9.5f, .clouds = 0.4f, .fog = 0.0012f, .ambient = 1.25f }; static arc_weather sky;
 #define SIZE 400.0f
 static void make(void) {
     static const arc_flora_kind GROWS[7] = { ARC_FLORA_MEADOW, ARC_FLORA_PINEWOOD, ARC_FLORA_PINEWOOD, ARC_FLORA_WOODLAND, ARC_FLORA_TROPICAL, ARC_FLORA_DRY, ARC_FLORA_DRY };
@@ -16,11 +16,11 @@ static void make(void) {
     double t0 = arc_real_time(); ter = arc_land_create(&d); ms = (float)((arc_real_time() - t0) * 1000); lake = kind >= 3 && kind <= 6;
     if (kind == 3) { arc_v3 way[5]; for (int i = 0; i < 5; i++) { float z = -190 + (float)i * 95, best = 0, h = 1e9f; for (float x = -190; x < 190; x += 4) if (arc_terrain_height(ter, x, z) < h) { h = arc_terrain_height(ter, x, z); best = x; } way[i] = arc_v3_make(best + 24, 0, z); } arc_terrain_road(ter, way, 5, 5, 1); }
     if (plants) { bool bare = kind == 7 || look == ARC_LOOK_VOLCANIC; flora = arc_flora_create(ter, &(arc_flora_desc){ .kind = GROWS[kind - 1], .seed = seed, .water = lake, .water_y = 0, .grass = bare ? 0.15f : 0, .trees = bare ? -1.0f : 0, .bushes = bare ? 0.3f : 0 }); }
-    sky.terrain = ter; sky.water = lake; sky.water_y = 0; float top = arc_terrain_height(ter, 0, -170); pos = arc_v3_make(0, arc_maxf(top, 0) + (kind == 1 || kind == 7 ? 22.0f : 48.0f), -190); yaw = 0; pitch = -0.2f;
+    sky.terrain = ter; sky.water = lake; sky.water_y = 0; float top = arc_terrain_height(ter, 0, -170); pos = arc_v3_make(0, arc_maxf(top, 0) + (kind == 1 || kind == 7 ? 22.0f : 48.0f), -190); yaw = 0; pitch = -0.2f; was = pos;
 }
 static void init(void) { arc_set_linear_light(true); arc_set_shadow_softness(1.2f); sky.wind_turn = 20; make(); }
 static void tick(void) {
-    float dt = arc_dt(); for (int i = 0; i < 7; i++) if (arc_key_pressed((arc_key)(ARC_KEY_1 + i))) { kind = i + 1; look = 0; make(); }
+    float dt = arc_dt(); was = pos; for (int i = 0; i < 7; i++) if (arc_key_pressed((arc_key)(ARC_KEY_1 + i))) { kind = i + 1; look = 0; make(); }
     if (arc_key_pressed(ARC_KEY_N)) { seed++; make(); }
     if (arc_key_pressed(ARC_KEY_L)) { look = (look + 1) % ARC_LOOK_COUNT; make(); }
     if (arc_key_pressed(ARC_KEY_G)) { plants = !plants; make(); }
@@ -37,8 +37,9 @@ static void tick(void) {
     pos.y = walk ? g + 1.7f : arc_maxf(pos.y, g + 1.2f);
 }
 static void draw(float alpha) {
-    (void)alpha; arc_v3 f = arc_v3_make(sinf(yaw) * cosf(pitch), sinf(pitch), cosf(yaw) * cosf(pitch));
-    arc_camera cam = { pos, arc_v3_add(pos, f), { 0, 1, 0 }, 1.0f, 0, 0.15f, 900 }; arc_set_camera(&cam);
+    arc_v2 m = arc_mouse_pending(); float yw = yaw - m.x * 0.0025f, pt = arc_clampf(pitch - m.y * 0.0025f, -1.5f, 1.5f);   /* smooth on any screen: between the last two ticks, the mouse as it is now */
+    arc_v3 eye = arc_v3_lerp(was, pos, alpha), f = arc_v3_make(sinf(yw) * cosf(pt), sinf(pt), cosf(yw) * cosf(pt));
+    arc_camera cam = { eye, arc_v3_add(eye, f), { 0, 1, 0 }, 1.0f, 0, 0.15f, 900 }; arc_set_camera(&cam);
     arc_set_shadow_cascades(3, walk ? 110.0f : 260.0f); arc_set_shadows(pos, 60, 2048);
     arc_set_post(&(arc_post){ .bloom = 0.3f, .bloom_threshold = 1.0f, .tonemap = true, .exposure = 1.3f, .fxaa = true, .ssao = 0.6f, .ssao_ambient = true });
     if (walk) arc_push_plants(arc_v3_make(pos.x, pos.y - 1.7f, pos.z), 1.1f);
@@ -51,7 +52,7 @@ static void draw(float alpha) {
 static bool command(const char *name, int argc, const char **argv) {
     float a = argc > 0 ? (float)atof(argv[0]) : 0, b = argc > 1 ? (float)atof(argv[1]) : 0, c = argc > 2 ? (float)atof(argv[2]) : 0;
     if (!strcmp(name, "land")) { kind = arc_clampi((int)a, 1, 7); if (argc > 1) seed = (uint32_t)b; look = arc_clampi((int)c, 0, ARC_LOOK_COUNT - 1); if (argc > 3) samples = atoi(argv[3]); make(); return true; }
-    if (!strcmp(name, "at")) { pos = arc_v3_make(a, b, c); return true; }
+    if (!strcmp(name, "at")) { was = pos = arc_v3_make(a, b, c); return true; }
     if (!strcmp(name, "look")) { yaw = a; pitch = b; return true; }
     if (!strcmp(name, "hour")) { day.hour = a; return true; }
     if (!strcmp(name, "plants")) { plants = a > 0; make(); return true; }

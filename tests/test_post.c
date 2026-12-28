@@ -48,6 +48,7 @@ enum { L_PLAIN, L_SSAO, L_FXAA, L_LUT_ID, L_LUT_INV, L_CRT, L_PIX, L_SCAN, L_ABE
        L_SHREF, L_SHSAME, L_SHPAT,                  /* 0.10.52 custom shaders: ARC's own looks, the same made with shaders, known colours */
        L_HZEVEN, L_HZMIST, L_HZBEAM, L_HZLAMP,      /* 0.10.54 haze: even, on the ground, the sun past an edge, a lamp: worked-out brightness */
        L_SSREF, L_SSSAME, L_SSOVER, L_SSUNDER, L_SSWORLD, L_SSTARGET, L_SSVIEWS, L_SSVIEWS2, L_SS2D,   /* 0.10.58 full-screen shaders */
+       L_FDREF, L_FDHALF,                           /* 0.10.80 a tree, and the same tree between two levels of detail that are both that tree */
        L_COUNT };
 static const arc_camera SCAM = { { 0, 3.0f, 6 }, { 0, 0, -12 }, { 0, 1, 0 }, 0.9f, 0, 0.1f, 100 };   /* the shadow looks */
 static uint8_t *img[L_COUNT]; static arc_texture lut_id, lut_inv, nine; static arc_mesh cube, ball, twobox;
@@ -546,10 +547,12 @@ static void v1054_draw(int look);
 static void v1054_check(void);
 static void v1058_draw(int look);
 static void v1058_check(void);
+static void v1080_draw(int look);
+static void v1080_check(void);
 static void finish(void) {
     bool all = true; for (int i = 0; i < L_COUNT; i++) if (!img[i]) all = false;
     CHECK(all);
-    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); v1047_check(); v1052_check(); v1054_check(); v1058_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
+    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); v1047_check(); v1052_check(); v1054_check(); v1058_check(); v1080_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
     printf("ARC test %s %d/%d post and shadow checks passed\n", fails ? "FAILED" : "OK", checks - fails, checks); exit(fails ? 1 : 0);
 }
 /* ---- 0.7.2 the tile editor: a 4 x 2 grid in the 2D view at 20 px a cell. ARC draws it over the frame (after draw()):
@@ -1284,6 +1287,7 @@ static void draw(float alpha) {
     if (look == L_CTEX) { ct_draw(); char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path); return; }
     if (look == L_EDIT) { v072p_draw(); return; }
     if (look == L_LOBBY) { v080p_draw(); return; }
+    if (look >= L_FDREF) { v1080_draw(look); return; }
     if (look >= L_SSREF) { v1058_draw(look); return; }
     if (look >= L_HZEVEN) { v1054_draw(look); return; }
     if (look >= L_SHREF) { v1052_draw(look); return; }
@@ -2511,4 +2515,17 @@ static void v102_check(void) {
     CHECK(v102_picked && v102_pick_n == 2 && v102_pick_vp == 1 && v102_pick_dot > 0.999f && v102_tick_w == W / 2);
     CHECK(fabsf(v102_pick_sx - (float)W * 0.75f) < 0.5f && fabsf(v102_pick_sy - (float)H * 0.5f) < 0.5f);
     printf("ARC note viewports: pick through the right view %.5f, its centre at %.1f %.1f\n", v102_pick_dot, v102_pick_sx, v102_pick_sy);
+}
+/* ---- 0.10.80 two levels of detail sharing the pixels: with the same tree as both, the picture is the tree's. A pixel dropped too early in the
+   shader gave its neighbours the wrong texture detail: leaves cut themselves away ---- */
+static void v1080_draw(int look) {
+    static arc_mesh a, b; if (!a.id) { a = arc_plant_make(&(arc_plant_desc){ .kind = ARC_PLANT_BROADLEAF, .seed = 1 }); b = arc_plant_make(&(arc_plant_desc){ .kind = ARC_PLANT_BROADLEAF, .seed = 1 }); arc_mesh none = { 0 }; for (int l = 1; l < 3; l++) { arc_mesh_set_lod(a, l, none, 0.1f); arc_mesh_set_lod(b, l, none, 0.1f); } }
+    float dist = 26, fov = 0.5f; arc_v3 lo, hi; arc_mesh_bounds(a, &lo, &hi); float r = arc_v3_dist(lo, hi) * 0.5f; arc_v3 mid = arc_v3_scale(arc_v3_add(lo, hi), 0.5f); float cov = r / tanf(fov * 0.5f) / arc_v3_dist(mid, arc_v3_make(0, 4, -dist));
+    arc_mesh_set_lod(a, 1, b, cov / 0.92f); arc_mesh_set_lod_fade(a, true); arc_set_wind(0, 0); arc_set_post(NULL); arc_set_linear_light(false); arc_set_fog(0, 0, 0); arc_set_haze(NULL); arc_set_shadows(arc_v3_make(0, 0, 0), 0, 0); arc_set_light_grid((arc_light_grid){ 0 }, 1); arc_set_environment_map(NULL);
+    arc_set_light(arc_v3_make(0.4f, 0.7f, -0.6f), 0xFFFFFF, 0x808080); arc_camera c = { { 0, 4, -dist }, { 0, 4, 0 }, { 0, 1, 0 }, fov, 0, 0.1f, 100 }; arc_set_camera(&c); arc_draw_mesh(look == L_FDREF ? b : a, arc_m4_identity(), 0xFFFFFF);
+    char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path);
+}
+static void v1080_check(void) {
+    int leaf = 0, off = 0; for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { const uint8_t *p = px(L_FDREF, x, y), *q = px(L_FDHALF, x, y); leaf += p[1] > p[2] + 12; off += abs(p[0] - q[0]) + abs(p[1] - q[1]) + abs(p[2] - q[2]) > 30; }
+    printf("ARC note a tree between two levels: %d of its %d leaf pixels differ\n", off, leaf); CHECK(leaf > 1500 && off * 50 < leaf);
 }

@@ -537,6 +537,8 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
     const arc__pass *P = C->P; const arc__instance *in = C->in; const float *mat = C->mat;
     const float *fx = in->fx; float glow = 0;
     if (P->mirror && P->clip[0] * at[A_WX] + P->clip[1] * at[A_WY] + P->clip[2] * at[A_WZ] + P->clip[3] < 0) { *discard = true; return; }   /* 0.8.7 */
+    int fade = arc__ext_fade(in->extra);   /* 0.10.80 */
+    if (fade) { int ax = C->px & 1, ay = C->py & 1, bx = C->px >> 1 & 1, by = C->py >> 1 & 1, ft = (ax ^ ay) * 8 + ay * 4 + (bx ^ by) * 2 + by; if (fade < 16 ? ft >= fade : ft < fade - 16) { *discard = true; return; } }
     float wmv = (P->wm[7] > 0.5f && !arc__ext_nomask(in->extra)) ? wmask_m(P, at[A_WX], at[A_WZ]) : 1.0f;   /* 0.9.9 */
     if (C->cut) {   /* 0.9.9 cutaway (see arc__pass.cut) */
         const float *k = P->cut; float abx = k[4] - k[0], abz = k[6] - k[2], ab2 = abx * abx + abz * abz;

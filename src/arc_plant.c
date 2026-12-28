@@ -5,6 +5,10 @@
 
 typedef struct { arc_vertex *v; uint32_t *i; int nv, ni, cv, ci; uint32_t rng; } pl_mesh;
 static float pl_r(pl_mesh *b) { uint32_t x = b->rng; x ^= x << 13; x ^= x >> 17; x ^= x << 5; b->rng = x; return (float)(x & 0xFFFFFFu) / 16777216.0f; }
+static uint32_t pl_fork(pl_mesh *b, uint32_t k) {   /* 0.10.80 a stream of its own for a part, whatever the parts before it used: every version of a plant has the same branches. Gives the old one back to b->rng after */
+    uint32_t was = b->rng; b->rng = (was ^ (k + 1) * 0x9E3779B1u) * 2654435761u; b->rng ^= b->rng >> 15; if (!b->rng) b->rng = 1;
+    pl_r(b); pl_r(b); return was;
+}
 static float pl_rr(pl_mesh *b, float lo, float hi) { return lo + (hi - lo) * pl_r(b); }
 static uint32_t pl_mix(uint32_t a, uint32_t b, float t, float k) {   /* a towards b by t, times k */
     uint32_t o = 0; t = arc_clampf(t, 0, 1); for (int s = 16; s >= 0; s -= 8) o |= (uint32_t)arc_clampf(((float)(a >> s & 255) * (1 - t) + (float)(b >> s & 255) * t) * k + 0.5f, 0, 255) << s;
@@ -73,6 +77,7 @@ static void pl_card(pl_mesh *b, int q, arc_v3 c, arc_v3 ax, arc_v3 ay, arc_v3 n,
 static arc_v3 pl_dir(pl_mesh *b) { float z = pl_rr(b, -1, 1), a = pl_r(b) * ARC_TAU, r = sqrtf(arc_maxf(1 - z * z, 0)); return arc_v3_make(r * cosf(a), z, r * sinf(a)); }
 /* a ball of leaves: n cards near its surface. mid and ref: the whole crown, for light and shade */
 static void pl_ball(pl_mesh *b, arc_v3 c, float r, int n, float size, arc_v3 mid, float ref, uint32_t leaf, uint32_t leaf2) {
+    uint32_t was = pl_fork(b, 1);
     for (int i = 0; i < n; i++) {
         arc_v3 d = pl_dir(b); if (d.y < -0.35f) d.y *= -0.6f;
         d = arc_v3_norm(d); arc_v3 p = arc_v3_madd(c, d, r * (0.45f + 0.5f * sqrtf(pl_r(b)))), out = arc_v3_sub(p, mid); out.y *= 1.1f;
@@ -81,6 +86,7 @@ static void pl_ball(pl_mesh *b, arc_v3 c, float r, int n, float size, arc_v3 mid
         float s = size * pl_rr(b, 0.8f, 1.2f); arc_v3 ax = arc_v3_scale(arc_v3_add(arc_v3_scale(x, cosf(a)), arc_v3_scale(y, sinf(a))), s), ay = arc_v3_scale(arc_v3_sub(arc_v3_scale(y, cosf(a)), arc_v3_scale(x, sinf(a))), s);
         pl_card(b, 0, p, ax, ay, n0, 0.8f / arc_maxf(ref, 0.01f), pl_mix(leaf, leaf2, up * 0.7f, k), pl_mix(leaf, leaf2, up * 0.7f + 0.3f * pl_r(b), k * 1.06f));
     }
+    b->rng = was; pl_r(b);
 }
 static void pl_frond(pl_mesh *b, arc_v3 p, float yaw, float len, float wid, float rise, float drop, int segs, uint32_t lo, uint32_t hi) {   /* an arching strip of leaflets */
     arc_v3 f = arc_v3_make(cosf(yaw), 0, sinf(yaw)), sd = arc_v3_make(-f.z, 0, f.x); int at = b->nv; float uv[2];
@@ -100,7 +106,7 @@ static void pl_blade(pl_mesh *b, arc_v3 p, float yaw, float h, float wid, float 
 }
 static void pl_limb(pl_mesh *b, arc_v3 p, arc_v3 d, float len, float r, int depth, int sides, uint32_t bark) {   /* bare branches */
     arc_v3 q = arc_v3_madd(p, d, len); pl_tube(b, p, q, r, r * 0.6f, sides, bark, bark); if (depth <= 0) return;
-    int n = 2 + (pl_r(b) < 0.5f); for (int i = 0; i < n; i++) { arc_v3 e = arc_v3_norm(arc_v3_add(arc_v3_add(d, arc_v3_scale(pl_dir(b), 0.75f)), arc_v3_make(0, 0.15f, 0))); pl_limb(b, arc_v3_lerp(p, q, i ? pl_rr(b, 0.55f, 0.95f) : 1), e, len * pl_rr(b, 0.55f, 0.75f), r * 0.55f, depth - 1, arc_maxi(sides - 1, 3), bark); }
+    int n = 2 + (pl_r(b) < 0.5f); for (int i = 0; i < n; i++) { uint32_t was = pl_fork(b, (uint32_t)i); arc_v3 e = arc_v3_norm(arc_v3_add(arc_v3_add(d, arc_v3_scale(pl_dir(b), 0.75f)), arc_v3_make(0, 0.15f, 0))); pl_limb(b, arc_v3_lerp(p, q, i ? pl_rr(b, 0.55f, 0.95f) : 1), e, len * pl_rr(b, 0.55f, 0.75f), r * 0.55f, depth - 1, arc_maxi(sides - 1, 3), bark); b->rng = was; }
 }
 
 /* ---- the kinds ---- */
@@ -123,9 +129,9 @@ static arc_mesh pl_build(const arc_plant_desc *d, int lvl) {
     switch (d->kind) {
     case ARC_PLANT_GRASS: case ARC_PLANT_FLOWERS: default: {
         bool fl = d->kind == ARC_PLANT_FLOWERS; int n = arc_maxi((int)((fl ? 9.0f : 16.0f) * full * less), 3); float R = H * 0.55f;
-        for (int i = 0; i < n; i++) { float a = pl_r(&b) * ARC_TAU, r = R * sqrtf(pl_r(&b)), h = H * pl_rr(&b, 0.55f, 1) * (fl ? 0.8f : 1); pl_blade(&b, arc_v3_make(cosf(a) * r, -0.03f * H, sinf(a) * r), a + pl_rr(&b, -1, 1), h, H * 0.075f * wide, pl_rr(&b, 0.15f, 0.7f), lvl ? 1 : 2, leaf, pl_mix(leaf2, leaf, 0.35f * pl_r(&b), 1)); }
+        for (int i = 0; i < n; i++) { float a = pl_r(&b) * ARC_TAU, r = R * sqrtf(pl_r(&b)), h = H * pl_rr(&b, 0.55f, 1) * (fl ? 0.8f : 1); pl_blade(&b, arc_v3_make(cosf(a) * r, -0.03f * H, sinf(a) * r), a + pl_rr(&b, -1, 1), h, H * 0.075f * arc_minf(1 / less, 3.5f), pl_rr(&b, 0.15f, 0.7f), lvl ? 1 : 2, leaf, pl_mix(leaf2, leaf, 0.35f * pl_r(&b), 1)); }
         if (!fl) break;
-        static const uint32_t FL[5] = { 0xF4F0E8, 0xF2C430, 0xC84A6A, 0x7A6AD0, 0xE8743A }; uint32_t col = d->flower ? d->flower : FL[d->seed % 5]; int heads = arc_maxi((int)(6 * full * less), 2);
+        static const uint32_t FL[5] = { 0xF4F0E8, 0xF2C430, 0xC84A6A, 0x7A6AD0, 0xE8743A }; uint32_t col = d->flower ? d->flower : FL[d->seed % 5]; int heads = arc_maxi((int)(6 * full * less), 2); b.rng = (d->seed + 7) * 2654435761u | 1u; pl_r(&b);
         for (int i = 0; i < heads; i++) {
             float a = pl_r(&b) * ARC_TAU, r = R * sqrtf(pl_r(&b)), h = H * pl_rr(&b, 0.7f, 1), rd = H * 0.13f * wide * pl_rr(&b, 0.8f, 1.2f); arc_v3 p = arc_v3_make(cosf(a) * r, 0, sinf(a) * r), t = arc_v3_make(p.x, h, p.z), n = arc_v3_norm(arc_v3_make(pl_rr(&b, -0.5f, 0.5f), 1, pl_rr(&b, -0.5f, 0.5f))), x = arc_v3_norm(arc_v3_cross(n, arc_v3_make(0, 0, 1))), z = arc_v3_cross(x, n);
             if (!lvl) pl_blade(&b, p, a, h, H * 0.03f, 0, 1, leaf, leaf2);
@@ -136,12 +142,13 @@ static arc_mesh pl_build(const arc_plant_desc *d, int lvl) {
     case ARC_PLANT_REEDS: {
         int n = arc_maxi((int)(14 * full * less), 3); for (int i = 0; i < n; i++) {
             float a = pl_r(&b) * ARC_TAU, r = H * 0.22f * sqrtf(pl_r(&b)), h = H * pl_rr(&b, 0.6f, 1); arc_v3 p = arc_v3_make(cosf(a) * r, -0.05f * H, sinf(a) * r); bool stalk = i % 4 == 0;
-            pl_blade(&b, p, a, h, H * (stalk ? 0.01f : 0.022f) * wide, stalk ? 0.05f : pl_rr(&b, 0.1f, 0.4f), lvl ? 1 : 3, leaf, leaf2);
+            pl_blade(&b, p, a, h, H * (stalk ? 0.01f : 0.022f) * arc_minf(1 / less, 3.5f), stalk ? 0.05f : pl_rr(&b, 0.1f, 0.4f), lvl ? 1 : 3, leaf, leaf2);
             if (stalk && lvl < 2) { arc_v3 t = arc_v3_make(p.x + cosf(a) * 0.045f * h, p.y + h * 0.9f, p.z + sinf(a) * 0.045f * h); pl_tube(&b, t, arc_v3_make(t.x, t.y + H * 0.11f, t.z), H * 0.013f, H * 0.011f, 4, bark, bark); }
         }
     } break;
-    case ARC_PLANT_FERN: { int n = arc_maxi((int)(9 * full * (lvl == 2 ? 0.5f : 1)), 4); for (int i = 0; i < n; i++) pl_frond(&b, O, ((float)i + 0.6f * pl_r(&b)) / (float)n * ARC_TAU, H * pl_rr(&b, 1.0f, 1.35f), H * 0.55f * (lvl == 2 ? 1.4f : 1), 1.5f, 1.25f * pl_rr(&b, 0.85f, 1.1f), lvl == 0 ? 4 : lvl == 1 ? 2 : 1, leaf, leaf2); } break;
+    case ARC_PLANT_FERN: { int n = arc_maxi((int)(9 * full), 4), step = lvl == 2 ? 2 : 1; for (int i = 0; i < n; i += step) { uint32_t was = pl_fork(&b, (uint32_t)i); pl_frond(&b, O, ((float)i + 0.6f * pl_r(&b)) / (float)n * ARC_TAU, H * pl_rr(&b, 1.0f, 1.35f), H * 0.55f * (lvl == 2 ? 1.4f : 1), 1.5f, 1.25f * pl_rr(&b, 0.85f, 1.1f), lvl == 0 ? 4 : lvl == 1 ? 3 : 2, leaf, leaf2); b.rng = was; } } break;
     case ARC_PLANT_BUSH: {
+        if (lvl == 2) { less = 0.35f; wide = 1.55f; }
         arc_v3 mid = arc_v3_make(0, H * 0.35f, 0); int n = 4; for (int i = 0; i < n; i++) { float a = ((float)i + pl_r(&b)) / (float)n * ARC_TAU, r = H * (i ? 0.38f : 0.1f), s = H * pl_rr(&b, 0.36f, 0.46f); pl_ball(&b, arc_v3_make(cosf(a) * r, s * (i ? 0.75f : 1.15f), sinf(a) * r), s, arc_maxi((int)(17 * full * less), 4), H * 0.42f * wide, mid, H * 0.8f, leaf, leaf2); }
     } break;
     case ARC_PLANT_BROADLEAF: case ARC_PLANT_BIRCH: {
@@ -160,24 +167,25 @@ static arc_mesh pl_build(const arc_plant_desc *d, int lvl) {
     } break;
     case ARC_PLANT_CONIFER: {
         float R0 = H * 0.02f, low = H * pl_rr(&b, 0.10f, 0.17f), wd = H * 0.235f; pl_tube(&b, arc_v3_make(0, -0.03f * H, 0), arc_v3_make(0, H * 0.97f, 0), R0, R0 * 0.12f, sides, bark, bark);
-        int nw = lvl == 0 ? 17 : lvl == 1 ? 11 : 6; for (int w = 0; w < nw; w++) {
-            float t = (float)w / (float)nw; t = t * (1.45f - 0.45f * t); float y = low + (H * 0.95f - low) * t, len = wd * powf(1 - t, 0.85f) + H * 0.035f; int n = lvl == 0 ? arc_maxi((int)((8 - 3 * t) * full), 4) : lvl == 1 ? 5 : 3; float a0 = pl_r(&b) * ARC_TAU;
-            for (int i = 0; i < n; i++) {
+        int nw = 17; for (int w = 0; w < nw; w += lvl == 2 && w ? 2 : 1) { uint32_t was = pl_fork(&b, (uint32_t)w);
+            float t = (float)w / (float)nw; t = t * (1.45f - 0.45f * t); float y = low + (H * 0.95f - low) * t, len = wd * powf(1 - t, 0.85f) + H * 0.035f; int n = lvl == 0 ? arc_maxi((int)((8 - 3 * t) * full), 4) : lvl == 1 ? 4 : 3; float a0 = pl_r(&b) * ARC_TAU;
+            for (int i = 0; i < n; i++) {   /* (a card takes the same numbers in every version) */
                 float a = a0 + ((float)i + pl_rr(&b, -0.2f, 0.2f)) / (float)n * ARC_TAU, ln = len * pl_rr(&b, 0.85f, 1.12f), dr = 0.50f - 0.55f * t + pl_rr(&b, -0.06f, 0.06f), rl = (i & 1 ? 1.0f : -1.0f) * pl_rr(&b, 0.3f, 0.85f); arc_v3 f = arc_v3_norm(arc_v3_make(cosf(a), -dr, sinf(a))), s = arc_v3_norm(arc_v3_cross(f, arc_v3_make(sinf(a) * rl, 1, -cosf(a) * rl))), n0 = arc_v3_norm(arc_v3_make(cosf(a), 0.75f, sinf(a)));
-                float wi = ln * 0.9f * (lvl == 2 ? 1.9f : lvl == 1 ? 1.35f : 1); arc_v3 from = arc_v3_make(0, y, 0); int at = b.nv; float uv[2]; float k = pl_rr(&b, 0.85f, 1.08f);
+                float wi = ln * 0.9f * (lvl == 2 ? 2.1f : lvl == 1 ? 1.45f : 1); arc_v3 from = arc_v3_make(0, y, 0); int at = b.nv; float uv[2]; float k = pl_rr(&b, 0.85f, 1.08f);
                 for (int q = 0; q < 6; q++) { float u = (float)(q >> 1) * 0.5f, v = (float)(q & 1); arc_v3 p = arc_v3_madd(arc_v3_madd(from, f, ln * u), s, (v - 0.5f) * wi); p.y += ln * (0.16f * u * (1 - u) * 4 * 0.5f); PL_IMG(1, u, v, uv); pl_v(&b, p, arc_v3_norm(arc_v3_madd(n0, s, (v - 0.5f) * 0.8f)), pl_mix(leaf, leaf2, u * 0.75f + 0.2f * t, k * (0.5f + 0.5f * u)), false, uv[0], uv[1]); }
                 for (int q = 0; q < 2; q++) { int z = at + q * 2; pl_tri(&b, z, z + 1, z + 2); pl_tri(&b, z + 1, z + 3, z + 2); }
             }
+            b.rng = was;
         }
         for (int i = 0; i < 2; i++) pl_card(&b, 1, arc_v3_make(0, H * 0.95f, 0), arc_v3_make(0, H * 0.11f, 0), i ? arc_v3_make(H * 0.045f, 0, 0) : arc_v3_make(0, 0, H * 0.045f), arc_v3_make(0, 1, 0), 0, leaf2, leaf2);
     } break;
     case ARC_PLANT_PALM: {
         float a = pl_r(&b) * ARC_TAU, bow = H * pl_rr(&b, 0.06f, 0.2f), R0 = H * 0.022f; int segs = lvl == 0 ? 6 : lvl == 1 ? 3 : 2; arc_v3 p = arc_v3_make(0, -0.03f * H, 0); float top = H * 0.86f;
         for (int i = 1; i <= segs; i++) { float t = (float)i / (float)segs; arc_v3 q = arc_v3_make(cosf(a) * bow * t * t, top * t, sinf(a) * bow * t * t); pl_tube(&b, p, q, R0 * (1.25f - 0.5f * (t - 1.0f / (float)segs)), R0 * (1.25f - 0.5f * t), sides, bark, pl_mix(bark, 0, 0, 0.85f)); p = q; }
-        int n = arc_maxi((int)((lvl == 2 ? 8 : 15) * full), 5); for (int i = 0; i < n; i++) { float up = i % 3 == 0 ? 0.75f : i % 3 == 1 ? 0.4f : 0.1f; pl_frond(&b, p, ((float)i * 2.4f) + pl_rr(&b, -0.2f, 0.2f), H * 0.40f * pl_rr(&b, 0.85f, 1.1f), H * 0.13f * (lvl == 2 ? 1.5f : 1), up, 0.95f, lvl == 0 ? 5 : lvl == 1 ? 3 : 2, pl_mix(leaf, 0, 0, 0.8f), leaf2); }
+        int n = arc_maxi((int)((lvl == 2 ? 8 : 15) * full), 5); for (int i = 0; i < n; i++) { uint32_t was = pl_fork(&b, (uint32_t)i); float up = i % 3 == 0 ? 0.75f : i % 3 == 1 ? 0.4f : 0.1f; pl_frond(&b, p, ((float)i * 2.4f) + pl_rr(&b, -0.2f, 0.2f), H * 0.40f * pl_rr(&b, 0.85f, 1.1f), H * 0.13f * (lvl == 2 ? 1.5f : 1), up, 0.95f, lvl == 0 ? 5 : 3, pl_mix(leaf, 0, 0, 0.8f), leaf2); b.rng = was; }
         if (!lvl) for (int i = 0; i < 4; i++) { float e = a + (float)i * 1.6f; arc_v3 c = arc_v3_make(p.x + cosf(e) * R0 * 1.9f, p.y - R0 * 1.4f, p.z + sinf(e) * R0 * 1.9f); pl_tube(&b, c, arc_v3_make(c.x, c.y + R0 * 1.1f, c.z), R0 * 0.75f, R0 * 0.75f, 5, 0x6A4A2C, 0x7A5A38); pl_tube(&b, arc_v3_make(c.x, c.y - R0 * 0.5f, c.z), c, R0 * 0.2f, R0 * 0.75f, 5, 0x5A3E24, 0x6A4A2C); }
     } break;
-    case ARC_PLANT_DEADWOOD: pl_limb(&b, arc_v3_make(0, -0.03f * H, 0), arc_v3_norm(arc_v3_make(pl_rr(&b, -0.12f, 0.12f), 1, pl_rr(&b, -0.12f, 0.12f))), H * 0.42f, H * 0.032f, 3 - lvl, sides, bark); break;
+    case ARC_PLANT_DEADWOOD: pl_limb(&b, arc_v3_make(0, -0.03f * H, 0), arc_v3_norm(arc_v3_make(pl_rr(&b, -0.12f, 0.12f), 1, pl_rr(&b, -0.12f, 0.12f))), H * 0.42f, H * 0.032f, lvl == 2 ? 2 : 3, sides, bark); break;
     }
     arc_mesh m = arc_mesh_create(b.v, b.nv, b.i, b.ni); free(b.v); free(b.i); if (!m.id) return m;
     arc_mesh_set_texture(m, pl_picture()); arc_mesh_set_double_sided(m, true); arc_mesh_set_sway(m, PL_KIND[d->kind].lean, PL_KIND[d->kind].flutter, PL_KIND[d->kind].pushed);
@@ -188,7 +196,7 @@ arc_mesh arc_plant_make(const arc_plant_desc *d) {
     arc_plant_desc q; memset(&q, 0, sizeof q); if (d) q = *d;
     if ((int)q.kind < 0 || q.kind >= ARC_PLANT_COUNT) q.kind = ARC_PLANT_GRASS;
     arc_mesh m = pl_build(&q, 0); if (!m.id) return m;
-    arc_mesh_set_lod(m, 1, pl_build(&q, 1), PL_KIND[q.kind].lod1); arc_mesh_set_lod(m, 2, pl_build(&q, 2), PL_KIND[q.kind].lod2); return m;
+    arc_mesh_set_lod(m, 1, pl_build(&q, 1), PL_KIND[q.kind].lod1); arc_mesh_set_lod(m, 2, pl_build(&q, 2), PL_KIND[q.kind].lod2); arc_mesh_set_lod_fade(m, true); return m;
 }
 void arc_plant_destroy(arc_mesh m) {
     if (!mesh_ok(m)) return;
