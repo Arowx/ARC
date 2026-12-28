@@ -14,7 +14,7 @@
 #include <math.h>
 
 typedef struct {
-    int sun, slices; float soft; int lamps, shadow_lamps; bool linear, haze, water, occlude, cull_off, relief, sky, rain;
+    int sun, slices; float soft; int lamps, shadow_lamps; bool linear, haze, water, occlude, cull_off, relief, sky, rain, plants;
     float ssao; bool bloom, fxaa, taa;
     int props, copies, people, particles, bodies, sprites;
 } look;
@@ -34,6 +34,7 @@ static const bench_case CASES[] = {
     { "light", "relief on every house", { .relief = true } },
     { "scene", "sky with clouds", { .sky = true } },
     { "scene", "rain: drops, wet ground, puddles", { .rain = true } },
+    { "scene", "a meadow: grass, trees, wind", { .plants = true } },
     { "light", "64 lamps", { .lamps = 64 } },
     { "light", "4 lamps with shadows", { .shadow_lamps = 4 } },
     { "light", "linear light", { .linear = true } },
@@ -141,6 +142,10 @@ static void draw_town(const look *k, float t, float spin) {
     if (k->bodies) for (int i = 0; i < k->bodies; i++) arc_draw_mesh(box, arc_m4_mul(arc_physics_matrix(phys, body[i]), arc_m4_scale(arc_v3_make(0.6f, 0.6f, 0.6f))), 0xC09060);
     if (k->water) { arc_water w = arc_water_default(); w.level = 0.12f; arc_draw_water(&w); }
     if (k->particles) arc_draw_particles();
+    if (k->plants) {   /* 0.10.78 */
+        static arc_flora meadow; if (!meadow.id) { static float flat[65 * 65]; arc_texture l = arc_texture_create(1, 1, (const uint8_t[4]){ 90, 120, 60, 255 }, false); meadow = arc_flora_create(arc_terrain_create(&(arc_terrain_desc){ .heights = flat, .samples_x = 65, .samples_z = 65, .size_x = 160, .size_z = 160, .origin = { -80, 0.05f, -80 }, .layers = { l }, .layer_count = 1 }), &(arc_flora_desc){ .kind = ARC_FLORA_MEADOW, .layer = -1, .seed = 1 }); }
+        arc_flora_draw(meadow);
+    }
     if (k->rain) { static arc_weather w; w.now = arc_weather_preset(ARC_WEATHER_STORM); w.now.lightning = 0; w.wet = 1; w.volume = -1; w.time += 1.0 / 60; arc_weather_draw(&w, NULL); }   /* 0.10.77 */
 }
 static int by_size(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }

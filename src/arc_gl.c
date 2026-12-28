@@ -129,6 +129,7 @@ static const char *MESH_VS =
     "  return mat4(r0.x, r1.x, r2.x, 0.0, r0.y, r1.y, r2.y, 0.0, r0.z, r1.z, r2.z, 0.0, r0.w, r1.w, r2.w, 1.0);\n"
     "}\n"
     "#ifdef ARC_USER\nflat out vec3 v_org;\n#endif\n"
+    "uniform vec4 wds[10];\n" ARC__SWAY_SRC   /* 0.10.78 */
     "/*USER*/"   /* 0.10.52 a custom shader's text goes in here (see gl_user_program) */
     "void main() {\n"
     "  vec4 p = vec4(a_pos, 1.0); vec3 n = a_nrm;\n"
@@ -140,6 +141,7 @@ static const char *MESH_VS =
     "  }\n"
     "  mat4 M = mat4(i_m0, i_m1, i_m2, i_m3);\n"
     "  vec4 wp = M * p;\n"
+    "  if (i_ext.y > 0.0 && i_ext.y < 0.5) wp.xyz += sway(wp.xyz, i_m3.xyz, p.y, length(i_m1.xyz), i_ext.x, i_ext.y, a_col.a);\n"   /* 0.10.78 */
     "  v_wp = wp.xyz; v_n = mat3(M) * n; v_col = a_col; v_uv = vec2((1.0 + i_uvx.x) * a_uv.x + i_uvx.y * a_uv.y, i_uvx.z * a_uv.x + (1.0 + i_uvx.w) * a_uv.y) + i_fx1.xy; v_tint = vec4(i_tint.rgb * (vec3(1.0) + u_btm.rgb), i_tint.a); v_par = i_par; v_ext = i_ext;\n"
     "  v_op = p.xyz; v_fx0 = i_fx0; v_fx1 = i_fx1;\n"
     "  v_bp = a_pos; v_pm = 1.0;\n"   /* 0.10.1 the bind pose; whether the strongest joint's part takes the pattern */
@@ -816,9 +818,9 @@ static const char *QUAD_FS =
 typedef struct { GLuint vao, vbo, ibo, sbo; int icount; } gl_mesh;
 static struct {
     GLuint mesh_prog, line_prog, quad_prog;
-    union { struct { GLint u_amb, u_bones, u_btm, u_clip, u_cp, u_cut0, u_cut1, u_cut2, u_cut3, u_cvp, u_dtex, u_em, u_emap, u_env_bot, u_env_hor, u_env_top, u_etex, u_eye, u_fc, u_flip, u_fog, u_glow, u_ivp, u_layers, u_lc, u_ld, u_lg, u_lgrid, u_lsh, u_lshadow, u_ltile, u_m0, u_m1, u_m2, u_m3, u_m4, u_m5, u_m6, u_mflip, u_mtex, u_nlt, u_ntex, u_opaque, u_otex, u_paint, u_paint3, u_pat_fs, u_pat_vs, u_pjm, u_ptex, u_ramt, u_rim, u_rpar, u_rtex, u_sdepth, u_sh, u_shadow, u_shc, u_soft, u_spl, u_spl2, u_svp, u_tex, u_time, u_vp, u_wm0, u_wm1, u_wmask, u_us, u_wx, u_hz0, u_mb; }; GLint locs[72]; };   /* the mesh program's uniforms, together: a custom shader's program has its own (0.10.52) */
-    struct { GLuint prog, sprog; int ver; GLint locs[72], s_vp, s_flip, s_bones, s_tex, s_us; } ush[ARC__MAX_SHADERS]; int ush_now;   /* 0.10.52 custom shaders' programs, and which one is in use (0: ARC's own) */
-    GLint locs0[72]; const arc__pass *up; float uflip; bool uopaque, usoft; float usoft4[4];   /* what gl_mesh_uniforms was last given */
+    union { struct { GLint u_amb, u_bones, u_btm, u_clip, u_cp, u_cut0, u_cut1, u_cut2, u_cut3, u_cvp, u_dtex, u_em, u_emap, u_env_bot, u_env_hor, u_env_top, u_etex, u_eye, u_fc, u_flip, u_fog, u_glow, u_ivp, u_layers, u_lc, u_ld, u_lg, u_lgrid, u_lsh, u_lshadow, u_ltile, u_m0, u_m1, u_m2, u_m3, u_m4, u_m5, u_m6, u_mflip, u_mtex, u_nlt, u_ntex, u_opaque, u_otex, u_paint, u_paint3, u_pat_fs, u_pat_vs, u_pjm, u_ptex, u_ramt, u_rim, u_rpar, u_rtex, u_sdepth, u_sh, u_shadow, u_shc, u_soft, u_spl, u_spl2, u_svp, u_tex, u_time, u_vp, u_wm0, u_wm1, u_wmask, u_us, u_wds, u_wx, u_hz0, u_mb; }; GLint locs[80]; };   /* the mesh program's uniforms, together: a custom shader's program has its own (0.10.52) */
+    struct { GLuint prog, sprog; int ver; GLint locs[80], s_vp, s_flip, s_bones, s_tex, s_us, s_wds; } ush[ARC__MAX_SHADERS]; int ush_now;   /* 0.10.52 custom shaders' programs, and which one is in use (0: ARC's own) */
+    GLint locs0[80]; const arc__pass *up; float uflip; bool uopaque, usoft; float usoft4[4];   /* what gl_mesh_uniforms was last given */
     GLuint soft_tex, soft_fbo; int soft_w, soft_h; GLenum soft_fmt; int soft_win;   /* 0.7 soft particles; soft_win: */
                                                                                                                   /* the window's format (index + 1, -1 = none) */
     GLuint dummy_arr; bool cut_on; float cut2[4]; 
@@ -839,7 +841,7 @@ static struct {
     int msaa; GLuint ms_fbo, ms_color, ms_depth; int ms_w, ms_h;   /* multisampled screen, resolved into the window */
     /* shadows */
     GLuint shadow_prog, shadow_tex, shadow_fbo, shadow_dummy; int shadow_res;
-    GLint us_vp, us_flip, us_bones, us_tex;
+    GLint us_vp, us_flip, us_bones, us_tex, us_wds;
     /* post-processing: the screen's 3D in HDR (optionally multisampled, resolved), bloom levels */
     GLuint down_prog, up_prog, comp_prog, post_vao, sky_prog, water_prog; GLint uw[20], uw_wm1, uw_ft, uw_st;   /* uw: 0.10.37 water uniforms */
     GLint uk_ivp, uk_top, uk_hor, uk_bot, uk_dy;
@@ -1079,7 +1081,7 @@ static void gl_mesh_locs(GLuint p) {   /* into GL.locs */
     GL.u_svp = glGetUniformLocation(p, "u_svp");
     GL.u_sh = glGetUniformLocation(p, "u_sh");
     GL.u_shadow = glGetUniformLocation(p, "u_shadow");
-    GL.u_pat_vs = GL.u_pat_fs; GL.u_us = glGetUniformLocation(p, "u_us"); GL.u_hz0 = glGetUniformLocation(p, "u_hz0"); GL.u_wx = glGetUniformLocation(p, "wxs");
+    GL.u_pat_vs = GL.u_pat_fs; GL.u_us = glGetUniformLocation(p, "u_us"); GL.u_hz0 = glGetUniformLocation(p, "u_hz0"); GL.u_wx = glGetUniformLocation(p, "wxs"); GL.u_wds = glGetUniformLocation(p, "wds");
 }
 static bool gl_init(void) {
     if (!ARC_GL_LOAD()) return false;
@@ -1136,7 +1138,7 @@ static bool gl_init(void) {
     { const char *d = g_gl_defs; g_gl_defs = ""; GL.shadow_prog = gl_program(MESH_VS, SHADOW_FS); g_gl_defs = d; }   /* shadow maps stay standard */
     if (GL.shadow_prog) {
         GL.us_vp = glGetUniformLocation(GL.shadow_prog, "u_vp"); GL.us_flip = glGetUniformLocation(GL.shadow_prog, "u_flip");
-        GL.us_bones = glGetUniformLocation(GL.shadow_prog, "u_bones"); GL.us_tex = glGetUniformLocation(GL.shadow_prog, "u_tex");
+        GL.us_wds = glGetUniformLocation(GL.shadow_prog, "wds"); GL.us_bones = glGetUniformLocation(GL.shadow_prog, "u_bones"); GL.us_tex = glGetUniformLocation(GL.shadow_prog, "u_tex");
     }
     GL.shadow_dummy = gl_depth_tex(1);
     GL.down_prog = gl_program(POST_VS, DOWN_FS); GL.up_prog = gl_program(POST_VS, UP_FS); GL.comp_prog = gl_program(POST_VS, COMP_FS);
@@ -1350,7 +1352,7 @@ static bool gl_user_ready(uint32_t id, const arc__shader_rec *S) {
     gl_mesh_locs(GL.ush[id].prog); memcpy(GL.ush[id].locs, GL.locs, sizeof keep); memcpy(GL.locs, keep, sizeof keep);
     if (S->has_vertex && (GL.ush[id].sprog = gl_user_program(S, NULL, "")) != 0) {
         GLuint q = GL.ush[id].sprog; GL.ush[id].s_vp = glGetUniformLocation(q, "u_vp"); GL.ush[id].s_flip = glGetUniformLocation(q, "u_flip");
-        GL.ush[id].s_bones = glGetUniformLocation(q, "u_bones"); GL.ush[id].s_tex = glGetUniformLocation(q, "u_tex"); GL.ush[id].s_us = glGetUniformLocation(q, "u_us");
+        GL.ush[id].s_wds = glGetUniformLocation(q, "wds"); GL.ush[id].s_bones = glGetUniformLocation(q, "u_bones"); GL.ush[id].s_tex = glGetUniformLocation(q, "u_tex"); GL.ush[id].s_us = glGetUniformLocation(q, "u_us");
     }
     return true;
 }
@@ -1419,7 +1421,7 @@ static void gl_mesh_uniforms_to(const arc__pass *P, float flip, bool opaque, boo
     glUniform1f(GL.u_opaque, opaque ? (GL.share ? 2.0f : 1.0f) : 0.0f);
     glUniform1i(GL.u_tex, 0); glUniform1i(GL.u_bones, 1); glUniform1i(GL.u_shadow, 2);
     glUniform1i(GL.u_ntex, 3); glUniform1i(GL.u_otex, 4); glUniform1i(GL.u_etex, 5); glUniform1i(GL.u_dtex, 7); glUniform1i(GL.u_mtex, 8);
-    glUniform1f(GL.u_time, P->time); glUniform4fv(GL.u_hz0, 1, P->hz); glUniform4fv(GL.u_wx, P->wx[0] + P->wx[1] > 0 ? 2 + 2 * (int)P->wx[3] : 1, P->wx);
+    glUniform1f(GL.u_time, P->time); glUniform4fv(GL.u_wds, 2 + (int)P->wds[3], P->wds); glUniform4fv(GL.u_hz0, 1, P->hz); glUniform4fv(GL.u_wx, P->wx[0] + P->wx[1] > 0 ? 2 + 2 * (int)P->wx[3] : 1, P->wx);
     {   /* 0.9.9 world mask (unit 16) and cutaway */
         bool wm = P->wm[7] > 0.5f && P->wmask && GL.tex[P->wmask];
         float w0[4] = { P->wm[0], P->wm[1], P->wm[2], P->wm[3] }, w1[4] = { P->wm[4], P->wm[5], P->wm[6], wm ? 1.0f : 0.0f };
@@ -1475,7 +1477,7 @@ static void gl_mesh_uniforms_to(const arc__pass *P, float flip, bool opaque, boo
 static void gl_shadow_use(const arc__frame_data *f, const arc__pass *P, const arc__mesh_batch *mb, const float *vp, uint32_t *now) {
     const arc__shader_rec *S; const arc__shad *sd = mb && mb->shd ? gl_shad(f, mb, &S) : NULL; uint32_t id = sd && GL.ush[sd->shader].sprog ? sd->shader : 0;
     if (id != *now) { *now = id; glUseProgram(id ? GL.ush[id].sprog : GL.shadow_prog);
-        if (id) { glUniform1f(GL.ush[id].s_flip, 1.0f); glUniform1i(GL.ush[id].s_tex, 0); glUniform1i(GL.ush[id].s_bones, 1); glUniformMatrix4fv(GL.ush[id].s_vp, 1, GL_FALSE, vp); } }
+        if (id) { glUniform4fv(GL.ush[id].s_wds, 2 + (int)P->wds[3], P->wds); glUniform1f(GL.ush[id].s_flip, 1.0f); glUniform1i(GL.ush[id].s_tex, 0); glUniform1i(GL.ush[id].s_bones, 1); glUniformMatrix4fv(GL.ush[id].s_vp, 1, GL_FALSE, vp); } }
     if (id) { float us[44]; arc__sh_uniforms(S, sd->args, P, true, us); glUniform4fv(GL.ush[id].s_us, 11, us); }
 }
 /* the light's view of the pass's solid meshes into the shadow map (both faces; cut-out alpha respected) */
@@ -1497,6 +1499,7 @@ static void gl_shadow_pass(const arc__frame_data *f, const arc__pass *P) {
     glDisable(GL_SCISSOR_TEST); glDepthMask(GL_TRUE); glClear(GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS); glDisable(GL_CULL_FACE); glDisable(GL_BLEND);
     glUseProgram(GL.shadow_prog);
+    glUniform4fv(GL.us_wds, 2 + (int)P->wds[3], P->wds);
     glUniform1f(GL.us_flip, 1.0f); glUniform1i(GL.us_tex, 0); glUniform1i(GL.us_bones, 1);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, GL.bone_tex); glActiveTexture(GL_TEXTURE0);
     for (int ci = 0; ci < (P->shadow_n > 1 ? P->shadow_n : 1); ci++) {
@@ -1542,6 +1545,7 @@ static void gl_lshadow_pass(const arc__frame_data *f, const arc__pass *P) {
     glDisable(GL_SCISSOR_TEST); glDepthMask(GL_TRUE); glClear(GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS); glDisable(GL_CULL_FACE); glDisable(GL_BLEND);
     glUseProgram(GL.shadow_prog);
+    glUniform4fv(GL.us_wds, 2 + (int)P->wds[3], P->wds);
     glUniform1f(GL.us_flip, 1.0f); glUniform1i(GL.us_tex, 0); glUniform1i(GL.us_bones, 1);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, GL.bone_tex); glActiveTexture(GL_TEXTURE0);
     for (int sl = 0; sl < P->lsh_n; sl++) for (int fi = 0; fi < f->lsh_faces[sl]; fi++) {

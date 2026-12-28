@@ -4,7 +4,7 @@
 #include "arc_internal.h"
 
 #define TER_MAX 8
-#define SCT_MAX 32
+#define SCT_MAX 96
 typedef struct { arc_mesh lv[3]; int nlv; int x0, z0, x1, z1; float ylo, yhi; } ter_chunk;   /* sample range x0..x1, z0..z1 (inclusive); its heights (0.9.7 culling) */
 typedef struct {
     bool used; int sx, sz; float size_x, size_z, dx, dz; arc_v3 org;
@@ -412,6 +412,7 @@ static void sct_build(sct_rec *S) {
     S->m = NULL; S->tint = NULL; S->cstart = NULL; S->clo = S->chi = NULL; S->n = 0;
     ter_rec *T = &ter_pool[S->ter - 1]; if (!T->used) return;
     const arc_scatter_desc *d = &S->d;
+    float clump = 1.0f / (d->clump_size > 0 ? d->clump_size : 25);
     float cell = 1.0f / sqrtf(d->density);
     int nx = (int)ceilf(T->size_x / cell), nz = (int)ceilf(T->size_z / cell);
     if ((long long)nx * nz > 16000000LL) { arc_log("arc_scatter: density %.3g over this terrain is more than 16 million cells; lowered", d->density); cell = sqrtf(T->size_x * T->size_z / 16000000.0f); nx = (int)ceilf(T->size_x / cell); nz = (int)ceilf(T->size_z / cell); }
@@ -422,6 +423,12 @@ static void sct_build(sct_rec *S) {
     for (int iz = 0; iz < nz; iz++) for (int ix = 0; ix < nx; ix++) {
         float x = T->org.x + ((float)ix + sct_rnd(d->seed, ix, iz, 0)) * cell, z = T->org.z + ((float)iz + sct_rnd(d->seed, ix, iz, 1)) * cell;
         if (x > T->org.x + T->size_x || z > T->org.z + T->size_z) continue;
+        if (d->clump > 0) {   /* 0.10.78 groups: a slow noise says how full it is here */
+            float u = clump, g = arc_noise_fbm2(x * u, z * u, 2, d->clump_seed ? d->clump_seed : d->seed + 77), full = arc_clampf((g - 0.42f) * 7, 0, 1);
+            if (sct_rnd(d->seed, ix, iz, 6) > 1 - d->clump + d->clump * full) continue;
+        }
+        bool off = false; for (int q = 0; q < d->keep_off_count && q < 16 && !off; q++) { float ex = x - d->keep_off[q].x, ez = z - d->keep_off[q].z; off = ex * ex + ez * ez < d->keep_off[q].y * d->keep_off[q].y; }
+        if (off) continue;
         arc_v3 nn = ter_normal(T, x, z); if (nn.y < cosmax) continue;
         float h = ter_height(T, x, z);
         if ((d->height_min != 0 || d->height_max != 0) && (h < d->height_min || h > d->height_max)) continue;

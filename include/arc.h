@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.77"
-#define ARC_VERSION_NUM 1077  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.78"
+#define ARC_VERSION_NUM 1078  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_PLANTS         1078  /* arc_set_wind, arc_mesh_set_sway, arc_push_plants, arc_plant_make, arc_flora_* */
 #define ARC_HAS_WEATHER        1077  /* arc_weather_*, arc_set_wet_snow, arc_mesh_set_weather */
 #define ARC_HAS_DAY            1076  /* arc_set_day: sky and time of day */
 #define ARC_HAS_OPEN_URL       1073  /* arc_open_url */
@@ -1079,6 +1080,15 @@ typedef struct { uint32_t id; } arc_terrain;
    mirrors; kept until changed. arc_weather_draw does this for you. Not on see-through and unlit meshes; animated ones get wet but not white. */
 ARC_API void arc_set_wet_snow(float wet, float snow);
 ARC_API void arc_mesh_set_weather(arc_mesh m, bool on);   /* false: this mesh stays dry (indoor levels, things under a roof, a held gun) */
+/* 0.10.78 wind: plants (arc_plant_make, arc_flora) and any mesh told to sway bend with it, in gusts that travel over the ground, shadows too.
+   arc_weather_draw sets it from its own wind; without weather call arc_set_wind when it changes (until then a light breeze blows). */
+ARC_API void   arc_set_wind(float turn, float speed);     /* where it blows to, degrees: 0 = +x, 90 = +z; metres a second: 0 still, 2 a breeze, 12 a storm */
+ARC_API arc_v3 arc_wind(void);                            /* metres a second: drift smoke, flags and leaves with it */
+/* A mesh of your own that sways: an upright one standing on its origin (y = 0). lean: how far a storm moves its top, as a share of its height
+   (grass 0.5, bush 0.15, tree 0.06); flutter: small quick movement (leaves 0.01), not on vertices whose colour has an alpha of 0.75 or less (trunks);
+   pushed: arc_push_plants bends it. All 0 = still. LOD meshes need it too. Not in static batches, arc_draw_instances and skinned meshes. */
+ARC_API void   arc_mesh_set_sway(arc_mesh m, float lean, float flutter, bool pushed);
+ARC_API void   arc_push_plants(arc_v3 at, float radius);  /* from draw(), up to 8 a frame: grass and bushes bend away from here (a player's feet, a landing craft) */
 /* 0.10.77 weather: clouds, rain with splashes, snow, wind, fog, lightning with thunder, the sounds, wet and white ground.
        static arc_weather w;                                        // all 0: a clear day
        arc_weather_change(&w, ARC_WEATHER_STORM, 20);               // turns into a storm over 20 seconds (0 = at once)
@@ -3445,6 +3455,10 @@ typedef struct {
     uint32_t tint, tint2;       /* each copy a random mix of the two (0 = white) */
     float draw_distance;        /* copies further from the camera are not drawn; they shrink away over the last 15% (0 = 60) */
     uint32_t seed;
+    float clump;                /* 0.10.78: 0 = spread evenly .. 1 = in groups with bare ground between them (density is then that of a group's middle) */
+    float clump_size;           /* metres from group to group, about (0 = 25) */
+    uint32_t clump_seed;        /* scatters with the same one share their groups (ferns under the trees) */
+    arc_v3 keep_off[16]; int keep_off_count;   /* 0.10.78: circles without copies: x, radius (in y!), z */
 } arc_scatter_desc;
 ARC_API arc_scatter arc_scatter_create(arc_terrain t, const arc_scatter_desc *d);
 ARC_API void   arc_scatter_destroy(arc_scatter s);
@@ -3453,6 +3467,47 @@ ARC_API void   arc_scatter_draw(arc_scatter s);         /* from draw(): copies i
 ARC_API int    arc_scatter_count(arc_scatter s);        /* copies placed (drawn or not) */
 ARC_API arc_m4 arc_scatter_matrix(arc_scatter s, int i);   /* copy i's model matrix (0 .. count - 1): obstacles, picking */
 ARC_API int    arc_scatter_drawn(arc_scatter s);        /* copies the last arc_scatter_draw drew */
+
+/* 0.10.78 plants made by ARC: no files needed. Each is one mesh with its picture, two simpler versions for further away (arc_mesh_set_lod)
+   and its movement in the wind (arc_set_wind). Different seeds give different trees of a kind: three or four are enough for a wood.
+       arc_mesh oak = arc_plant_make(&(arc_plant_desc){ .kind = ARC_PLANT_BROADLEAF, .seed = 3 });      // init
+       arc_draw_mesh(oak, arc_m4_trs_y(pos, yaw, arc_v3_make(1, 1, 1)), 0xFFFFFF);                     // draw; it stands on pos
+   Or use it as any mesh in arc_scatter, with instanced drawing or a level. */
+typedef enum { ARC_PLANT_GRASS, ARC_PLANT_FLOWERS, ARC_PLANT_REEDS, ARC_PLANT_FERN, ARC_PLANT_BUSH, ARC_PLANT_BROADLEAF, ARC_PLANT_BIRCH,
+               ARC_PLANT_CONIFER, ARC_PLANT_PALM, ARC_PLANT_DEADWOOD, ARC_PLANT_COUNT } arc_plant_kind;
+typedef struct {
+    arc_plant_kind kind;
+    uint32_t seed;
+    float height;                          /* metres; 0 = usual for its kind (grass 0.45, bush 1.3, broadleaf 8, conifer 11 ...) */
+    float fullness;                        /* how much leaf: 0 = 1; 0.5 thin, 1.5 dense (more triangles) */
+    uint32_t leaf, leaf2, bark, flower;    /* colours; 0 = usual. Leaves run from leaf (low, inside) to leaf2 (tips): 0x8A3A10, 0xE08A20 for autumn */
+} arc_plant_desc;
+ARC_API arc_mesh arc_plant_make(const arc_plant_desc *d);
+ARC_API void     arc_plant_destroy(arc_mesh m);           /* with its simpler versions (arc_mesh_destroy leaves those) */
+/* 0.10.78 a whole landscape's plants in one call: trees in groups with clearings, bushes and ferns between them, grass and flowers, reeds along water.
+       arc_flora wood = arc_flora_create(ter, &(arc_flora_desc){ .kind = ARC_FLORA_WOODLAND, .seed = 1, .water = true, .water_y = 0.6f });   // init
+       arc_flora_draw(wood);                                                                                  // draw(), with the terrain
+   Trees and how thick their trunks are, to walk into or hide behind: for (i < arc_flora_tree_count(wood)) arc_flora_tree(wood, i). */
+typedef enum { ARC_FLORA_MEADOW, ARC_FLORA_WOODLAND, ARC_FLORA_PINEWOOD, ARC_FLORA_TROPICAL, ARC_FLORA_DRY, ARC_FLORA_COUNT } arc_flora_kind;
+typedef struct {
+    arc_flora_kind kind;
+    uint32_t seed;
+    int   layer;                           /* grows on this terrain layer (0: the first); -1 = any */
+    float trees, bushes, grass;            /* how many of each: 0 = 1; 2 = twice; -1 = none */
+    float distance;                        /* how far grass is drawn, metres; 0 = 55 (bushes 2.5 times, trees 6 times that) */
+    bool  water; float water_y;            /* nothing grows below this; reeds at its edge */
+    float height_max;                      /* no trees above this; 0 = no limit */
+    arc_v3 keep_off[16]; int keep_off_count;   /* circles without plants: x, radius (in y!), z: houses, roads, the start */
+} arc_flora_desc;
+typedef struct { uint32_t id; } arc_flora;
+typedef struct { arc_v3 pos; float radius, height; } arc_flora_trunk;
+ARC_API arc_flora arc_flora_create(arc_terrain t, const arc_flora_desc *d);
+ARC_API void   arc_flora_destroy(arc_flora f);
+ARC_API void   arc_flora_rebuild(arc_flora f);            /* after the terrain changed */
+ARC_API void   arc_flora_draw(arc_flora f);
+ARC_API int    arc_flora_tree_count(arc_flora f);
+ARC_API arc_flora_trunk arc_flora_tree(arc_flora f, int i);
+ARC_API int    arc_flora_count(arc_flora f);              /* all its plants (drawn or not) */
 
 /* ======================================================================== */
 /* Flow fields and crowds (0.10.35): one field per goal, hundreds of units  */

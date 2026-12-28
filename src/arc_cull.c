@@ -59,7 +59,12 @@ static void oc_joint_boxes(arc__mesh_rec *m) {
 }
 static bool oc_box(const arc__instance *in, uint32_t mesh, bool shaded, arc_v3 *lo, arc_v3 *hi) {   /* in the model's space; false: not known, always drawn */
     arc__mesh_rec *m = &arc__meshes[mesh]; if (shaded || m->shader || in->fx[3] > 0) return false;   /* (a vertex shader moves it, an outline hull is pushed out) */
-    if (in->extra[1] <= 0 || !m->skin) { *lo = m->lo; *hi = m->hi; return true; }
+    if (in->extra[1] <= 0 || !m->skin) {
+        *lo = m->lo; *hi = m->hi; if (in->extra[1] <= 0 || in->extra[1] >= 0.5f) return true;
+        float h = arc_maxf(hi->y, 0), e = 2.3f * R.wds[2] * fabsf(in->extra[0]) * h * h + in->extra[1] * h * (0.15f + R.wds[2]) + (in->extra[0] < 0 && R.wds[3] > 0 ? 1.1f * h : 0);   /* 0.10.78: as far as ARC__SWAY_SRC can move it */
+        const float *q = in->model; float up = sqrtf(q[4] * q[4] + q[5] * q[5] + q[6] * q[6]), side = arc_minf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2], q[8] * q[8] + q[9] * q[9] + q[10] * q[10]); e *= arc_maxf(up / arc_maxf(sqrtf(side), 1e-6f), 1);
+        lo->x -= e; lo->z -= e; hi->x += e; hi->z += e; lo->y -= e; hi->y += e * 0.6f; return true;
+    }
     oc_joint_boxes(m); if (!m->jbox) return false;
     int base = (int)in->extra[0]; float a[3] = { 1e30f, 1e30f, 1e30f }, b[3] = { -1e30f, -1e30f, -1e30f }; if (base < 0 || base + m->joints > R.bone_count) return false;
     for (int j = 0; j < m->joints; j++) {
