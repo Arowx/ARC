@@ -588,6 +588,19 @@ frame `arc_ragdoll_pose` gives the pose to draw the skinned mesh with. `arc_ragd
 skeleton (draw it with `arc_ragdoll_draw`). Keep the `arc_ragdoll` struct in the game state next to the physics save;
 put a part's position (`arc_physics_pos(phys, G.rag.body[ARC_RAG_HEAD])`) in `dump()`.
 
+## Sky and time of day (0.10.76)
+
+Outdoors, instead of `arc_set_sky` + `arc_set_light` + `arc_set_fog_exp`:
+
+    static arc_day day = { .hour = 8, .clouds = 0.4f, .fog = 0.003f };
+    day.hour += arc_dt() * 24 / 600;      // tick: a day in ten minutes (keep it in the game's state)
+    arc_set_day(&day);                    // draw, after arc_set_camera
+    float lamps = arc_day_now(&day).night;   // 0 .. 1: street lamps, lit windows (arc_light_point intensity, emissive)
+
+Anything set after it wins. Shadows still need `arc_set_shadows`; `arc_set_linear_light(true)` and arc_post `.bloom` with `.tonemap` suit it. Too dark to play
+at night: `.night = 2`. Darken `arc_water`'s own colours by `night` too. For looks only: don't decide game rules by its colours in online games, use the hour.
+`build.bat day` is a full example; checks: `expect frame.day.night == 1`.
+
 ## Textures with depth: parallax mapping (0.10.71)
 
 For brick, cobbles, planks, plates, cracked ground, anything seen close and at a slant. A height map is grey: white = the surface, black = deepest.

@@ -42,7 +42,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Colours, meshes and materials](api/graphics-meshes.md) - 58 names
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
-- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 69 names
+- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 73 names
 - [Drawing meshes and mesh styles](api/graphics-drawing.md) - 46 names
 - [Skeletal animation](api/graphics-animation.md) - 56 names
 - [Particles, trails, decals and stamps](api/graphics-effects.md) - 34 names
@@ -400,6 +400,10 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_set_sky` - below the horizon = horizon
 - `arc_set_sky_ex`
 - `arc_sky_off`
+- `arc_day` _(type)_ - 0.10.76 a whole sky from the time of day: sun, moon, stars, drifting clouds, and the ligh…
+- `arc_day_look` _(type)_
+- `arc_set_day`
+- `arc_day_now` - the same numbers without setting anything
 - `arc_draw_billboard` - tex {0} = a soft round dot
 - `arc_draw_billboard_ex`
 - `arc_draw_billboard_text` - text: height = one line (world units, or pixels with ARC_BB_PIXELS).

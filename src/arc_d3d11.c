@@ -400,9 +400,11 @@ static const char *HLSL =
     /* post-processing: full-screen triangle; uv (0,0) = top left */
     "struct VP { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n"
     "VP vs_post(uint id : SV_VertexID) { VP o; float2 p = float2((id << 1) & 2, id & 2); o.uv = float2(p.x, 1.0 - p.y); o.pos = float4(p * 2.0 - 1.0, 0.0, 1.0); return o; }\n"
+    ARC__HAZE_NAMES "#define dy ta_k\n#define DY_LOOP [loop]\n" ARC__DAY_SRC "#undef dy\n" ARC__HAZE_UNDEF   /* 0.10.76 arc_set_day (its numbers where taa's blocks go) */
     "float4 ps_sky(VP i) : SV_Target {\n"   /* the same gradient as the soft renderer's sky_fill */
     "  float2 n = float2(i.uv.x * 2.0 - 1.0, 1.0 - i.uv.y * 2.0); float4 a = mul(sivp, float4(n, -1.0, 1.0)), b = mul(sivp, float4(n, 1.0, 1.0));\n"
     "  float3 d = b.xyz / b.w - a.xyz / a.w; float t = d.y / length(d);\n"
+    "  if (stop.w > 1.5) return float4(day_sky(normalize(d), stop.rgb, shor.rgb, sbot.rgb, int2(i.pos.xy)), 1.0);\n"
     "  return float4(lerp(shor.rgb, t >= 0.0 ? stop.rgb : sbot.rgb, min(abs(t), 1.0)), 1.0);\n"
     "}\n"
     /* 0.10.37 water (arc_draw_water): the soft renderer's water_px line for line. The depth so far on t9 (the soft-particle
@@ -1844,6 +1846,7 @@ static void d3d_render(const arc__frame_data *f) {
                 if (SUCCEEDED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)D.cb_post, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
                     float *o = (float *)m.pData; memset(o, 0, 160);   /* pa, pb, sivp, stop, shor, sbot, pc */
                     memcpy(o + 8, P->sky_ivp, 64); memcpy(o + 24, P->sky, 12); memcpy(o + 28, P->sky + 4, 12); memcpy(o + 32, P->sky + 8, 12);
+                    o[27] = 1 + P->day[ARC__DAY_N * 4]; memcpy(o + 92, P->day, sizeof(float) * 4 * ARC__DAY_N);
                     ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)D.cb_post, 0);
                 }
                 ID3D11DeviceContext_IASetInputLayout(c, NULL); ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

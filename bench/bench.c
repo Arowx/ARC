@@ -14,7 +14,7 @@
 #include <math.h>
 
 typedef struct {
-    int sun, slices; float soft; int lamps, shadow_lamps; bool linear, haze, water, occlude, cull_off, relief;
+    int sun, slices; float soft; int lamps, shadow_lamps; bool linear, haze, water, occlude, cull_off, relief, sky;
     float ssao; bool bloom, fxaa, taa;
     int props, copies, people, particles, bodies, sprites;
 } look;
@@ -32,6 +32,7 @@ static const bench_case CASES[] = {
     { "light", "sun shadow, 3 slices", { .sun = 1, .slices = 3 } },
     { "light", "sun shadow, 3 slices, soft", { .sun = 1, .slices = 3, .soft = 1 } },
     { "light", "relief on every house", { .relief = true } },
+    { "scene", "sky with clouds", { .sky = true } },
     { "light", "64 lamps", { .lamps = 64 } },
     { "light", "4 lamps with shadows", { .shadow_lamps = 4 } },
     { "light", "linear light", { .linear = true } },
@@ -126,7 +127,9 @@ static void set_look(const look *k) {
 }
 static void draw_town(const look *k, float t, float spin) {
     arc_camera c = { { 14 * sinf(t * 1.2f), 3.2f + 1.5f * sinf(t * 2), -14 + 6 * t }, { 4 * sinf(t * 2.2f), 2.4f, 14 }, { 0, 1, 0 }, 1.0f, 0, 0.1f, 220 };
-    arc_set_camera(&c); arc_set_light(arc_v3_make(0.5f, 0.9f, -0.35f), 0xFFF4E0, 0x5A6478);
+    arc_set_camera(&c);
+    if (k->sky) arc_set_day(&(arc_day){ .hour = 15, .clouds = 0.6f }); else arc_sky_off();   /* 0.10.76 (the light stays the same) */
+    arc_set_light(arc_v3_make(0.5f, 0.9f, -0.35f), 0xFFF4E0, 0x5A6478);
     arc_set_shadows(arc_v3_make(0, 0, 4), k->sun ? 40.0f : 0, 2048); arc_set_shadow_cascades(k->slices > 1 ? k->slices : 1, k->slices > 1 ? 90.0f : 0); arc_set_shadow_softness(k->soft);
     for (int i = 0; i < k->lamps + k->shadow_lamps; i++) { arc_v3 at = arc_v3_make((float)(i % 8) * 8 - 28, 2.6f, (float)(i / 8) * 8 - 8); if (i < k->shadow_lamps) at = arc_v3_make((float)i * 6 - 9, 3, 6); arc_light_point_ex(at, i & 1 ? 0xFFB060 : 0x70A0FF, 1.5f, i < k->shadow_lamps ? 14.0f : 7.0f, i < k->shadow_lamps ? ARC_LIGHT_SHADOW : 0); }
     for (int i = 0; i < nt; i++) arc_draw_mesh(town[i].m, town[i].at, town[i].c);

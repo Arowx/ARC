@@ -518,11 +518,12 @@ static const char *SHADOW_FS =
 /* post-processing: a full-screen triangle; bloom down (4 bilinear taps, bright pass on the first), up (tent), composite */
 static const char *POST_VS =
     "out vec2 v_uv; void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); v_uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
-static const char *SKY_FS =   /* the same gradient as the soft renderer's sky_fill */
-    "in vec2 v_uv; uniform mat4 u_ivp; uniform vec4 u_top, u_hor, u_bot; out vec4 o_col;\n"
+static const char *SKY_FS =   /* the same gradient as the soft renderer's sky_fill; 0.10.76 u_top.w: arc_set_day's sky */
+    "in vec2 v_uv; uniform mat4 u_ivp; uniform vec4 u_top, u_hor, u_bot; uniform vec4 dy[9]; out vec4 o_col;\n#define DY_LOOP\n" ARC__DAY_SRC
     "void main() {\n"
     "  vec2 n = v_uv * 2.0 - 1.0; vec4 a = u_ivp * vec4(n, -1.0, 1.0), b = u_ivp * vec4(n, 1.0, 1.0);\n"
     "  vec3 d = b.xyz / b.w - a.xyz / a.w; float t = d.y / length(d);\n"
+    "  if (u_top.w > 1.5) { o_col = vec4(day_sky(normalize(d), u_top.rgb, u_hor.rgb, u_bot.rgb, ivec2(gl_FragCoord.xy)), 1.0); return; }\n"
     "  o_col = vec4(mix(u_hor.rgb, t >= 0.0 ? u_top.rgb : u_bot.rgb, min(abs(t), 1.0)), 1.0);\n"
     "}\n";
 /* 0.10.37 water (arc_draw_water): the soft renderer's water_px line for line; the depth drawn so far on unit 6, the
@@ -838,7 +839,7 @@ static struct {
     GLint us_vp, us_flip, us_bones, us_tex;
     /* post-processing: the screen's 3D in HDR (optionally multisampled, resolved), bloom levels */
     GLuint down_prog, up_prog, comp_prog, post_vao, sky_prog, water_prog; GLint uw[20], uw_wm1, uw_ft, uw_st;   /* uw: 0.10.37 water uniforms */
-    GLint uk_ivp, uk_top, uk_hor, uk_bot;
+    GLint uk_ivp, uk_top, uk_hor, uk_bot, uk_dy;
     GLuint haze_prog, hz_tex, hz_fbo; int hz_w, hz_h; GLint uz[16];   /* 0.10.54 haze: its program, half-size picture and uniforms */
     GLint ud_src, ud_texel, ud_thr, uu_src, uu_down, uu_texel, uc_scene, uc_bloom, uc_p0, uc_p1, uc_p2, uc_tilt, uc_ao, uc_lut, uc_p3, uc_p4, uc_res, uc_nan;
     GLuint taa_prog; GLint ut[8]; GLuint tq[4]; bool tq_on[4], tq_open; int tq_at;   /* 0.10.69: joining frames; the card's own time, a ring of queries */
@@ -1165,7 +1166,7 @@ static bool gl_init(void) {
     GL.sky_prog = gl_program(POST_VS, SKY_FS);
     if (GL.sky_prog) {
         GL.uk_ivp = glGetUniformLocation(GL.sky_prog, "u_ivp"); GL.uk_top = glGetUniformLocation(GL.sky_prog, "u_top");
-        GL.uk_hor = glGetUniformLocation(GL.sky_prog, "u_hor"); GL.uk_bot = glGetUniformLocation(GL.sky_prog, "u_bot");
+        GL.uk_hor = glGetUniformLocation(GL.sky_prog, "u_hor"); GL.uk_bot = glGetUniformLocation(GL.sky_prog, "u_bot"); GL.uk_dy = glGetUniformLocation(GL.sky_prog, "dy");
     }
 #if defined(ARC_GLES)
     GL.msaa = 0;   /* the web asks the browser for an antialiased canvas instead (plat_web.c) */
@@ -2031,7 +2032,8 @@ static void gl_render(const arc__frame_data *f) {
             if ((!P->target || P->mirror || P->vport) && P->sky[3] > 0 && GL.sky_prog) {   /* (0.10.2 viewports too) */
                 glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
                 glUseProgram(GL.sky_prog); glUniformMatrix4fv(GL.uk_ivp, 1, GL_FALSE, P->sky_ivp);
-                glUniform4fv(GL.uk_top, 1, P->sky); glUniform4fv(GL.uk_hor, 1, P->sky + 4); glUniform4fv(GL.uk_bot, 1, P->sky + 8);
+                float tw[4] = { P->sky[0], P->sky[1], P->sky[2], 1 + P->day[ARC__DAY_N * 4] }; if (tw[3] > 1) glUniform4fv(GL.uk_dy, ARC__DAY_N, P->day);
+                glUniform4fv(GL.uk_top, 1, tw); glUniform4fv(GL.uk_hor, 1, P->sky + 4); glUniform4fv(GL.uk_bot, 1, P->sky + 8);
                 gl_fullscreen();
             }
         }

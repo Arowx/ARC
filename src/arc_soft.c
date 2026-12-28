@@ -848,6 +848,58 @@ static void clip_raster3(v3 v0, v3 v1, v3 v2, const shade_ctx *C) {
 
 /* sky gradient (all renderers): ray = normalize(far - near) through the pixel (from the inverse view-projection);
    t = ray.y; colour = horizon + (top - horizon) * t above, horizon + (below - horizon) * -t below */
+/* 0.10.76 arc_set_day's sky: ARC__DAY_SRC in C, the reference */
+static uint32_t dy_u(int x, int y) { uint32_t h = ((uint32_t)x * 73856093u) ^ ((uint32_t)y * 19349663u); h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15; return h; }
+static float dy_h(int x, int y) { return (float)(dy_u(x, y) & 0xFFFFFFu) / 16777215.0f; }
+static float dy_mix(float a, float b, float t) { return a + (b - a) * t; }
+static float dy_vn(float x, float y) {
+    float fx = floorf(x), fy = floorf(y), u = x - fx, v = y - fy; int i = (int)fx, j = (int)fy; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+    return dy_mix(dy_mix(dy_h(i, j), dy_h(i + 1, j), u), dy_mix(dy_h(i, j + 1), dy_h(i + 1, j + 1), u), v);
+}
+static float dy_fbm(float x, float y, int n) {
+    float s = 0, a = 0.5f, w = 0;
+    for (int i = 0; i < n; i++) { s += dy_vn(x, y) * a; w += a; a *= 0.5f; float t = x * 1.6f - y * 1.2f + 17.3f; y = x * 1.2f + y * 1.6f + 5.9f; x = t; }
+    return s / w;
+}
+static float dy_ss(float a, float b, float x) { float t = arc_clampf((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+static void dy_stars(const float *dy, arc_v3 d, float o[3]) {
+    arc_v3 k = arc_v3_make(dy[32], dy[33], dy[34]); float cs = cosf(dy[30]), sn = sinf(dy[30]);
+    arc_v3 q = arc_v3_add(arc_v3_add(arc_v3_scale(d, cs), arc_v3_scale(arc_v3_cross(k, d), sn)), arc_v3_scale(k, arc_v3_dot(k, d) * (1 - cs)));
+    float ax = fabsf(q.x), ay = fabsf(q.y), az = fabsf(q.z), m, u, v; int face;
+    if (ax >= ay && ax >= az) { m = ax; u = q.y; v = q.z; face = q.x > 0 ? 0 : 1; } else if (ay >= az) { m = ay; u = q.z; v = q.x; face = q.y > 0 ? 2 : 3; } else { m = az; u = q.x; v = q.y; face = q.z > 0 ? 4 : 5; }
+    float gx = u / m * 36, gy = v / m * 36, cx = floorf(gx), cy = floorf(gy); uint32_t h = dy_u((int)cx + face * 101, (int)cy + face * 57); float mag = (float)(h & 255u) / 255.0f; o[0] = o[1] = o[2] = 0;
+    if (((h >> 8) & 255u) < 105u) {
+        float x = 0.15f + 0.7f * (float)((h >> 16) & 63u) / 63.0f, y = 0.15f + 0.7f * (float)((h >> 22) & 63u) / 63.0f, r = arc_maxf(0.0011f, dy[27] * 0.9f), ex = gx - cx - x, ey = gy - cy - y, e = sqrtf(ex * ex + ey * ey) * m / 36;
+        float b = arc_clampf(1.3f - e / r, 0, 1) * (0.12f + 0.88f * mag * mag * mag * mag) * (0.85f + 0.15f * sinf(dy[31] * 2.5f + mag * 90)), t = (float)((h >> 28) & 15u) / 15.0f;
+        o[0] = (1 - 0.3f * t) * b; o[1] = 0.93f * b; o[2] = (0.75f + 0.35f * t) * b;
+    }
+    float w = q.x * 0.48f + q.y * 0.64f + q.z * 0.6f, band = expf(-w * w * 14) * dy_ss(0.35f, 0.8f, dy_fbm((q.x * 0.8f - q.y * 0.6f + w * 0.6f) * 5, (q.z * 0.8f - q.x * 0.36f - q.y * 0.48f + w * 0.4f) * 5, 4));
+    o[0] += 0.055f * band; o[1] += 0.06f * band; o[2] += 0.085f * band;
+}
+static void day_sky(const float *dy, const float *sk, arc_v3 d, int px, int py, float col[3]) {
+    float up = arc_maxf(d.y, 0), q = 1 - arc_minf(up, 1), sky = dy_ss(-0.004f, 0.006f, d.y); arc_v3 S = arc_v3_make(dy[0], dy[1], dy[2]), M = arc_v3_make(dy[8], dy[9], dy[10]); q = q * q * q;
+    float az = arc_v3_dot(d, S) * 0.5f + 0.5f; az *= az; az = az * az * expf(-fabsf(d.y) * 5);
+    for (int i = 0; i < 3; i++) col[i] = (d.y >= 0 ? dy_mix(sk[i], sk[4 + i], q) : dy_mix(sk[4 + i], sk[8 + i], arc_minf(-d.y * 3, 1))) + dy[16 + i] * az;
+    if (dy[3] > 0 && sky > 0) { float st[3]; dy_stars(dy, d, st); for (int i = 0; i < 3; i++) col[i] += st[i] * (dy[3] * sky * arc_minf(up * 6, 1)); }
+    float pa = dy[27]; arc_v3 mv = arc_v3_sub(d, M); float e = arc_v3_len(mv), cp = cosf(dy[15]), sp = sinf(dy[15]);
+    if (e < dy[11] * 1.2f && sky > 0) {
+        arc_v3 Rt = arc_v3_norm(arc_v3_cross(arc_v3_make(0, 1, 0.001f), M)), U = arc_v3_cross(M, Rt); float vx = arc_v3_dot(mv, Rt) / dy[11], vy = arc_v3_dot(mv, U) / dy[11], z = sqrtf(arc_maxf(1 - vx * vx - vy * vy, 0));
+        float lit = dy_ss(-0.08f, 0.25f, vx * sp + z * cp), spots = 0.72f + 0.28f * dy_ss(0.3f, 0.6f, dy_fbm(vx * 2.2f + 3.7f, vy * 2.2f + 3.7f, 3)), in = arc_clampf((dy[11] - e) / pa + 0.5f, 0, 1) * sky;
+        for (int i = 0; i < 3; i++) col[i] = dy_mix(col[i], arc_maxf(col[i] * 0.9f, dy[12 + i] * (lit * spots)), in);
+    }
+    float g = 0.10f * expf(-e * 9) * sky * arc_maxf(cp * 0.5f + 0.5f, 0) * (e < dy[11] ? 0.0f : 1.0f);
+    e = arc_v3_len(arc_v3_sub(d, S)); float disc = arc_clampf((dy[7] - e) / pa + 0.5f, 0, 1), k = (disc * 3 + 0.55f * expf(-e * 14) + 0.16f * expf(-e * 3.5f)) * sky;
+    for (int i = 0; i < 3; i++) col[i] += dy[12 + i] * g + dy[4 + i] * k;
+    if (dy[19] > 0 && d.y > 0) {
+        float x = d.x / (d.y + 0.14f) * dy[23] + dy[28], y = d.z / (d.y + 0.14f) * dy[23] + dy[29], n = dy_fbm(x, y, 5) * 0.8f + dy_fbm(x * 0.31f + 40, y * 0.31f + 40, 2) * 0.2f, th = 0.84f - 0.74f * dy[19], dens = dy_ss(th, th + 0.2f, n) * dy_ss(0, 0.16f, d.y);
+        if (dens > 0) {
+            arc_v3 L = S.y > -0.08f ? S : M; float w = 0.16f / arc_maxf(L.y + 0.4f, 0.4f), n2 = dy_fbm(x + L.x * w, y + L.z * w, 3), n3 = dy_fbm(x, y, 3), lit = arc_clampf(0.62f + (n3 - n2) * 3.2f - (n - th) * 0.55f * dy[19], 0, 1);
+            float ds = arc_maxf(arc_v3_dot(d, L), 0), hz = dy_ss(0, 0.3f, d.y); ds *= ds; ds *= ds; ds *= ds;
+            for (int i = 0; i < 3; i++) { float cc = dy_mix(dy[24 + i], dy[20 + i], lit) + dy[20 + i] * (ds * (1 - dens) * 0.6f); col[i] = dy_mix(col[i], dy_mix(sk[4 + i], cc, hz), dens * 0.94f); }
+        }
+    }
+    float n = (dy_h(px, py) - 0.5f) / 255; for (int i = 0; i < 3; i++) col[i] += n;
+}
 static void sky_fill(const arc__pass *p, float *hdr, uint8_t *c8, float *depth, int w, int h) {
     const float *m = p->sky_ivp;   /* column-major */
     for (int y = 0; y < h; y++) {
@@ -863,6 +915,7 @@ static void sky_fill(const arc__pass *p, float *hdr, uint8_t *c8, float *depth, 
             const float *to = t >= 0 ? p->sky : p->sky + 8;
             float k = fminf(fabsf(t), 1.0f), col[3];
             for (int i = 0; i < 3; i++) col[i] = p->sky[4 + i] + (to[i] - p->sky[4 + i]) * k;
+            if (p->day[ARC__DAY_N * 4] > 0) day_sky(p->day, p->sky, arc_v3_norm(arc_v3_make(dx, dy, dz)), x, y, col);   /* 0.10.76 */
             size_t o = (size_t)y * w + x;
             if (hdr) { hdr[o * 4] = col[0]; hdr[o * 4 + 1] = col[1]; hdr[o * 4 + 2] = col[2]; hdr[o * 4 + 3] = 1; }
             else { c8[o * 4] = to8(col[0]); c8[o * 4 + 1] = to8(col[1]); c8[o * 4 + 2] = to8(col[2]); c8[o * 4 + 3] = 255; }

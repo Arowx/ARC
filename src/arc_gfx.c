@@ -77,7 +77,7 @@ static struct {
     uint32_t tp_id[ARC__TPOST_MAX]; float tp[ARC__TPOST_MAX][ARC__POST_COUNT];   /* 0.8.2: targets with their own post */
     bool tcasc[ARC__MAX_TEXTURES];                               /* 0.8.2: targets whose passes get shadow cascades */
     float post[ARC__POST_COUNT];
-    float sky[12];
+    float sky[12], day[ARC__DAY_N * 4 + 1];
     bool linear;                                /* 0.10.44 arc_set_linear_light */
     bool real_fall;                             /* 0.10.47 arc_set_real_falloff */
     uint32_t lgrid; float lg_int;               /* 0.10.46 arc_set_light_grid */
@@ -1500,7 +1500,7 @@ static void pass_copy_view(arc__pass *p) {
         memset(p->post, 0, sizeof p->post);
         for (int i = 0; i < ARC__TPOST_MAX; i++) if (R.tp_id[i] == p->target) { memcpy(p->post, R.tp[i], sizeof p->post); break; }
     }
-    if (!p->target || p->vport) memcpy(p->sky, R.sky, sizeof p->sky); else memset(p->sky, 0, sizeof p->sky);
+    if (!p->target || p->vport) { memcpy(p->sky, R.sky, sizeof p->sky); memcpy(p->day, R.day, sizeof p->day); } else { memset(p->sky, 0, sizeof p->sky); memset(p->day, 0, sizeof p->day); }
     if (R.env_set) memcpy(p->env, R.env, sizeof p->env);
     else if (R.sky[3] > 0) { memcpy(p->env, R.sky, sizeof p->env); p->env[3] = 1; }
     else {   /* no sky: a dim room of the ambient and light colours, brighter above */
@@ -1653,11 +1653,11 @@ void arc_set_environment(uint32_t top, uint32_t horizon, uint32_t below, float i
     if (R.in_frame && R.pass_count) pass_copy_view(cur_pass());
 }
 void arc_set_sky_ex(uint32_t top, uint32_t horizon, uint32_t below) {
-    arc__unpack_rgb(top, R.sky); R.sky[3] = 1; arc__unpack_rgb(horizon, R.sky + 4); arc__unpack_rgb(below, R.sky + 8);
+    arc__unpack_rgb(top, R.sky); R.sky[3] = 1; arc__unpack_rgb(horizon, R.sky + 4); arc__unpack_rgb(below, R.sky + 8); R.day[ARC__DAY_N * 4] = 0;
     if (R.in_frame && R.pass_count) pass_copy_view(cur_pass());
 }
 void arc_set_sky(uint32_t top, uint32_t horizon) { arc_set_sky_ex(top, horizon, horizon); }
-void arc_sky_off(void) { memset(R.sky, 0, sizeof R.sky); if (R.in_frame && R.pass_count) pass_copy_view(cur_pass()); }
+void arc_sky_off(void) { memset(R.sky, 0, sizeof R.sky); R.day[ARC__DAY_N * 4] = 0; if (R.in_frame && R.pass_count) pass_copy_view(cur_pass()); }
 void arc_set_shadows(arc_v3 center, float radius, int resolution) {
     R.sh_center = center; R.sh_radius = radius > 0 ? radius : 0;
     R.sh_res = resolution > 0 ? arc_clampi(resolution, 128, 8192) : 2048;
@@ -3680,8 +3680,14 @@ static void gfx_end_mode(int mode) {
             if (k > pi && q->clear) break;
             if (q->inst_count || q->imm_count || q->line_count) { src = (arc__pass *)q; break; }
         }
-        memcpy(p->sky, src->sky, sizeof p->sky);
+        memcpy(p->sky, src->sky, sizeof p->sky); memcpy(p->day, src->day, sizeof p->day);
         if (p->sky[3] > 0) memcpy(p->sky_ivp, arc_m4_inverse(src->view_proj_std).m, sizeof p->sky_ivp);
+        if (p->day[ARC__DAY_N * 4] > 0) {   /* 0.10.76 a pixel's angle in the middle of the picture: how sharp the sun, moon and stars can be */
+            const float *m = p->sky_ivp; arc_v3 e[2]; float ph = (float)(p->target ? arc__textures[p->target].h : R.h);
+            for (int i = 0; i < 2; i++) { float ny = i ? 2.0f / arc_maxf(ph, 1) : 0, a[4], b[4]; for (int r = 0; r < 4; r++) { float o = m[4 + r] * ny + m[12 + r]; a[r] = o - m[8 + r]; b[r] = o + m[8 + r]; }
+                e[i] = arc_v3_norm(arc_v3_make(b[0] / b[3] - a[0] / a[3], b[1] / b[3] - a[1] / a[3], b[2] / b[3] - a[2] / a[3])); }
+            p->day[27] = arc_maxf(arc_v3_len(arc_v3_sub(e[1], e[0])), 1e-5f);
+        }
     }
     taa_passes(mode);   /* 0.10.69 */
     for (int pi = 0; pi < R.pass_count; pi++) if (!R.passes[pi].target || R.passes[pi].vport || R.passes[pi].soft || R.passes[pi].water || R.passes[pi].post[ARC__POST_ON] > 0) {
@@ -4106,6 +4112,7 @@ void arc__frame_json(arc_json *j) {
     arc_json_num_k(j, "tick", (double)arc_tick_count());
     arc_json_arr_k(j, "size"); arc_json_num(j, W); arc_json_num(j, H); arc_json_end(j);
     int targets = 0; for (int pi = 0; pi < R.pass_count; pi++) targets += R.passes[pi].target != 0;
+    arc__day_json(j);        /* 0.10.76 */
     arc__sh_frame_json(j);   /* 0.10.52 */
     arc__haze_json(j);
     arc_json_num_k(j, "passes", R.pass_count); arc_json_num_k(j, "target_passes", targets);
