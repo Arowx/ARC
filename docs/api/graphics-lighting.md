@@ -86,6 +86,23 @@ ARC_API void arc_set_wet_snow(float wet, float snow);
 ARC_API void arc_mesh_set_weather(arc_mesh m, bool on);    // false: this mesh stays dry (indoor levels, things under a roof, a held gun)
 ```
 
+0.10.78 wind: plants (arc_plant_make, arc_flora) and any mesh told to sway bend with it, in gusts that travel over the ground, shadows too.
+   arc_weather_draw sets it from its own wind; without weather call arc_set_wind when it changes (until then a light breeze blows).
+
+```c
+ARC_API void arc_set_wind(float turn, float speed);    // where it blows to, degrees: 0 = +x, 90 = +z; metres a second: 0 still, 2 a breeze, 12 a storm
+ARC_API arc_v3 arc_wind(void);    // metres a second: drift smoke, flags and leaves with it
+```
+
+A mesh of your own that sways: an upright one standing on its origin (y = 0). lean: how far a storm moves its top, as a share of its height
+   (grass 0.5, bush 0.15, tree 0.06); flutter: small quick movement (leaves 0.01), not on vertices whose colour has an alpha of 0.75 or less (trunks);
+   pushed: arc_push_plants bends it. All 0 = still. LOD meshes need it too. Not in static batches, arc_draw_instances and skinned meshes.
+
+```c
+ARC_API void arc_mesh_set_sway(arc_mesh m, float lean, float flutter, bool pushed);
+ARC_API void arc_push_plants(arc_v3 at, float radius);    // from draw(), up to 8 a frame: grass and bushes bend away from here (a player's feet, a landing craft)
+```
+
 0.10.77 weather: clouds, rain with splashes, snow, wind, fog, lightning with thunder, the sounds, wet and white ground.
        static arc_weather w;                                        // all 0: a clear day
        arc_weather_change(&w, ARC_WEATHER_STORM, 20);               // turns into a storm over 20 seconds (0 = at once)

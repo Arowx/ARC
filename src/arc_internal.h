@@ -44,6 +44,7 @@ bool arc__net_in_session(void);
 #define ARC__LT_TILES (ARC__LT_TX * ARC__LT_TY)
 #define ARC__LT_CAP 64             /* lights a tile can list */
 #define ARC__WX_N 18   /* 0.10.77: vec4s in ARC__WX_SRC */
+#define ARC__SWAY_N 10   /* 0.10.78: vec4s in ARC__SWAY_SRC */
 #define ARC__DAY_N 9   /* 0.10.76: vec4s in ARC__DAY_SRC */
 #define ARC__LT_FLOATS 16          /* floats a light takes */
 #define ARC__MAX_FRAME_LIGHTS 256
@@ -59,7 +60,7 @@ typedef struct {            /* 160 bytes, matches the GPU instance layout */
     float model[16];
     float tint[4];          /* r,g,b, emissive */
     float params[4];        /* recolour mix, whiten, multiply (1 = tint multiplies), alpha (1 = opaque) */
-    float extra[4];         /* first bone in the frame's bone list, skinned (1/0), unlit, additive fog. 0.9.9 packs more into the
+    float extra[4];         /* first bone in the frame's bone list, skinned (1/0; 0.10.78: between them a plant's sway, see ARC__SWAY_SRC), unlit, additive fog. 0.9.9 packs more into the
                                last two (whole numbers, exact in floats): extra[2] = unlit (0/1) + 2 darken (0..255) + 512 char
                                (0..255) + 131072 no world mask (0/1) + 262144 stays dry (0/1, 0.10.77); extra[3] = additive fog (0/1) + 2 texture layer (0..63) */
     float fx[8];            /* 0.6 effects: dissolve, edge width, hologram, outline push (> 0: this is an outline hull);
@@ -180,6 +181,7 @@ typedef struct {
     /* sky gradient (screen passes that clear): top rgb + on, horizon rgb, below rgb; the inverse view-projection it uses */
     float sky[12]; float sky_ivp[16];
     float wx[ARC__WX_N * 4];         /* 0.10.77 arc_set_wet_snow (ARC__WX_SRC) */
+    float wds[ARC__SWAY_N * 4];      /* 0.10.78 the wind on plants (ARC__SWAY_SRC), the same for every pass of a frame */
     float day[ARC__DAY_N * 4 + 1];   /* 0.10.76 arc_set_day: the sky in detail (ARC__DAY_SRC); the last one: 1 = on */
     /* environment for pbr reflections: top rgb + intensity, horizon rgb, below rgb */
     float env[12];
@@ -380,6 +382,21 @@ typedef struct {
     "    if (dens > 0.0) { vec3 L = S.y > -0.08 ? S : M; float n2 = dy_fbm(p + L.xz * (0.16 / max(L.y + 0.4, 0.4)), 3); float n3 = dy_fbm(p, 3); float lit = clamp(0.62 + (n3 - n2) * 3.2 - (n - th) * 0.55 * dy[4].w, 0.0, 1.0);\n" \
     "      float ds = max(dot(d, L), 0.0); ds = ds * ds; ds = ds * ds; ds = ds * ds; vec3 cc = mix(dy[6].rgb, dy[5].rgb, lit) + dy[5].rgb * (ds * (1.0 - dens) * 0.6); cc = mix(hor, cc, dy_ss(0.0, 0.3, d.y)); col = mix(col, cc, dens * 0.94); } }\n" \
     "  return col + (dy_h(px) - 0.5) / 255.0;\n}\n"
+/* 0.10.78 plants in the wind (arc_mesh_set_sway), one text for GLSL and HLSL (HLSL gets ARC__HAZE_NAMES); soft: arc__sway below, line for line. Runs in the
+   mesh vertex stage, shadow maps too, before a custom vertex(). wds[ARC__SWAY_N]: 0 where the wind blows to (x, z), its strength (1 = 12 m/s), pushers;
+   1 four phases, wrapped at 2 pi; 2.. the pushers, { x y z radius }. wp: the vertex, o: the model's origin, ly: the vertex's height in the model, s: the
+   model's scale, k: extra[0] (lean / height; negative: pushers bend it), fl: extra[1] (flutter), a: the vertex's alpha (0.75 and less: no flutter) */
+#define ARC__SWAY_SRC \
+    "vec3 sway(vec3 wp, vec3 o, float ly, float s, float k, float fl, float a) {\n" \
+    "  vec2 d = wds[0].xy; float A = wds[0].z; float h = max(ly, 0.0) * s; float own = o.x * 1.3 + o.z * 2.1;\n" \
+    "  float g = 0.5 + 0.5 * sin(dot(o.xz, d) * 0.21 - wds[1].x + 1.7 * sin((o.z * d.x - o.x * d.y) * 0.06 + wds[1].y));\n" \
+    "  float L = A * (0.35 + 0.75 * g + (0.15 + 0.2 * g) * sin(wds[1].z + own)); float S = A * 0.2 * sin(wds[1].z + own * 1.7 + 1.0); float b = abs(k) * max(ly, 0.0) * h;\n" \
+    "  vec3 r = vec3((d.x * L - d.y * S) * b, 0.0, (d.y * L + d.x * S) * b);\n" \
+    "  if (k < 0.0) { for (int i = 0; i < 8; i++) { if (float(i) >= wds[0].w) break; vec4 q = wds[2 + i]; vec2 e = o.xz - q.xz; float l = sqrt(dot(e, e)); float f = clamp(1.0 - l / q.w, 0.0, 1.0) * clamp(2.0 - abs(o.y - q.y) / q.w, 0.0, 1.0);\n" \
+    "      f = f * (2.0 - f); r.x += e.x / max(l, 0.001) * f * h * 0.8; r.z += e.y / max(l, 0.001) * f * h * 0.8; } }\n" \
+    "  float m2 = r.x * r.x + r.z * r.z; r.y = -min(m2 / max(2.0 * h, 0.0001), h * 0.6);\n" \
+    "  float j = fl * h * clamp(a * 4.0 - 3.0, 0.0, 1.0) * (0.15 + A); float w = dot(wp, vec3(2.3, 3.1, 2.9));\n" \
+    "  return r + vec3(sin(wds[1].w + w), 0.6 * sin(2.0 * wds[1].w + w * 1.7), cos(wds[1].w + w * 1.3)) * j; }\n"
 /* 0.10.77 rain and snow on surfaces (arc_set_wet_snow), one text for GLSL and HLSL (HLSL gets ARC__HAZE_NAMES); soft: wx_surf in arc_soft.c. Runs after
    the material, before the light. wxs[ARC__WX_N]: 0 wet, snow, seconds, boxes; 1 rain falling, puddles, the height below which it is water; 2.. the dry boxes, { least x y z }, { most } */
 #define ARC__WX_SRC \
@@ -392,13 +409,13 @@ typedef struct {
     "float wx_surf(vec3 wp, vec3 g, float skinned, inout vec3 base, inout vec3 n, inout float met, inout float rgh, inout float ao) {\n"   /* returns the shine a plain material gets */ \
     "  float o = 1.0; WX_LOOP for (int i = 0; i < 8; i++) { if (float(i) >= wxs[0].w) break; vec3 lo = wxs[2 + i * 2].xyz; vec3 hi = wxs[3 + i * 2].xyz; float e = min(min(min(wp.x - lo.x, hi.x - wp.x), min(wp.z - lo.z, hi.z - wp.z)), min(wp.y - lo.y, hi.y - wp.y)); o = min(o, 1.0 - clamp(e * 2.5, 0.0, 1.0)); }\n" \
     "  o = o * clamp((wp.y - wxs[1].z) * 8.0 + 1.0, 0.0, 1.0); if (o <= 0.0) return 0.0;\n" \
-    "  float a = wx_n(wp.xz * 0.45); float b = wx_n(wp.xz * 2.3 + 7.0); float mixd = a * 0.65 + b * 0.35; float up = wx_ss(0.0, 0.7, g.y); float th = 1.26 - 1.0 * wxs[0].y * o;\n" \
-    "  float s = wxs[0].y > 0.0 && skinned < 0.5 ? wx_ss(th, th + 0.2, g.y + (mixd - 0.5) * 0.5) : 0.0; float k = wxs[0].x * o * (0.3 + 0.7 * up) * (1.0 - s); float pt = 0.88 - 0.42 * wxs[1].y;\n" \
-    "  float pud = wxs[1].y > 0.0 && skinned < 0.5 ? wx_ss(0.94, 0.99, g.y) * wx_ss(pt, pt + 0.07, mixd) * (1.0 - s) * o : 0.0;\n" \
+    "  float a = wx_n(wp.xz * 0.45); float b = wx_n(wp.xz * 2.3 + 7.0); float mixd = a * 0.65 + b * 0.35; bool plant = skinned > 0.0 && skinned < 0.5; float gy = plant ? g.y * 0.45 + (b - 0.5) * 0.35 : g.y; float up = wx_ss(0.0, 0.7, gy); float th = 1.26 - 1.0 * wxs[0].y * o;\n" \
+    "  float s = wxs[0].y > 0.0 && skinned < 0.5 ? wx_ss(th, th + 0.2, gy + (mixd - 0.5) * 0.5) * (plant ? 0.85 : 1.0) : 0.0; float k = wxs[0].x * o * (0.3 + 0.7 * up) * (1.0 - s); float pt = 0.88 - 0.42 * wxs[1].y;\n" \
+    "  float pud = wxs[1].y > 0.0 && skinned <= 0.0 ? wx_ss(0.94, 0.99, g.y) * wx_ss(pt, pt + 0.07, mixd) * (1.0 - s) * o : 0.0;\n" \
     "  base = base * ((1.0 - 0.34 * k) * (1.0 - 0.35 * pud)); rgh = mix(rgh, min(rgh, 0.3), k * 0.85); rgh = mix(rgh, 0.07, pud);\n" \
     "  if (pud > 0.0) { vec3 m = g; if (wxs[1].x > 0.0) { vec2 r = (wx_rip(wp.xz * 2.7, wxs[0].z) + wx_rip(wp.xz * 3.9 + 5.5, wxs[0].z * 1.13 + 0.4)) * (0.16 * wxs[1].x); m.x += r.x; m.z += r.y; } n = normalize(mix(n, m, pud * 0.95)); }\n" \
     "  if (s > 0.0) { base = mix(base, vec3(0.92, 0.94, 0.97) * (0.92 + 0.08 * b), s); met = met * (1.0 - s); rgh = mix(rgh, 0.8, s); ao = mix(ao, 1.0, s); n = normalize(mix(n, g, s * 0.8)); }\n" \
-    "  return max(k * 0.8, pud);\n}\n"
+    "  return max(k * (plant ? 0.25 : 0.55), pud);\n}\n"
 #define ARC__HAZE_SRC \
     "float hz_hc(ivec3 c) { uint h = (uint(c.x) * 73856093u) ^ (uint(c.y) * 19349663u) ^ (uint(c.z) * 83492791u); h = h ^ (h >> 13u); h = h * 0x5bd1e995u; h = h ^ (h >> 15u); return float(h & 0xFFFFFFu) / 16777215.0; }\n" \
     "float hz_vn(vec3 p) {\n" \
@@ -608,7 +625,7 @@ int arc__bone_kind(const char *name, int *side);   /* 0.10.64 arc_animx.c: what 
 
 /* ---- CPU-side resource records (kept for the software renderer, bounds, stats) ---- */
 typedef struct {
-    bool used, double_sided, owns_texture, no_shadow, dry;
+    bool used, double_sided, owns_texture, no_shadow, dry; float sway, flutter;   /* 0.10.78: extra[0], extra[1] of draws without a skeleton */
     arc_vertex *v; uint32_t *idx; int vcount, icount;
     uint8_t *skin;                         /* NULL or 8 bytes per vertex */
     int joints;                            /* skinned: highest joint index used + 1 */
@@ -691,6 +708,19 @@ extern bool arc__no_assets;
 static inline int arc__ext_unlit(const float *e) { return (int)(e[2] + 0.5f) & 1; }
 static inline float arc__ext_darken(const float *e) { return (float)(((int)(e[2] + 0.5f) >> 1) & 255) / 255.0f; }
 static inline float arc__ext_char(const float *e) { return (float)(((int)(e[2] + 0.5f) >> 9) & 255) / 255.0f; }
+static inline arc_v3 arc__sway(const float *wds, arc_v3 wp, const float *model, float ly, float k, float fl, float a) {   /* what ARC__SWAY_SRC adds to a vertex */
+    float dx = wds[0], dz = wds[1], A = wds[2], ox = model[12], oy = model[13], oz = model[14], s = sqrtf(model[4] * model[4] + model[5] * model[5] + model[6] * model[6]);
+    float hl = ly > 0 ? ly : 0, h = hl * s, own = ox * 1.3f + oz * 2.1f, g = 0.5f + 0.5f * sinf((ox * dx + oz * dz) * 0.21f - wds[4] + 1.7f * sinf((oz * dx - ox * dz) * 0.06f + wds[5]));
+    float L = A * (0.35f + 0.75f * g + (0.15f + 0.2f * g) * sinf(wds[6] + own)), S = A * 0.2f * sinf(wds[6] + own * 1.7f + 1.0f), b = fabsf(k) * hl * h;
+    arc_v3 r = arc_v3_make((dx * L - dz * S) * b, 0, (dz * L + dx * S) * b);
+    if (k < 0) for (int i = 0; i < (int)wds[3]; i++) {
+        const float *q = wds + 8 + i * 4; float ex = ox - q[0], ez = oz - q[2], l = sqrtf(ex * ex + ez * ez), f = arc_clampf(1 - l / q[3], 0, 1) * arc_clampf(2 - fabsf(oy - q[1]) / q[3], 0, 1);
+        f = f * (2 - f); r.x += ex / arc_maxf(l, 0.001f) * f * h * 0.8f; r.z += ez / arc_maxf(l, 0.001f) * f * h * 0.8f;
+    }
+    r.y = -arc_minf((r.x * r.x + r.z * r.z) / arc_maxf(2 * h, 0.0001f), h * 0.6f);
+    float j = fl * h * arc_clampf(a * 4 - 3, 0, 1) * (0.15f + A), w = wp.x * 2.3f + wp.y * 3.1f + wp.z * 2.9f;
+    return arc_v3_make(wp.x + r.x + sinf(wds[7] + w) * j, wp.y + r.y + 0.6f * sinf(2 * wds[7] + w * 1.7f) * j, wp.z + r.z + cosf(wds[7] + w * 1.3f) * j);
+}
 static inline int arc__ext_dry(const float *e) { return ((int)(e[2] + 0.5f) >> 18) & 1; }   /* 0.10.77 */
 static inline int arc__ext_nomask(const float *e) { return ((int)(e[2] + 0.5f) >> 17) & 1; }
 static inline int arc__ext_addfog(const float *e) { return (int)(e[3] + 0.5f) & 1; }

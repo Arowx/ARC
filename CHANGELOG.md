@@ -2,6 +2,18 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.78 — 28 Dec 2026: plants
+
+- **`arc_flora`**: a terrain's plants in one call: meadow, woodland, pinewood, tropical or dry. Trees in groups with clearings, bushes and ferns between
+  them, grass and flowers, reeds along the water; circles can be kept free for houses and roads. `arc_flora_tree` gives each trunk's place and thickness.
+- **`arc_plant_make`**: ten kinds of plant made from a seed, no files needed: grass, flowers, reeds, fern, bush, broadleaf, birch, conifer, palm, dead
+  tree. Colours, height and fullness can be set. Each has two simpler versions that take over further away.
+- **Wind** (`arc_set_wind`, or by itself with `arc_weather`): plants bend in gusts that travel over the ground, their shadows too, and grass bends away
+  from the player's feet (`arc_push_plants`). `arc_mesh_set_sway` does it for a mesh of the game's own.
+- `arc_scatter_desc` can place copies in groups (`clump`) and leave circles free (`keep_off`); 96 scatters instead of 32.
+- Weather on plants: snow lies on leaves without burying them. Wet ground shines a little less than in 0.10.77.
+- `build.bat plants` is a walk through all of it; "a meadow" in the benchmark.
+
 ## 0.10.77 — 27 Dec 2026: weather
 
 - **`arc_weather`**: clear, cloudy, overcast, fog, drizzle, rain, storm, snow, blizzard. `arc_weather_change(&w, ARC_WEATHER_STORM, 20)` moves to one over

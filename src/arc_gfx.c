@@ -77,7 +77,7 @@ static struct {
     uint32_t tp_id[ARC__TPOST_MAX]; float tp[ARC__TPOST_MAX][ARC__POST_COUNT];   /* 0.8.2: targets with their own post */
     bool tcasc[ARC__MAX_TEXTURES];                               /* 0.8.2: targets whose passes get shadow cascades */
     float post[ARC__POST_COUNT];
-    float sky[12], day[ARC__DAY_N * 4 + 1], wx[ARC__WX_N * 4];   /* 0.10.77 wet and snow, the dry boxes */
+    float sky[12], day[ARC__DAY_N * 4 + 1], wx[ARC__WX_N * 4], wds[ARC__SWAY_N * 4]; double wind_x, wind_z; int npush; bool wind_set;   /* 0.10.77 wet and snow, the dry boxes */
     bool linear;                                /* 0.10.44 arc_set_linear_light */
     bool real_fall;                             /* 0.10.47 arc_set_real_falloff */
     uint32_t lgrid; float lg_int;               /* 0.10.46 arc_set_light_grid */
@@ -1076,7 +1076,7 @@ static bool mesh_take(arc_mesh old, arc_mesh fresh) {
         arc_mesh_destroy(fresh); return false;
     }
     bool keep_tex = !o->owns_texture && o->texture && !f->texture;   /* a texture the game set stays */
-    uint32_t game_tex = o->texture; bool dry = o->dry, no_shadow = o->no_shadow, dbl = o->double_sided, unrefl = o->unreflected; float refl = o->reflect;
+    uint32_t game_tex = o->texture; float sway = o->sway, flutter = o->flutter; bool dry = o->dry, no_shadow = o->no_shadow, dbl = o->double_sided, unrefl = o->unreflected; float refl = o->reflect;
     if (o->owns_texture && o->texture && o->texture != f->texture) tex_destroy_id(o->texture);
     bool keep_mat = o->has_mat && !o->mat_owns && !f->has_mat;    /* a material the game set (no loaded maps) stays */
     arc__mesh_rec game_mat = *o; bool cut = o->cutaway;
@@ -1089,7 +1089,7 @@ static bool mesh_take(arc_mesh old, arc_mesh fresh) {
     o->part_next = game_mat.part_next; o->part_of = game_mat.part_of; o->cutaway = cut;   /* 0.10.61 */
     if (keep_glow) { o->glow_tex = game_glow; o->glow_owned = false; }
     o->shader = game_mat.shader;   /* 0.10.52 */
-    o->dry = dry; o->no_shadow = no_shadow; o->double_sided = o->double_sided || dbl; o->reflect = refl; o->unreflected = unrefl;
+    o->sway = sway; o->flutter = flutter; o->dry = dry; o->no_shadow = no_shadow; o->double_sided = o->double_sided || dbl; o->reflect = refl; o->unreflected = unrefl;
     if (keep_tex) { o->texture = game_tex; o->owns_texture = false; }
     if (keep_mat) { o->has_mat = true; o->mat_owns = 0; memcpy(o->mat_tex, game_mat.mat_tex, sizeof o->mat_tex); memcpy(o->mat, game_mat.mat, sizeof o->mat); }
     if (o->morph) morph_carry(o, game_mat.morph, game_mat.mw);   /* 0.10.64 the face it was making */
@@ -1848,6 +1848,20 @@ static void water_json(arc_json *j) {
     for (int i = 0; i < g_water_fr.n; i++) { arc_json_obj(j); water_json_one(j, &g_water_fr.w[i], true); }
     arc_json_end(j);
 }
+/* 0.10.78 plants in the wind: see ARC__SWAY_SRC. The phases run by the game's clock, each at its own steady rate, so a change of wind never makes anything jump */
+void arc_set_wind(float turn, float speed) { double a = (double)turn * 0.017453292519943295; if (!(speed >= 0)) speed = 0; R.wind_x = cos(a) * (double)speed; R.wind_z = sin(a) * (double)speed; R.wind_set = true; }
+arc_v3 arc_wind(void) { return R.wind_set ? arc_v3_make((float)R.wind_x, 0, (float)R.wind_z) : arc_v3_make(2.5f, 0, 0); }
+void arc_push_plants(arc_v3 at, float radius) { if (R.npush >= 8 || !(radius > 0)) return; float *q = R.wds + 8 + R.npush++ * 4; q[0] = at.x; q[1] = at.y; q[2] = at.z; q[3] = radius; }
+void arc_mesh_set_sway(arc_mesh m, float lean, float flutter, bool pushed) {
+    if (!m.id || m.id >= ARC__MAX_MESHES || !arc__meshes[m.id].used) return;
+    float h = arc__meshes[m.id].hi.y; bool on = h > 0 && (lean > 0 || flutter > 0 || pushed); float k = on ? arc_maxf(lean, 0.0001f) / h * (pushed ? -1.0f : 1.0f) : 0, f = on ? arc_clampf(flutter, 0.0001f, 0.45f) : 0;
+    arc__meshes[m.id].sway = k; arc__meshes[m.id].flutter = f; EACH_PART(p, m.id) { arc__meshes[p].sway = k; arc__meshes[p].flutter = f; }
+}
+static void sway_passes(void) {
+    arc_v3 w = arc_wind(); float v = sqrtf(w.x * w.x + w.z * w.z); double t = arc_time(); static const double RATE[4] = { 0.9, 0.23, 1.9, 5.3 };
+    R.wds[0] = v > 1e-6f ? w.x / v : 1; R.wds[1] = v > 1e-6f ? w.z / v : 0; R.wds[2] = arc_minf(v / 12, 1.6f); R.wds[3] = (float)R.npush; for (int i = 0; i < 4; i++) R.wds[4 + i] = (float)fmod(t * RATE[i], 6.283185307179586);
+    for (int i = 0; i < R.pass_count; i++) memcpy(R.passes[i].wds, R.wds, sizeof R.wds);
+}
 void arc_mesh_set_weather(arc_mesh m, bool on) { EACH_PART(p, m.id) arc__meshes[p].dry = !on; if (m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used) arc__meshes[m.id].dry = !on; }   /* 0.10.77 */
 void arc_mesh_set_cast_shadow(arc_mesh m, bool on) { EACH_PART(p, m.id) arc__meshes[p].no_shadow = !on; if (m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used) { arc__meshes[m.id].no_shadow = !on; if (arc__meshes[m.id].pending) arc__meshes[m.id].pend_set |= 8; } }
 static void post_pack(const arc_post *q, float *out) {
@@ -2292,6 +2306,7 @@ static int g_rd_n; static long long g_rd_inst;   /* 0.10.30 (the resident draws:
 void arc__gfx_begin(void) {
     arc__lg_frame();   /* 0.10.46: before any pass looks at them */
     arc__weather_frame();   /* 0.10.77 */
+    R.npush = 0;
     g_rd_n = 0; g_rd_inst = 0;
     g_last_valid = false; arc__bill_frame(); arc__gfx_frame++;
     R.raw_count = R.line_count = R.v2_count = R.b2_count = R.imm_count = R.pass_count = R.bone_count = R.lt_count = 0; R.ltri_count = 0; arc__post_nan_count = 0;
@@ -2374,7 +2389,7 @@ static raw_instance *draw_mesh_full(arc_mesh m, arc_m4 model, uint32_t tint, flo
     arc__unpack_rgb(tint, r->inst.tint); r->inst.tint[3] = emissive;
     r->inst.params[0] = arc_clampf(mix, 0, 1); r->inst.params[1] = arc_clampf(whiten, 0, 1); r->inst.params[2] = multiply;
     r->inst.params[3] = blend ? arc_clampf(alpha, 0, 1) : 1.0f;
-    r->inst.extra[0] = bone_base >= 0 ? (float)bone_base : 0; r->inst.extra[1] = bone_base >= 0 ? 1.0f : 0;
+    r->inst.extra[0] = bone_base >= 0 ? (float)bone_base : arc__meshes[m.id].sway; r->inst.extra[1] = bone_base >= 0 ? 1.0f : arc__meshes[m.id].flutter;
     r->inst.extra[2] = arc__meshes[m.id].dry ? 262144.0f : 0; r->inst.extra[3] = blend == ARC__MB_ADD ? 1.0f : 0.0f;   /* unlit, additive (fog fades it to black) */
     memset(r->inst.fx, 0, sizeof r->inst.fx); memset(r->inst.uvx, 0, sizeof r->inst.uvx);
     g_drawn_mesh = m.id;
@@ -2573,7 +2588,7 @@ static void draw_instances_one(arc_mesh m, const arc_m4 *models, const uint32_t 
         else memcpy(r->inst.tint, white, sizeof white);
         r->inst.tint[3] = 0;
         r->inst.params[0] = 0; r->inst.params[1] = 0; r->inst.params[2] = 1; r->inst.params[3] = 1;
-        r->inst.extra[0] = 0; r->inst.extra[1] = 0; r->inst.extra[2] = arc__meshes[m.id].dry ? 262144.0f : 0; r->inst.extra[3] = 0;
+        r->inst.extra[0] = arc__meshes[m.id].sway; r->inst.extra[1] = arc__meshes[m.id].flutter; r->inst.extra[2] = arc__meshes[m.id].dry ? 262144.0f : 0; r->inst.extra[3] = 0;
         memset(r->inst.fx, 0, sizeof r->inst.fx); memset(r->inst.uvx, 0, sizeof r->inst.uvx);
     }
     R.raw_count += fit;
@@ -3570,6 +3585,7 @@ static void gfx_end_mode(int mode) {
     plain_fixup();
     end_pass_counts();
     R.in_frame = false;
+    sway_passes();   /* 0.10.78: before the culling, which allows for it */
     int prof_sort = arc_prof_begin("gfx.sort");
     /* inside each pass: the common solid instances (SL_FAST) are grouped by mesh (a counting sort keeps submission
        order inside a mesh); every other instance is sorted by slot, then order, then (see-through) far to near, ties
@@ -3708,6 +3724,7 @@ static void gfx_end_mode(int mode) {
     arc__frame_data f; memset(&f, 0, sizeof f);
     f.width = R.w; f.height = R.h;
     f.passes = R.passes; f.pass_count = R.pass_count;
+    sway_passes();   /* (passes made since) */
     shadow_lists();   /* 0.10.68 */
     f.instances = R.sorted; f.instance_count = R.raw_count + SHC.extra; f.sdraws = SHC.d;
     f.mesh_batches = R.mesh_batches; f.mesh_batch_count = nb; f.pats = R.pats; f.pat_count = R.npats; f.glows = R.glows; f.glow_count = R.nglows; f.shads = R.shads; f.shad_count = R.nshads;

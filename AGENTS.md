@@ -615,6 +615,18 @@ levels; indoors only, don't call the draw. `w.wet = 1` or `w.white = 1` starts a
 (no lightning flashes) and `w.volume`. Phones: `w.max_drops = 800`. Slippery roads: use `w.wet` and `w.white` in tick. `build.bat day`, keys 1 to 9;
 checks: `expect frame.weather.rain > 0.5`, `frame.weather.wet`, `.white`, `.drops`, `.flash`.
 
+## Plants and wind (0.10.78)
+
+    wood = arc_flora_create(ter, &(arc_flora_desc){ .kind = ARC_FLORA_WOODLAND, .seed = 1, .water = true, .water_y = 0.6f });   // init, after splat rules
+    arc_push_plants(player.pos, 1);  arc_flora_draw(wood);              // draw: grass bends away from the feet
+    arc_flora_trunk t = arc_flora_tree(wood, i);                        // i < arc_flora_tree_count: t.pos, t.radius for collisions, cover, navmesh
+
+It grows on `.layer` (0 = the first) where that layer has at least half the weight. `.trees = 2` twice as many, `-1` none; `.keep_off` circles (x, radius, z)
+for houses and roads. Single plants: `arc_plant_make(&(arc_plant_desc){ .kind = ARC_PLANT_CONIFER, .seed = 2 })`, drawn like any mesh; autumn: `.leaf =
+0x8A3A10, .leaf2 = 0xE08A20`. Free with `arc_plant_destroy`. Wind: `arc_set_wind(turn, speed)`; `arc_weather_draw` sets it. Own meshes:
+`arc_mesh_set_sway(m, 0.06f, 0.005f, false)`, origin at the foot. Slow with grass: lower `.distance` (55) first, then `.grass`. For looks only: the wind follows
+the clock, not the game's state. `build.bat plants`.
+
 ## Textures with depth: parallax mapping (0.10.71)
 
 For brick, cobbles, planks, plates, cracked ground, anything seen close and at a slant. A height map is grey: white = the surface, black = deepest.

@@ -42,7 +42,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Colours, meshes and materials](api/graphics-meshes.md) - 58 names
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
-- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 85 names
+- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 89 names
 - [Drawing meshes and mesh styles](api/graphics-drawing.md) - 46 names
 - [Skeletal animation](api/graphics-animation.md) - 56 names
 - [Particles, trails, decals and stamps](api/graphics-effects.md) - 34 names
@@ -60,7 +60,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md) - 10 names
 - [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md) - 29 names
 - [Action (0.10.0): AI brains, senses, shots, camera rigs](api/action.md) - 81 names
-- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 37 names
+- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 52 names
 - [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md) - 23 names
 - [RTS screens (0.10.36): box selection, bars over units, the minimap](api/rts-screens.md) - 10 names
 - [Profiling](api/profiling.md) - 3 names
@@ -407,6 +407,10 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_terrain` _(type)_
 - `arc_set_wet_snow` - 0.10.77 wet and white surfaces: 0..1 each.
 - `arc_mesh_set_weather` - false: this mesh stays dry (indoor levels, things under a roof, a held gun)
+- `arc_set_wind` - where it blows to, degrees: 0 = +x, 90 = +z; metres a second: 0 still, 2 a breeze, 12 a s…
+- `arc_wind` - metres a second: drift smoke, flags and leaves with it
+- `arc_mesh_set_sway` - A mesh of your own that sways: an upright one standing on its origin (y = 0).
+- `arc_push_plants` - from draw(), up to 8 a frame: grass and bushes bend away from here (a player's feet, a la…
 - `arc_weather_kind` _(type)_ - 0.10.77 weather: clouds, rain with splashes, snow, wind, fog, lightning with thunder, the…
 - `arc_weather_look` _(type)_
 - `arc_weather_box` _(type)_
@@ -1220,6 +1224,21 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_scatter_count` - copies placed (drawn or not)
 - `arc_scatter_matrix` - copy i's model matrix (0 ..
 - `arc_scatter_drawn` - copies the last arc_scatter_draw drew
+- `arc_plant_kind` _(type)_ - 0.10.78 plants made by ARC: no files needed.
+- `arc_plant_desc` _(type)_
+- `arc_plant_make`
+- `arc_plant_destroy` - with its simpler versions (arc_mesh_destroy leaves those)
+- `arc_flora_kind` _(type)_ - 0.10.78 a whole landscape's plants in one call: trees in groups with clearings, bushes an…
+- `arc_flora_desc` _(type)_
+- `arc_flora` _(type)_
+- `arc_flora_trunk` _(type)_
+- `arc_flora_create`
+- `arc_flora_destroy`
+- `arc_flora_rebuild` - after the terrain changed
+- `arc_flora_draw`
+- `arc_flora_tree_count`
+- `arc_flora_tree`
+- `arc_flora_count` - all its plants (drawn or not)
 
 ## [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md)
 

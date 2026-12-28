@@ -943,6 +943,23 @@ ARC_API void arc_set_wet_snow(float wet, float snow);
 ARC_API void arc_mesh_set_weather(arc_mesh m, bool on);    // false: this mesh stays dry (indoor levels, things under a roof, a held gun)
 ```
 
+0.10.78 wind: plants (arc_plant_make, arc_flora) and any mesh told to sway bend with it, in gusts that travel over the ground, shadows too.
+   arc_weather_draw sets it from its own wind; without weather call arc_set_wind when it changes (until then a light breeze blows).
+
+```c
+ARC_API void arc_set_wind(float turn, float speed);    // where it blows to, degrees: 0 = +x, 90 = +z; metres a second: 0 still, 2 a breeze, 12 a storm
+ARC_API arc_v3 arc_wind(void);    // metres a second: drift smoke, flags and leaves with it
+```
+
+A mesh of your own that sways: an upright one standing on its origin (y = 0). lean: how far a storm moves its top, as a share of its height
+   (grass 0.5, bush 0.15, tree 0.06); flutter: small quick movement (leaves 0.01), not on vertices whose colour has an alpha of 0.75 or less (trunks);
+   pushed: arc_push_plants bends it. All 0 = still. LOD meshes need it too. Not in static batches, arc_draw_instances and skinned meshes.
+
+```c
+ARC_API void arc_mesh_set_sway(arc_mesh m, float lean, float flutter, bool pushed);
+ARC_API void arc_push_plants(arc_v3 at, float radius);    // from draw(), up to 8 a frame: grass and bushes bend away from here (a player's feet, a landing craft)
+```
+
 0.10.77 weather: clouds, rain with splashes, snow, wind, fog, lightning with thunder, the sounds, wet and white ground.
        static arc_weather w;                                        // all 0: a clear day
        arc_weather_change(&w, ARC_WEATHER_STORM, 20);               // turns into a storm over 20 seconds (0 = at once)
@@ -3383,7 +3400,7 @@ ARC_API void arc_terrain_set_color_map(arc_terrain t, arc_texture tex);    // co
 ARC_API void arc_terrain_set_splat(arc_terrain t, const uint8_t *rgba);    // splat_res * splat_res RGBA weights, rows along +x from origin
 ARC_API int arc_terrain_splat_res(arc_terrain t);    // the splat map's side in pixels
 typedef struct { uint32_t id; } arc_scatter;
-typedef struct { arc_mesh mesh; float density; int layer; float min_weight; float height_min, height_max; float slope_max; float scale_min, scale_max; float align; float sink; bool fixed_yaw; uint32_t tint, tint2; float draw_distance; uint32_t seed; } arc_scatter_desc;
+typedef struct { arc_mesh mesh; float density; int layer; float min_weight; float height_min, height_max; float slope_max; float scale_min, scale_max; float align; float sink; bool fixed_yaw; uint32_t tint, tint2; float draw_distance; uint32_t seed; float clump; float clump_size; uint32_t clump_seed; arc_v3 keep_off[16]; int keep_off_count; } arc_scatter_desc;
 ARC_API arc_scatter arc_scatter_create(arc_terrain t, const arc_scatter_desc *d);
 ARC_API void arc_scatter_destroy(arc_scatter s);
 ARC_API void arc_scatter_rebuild(arc_scatter s);    // after sculpting or painting: places from the same seed
@@ -3391,6 +3408,38 @@ ARC_API void arc_scatter_draw(arc_scatter s);    // from draw(): copies in view 
 ARC_API int arc_scatter_count(arc_scatter s);    // copies placed (drawn or not)
 ARC_API arc_m4 arc_scatter_matrix(arc_scatter s, int i);    // copy i's model matrix (0 .. count - 1): obstacles, picking
 ARC_API int arc_scatter_drawn(arc_scatter s);    // copies the last arc_scatter_draw drew
+```
+
+0.10.78 plants made by ARC: no files needed. Each is one mesh with its picture, two simpler versions for further away (arc_mesh_set_lod)
+   and its movement in the wind (arc_set_wind). Different seeds give different trees of a kind: three or four are enough for a wood.
+       arc_mesh oak = arc_plant_make(&(arc_plant_desc){ .kind = ARC_PLANT_BROADLEAF, .seed = 3 });      // init
+       arc_draw_mesh(oak, arc_m4_trs_y(pos, yaw, arc_v3_make(1, 1, 1)), 0xFFFFFF);                     // draw; it stands on pos
+   Or use it as any mesh in arc_scatter, with instanced drawing or a level.
+
+```c
+typedef enum { ARC_PLANT_GRASS, ARC_PLANT_FLOWERS, ARC_PLANT_REEDS, ARC_PLANT_FERN, ARC_PLANT_BUSH, ARC_PLANT_BROADLEAF, ARC_PLANT_BIRCH, ARC_PLANT_CONIFER, ARC_PLANT_PALM, ARC_PLANT_DEADWOOD, ARC_PLANT_COUNT } arc_plant_kind;
+typedef struct { arc_plant_kind kind; uint32_t seed; float height; float fullness; uint32_t leaf, leaf2, bark, flower; } arc_plant_desc;
+ARC_API arc_mesh arc_plant_make(const arc_plant_desc *d);
+ARC_API void arc_plant_destroy(arc_mesh m);    // with its simpler versions (arc_mesh_destroy leaves those)
+```
+
+0.10.78 a whole landscape's plants in one call: trees in groups with clearings, bushes and ferns between them, grass and flowers, reeds along water.
+       arc_flora wood = arc_flora_create(ter, &(arc_flora_desc){ .kind = ARC_FLORA_WOODLAND, .seed = 1, .water = true, .water_y = 0.6f });   // init
+       arc_flora_draw(wood);                                                                                  // draw(), with the terrain
+   Trees and how thick their trunks are, to walk into or hide behind: for (i < arc_flora_tree_count(wood)) arc_flora_tree(wood, i).
+
+```c
+typedef enum { ARC_FLORA_MEADOW, ARC_FLORA_WOODLAND, ARC_FLORA_PINEWOOD, ARC_FLORA_TROPICAL, ARC_FLORA_DRY, ARC_FLORA_COUNT } arc_flora_kind;
+typedef struct { arc_flora_kind kind; uint32_t seed; int layer; float trees, bushes, grass; float distance; bool water; float water_y; float height_max; arc_v3 keep_off[16]; int keep_off_count; } arc_flora_desc;
+typedef struct { uint32_t id; } arc_flora;
+typedef struct { arc_v3 pos; float radius, height; } arc_flora_trunk;
+ARC_API arc_flora arc_flora_create(arc_terrain t, const arc_flora_desc *d);
+ARC_API void arc_flora_destroy(arc_flora f);
+ARC_API void arc_flora_rebuild(arc_flora f);    // after the terrain changed
+ARC_API void arc_flora_draw(arc_flora f);
+ARC_API int arc_flora_tree_count(arc_flora f);
+ARC_API arc_flora_trunk arc_flora_tree(arc_flora f, int i);
+ARC_API int arc_flora_count(arc_flora f);    // all its plants (drawn or not)
 ```
 
 ## Flow fields and crowds (0.10.35): one field per goal, hundreds of units

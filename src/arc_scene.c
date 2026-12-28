@@ -272,6 +272,7 @@ static uint32_t scene_lod_pick(uint32_t mesh, const float *model) {
     g_lod_n[lvl]++;
     return lvl ? g_lod[mesh].mesh[lvl] : mesh;
 }
+static uint32_t scene_lod_mesh(uint32_t base, int lvl) { return g_lod && lvl > 0 && lvl < 4 ? g_lod[base].mesh[lvl] : 0; }   /* 0.10.78 */
 int arc_mesh_lod_level(arc_mesh base, arc_m4 model) {
     if (!mesh_ok(base) || !g_lod) return 0;
     int l = lod_level(base.id, model.m); return l < 0 ? 0 : l;

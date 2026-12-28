@@ -150,6 +150,7 @@ void arc_weather_draw(const arc_weather *w, const arc_day *day) {
     float flash = arc_weather_flash(w), ang = w->wind_turn * ARC_PI / 180; arc_v3 eye = R.eye;
     if (WX.frame != arc__gfx_frame) arc__wx_drops = arc__wx_rings = 0;
     WX.frame = arc__gfx_frame; WX.drawn = WX.mine = true; WX.flash = flash; WX.now = w->now; WX.wet = w->wet; WX.white = w->white;
+    arc_set_wind(w->wind_turn, w->now.wind);   /* 0.10.78 */
     if (day) {
         arc_day d = *day; d.clouds = arc_clampf(w->now.clouds, 0, 1); d.wind = (arc_v2){ cosf(ang) * w->now.wind * 0.006f, sinf(ang) * w->now.wind * 0.006f }; d.fog = arc_maxf(d.fog, w->now.fog); arc_set_day(&d);
         float dark = 1 - 0.32f * arc_clampf(w->now.rain, 0, 1); for (int i = 0; i < 3; i++) { R.day[20 + i] *= dark; R.day[24 + i] *= dark; }   /* rain clouds are darker */
