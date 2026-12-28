@@ -632,6 +632,15 @@ ARC does this itself for wind, water, weather, clouds and particles. Meshes with
 `arc_plant_make` and floras have it already. For imported trees, rocks and houses drawn many times; not for skinned meshes, custom shaders or compressed textures
 (it returns false and says so). To look at them close by: `arc_set_lod_force(3)`.
 
+## Animals that look real (0.10.84)
+
+    arc_animal_models("assets/animals");         // init, before arc_fauna_create: copy samples/animals/assets/animals into the game
+    python3 tools/animal_import.py fox.glb --kind wolf --out assets/animals/wolf.arcm          a new one (needs pip install numpy pillow meshoptimizer)
+
+Files: `deer.arcm`, `deer_far.arcm`, a second look `deer_1.arcm`. A kind is a way of moving: a fox can be the wolf, a goat the sheep. Ludo: `create3DModelImage` "Exact side
+profile view of a ... facing left, head NOT turned to the camera, all four legs separately visible" (birds: gliding, wings spread, seen from above), then `create3DModel` with
+`prop`, 6000 faces, texture `simple`. Do not rig them. Wrong way round: `--turn 180`; too dark: `--bright 1.5`.
+
 ## Animals (0.10.83)
 
     animals = arc_fauna_create(&(arc_fauna_desc){ .terrain = ter, .flora = wood, .rivers = rivers, .suits = ARC_FLORA_WOODLAND, .water = true, .seed = 1 });   // init, last of all

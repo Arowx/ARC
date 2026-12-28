@@ -215,7 +215,7 @@ typedef enum { ARC_ANIMAL_DEER, ARC_ANIMAL_SHEEP, ARC_ANIMAL_COW, ARC_ANIMAL_HOR
 typedef struct { arc_animal_kind kind; int count; arc_v3 home; float range; } arc_fauna_group;
 typedef struct { arc_terrain terrain; arc_flora flora; arc_river rivers; bool water; float water_y; uint32_t seed; arc_flora_kind suits; float amount; float distance; arc_fauna_group group[16]; int group_count; } arc_fauna_desc;
 typedef struct { uint32_t id; } arc_fauna;
-typedef struct { arc_animal_kind kind; int group; arc_v3 pos, vel; float yaw, radius, height; bool scared, flying; arc_mesh mesh; uint32_t look; } arc_animal;    // pos: its feet. Draw it yourself: arc_draw_mesh(a.mesh, matrix, a.look)
+typedef struct { arc_animal_kind kind; int group; arc_v3 pos, vel; float yaw, radius, height; bool scared, flying; arc_mesh mesh; uint32_t look; int coat; } arc_animal;    // pos: its feet. Draw it yourself: arc_draw_animal(a.kind, a.coat, matrix, a.look)
 ARC_API arc_fauna arc_fauna_create(const arc_fauna_desc *d);
 ARC_API void arc_fauna_destroy(arc_fauna f);
 ARC_API void arc_fauna_tick(arc_fauna f, const arc_water *water);    // water: ducks ride its waves; NULL = still water at water_y
@@ -237,4 +237,16 @@ One animal's mesh, for your own rules: standing on y = 0, facing +z. look: 0 to 
 ```c
 ARC_API arc_mesh arc_animal_make(arc_animal_kind kind, uint32_t look);
 ARC_API uint32_t arc_animal_pose(float step, float move, float pose);
+```
+
+0.10.84 your own animal models instead of ARC's simple ones: any mesh with one texture, no skeleton needed. ARC works out from its shape which part is leg, neck, head, tail or wing, and
+   walks, grazes, gallops, flies and swims it. tools/animal_import.py turns a .glb (from Ludo, say) into the two files a look needs: NAME.arcm and a light NAME_far.arcm.
+       arc_animal_models("assets/animals");      // init, before arc_fauna_create: deer.arcm, sheep.arcm ... and other looks as deer_1.arcm, deer_2.arcm; what is missing stays ARC's own
+   Returns how many it took. Looks without a file of their own are the first one in another coat. samples/animals/assets/animals has all ten, ready to copy.
+   arc_animal_model does it for one mesh of yours: standing on y = 0, facing +z, as big as it is to be ({0} goes back to ARC's own; you still own the meshes). False: it could not tell its legs.
+
+```c
+ARC_API int arc_animal_models(const char *folder);
+ARC_API bool arc_animal_model(arc_animal_kind kind, int look, arc_mesh m, arc_mesh far_);
+ARC_API void arc_draw_animal(arc_animal_kind kind, int look, arc_m4 model, uint32_t pose);    // one of them (pose: arc_animal_pose), with its coat and far version
 ```

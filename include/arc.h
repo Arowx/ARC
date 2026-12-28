@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.83"
-#define ARC_VERSION_NUM 1083  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.84"
+#define ARC_VERSION_NUM 1084  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_ANIMAL_MODELS  1084  /* arc_animal_models, arc_animal_model, arc_draw_animal: your own animal models, moved by ARC */
 #define ARC_HAS_FAUNA          1083  /* arc_fauna_*, arc_animal_make: herds, flocks and shoals */
 #define ARC_HAS_SEA            1082  /* arc_water.swell: waves with a shape; arc_water_at, arc_water_wind, arc_water_float, arc_physics_float */
 #define ARC_HAS_RIVERS         1082  /* arc_river_*: streams that follow the land */
@@ -3626,7 +3627,7 @@ typedef struct {
     arc_fauna_group group[16]; int group_count;
 } arc_fauna_desc;
 typedef struct { uint32_t id; } arc_fauna;
-typedef struct { arc_animal_kind kind; int group; arc_v3 pos, vel; float yaw, radius, height; bool scared, flying; arc_mesh mesh; uint32_t look; } arc_animal;   /* pos: its feet. Draw it yourself: arc_draw_mesh(a.mesh, matrix, a.look) */
+typedef struct { arc_animal_kind kind; int group; arc_v3 pos, vel; float yaw, radius, height; bool scared, flying; arc_mesh mesh; uint32_t look; int coat; } arc_animal;   /* pos: its feet. Draw it yourself: arc_draw_animal(a.kind, a.coat, matrix, a.look) */
 ARC_API arc_fauna arc_fauna_create(const arc_fauna_desc *d);
 ARC_API void   arc_fauna_destroy(arc_fauna f);
 ARC_API void   arc_fauna_tick(arc_fauna f, const arc_water *water);              /* water: ducks ride its waves; NULL = still water at water_y */
@@ -3644,6 +3645,14 @@ ARC_API bool   arc_fauna_load(arc_fauna f, const void *buf, size_t size);       
        arc_draw_mesh(cow, arc_m4_trs_y(pos, yaw, arc_v3_make(1, 1, 1)), arc_animal_pose(walked / 1.3f, 0.5f, 0)); */
 ARC_API arc_mesh arc_animal_make(arc_animal_kind kind, uint32_t look);
 ARC_API uint32_t arc_animal_pose(float step, float move, float pose);
+/* 0.10.84 your own animal models instead of ARC's simple ones: any mesh with one texture, no skeleton needed. ARC works out from its shape which part is leg, neck, head, tail or wing, and
+   walks, grazes, gallops, flies and swims it. tools/animal_import.py turns a .glb (from Ludo, say) into the two files a look needs: NAME.arcm and a light NAME_far.arcm.
+       arc_animal_models("assets/animals");      // init, before arc_fauna_create: deer.arcm, sheep.arcm ... and other looks as deer_1.arcm, deer_2.arcm; what is missing stays ARC's own
+   Returns how many it took. Looks without a file of their own are the first one in another coat. samples/animals/assets/animals has all ten, ready to copy.
+   arc_animal_model does it for one mesh of yours: standing on y = 0, facing +z, as big as it is to be ({0} goes back to ARC's own; you still own the meshes). False: it could not tell its legs. */
+ARC_API int    arc_animal_models(const char *folder);
+ARC_API bool   arc_animal_model(arc_animal_kind kind, int look, arc_mesh m, arc_mesh far_);
+ARC_API void   arc_draw_animal(arc_animal_kind kind, int look, arc_m4 model, uint32_t pose);   /* one of them (pose: arc_animal_pose), with its coat and far version */
 
 /* ======================================================================== */
 /* Flow fields and crowds (0.10.35): one field per goal, hundreds of units  */
