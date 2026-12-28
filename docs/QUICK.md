@@ -50,7 +50,7 @@ arc_app arc_main(int argc, char **argv) {
 - [2D drawing: rects, sprites, nine-slice, blend, clip](api/graphics-2d.md) - 19 names
 - [Text: built-in font, baked fonts, rich text](api/graphics-text.md) - 36 names
 - [Render targets, screenshots and frame timing](api/graphics-targets.md) - 27 names
-- [Scene speed-ups: cells, portals, LOD, static batches](api/graphics-scene.md) - 37 names
+- [Scene speed-ups: cells, portals, LOD, static batches](api/graphics-scene.md) - 38 names
 - [Audio: synth effects, sound files, streamed music, 32-voice mixer](api/audio.md) - 76 names
 - [Turns and grids (time-unit scheduler, tile grid, line of sight, paths)](api/turns-and-grids.md) - 39 names
 - [UI: immediate-mode widgets (menus, settings, debug panels)](api/ui.md) - 46 names
@@ -746,6 +746,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_mesh_set_occluder`
 - `arc_mesh_set_lod` - Levels of detail: lower-detail meshes drawn in place of `base` for instances that look sm…
 - `arc_mesh_set_lod_fade`
+- `arc_mesh_set_cutout` - 0.10.81 far away, a mesh as a flat picture of itself: two triangles instead of thousands,…
 - `arc_mesh_set_lod_distance`
 - `arc_set_lod_bias` - Quality setting: bias 2 keeps detail to twice the distance, 0.5 drops it at half (0 = 1).
 - `arc_set_lod_force`

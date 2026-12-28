@@ -196,7 +196,9 @@ arc_mesh arc_plant_make(const arc_plant_desc *d) {
     arc_plant_desc q; memset(&q, 0, sizeof q); if (d) q = *d;
     if ((int)q.kind < 0 || q.kind >= ARC_PLANT_COUNT) q.kind = ARC_PLANT_GRASS;
     arc_mesh m = pl_build(&q, 0); if (!m.id) return m;
-    arc_mesh_set_lod(m, 1, pl_build(&q, 1), PL_KIND[q.kind].lod1); arc_mesh_set_lod(m, 2, pl_build(&q, 2), PL_KIND[q.kind].lod2); arc_mesh_set_lod_fade(m, true); return m;
+    arc_mesh_set_lod(m, 1, pl_build(&q, 1), PL_KIND[q.kind].lod1); arc_mesh_set_lod(m, 2, pl_build(&q, 2), PL_KIND[q.kind].lod2); arc_mesh_set_lod_fade(m, true);
+    if (q.kind >= ARC_PLANT_REEDS) { arc_mesh_set_cutout(m, q.kind >= ARC_PLANT_BROADLEAF ? 128 : 64); if (q.kind == ARC_PLANT_REEDS || q.kind == ARC_PLANT_BUSH || (q.kind >= ARC_PLANT_BROADLEAF && q.kind <= ARC_PLANT_CONIFER)) cut_skip(m); }   /* 0.10.81: the simpler version of a palm, a fern or a dead tree is close to the full one; of the others the picture is closer */
+    return m;
 }
 void arc_plant_destroy(arc_mesh m) {
     if (!mesh_ok(m)) return;

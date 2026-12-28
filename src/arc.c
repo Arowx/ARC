@@ -53,6 +53,7 @@ enum { ARC__NO_AGENT = 0 };
 #include "arc_shader.c"    /* 0.10.52 */
 #include "arc_marker.c"
 #include "arc_scene.c"
+#include "arc_cutout.c"    /* 0.10.81 */
 #include "arc_anim.c"
 #include "arc_fx.c"
 #include "arc_bill.c"

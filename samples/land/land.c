@@ -1,5 +1,5 @@
 /* ARC sample (0.10.79): landscapes. 1 to 7: hills, mountains, valley, basin, island, canyon, dunes; N the next seed; L the next look; G plants on and off;
-   F fly over it (as it starts) or walk; WASD, the mouse (click first, ESC lets go) and Shift; T the time of day, R rain or snow. A road runs through
+   F fly over it (as it starts) or walk; WASD, the mouse (click first, ESC lets go) and Shift; T the time of day, R rain or snow, C every plant as its flat cut-out. A road runs through
    the valley. Commands: `land 1..7 SEED LOOK SAMPLES`, `at X Y Z`, `look YAW PITCH`, `hour H`, `plants 0|1`, `weather 0..9`. */
 #include "../../include/arc.h"
 #include <stdio.h>
@@ -28,6 +28,7 @@ static void tick(void) {
     if (arc_key_pressed(ARC_MOUSE_LEFT)) grab = true;
     if (arc_key_pressed(ARC_KEY_ESCAPE)) grab = false;
     arc_mouse_capture(grab); if (arc_mouse_captured()) { arc_v2 m = arc_mouse_delta(); yaw -= m.x * 0.0025f; pitch = arc_clampf(pitch - m.y * 0.0025f, -1.5f, 1.5f); }
+    static bool flat; if (arc_key_pressed(ARC_KEY_C)) { flat = !flat; arc_set_lod_force(flat ? 3 : -1); }
     if (arc_key_down(ARC_KEY_T)) day.hour = fmodf(day.hour + 3 * dt, 24);
     if (arc_key_pressed(ARC_KEY_R)) arc_weather_change(&sky, sky.to.rain > 0 ? ARC_WEATHER_SNOW : sky.to.snow > 0 ? ARC_WEATHER_CLEAR : ARC_WEATHER_RAIN, 4);
     arc_weather_tick(&sky);

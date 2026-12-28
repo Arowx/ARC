@@ -538,7 +538,7 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
     const float *fx = in->fx; float glow = 0;
     if (P->mirror && P->clip[0] * at[A_WX] + P->clip[1] * at[A_WY] + P->clip[2] * at[A_WZ] + P->clip[3] < 0) { *discard = true; return; }   /* 0.8.7 */
     int fade = arc__ext_fade(in->extra);   /* 0.10.80 */
-    if (fade) { int ax = C->px & 1, ay = C->py & 1, bx = C->px >> 1 & 1, by = C->py >> 1 & 1, ft = (ax ^ ay) * 8 + ay * 4 + (bx ^ by) * 2 + by; if (fade < 16 ? ft >= fade : ft < fade - 16) { *discard = true; return; } }
+    if (fade) { int ax = C->px & 1, ay = C->py & 1, bx = C->px >> 1 & 1, by = C->py >> 1 & 1, ft = (ax ^ ay) * 8 + ay * 4 + (bx ^ by) * 2 + by; int fl = (fade - 1) / 17; if (ft < fl || ft >= fade - 17 * fl) { *discard = true; return; } }
     float wmv = (P->wm[7] > 0.5f && !arc__ext_nomask(in->extra)) ? wmask_m(P, at[A_WX], at[A_WZ]) : 1.0f;   /* 0.9.9 */
     if (C->cut) {   /* 0.9.9 cutaway (see arc__pass.cut) */
         const float *k = P->cut; float abx = k[4] - k[0], abz = k[6] - k[2], ab2 = abx * abx + abz * abz;
@@ -630,7 +630,7 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
             for (int ch = 0; ch < 3; ch++) bc[ch] = bc[ch] * (1.0f - 0.8f * ch8) * (1.0f - 0.6f * ch8 * soot) + 0.55f * sc * ch8 * (1.0f - soot);
         }
     }
-    arc_v3 n = arc_v3_norm(arc_v3_make(at[A_NX], at[A_NY], at[A_NZ])); g_sn = n;
+    arc_v3 n = arc_v3_norm(arc_v3_make(at[A_NX], at[A_NY], at[A_NZ])), deep_by = arc_v3_make(0, 0, 0); g_sn = n;
     if (mat && C->mt[0] && C->tb) {          /* normal map: bend the normal in the triangle's (T, B, N) frame */
         float nm[4]; sample_lod(C->mt[0], lod_for(C->mt[0], uv_ratio), at[A_U], at[A_V], nm);
         float tx3 = (nm[0] * 2 - 1) * mat[ARC__MAT_NSCALE], ty3 = (nm[1] * 2 - 1) * mat[ARC__MAT_NSCALE], tz3 = nm[2] * 2 - 1;
@@ -641,9 +641,10 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
             T = arc_v3_scale(T, 1.0f / tl);
             arc_v3 Bo = arc_v3_cross(n, T); if (arc_v3_dot(Bo, B) < 0) Bo = arc_v3_scale(Bo, -1.0f);
             n = arc_v3_norm(arc_v3_add(arc_v3_add(arc_v3_scale(T, tx3), arc_v3_scale(Bo, ty3)), arc_v3_scale(n, tz3)));
+            float deep = arc__ext_deep(in->extra); if (deep > 0) { deep_by = arc_v3_scale(g_sn, (nm[3] - 0.5f) * deep); g_sn = n; }
         }
     }
-    arc_v3 wp = arc_v3_make(at[A_WX], at[A_WY], at[A_WZ]);
+    arc_v3 wp = arc_v3_make(at[A_WX], at[A_WY], at[A_WZ]), s_wp = arc_v3_add(wp, deep_by);   /* 0.10.81 s_wp: where the point a cut-out shows really is */
     float orm[4] = { 1, 1, 1, 1 }; if (mat && C->mt[1]) sample_lod(C->mt[1], lod_for(C->mt[1], uv_ratio), at[A_U], at[A_V], orm);
     float ao = mat ? 1.0f - mat[ARC__MAT_OCC] * (1.0f - orm[0]) : 1.0f, s_met = mat ? mat[ARC__MAT_METAL] * orm[2] : 0.0f, s_rgh = mat ? mat[ARC__MAT_ROUGH] * orm[1] : 1.0f, s_al = 1.0f, s_em[3] = { 0, 0, 0 };
     bool pbr = mat && mat[ARC__MAT_PBR] > 0.5f, unl = arc__ext_unlit(in->extra);
@@ -659,11 +660,11 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
     float wg = 1;   /* 0.10.77: how much shine a plain material gets from the wet */
     if (P->wx[0] + P->wx[1] > 0 && !unl && !arc__ext_dry(in->extra) && C->blend == ARC__MB_OPAQUE) {
         if (!pbr) { s_met = 0; s_rgh = 1; }
-        float q = wx_surf(P->wx, wp, g_sn, in->extra[1], bc, &n, &s_met, &s_rgh, &ao); if (!pbr) { wg = q; pbr = q > 0; }
+        float q = wx_surf(P->wx, s_wp, g_sn, in->extra[1], bc, &n, &s_met, &s_rgh, &ao); if (!pbr) { wg = q; pbr = q > 0; }
     }
     float diff = arc_maxf(n.x * P->light_dir[0] + n.y * P->light_dir[1] + n.z * P->light_dir[2], 0.0f);
     float dist = arc_v3_dist(wp, P->eye), rim = 0;
-    float vis = (!unl && diff > 0) ? shadow_vis(P, wp, g_sn) * pxl : 1.0f;
+    float vis = (!unl && diff > 0) ? shadow_vis(P, s_wp, g_sn) * pxl : 1.0f;
     if (P->rim[0] > 0 || P->rim[1] > 0 || P->rim[2] > 0) {
         arc_v3 V = arc_v3_norm(arc_v3_sub(P->eye, wp));
         rim = powf(1.0f - arc_maxf(arc_v3_dot(n, V), 0.0f), P->rim[3]);

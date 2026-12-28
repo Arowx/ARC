@@ -182,7 +182,8 @@ static const uint8_t *cull_pass(const arc__pass *p, int lo, int hi) {
     bool many = n > 20000;   /* a cloud of small meshes: the GPU throws away their corners sooner than this loop would */
     bool occlude = OC.on && !OC.off && !p->mirror && n > 8; static oc_cand *cand; static int ccap; int nc = 0; if (occlude && n > ccap) { free(cand); ccap = n + n / 2; cand = (oc_cand *)arc__xalloc(sizeof(oc_cand) * (size_t)ccap); }
     for (int i = lo; i < hi; i++) {
-        const raw_instance *r = &R.raw[i]; const arc__mesh_rec *M = &arc__meshes[r->key >> 1]; if (many && M->icount < 600) continue;
+        const raw_instance *r = &R.raw[i]; const arc__mesh_rec *M = &arc__meshes[r->key >> 1]; if ((int)(r->inst.extra[3] + 0.5f) >> 7 == 511) { OC.hide[i - lo] = 1; any = true; continue; }   /* 0.10.81: only its shadow is wanted */
+        if (many && M->icount < 600) continue;
         arc_v3 a, b; if (!oc_box(&r->inst, r->key >> 1, r->shd != 0, &a, &b)) continue;
         const float *q = r->inst.model; float cx = (a.x + b.x) * 0.5f, cy = (a.y + b.y) * 0.5f, cz = (a.z + b.z) * 0.5f, ex = b.x - cx, ey = b.y - cy, ez = b.z - cz;
         float x = q[0] * cx + q[4] * cy + q[8] * cz + q[12], y = q[1] * cx + q[5] * cy + q[9] * cz + q[13], z = q[2] * cx + q[6] * cy + q[10] * cz + q[14];

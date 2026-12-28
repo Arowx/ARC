@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.80"
-#define ARC_VERSION_NUM 1080  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.81"
+#define ARC_VERSION_NUM 1081  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_CUTOUTS        1081  /* arc_mesh_set_cutout */
 #define ARC_HAS_LOD_FADE       1080  /* arc_mesh_set_lod_fade */
 #define ARC_HAS_LAND           1079  /* arc_land_*, arc_terrain_road, cliffs */
 #define ARC_HAS_PLANTS         1078  /* arc_set_wind, arc_mesh_set_sway, arc_push_plants, arc_plant_make, arc_flora_* */
@@ -2214,6 +2215,14 @@ ARC_API void arc_mesh_set_occluder(arc_mesh m, int mode);
 ARC_API void arc_mesh_set_lod(arc_mesh base, int level, arc_mesh lod, float screen_size);
 ARC_API void arc_mesh_set_lod_fade(arc_mesh base, bool on);   /* 0.10.80: levels set with arc_mesh_set_lod melt into each other over the next 16% of size instead of swapping
                                        (both are drawn meanwhile). After arc_mesh_set_lod; on for arc_plant_make's. Plain arc_draw_mesh and scatters */
+/* 0.10.81 far away, a mesh as a flat picture of itself: two triangles instead of thousands, and because the picture is taken of the mesh, it matches it.
+   Taken once, here, from 16 sides at 3 heights; `pixels` is the size of each (0 = 128; -1 takes the cut-out away). The mesh melts into its picture where it is
+   about that size on the screen, so more pixels keep the mesh longer; arc_set_lod_bias moves it for every mesh. The picture takes sun, lamps, shadows, wet
+   and snow as the mesh does, sways with it, and the shadow goes on being the mesh's. For things that stand upright and do not change: trees (your own
+   models too), bushes, rocks, houses. Plain arc_draw_mesh, arc_draw_mesh_instances and scatters. With levels of detail as well
+   (arc_mesh_set_lod) those come first. Memory: 2 MB of pictures at 64 pixels, 8 MB at 128.
+   false (and a line in the log) for skinned meshes, ones with a custom shader or a compressed texture. */
+ARC_API bool arc_mesh_set_cutout(arc_mesh m, int pixels);
 ARC_API void arc_mesh_set_lod_distance(arc_mesh base, int level, arc_mesh lod, float distance);
 /* Quality setting: bias 2 keeps detail to twice the distance, 0.5 drops it at half (0 = 1). force: -1 automatic, else
    always draw that level (or the nearest the mesh has): for tests and comparisons. Agents: `lod`, `lod bias X`,
