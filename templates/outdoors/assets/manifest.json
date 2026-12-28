@@ -1,0 +1,135 @@
+{
+ "version": 1,
+ "assets": {
+  "meshes/boat.arcm": {
+   "source": "boat.glb",
+   "options": [
+    "--into",
+    "meshes",
+    "--height",
+    "1.8",
+    "--yaw",
+    "90",
+    "--texture-size",
+    "512",
+    "--compress"
+   ],
+   "prompt": "Ludo (ludo.ai) create3DModel, from its own picture: small white motor boat, red stripe, wheelhouse; texture lightened"
+  },
+  "meshes/tent.arcm": {
+   "source": "tent.glb",
+   "options": [
+    "--into",
+    "meshes",
+    "--height",
+    "2.2",
+    "--texture-size",
+    "512",
+    "--compress"
+   ],
+   "prompt": "Ludo create3DModel: orange and cream canvas tent; texture lightened"
+  },
+  "music/music.opus": {
+   "source": "music.mp3",
+   "options": [
+    "--into",
+    "music",
+    "--music",
+    "--opus"
+   ],
+   "prompt": "Ludo createMusic: calm acoustic exploring, loops"
+  },
+  "sfx/cow.mp3": {
+   "source": "cow.mp3",
+   "options": [
+    "--into",
+    "sfx"
+   ],
+   "prompt": "Ludo createSoundEffect: cow"
+  },
+  "sfx/crow.mp3": {
+   "source": "crow.mp3",
+   "options": [
+    "--into",
+    "sfx"
+   ],
+   "prompt": "Ludo createSoundEffect: crow"
+  },
+  "sfx/deer.mp3": {
+   "source": "deer.mp3",
+   "options": [
+    "--into",
+    "sfx"
+   ],
+   "prompt": "Ludo createSoundEffect: deer"
+  },
+  "sfx/duck.mp3": {
+   "source": "duck.mp3",
+   "options": [
+    "--into",
+    "sfx"
+   ],
+   "prompt": "Ludo createSoundEffect: duck"
+  },
+  "sfx/engine.opus": {
+   "source": "engine.wav",
+   "options": [
+    "--into",
+    "sfx",
+    "--opus",
+    "64"
+   ],
+   "prompt": "Ludo createAmbiance: engine, made to loop"
+  },
+  "sfx/gull.mp3": {
+   "source": "gull.mp3",
+   "options": [
+    "--into",
+    "sfx"
+   ],
+   "prompt": "Ludo createSoundEffect: gull"
+  },
+  "sfx/horse.mp3": {
+   "source": "horse.mp3",
+   "options": [
+    "--into",
+    "sfx"
+   ],
+   "prompt": "Ludo createSoundEffect: horse"
+  },
+  "sfx/sheep.mp3": {
+   "source": "sheep.mp3",
+   "options": [
+    "--into",
+    "sfx"
+   ],
+   "prompt": "Ludo createSoundEffect: sheep"
+  },
+  "sfx/shutter.mp3": {
+   "source": "shutter.mp3",
+   "options": [
+    "--into",
+    "sfx"
+   ],
+   "prompt": "Ludo createSoundEffect: shutter"
+  },
+  "sfx/surf.opus": {
+   "source": "surf.wav",
+   "options": [
+    "--into",
+    "sfx",
+    "--opus",
+    "64"
+   ],
+   "prompt": "Ludo createAmbiance: surf, made to loop"
+  },
+  "sfx/wolf.mp3": {
+   "source": "wolf.mp3",
+   "options": [
+    "--into",
+    "sfx"
+   ],
+   "prompt": "Ludo createSoundEffect: wolf"
+  }
+ }
+}

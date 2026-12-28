@@ -155,7 +155,12 @@ if errorlevel 1 (echo emcc still not found after "%EMSDK%\emsdk_env.bat" - run "
 if not exist build\web mkdir build\web
 set "PRELOAD="
 if exist assets set "PRELOAD=--preload-file assets"
-if not exist assets if exist samples\demo\assets if /i "%GAME%"=="samples\demo\demo.c" set "PRELOAD=--preload-file samples/demo/assets"
+rem 0.10.85: without an assets folder here, the one beside the game; a template runs from its own folder, so it finds it as assets/
+for %%F in ("%GAME%") do set "GFILE=%%~nxF"
+set "GDIR=%GAME:\=/%"
+call set "GDIR=%%GDIR:/%GFILE%=%%"
+if not defined PRELOAD if exist "%GDIR%/assets" set "PRELOAD=--preload-file %GDIR%/assets"
+if not exist assets if /i "%GDIR:~0,10%"=="templates/" if defined PRELOAD set "PRELOAD=%PRELOAD%@assets"
 set "WLEAN="
 if "%WEB_LEAN%"=="1" for /f "usebackq delims=" %%L in (`python tools\web_lean.py "%GAME%" --keep "%WEB_KEEP%"`) do set "WLEAN=%%L"
 if "%WEB_LEAN%"=="1" if not defined WLEAN (echo tools\web_lean.py failed & exit /b 1)

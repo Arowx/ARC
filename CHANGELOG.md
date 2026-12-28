@@ -2,6 +2,17 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.85 — 28 Dec 2026: the outdoors template, Snapshot Isle
+
+- **`--template outdoors`** (`build.bat outdoors` to try it): an island to explore on foot and by boat, photographing all ten kinds of animal. Animals notice
+  you by how you move, so creep; pictures get one to three stars for size, place and calm, and go into an album with hints. Day and night, weather that turns,
+  waves that follow the wind, calls that lead you to the animals, menu, options and gamepad. It uses everything from 0.10.76 to 0.10.84 in 365 lines.
+- **No smear after a camera cut**: with `taa` on, a teleport, a respawn or a switch to another camera starts the picture afresh instead of mixing in the old view
+  for some frames. ARC notices by itself.
+- `arc_fauna_scare` with a negative radius: so many times what each kind allows (-0.3 creeping, -1.3 running).
+- Fixed: `arc_land_paint` with snow -1 ("none") put patches of snow on the green, alpine, snow and volcanic looks.
+- Fixed: `build.bat web` / `build.sh web` with a template or a sample put its own assets in the wrong place, or (Windows) nowhere.
+
 ## 0.10.84 — 28 Dec 2026: your own animals
 
 - **`arc_animal_models(folder)`**: animal models instead of ARC's simple bodies. No skeleton or animation needed: ARC finds legs, neck, head, tail and wings from the

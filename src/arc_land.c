@@ -185,7 +185,7 @@ static void ld_paint(ter_rec *T, arc_terrain t, arc_land_look look, uint32_t see
         w[2] += k;
         k = line < 2 ? ld_ss(line - 0.05f, line + 0.06f, up + n * 0.16f + hollow * 0.03f) * (1 - ld_ss(rk + 7, rk + 19, deg + n * 12)) : 0; for (int c = 0; c < 4; c++) w[c] *= 1 - k;
         w[3] += k;
-        if (line >= 2 && !dunes) { k = ld_ss(0.55f, 0.68f, arc_noise_fbm2(x * 0.02f / m + 40, z * 0.02f / m, 4, seed + 9) + n * 0.3f) * 0.8f * w[0]; w[0] -= k; w[3] += k; }   /* no snow here: patches of the fourth ground */
+        if (LD_LOOK[look].snow >= 2 && line >= 2 && !dunes) { k = ld_ss(0.55f, 0.68f, arc_noise_fbm2(x * 0.02f / m + 40, z * 0.02f / m, 4, seed + 9) + n * 0.3f) * 0.8f * w[0]; w[0] -= k; w[3] += k; }   /* no snow here: patches of the fourth ground */
         ter_splat_put(T, px, py, w);
         /* the colour map: large patches, hollows darker, layers in the rock */
         float shade = arc_clampf(0.93f - 0.20f * arc_clampf(hollow, 0, 1) + 0.07f * arc_clampf(-hollow, 0, 1) + 0.10f * n, 0.6f, 1), vary = arc_clampf((big - 0.35f) * 2.2f, 0, 1) * 0.5f * (1 - 0.7f * w[2]) * (1 - w[3] * (line < 2 ? 1.0f : 0.0f)); uint32_t c = pl_mix(0xFFFFFF, LD_LOOK[look].vary, vary, shade);

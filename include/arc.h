@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.84"
-#define ARC_VERSION_NUM 1084  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.85"
+#define ARC_VERSION_NUM 1085  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_FAUNA_CREEP    1085  /* arc_fauna_scare with a negative radius: times what each kind allows */
 #define ARC_HAS_ANIMAL_MODELS  1084  /* arc_animal_models, arc_animal_model, arc_draw_animal: your own animal models, moved by ARC */
 #define ARC_HAS_FAUNA          1083  /* arc_fauna_*, arc_animal_make: herds, flocks and shoals */
 #define ARC_HAS_SEA            1082  /* arc_water.swell: waves with a shape; arc_water_at, arc_water_wind, arc_water_float, arc_physics_float */
@@ -3632,7 +3633,8 @@ ARC_API arc_fauna arc_fauna_create(const arc_fauna_desc *d);
 ARC_API void   arc_fauna_destroy(arc_fauna f);
 ARC_API void   arc_fauna_tick(arc_fauna f, const arc_water *water);              /* water: ducks ride its waves; NULL = still water at water_y */
 ARC_API void   arc_fauna_scare(arc_fauna f, arc_v3 at, float radius);            /* those within radius run or fly from `at`, and take their neighbours along. 0 = as near as each kind lets
-                                                                                    someone come (a deer 20 m, a sheep 9): call it every tick with the player's place; a shot: 60 */
+                                                                                    someone come (a deer 20 m, a sheep 9): call it every tick with the player's place; a shot: 60.
+                                                                                    0.10.85 negative: so many times that: -0.4 creeping, -1.4 running */
 ARC_API void   arc_fauna_draw(arc_fauna f, float alpha);
 ARC_API int    arc_fauna_count(arc_fauna f);                                      /* with the removed ones: numbers stay the same */
 ARC_API bool   arc_fauna_animal(arc_fauna f, int i, arc_animal *out);             /* false: removed, or no such number */
