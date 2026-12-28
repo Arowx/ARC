@@ -4,6 +4,7 @@
 game samples/animals/animals.c
 do step 200
 expect game.animals > 30
+expect game.simple == 0
 expect game.wet == 0
 expect game.buried == 0
 expect game.scared == 0

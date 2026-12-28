@@ -60,7 +60,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md) - 10 names
 - [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md) - 29 names
 - [Action (0.10.0): AI brains, senses, shots, camera rigs](api/action.md) - 81 names
-- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 88 names
+- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 91 names
 - [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md) - 23 names
 - [RTS screens (0.10.36): box selection, bars over units, the minimap](api/rts-screens.md) - 10 names
 - [Profiling](api/profiling.md) - 3 names
@@ -1281,6 +1281,9 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_fauna_load` - into one made from the same description
 - `arc_animal_make` - One animal's mesh, for your own rules: standing on y = 0, facing +z.
 - `arc_animal_pose`
+- `arc_animal_models` - 0.10.84 your own animal models instead of ARC's simple ones: any mesh with one texture, n…
+- `arc_animal_model`
+- `arc_draw_animal` - one of them (pose: arc_animal_pose), with its coat and far version
 
 ## [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md)
 

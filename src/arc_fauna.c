@@ -118,42 +118,119 @@ static void fa_fish(fa_mesh *b, int look) {   /* facing +z, its middle at y = 0 
 }
 /* ---- how they move: tint = the step (0..1), how far (0..1), the pose (0..1). forward and side from the vertex's place about the model's middle (the model stands upright) */
 #define FA_AXES "  vec2 l = local_pos.xz;\n  vec2 p = position.xz - origin.xz;\n  float q = max(dot(l, l), 0.000001);\n  vec2 cs = vec2(l.x * p.x + l.y * p.y, l.y * p.x - l.x * p.y) / q;\n  vec2 fwd = vec2(cs.y, cs.x);\n  vec2 side = vec2(cs.x, 0 - cs.y);\n  float size = length(cs);\n"
-#define FA_SURF "void surface() {\n  base = vcolor.rgb;\n}\n"
+/* m: the part and how it moves; w: how much of it. Bodies made here (and far versions without a texture) keep them in the uv; a model with a texture in its vertex colours:
+   red above the middle = leg or wing, below = tail, green = m.y, blue = along the neck */
+#define FA_COAT "  vec3 coat = args.xyz;\n  if (coat.x + coat.y + coat.z < 0.01) { coat = vec3(1, 1, 1); }\n"
+static const char *const FA_SURF[2] = { "void surface() {\n" FA_COAT "  base = min(vcolor.rgb * coat, 1);\n}\n", "texture skin;\nvoid surface() {\n" FA_COAT "  base = min(tex(skin, uv).rgb * coat, 1);\n}\n" };
+static const char *const FA_CODE[2] = { "  vec2 m = uv;\n  float w = 1;\n  if (m.x > 0.55 && m.x < 1.5) {\n    w = saturate((m.x - 0.6) / 0.4);\n    m.x = 1;\n  }\n",
+    "  vec2 m = vec2(0, 0);\n  float w = 1;\n  if (vcolor.r > 0.53) {\n    m = vec2(1, vcolor.g);\n    w = vcolor.r * 2 - 1;\n  } else if (vcolor.r < 0.47) {\n    m = vec2(3, 1 - vcolor.r * 2);\n  } else if (vcolor.b > 0.01) {\n    m = vec2(2, vcolor.b);\n  }\n" };
 static const char *const FA_SHADER[3] = {
-    "param float hip = 0.6;\nparam vec4 neck = vec4(1, 0.4, 1.4, 0.4);\nparam vec2 bend = vec2(1.4, 0);\nparam float hop = 0;\n" FA_SURF
-    "void vertex() {\n" FA_AXES
+    "param float hip = 0.6;\nparam vec4 neck = vec4(1, 0.4, 1.4, 0.4);\nparam vec2 bend = vec2(1.4, 0);\nparam float hop = 0;\n@"
     "  float ph = tint.r * 2 * PI;\n  float go = tint.g;\n  vec3 d = vec3(0, 0, 0);\n"
-    "  if (uv.x > 0.5 && uv.x < 1.5) {\n"
-    "    float k = saturate(1 - local_pos.y / (hip * 1.25));\n    float a = ph + uv.y * 2 * PI;\n    float lift = max(cos(a), 0);\n"
+    "  if (m.x > 0.5 && m.x < 1.5) {\n"
+    "    float k = saturate(1 - local_pos.y / (hip * 1.25));\n    float a = ph + m.y * 2 * PI;\n    float lift = max(cos(a), 0);\n"
     "    d.z = sin(a) * go * hip * 0.62 * k - lift * go * hip * 0.35 * k * (1 - k) * 2;\n    d.y = lift * go * hip * 0.30 * k * k + abs(sin(a)) * go * hip * 0.10 * k * k;\n"
-    "  } else if (uv.x > 1.5 && uv.x < 2.5) {\n"
-    "    float a = tint.b * bend.x * smoothstep(0, 0.9, uv.y) - go * 0.10 * sin(ph * 2);\n    vec2 at = local_pos.yz;\n    vec2 off = vec2(0, 0);\n"
-    "    if (uv.y > 0.905) {\n      float h = tint.b * 0.7;\n      vec2 e = at - neck.zw;\n      at = neck.zw;\n      h = tint.b * 0.7 + go * 0.10 * sin(ph * 2);\n      off = vec2(e.x * cos(h) - e.y * sin(h), e.x * sin(h) + e.y * cos(h));\n    }\n"
-    "    vec2 r = (at - neck.xy) * (1 + bend.y * tint.b * smoothstep(0, 0.9, uv.y));\n"
+    "  } else if (m.x > 1.5 && m.x < 2.5) {\n"
+    "    float a = tint.b * bend.x * smoothstep(0, 0.9, m.y) - go * 0.10 * sin(ph * 2);\n    vec2 at = local_pos.yz;\n    vec2 off = vec2(0, 0);\n"
+    "    if (m.y > 0.905) {\n      float h = tint.b * 0.7;\n      vec2 e = at - neck.zw;\n      at = neck.zw;\n      h = tint.b * 0.7 + go * 0.10 * sin(ph * 2);\n      off = vec2(e.x * cos(h) - e.y * sin(h), e.x * sin(h) + e.y * cos(h));\n    }\n"
+    "    vec2 r = (at - neck.xy) * (1 + bend.y * tint.b * smoothstep(0, 0.9, m.y));\n"
     "    d.y = neck.x + r.x * cos(a) - r.y * sin(a) + off.x - local_pos.y;\n    d.z = neck.y + r.x * sin(a) + r.y * cos(a) + off.y - local_pos.z;\n"
-    "  } else if (uv.x > 2.5) {\n    d.x = sin(time * 2.3 + origin.x * 3 + origin.z) * 0.12 * uv.y * hip;\n    d.z = 0 - go * go * uv.y * hip * 0.4;\n    d.y = go * go * uv.y * hip * 0.35;\n  }\n"
-    "  d.y += go * hip * (0.05 + hop) * (0.5 + 0.5 * sin(ph * mix(2, 1, step(0.01, hop))));\n"
+    "  } else if (m.x > 2.5) {\n    d.x = sin(time * 2.3 + origin.x * 3 + origin.z) * 0.12 * m.y * hip;\n    d.z = 0 - go * go * m.y * hip * 0.4;\n    d.y = go * go * m.y * hip * 0.35;\n  }\n"
+    "  if (m.x > 0.5 && m.x < 1.5) { d *= w; }\n  d.y += go * hip * (0.05 + hop) * (0.5 + 0.5 * sin(ph * mix(2, 1, step(0.01, hop))));\n"
     "  position.y += d.y * size;\n  position.xz += fwd * d.z + side * d.x;\n}\n",
-    "param float span = 0.6;\nparam float body = 0.06;\n" FA_SURF
-    "void vertex() {\n" FA_AXES
+    "param float span = 0.6;\nparam float body = 0.06;\n@"
     "  float ph = tint.r * 2 * PI;\n  float amp = tint.g;\n  float fold = tint.b;\n"
-    "  if (uv.x > 0.5 && uv.x < 1.5) {\n"
-    "    float k = uv.y;\n    float up = (sin(ph) * amp * 0.9 + 0.12) * k + sin(ph - 1.1) * amp * 0.55 * k * k;\n    float s = sign(local_pos.x);\n    float in = abs(local_pos.x) - body * 0.5;\n"
+    "  if (m.x > 0.5 && m.x < 1.5) {\n"
+    "    float k = m.y;\n    float up = (sin(ph) * amp * 0.9 + 0.12) * k + sin(ph - 1.1) * amp * 0.55 * k * k;\n    float s = sign(local_pos.x);\n    float in = abs(local_pos.x) - body * 0.5;\n"
     "    vec3 d = vec3(0 - s * in * (0.18 * amp * abs(sin(ph)) * k), up * span * 0.62, 0);\n"
     "    vec3 f = vec3(0 - s * (in * 0.93 - body * 0.45), 0 - k * 0.03, 0 - local_pos.z * 0.55 - in * 0.42);\n    d = mix(d, f, fold);\n"
     "    position.y += d.y * size;\n    position.xz += fwd * d.z + side * d.x;\n"
-    "  } else if (uv.x > 2.5) {\n    position.y += (1 - fold) * uv.y * 0.07 * size;\n    position.xz += fwd * (0 - (1 - fold) * uv.y * 0.10);\n  }\n}\n",
-    "param float len = 0.34;\n" FA_SURF
-    "void vertex() {\n" FA_AXES
+    "  } else if (m.x > 2.5) {\n    position.y += (1 - fold) * m.y * 0.07 * size;\n    position.xz += fwd * (0 - (1 - fold) * m.y * 0.10);\n  }\n}\n",
+    "param float len = 0.34;\n@"
     "  float k = saturate(0.55 - local_pos.z / len);\n  position.xz += side * (sin(tint.r * 2 * PI + local_pos.z * 9 / len * 0.34) * k * k * (0.05 + 0.13 * tint.g) * len);\n}\n" };
+typedef struct { float v[6]; float hip, w; } fa_rig;   /* v: the neck's foot (y, z), the head's joint (y, z), the turn and stretch that lower it */
+static arc_shader fa_shader(arc_animal_kind kind, const fa_rig *g, bool textured) {
+    int how = FA_KIND[kind].how; const char *t = FA_SHADER[how], *at = strchr(t, '@'); char src[6000]; snprintf(src, sizeof src, "%.*s%svoid vertex() {\n%s%s%s", (int)(at - t), t, FA_SURF[textured], FA_AXES, FA_CODE[textured], at + 1);
+    arc_shader S = arc_shader_create(FA_KIND[kind].name, src);
+    if (how == FA_LAND) { arc_shader_set(S, "hip", g->hip); arc_shader_set_vec(S, "neck", g->v[0], g->v[1], g->v[2], g->v[3]); arc_shader_set_vec(S, "bend", g->v[4], g->v[5], 0, 0); arc_shader_set(S, "hop", kind == ARC_ANIMAL_RABBIT ? 1.3f : kind == ARC_ANIMAL_DEER ? 0.12f : 0.03f); }
+    else if (how == FA_BIRD) { arc_shader_set(S, "span", FA_KIND[kind].size); arc_shader_set(S, "body", g->w); }
+    return S;
+}
 static arc_shader g_fa_sh[ARC_ANIMAL_COUNT];
+static struct { arc_mesh m, far_; arc_shader s, fs; bool own; } g_fa_model[ARC_ANIMAL_COUNT][FA_LOOKS];   /* the game's models (arc_animal_model) */
 arc_mesh arc_animal_make(arc_animal_kind kind, uint32_t look) {
     arc_mesh none = { 0 }; if ((int)kind < 0 || kind >= ARC_ANIMAL_COUNT) return none;
-    fa_mesh *b = (fa_mesh *)arc__xalloc(sizeof *b); b->nv = b->ni = 0; b->seed = look + 11; float pivot[6] = { 1, 0, 1, 0, 1, 0 }; int l = (int)(look % FA_LOOKS), how = FA_KIND[kind].how;
-    if (how == FA_LAND) fa_quadruped(b, kind, l, pivot); else if (how == FA_BIRD) fa_bird(b, kind, l); else fa_fish(b, l);
+    fa_mesh *b = (fa_mesh *)arc__xalloc(sizeof *b); b->nv = b->ni = 0; b->seed = look + 11; fa_rig g = { { 1, 0, 1, 0, 1, 0 }, FA_KIND[kind].leg, kind == ARC_ANIMAL_DUCK ? 0.085f : 0.064f }; int l = (int)(look % FA_LOOKS), how = FA_KIND[kind].how;
+    if (how == FA_LAND) fa_quadruped(b, kind, l, g.v); else if (how == FA_BIRD) fa_bird(b, kind, l); else fa_fish(b, l);
     arc_mesh m = arc_mesh_create(b->v, b->nv, b->ix, b->ni); free(b); arc_mesh_set_double_sided(m, true);
-    arc_shader *S = &g_fa_sh[kind]; if (!S->id || !arc__shaders[S->id].used) { *S = arc_shader_create(FA_KIND[kind].name, FA_SHADER[how]); if (how == FA_LAND) { arc_shader_set(*S, "hip", FA_KIND[kind].leg); arc_shader_set_vec(*S, "neck", pivot[0], pivot[1], pivot[2], pivot[3]); arc_shader_set_vec(*S, "bend", pivot[4], pivot[5], 0, 0); arc_shader_set(*S, "hop", kind == ARC_ANIMAL_RABBIT ? 1.3f : kind == ARC_ANIMAL_DEER ? 0.12f : 0.03f); } else if (how == FA_BIRD) { arc_shader_set(*S, "span", FA_KIND[kind].size); arc_shader_set(*S, "body", kind == ARC_ANIMAL_DUCK ? 0.085f : 0.064f); } }
+    arc_shader *S = &g_fa_sh[kind]; if (!S->id || !arc__shaders[S->id].used) *S = fa_shader(kind, &g, false);
     arc_mesh_set_shader(m, *S); return m;
+}
+/* ---- 0.10.84 anybody's model: which vertex is leg, neck, tail or wing, from the shape alone. It stands on y = 0, faces +z and is as big as it should be ---- */
+typedef struct { float lo[3], hi[3], front, hind, belly, back, foot, thick; fa_rig g; float dy, dz, neck, head, nod; } fa_shape;   /* head, nod: from its joint to the muzzle, forward and up */
+static bool fa_look_at(arc_animal_kind kind, const arc__mesh_rec *M, fa_shape *S) {
+    static const float HEAD[6] = { 0.18f, 0.17f, 0.18f, 0.21f, 0.18f, 0.24f }; memset(S, 0, sizeof *S); if (M->vcount < 20) return false;
+    for (int k = 0; k < 3; k++) { S->lo[k] = 1e9f; S->hi[k] = -1e9f; } for (int i = 0; i < M->vcount; i++) { const float *p = &M->v[i].px; for (int k = 0; k < 3; k++) { S->lo[k] = arc_minf(S->lo[k], p[k]); S->hi[k] = arc_maxf(S->hi[k], p[k]); } }
+    float H = S->hi[1] - S->lo[1], L = S->hi[2] - S->lo[2], half = arc_maxf(S->hi[0], -S->lo[0]); if (H <= 0 || L <= 0) return false;
+    if (FA_KIND[kind].how != FA_LAND) { S->g.w = half * (kind == ARC_ANIMAL_GULL ? 0.12f : kind == ARC_ANIMAL_CROW ? 0.17f : 0.20f); return true; }
+    float zs[2] = { 0, 0 }, xs = 0, mid = (S->lo[2] + S->hi[2]) * 0.5f; int n[2] = { 0, 0 };   /* the feet */
+    for (int i = 0; i < M->vcount; i++) { const arc_vertex *v = &M->v[i]; if (v->py < S->lo[1] + 0.05f * H) { int f = v->pz > mid; zs[f] += v->pz; n[f]++; xs += fabsf(v->px); } }
+    if (!n[0] || !n[1]) return false;
+    S->hind = zs[0] / (float)n[0]; S->front = zs[1] / (float)n[1]; S->foot = xs / (float)(n[0] + n[1]); S->belly = 1e9f; S->back = -1e9f; float span = S->front - S->hind;
+    for (int i = 0; i < M->vcount; i++) { const arc_vertex *v = &M->v[i]; float t = (v->pz - S->hind) / span; if (t > 0.42f && t < 0.68f) { S->belly = arc_minf(S->belly, v->py); S->back = arc_maxf(S->back, v->py); } }
+    S->thick = S->back - S->belly; if (S->thick <= 0 || S->belly < 0.05f * H) return false;
+    float my = 0, headl = HEAD[kind] * L; int mn = 0; for (int i = 0; i < M->vcount; i++) if (M->v[i].pz > S->hi[2] - 0.03f * L) { my += M->v[i].py; mn++; }
+    my /= (float)arc_maxi(mn, 1); float *g = S->g.v; g[0] = S->back - 0.32f * S->thick; g[1] = S->front + 0.02f * L; g[2] = my + 0.30f * headl; g[3] = S->hi[2] - 0.92f * headl; S->g.hip = S->belly * 1.05f;
+    S->dy = g[2] - g[0]; S->dz = g[3] - g[1]; S->neck = arc_sqrtf(S->dy * S->dy + S->dz * S->dz); if (S->neck < 0.02f * L) return false;
+    S->head = 0.92f * headl; S->nod = -0.30f * headl; float need = g[0] - 0.95f * headl - 0.02f * S->back, N = arc_maxf(S->neck, need / 0.86f); g[4] = arc_atan2f(S->dy, S->dz) + ARC_PI / 2 - arc_acosf(arc_clampf(need / N, -1, 1)); g[5] = arc_minf(N / S->neck - 1, 0.8f); return true;
+}
+static void fa_mark(arc_animal_kind kind, const fa_shape *S, arc_vertex *v, bool textured) {
+    float leg = 0, step = 0, neck = 0, tail = 0; const float *g = S->g.v;
+    if (FA_KIND[kind].how == FA_BIRD) { float half = arc_maxf(S->hi[0], -S->lo[0]), in = (fabsf(v->px) - S->g.w) / (half - S->g.w); if (in > 0) { leg = 1; step = arc_minf(in, 1); } }
+    else if (FA_KIND[kind].how == FA_LAND) {
+        bool fore = v->pz > (S->front + S->hind) * 0.5f; float x = fabsf(v->px), rump = S->hind - 0.42f * S->thick, high = 1 - se_ss(S->belly * 0.95f, S->belly + 0.5f * S->thick, v->py), zone = S->thick * (fore ? 0.75f : 0.95f), off = fabsf(v->pz - (fore ? S->front : S->hind));
+        leg = high * (v->py > S->belly * 0.9f ? 1 - se_ss(0.55f, 1, off / zone) : 1) * se_ss(0.1f, 0.5f, x / S->foot); step = fore ? (v->px > 0 ? 0.5f : 0) : (v->px > 0 ? 0.06f : 0.56f); if (kind == ARC_ANIMAL_RABBIT) step = fore ? (v->px > 0 ? 0.06f : 0) : 0.5f;
+        if (v->pz < rump && (x < S->foot * 0.55f || v->pz < rump - 0.25f * S->thick) && v->py > S->belly * 0.25f) { tail = se_ss(0, 1, (rump - v->pz) / arc_maxf(rump - S->lo[2], 1e-3f)); leg = 0; }
+        float py = v->py - g[0], pz = v->pz - g[1], t = (py * S->dy + pz * S->dz) / (S->neck * S->neck); neck = arc_clampf(t, 0, 1) * se_ss(g[0] - 0.5f * S->thick, g[0] + 0.05f * S->thick, v->py) * se_ss(S->front - 0.7f * S->thick, S->front, v->pz);
+        float hy = v->py - g[2], hz = v->pz - g[3], l2 = S->head * S->head + S->nod * S->nod, e = (hz * S->head + hy * S->nod) / l2, jaw = v->py > S->belly && v->pz > S->front ? se_ss(-0.30f, 0.02f, e) * (1 - se_ss(0.5f, 0.75f, fabsf(hy * S->head - hz * S->nod) / l2)) : 0;   /* e: 0 at the head's joint, 1 at the muzzle */
+        neck = arc_maxf(neck, jaw); if ((t >= 0.97f && v->pz > g[1] && v->py > g[0] - 0.1f * S->thick) || jaw >= 0.99f) neck = 1; else neck *= 0.9f;
+        if (neck > 0.02f && leg < 0.35f) leg = 0; else if (leg > 0.05f) neck = 0;
+    }
+    if (textured) { int r = leg > 0.07f ? (int)(127.5f + leg * 127.5f) : tail > 0.07f ? (int)(127.5f - tail * 127.5f) : 128; v->color = 0xFF000000u | (uint32_t)(arc_clampf(neck, 0, 1) * 255 + 0.5f) << 16 | (uint32_t)(step * 255 + 0.5f) << 8 | (uint32_t)r; }
+    else if (leg > 0.02f) { v->u = 0.6f + 0.4f * leg; v->v = step; } else if (tail > 0.02f) { v->u = 3; v->v = tail; } else if (neck > 0.01f) { v->u = 2; v->v = neck; } else v->u = v->v = 0;
+}
+static bool fa_fit(arc_animal_kind kind, arc_mesh m, const fa_shape *S, arc_shader *sh) {
+    arc__mesh_rec *M = &arc__meshes[m.id]; bool tex = M->texture != 0; arc_vertex *v = (arc_vertex *)arc__xalloc(sizeof(arc_vertex) * (size_t)M->vcount); memcpy(v, M->v, sizeof(arc_vertex) * (size_t)M->vcount); for (int i = 0; i < M->vcount; i++) fa_mark(kind, S, &v[i], tex);
+    arc_mesh_update(m, v, M->vcount); free(v); *sh = fa_shader(kind, &S->g, tex); if (tex) arc_shader_set_texture(*sh, "skin", (arc_texture){ M->texture }); arc_mesh_set_shader(m, *sh); return sh->id != 0;
+}
+bool arc_animal_model(arc_animal_kind kind, int look, arc_mesh m, arc_mesh far_) {
+    if ((int)kind < 0 || kind >= ARC_ANIMAL_COUNT || look < 0 || look >= FA_LOOKS) return false;
+    if (g_fa_model[kind][look].m.id) { arc_shader_destroy(g_fa_model[kind][look].s); arc_shader_destroy(g_fa_model[kind][look].fs); if (g_fa_model[kind][look].own) { arc_mesh_destroy(g_fa_model[kind][look].m); arc_mesh_destroy(g_fa_model[kind][look].far_); } memset(&g_fa_model[kind][look], 0, sizeof g_fa_model[kind][look]); }
+    if (!m.id) return true;   /* back to ARC's own */
+    fa_shape S; if (m.id >= ARC__MAX_MESHES || !arc__meshes[m.id].used || arc__meshes[m.id].part_next || !fa_look_at(kind, &arc__meshes[m.id], &S)) { arc_log("arc_animal_model: %s: needs one mesh with one texture, standing on y = 0 on straight legs, facing +z (tools/animal_import.py)", FA_KIND[kind].name); return false; }
+    if (!fa_fit(kind, m, &S, &g_fa_model[kind][look].s)) return false;
+    g_fa_model[kind][look].m = m; if (far_.id && arc__meshes[far_.id].used && fa_fit(kind, far_, &S, &g_fa_model[kind][look].fs)) g_fa_model[kind][look].far_ = far_;
+    return true;
+}
+int arc_animal_models(const char *folder) {
+    int n = 0; char p[300]; for (int k = 0; k < ARC_ANIMAL_COUNT; k++) for (int l = 0; l < FA_LOOKS; l++) {
+        char tail[8] = ""; if (l) snprintf(tail, sizeof tail, "_%d", l);
+        snprintf(p, sizeof p, "%s/%s%s.arcm", folder ? folder : "assets/animals", FA_KIND[k].name, tail); if (!arc_file_exists(p)) continue;
+        arc_mesh m = arc_mesh_load(p), f = { 0 }; snprintf(p, sizeof p, "%s/%s%s_far.arcm", folder ? folder : "assets/animals", FA_KIND[k].name, tail); if (arc_file_exists(p)) f = arc_mesh_load(p);
+        if (arc_animal_model((arc_animal_kind)k, l, m, f)) { g_fa_model[k][l].own = true; n++; } else { arc_mesh_destroy(m); arc_mesh_destroy(f); }
+    }
+    return n;
+}
+/* how a look is drawn: its own model, or the kind's first one with another coat, or none (ARC's own body) */
+static int fa_which(arc_animal_kind k, int look) { return g_fa_model[k][look].m.id ? look : g_fa_model[k][0].m.id ? 0 : -1; }
+void arc_draw_animal(arc_animal_kind kind, int look, arc_m4 model, uint32_t pose) {
+    static const float COAT[ARC_ANIMAL_COUNT][FA_LOOKS][3] = { { { 1, 1, 1 }, { 1, 1, 1 }, { 1.18f, 1.12f, 1.02f } }, { { 1, 1, 1 }, { 0.88f, 0.86f, 0.82f }, { 0.36f, 0.33f, 0.31f } }, { { 1, 1, 1 }, { 1, 0.66f, 0.46f }, { 0.78f, 0.74f, 0.72f } }, { { 1, 1, 1 }, { 0.40f, 0.36f, 0.36f }, { 1.45f, 1.55f, 1.6f } }, { { 1, 1, 1 }, { 0.68f, 0.66f, 0.66f }, { 1.25f, 1.2f, 1.12f } },
+        { { 1, 1, 1 }, { 0.75f, 0.72f, 0.70f }, { 1.2f, 1.16f, 1.1f } }, { { 1, 1, 1 }, { 0.94f, 0.94f, 0.95f }, { 1, 1, 1 } }, { { 1, 1, 1 }, { 0.8f, 0.8f, 0.85f }, { 1.1f, 1.1f, 1.1f } }, { { 1, 1, 1 }, { 0.92f, 0.84f, 0.74f }, { 1, 0.96f, 0.9f } }, { { 1, 1, 1 }, { 1.2f, 1.02f, 0.8f }, { 0.82f, 0.95f, 1.1f } } };
+    if ((int)kind < 0 || kind >= ARC_ANIMAL_COUNT) return;
+    look = ((look % FA_LOOKS) + FA_LOOKS) % FA_LOOKS; int w = fa_which(kind, look); static arc_mesh own[ARC_ANIMAL_COUNT][FA_LOOKS];
+    if (w < 0) { arc_mesh *m = &own[kind][look]; if (!m->id || !arc__meshes[m->id].used) *m = arc_animal_make(kind, (uint32_t)look); arc_draw_mesh(*m, model, pose); return; }
+    arc_v3 at = { model.m[12], model.m[13], model.m[14] }; bool away = g_fa_model[kind][w].far_.id && arc_v3_dist(at, R.eye) / g_lod_bias > 6 + 17 * FA_KIND[kind].size; arc_mesh_style st; memset(&st, 0, sizeof st); st.tint = pose ? pose : 0x010000; memcpy(st.shader_args, COAT[kind][look], sizeof(float) * 3);
+    arc_draw_mesh_styled(away ? g_fa_model[kind][w].far_ : g_fa_model[kind][w].m, model, &st);
 }
 uint32_t arc_animal_pose(float step, float move, float pose) { step -= floorf(step); return (uint32_t)(arc_mini((int)(step * 256), 255)) << 16 | (uint32_t)(arc_clampf(move, 0, 1) * 255 + 0.5f) << 8 | (uint32_t)(arc_clampf(pose, 0, 1) * 255 + 0.5f); }
 
@@ -216,7 +293,7 @@ arc_fauna arc_fauna_create(const arc_fauna_desc *desc) {
         if (!fa_find(F, g[i].kind, any ? centre : g[i].home, any ? reach : arc_minf(H->g.range, 15), &home) && !fa_find(F, g[i].kind, any ? centre : g[i].home, reach, &home)) continue;   /* nowhere for it here */
         H->g.home = any ? home : g[i].home; H->mid = H->to = home; H->timer = fa_rr(F, 10, 40); H->first = F->n; float spread = FA_KIND[g[i].kind].gap * arc_sqrtf((float)g[i].count) * 0.9f;
         for (int k = 0; k < g[i].count; k++) { arc_v3 p; if (!fa_find(F, g[i].kind, home, spread + 1, &p)) p = home; fa_place(F, H, &F->a[F->n++], p); }
-        H->n = g[i].count; for (int l = 0; l < FA_LOOKS; l++) { for (int e = 0; e < F->nh; e++) if (F->h[e].g.kind == g[i].kind) H->mesh[l] = F->h[e].mesh[l]; if (!H->mesh[l].id) H->mesh[l] = arc_animal_make(g[i].kind, (uint32_t)l); } H->ok = true; F->nh++;
+        H->n = g[i].count; for (int l = 0; l < FA_LOOKS; l++) { for (int e = 0; e < F->nh; e++) if (F->h[e].g.kind == g[i].kind) H->mesh[l] = F->h[e].mesh[l]; if (!H->mesh[l].id && fa_which(g[i].kind, l) < 0) H->mesh[l] = arc_animal_make(g[i].kind, (uint32_t)l); } H->ok = true; F->nh++;
     }
     return (arc_fauna){ (uint32_t)slot + 1 };
 }
@@ -322,7 +399,7 @@ void arc_fauna_draw(arc_fauna f, float alpha) {
             arc_v3 p = arc_v3_lerp(A->was, A->p, alpha); float away = arc_v3_dist(p, eye); if (away > far_) continue;
             if (away > 25) { arc_v4 c = arc_m4_mul_v4(R.view_proj, (arc_v4){ p.x, p.y + 0.7f, p.z, 1 }); float mx = 5 * fabsf(R.proj.m[0]), my = 5 * fabsf(R.proj.m[5]); if (c.w < -5 || fabsf(c.x) > c.w + mx || fabsf(c.y) > c.w + my) continue; }   /* far and out of view (ARC cannot tell by itself: a vertex() moves them); near ones may still throw a shadow into it */
             float y = A->was_yaw + arc_wrap_angle(A->yaw - A->was_yaw) * alpha; arc_m4 m = arc_m4_trs_y(p, y, arc_v3_make(1, 1, 1)); if (FA_KIND[H->g.kind].how == FA_BIRD && A->state != FS_SIT) { float up = arc_clampf(A->v.y / 9, -0.5f, 0.6f), c = cosf(A->bank), s = sinf(A->bank), cp = cosf(up), sp = sinf(up); arc_v3 x = { cosf(y), 0, -sinf(y) }, z = { sinf(y) * cp, sp, cosf(y) * cp }, u = arc_v3_cross(z, x), rx = arc_v3_add(arc_v3_scale(x, c), arc_v3_scale(u, s)), ru = arc_v3_sub(arc_v3_scale(u, c), arc_v3_scale(x, s)); m.m[0] = rx.x; m.m[1] = rx.y; m.m[2] = rx.z; m.m[4] = ru.x; m.m[5] = ru.y; m.m[6] = ru.z; m.m[8] = z.x; m.m[9] = z.y; m.m[10] = z.z; }
-            arc_draw_mesh(H->mesh[A->look], m, arc_animal_pose(A->step, A->move, A->pose));
+            uint32_t pose = arc_animal_pose(A->step, A->move, A->pose); if (H->mesh[A->look].id && fa_which(H->g.kind, A->look) < 0) arc_draw_mesh(H->mesh[A->look], m, pose); else arc_draw_animal(H->g.kind, A->look, m, pose);
         }
     }
 }
@@ -330,7 +407,7 @@ int arc_fauna_count(arc_fauna f) { fa_rec *F = fa_get(f); return F ? F->n : 0; }
 bool arc_fauna_animal(arc_fauna f, int i, arc_animal *out) {
     fa_rec *F = fa_get(f); if (!F || i < 0 || i >= F->n) return false;
     int h = 0; while (h + 1 < F->nh && i >= F->h[h + 1].first) h++;
-    const fa_one *A = &F->a[i]; arc_animal_kind k = F->h[h].g.kind; if (out) { memset(out, 0, sizeof *out); out->kind = k; out->group = h; out->pos = A->p; out->vel = A->v; out->yaw = A->yaw; out->scared = A->fear > 0; out->flying = A->state == FS_FLY || A->state == FS_LAND_; out->radius = FA_KIND[k].radius; out->height = FA_KIND[k].how == FA_LAND ? FA_KIND[k].size : 0.2f; out->look = arc_animal_pose(A->step, A->move, A->pose); out->mesh = F->h[h].mesh[A->look]; }
+    const fa_one *A = &F->a[i]; arc_animal_kind k = F->h[h].g.kind; if (out) { memset(out, 0, sizeof *out); out->kind = k; out->group = h; out->pos = A->p; out->vel = A->v; out->yaw = A->yaw; out->scared = A->fear > 0; out->flying = A->state == FS_FLY || A->state == FS_LAND_; out->radius = FA_KIND[k].radius; out->height = FA_KIND[k].how == FA_LAND ? FA_KIND[k].size : 0.2f; out->look = arc_animal_pose(A->step, A->move, A->pose); out->coat = A->look; int m = fa_which(k, A->look); out->mesh = m < 0 ? F->h[h].mesh[A->look] : g_fa_model[k][m].m; }
     return !A->gone;
 }
 void arc_fauna_remove(arc_fauna f, int i) { fa_rec *F = fa_get(f); if (F && i >= 0 && i < F->n) F->a[i].gone = true; }

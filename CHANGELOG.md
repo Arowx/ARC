@@ -2,6 +2,14 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.84 — 28 Dec 2026: your own animals
+
+- **`arc_animal_models(folder)`**: animal models instead of ARC's simple bodies. No skeleton or animation needed: ARC finds legs, neck, head, tail and wings from the
+  shape, and walks, gallops, grazes, flies and swims them. `arc_animal_model` for a single mesh, `arc_draw_animal` to draw one yourself. Missing kinds stay ARC's own.
+- **All ten kinds made with Ludo**, a stag too, in `samples/animals/assets/animals` (1.8 MB): copy the folder into a game. A light version is drawn far away.
+- **`tools/animal_import.py`**: turns a .glb the right way round, straightens its back, sizes it, lightens the texture and makes the far version.
+- `build.bat animals` uses them; `plain 1` in its console shows ARC's own bodies.
+
 ## 0.10.83 — 28 Dec 2026: animals
 
 - **`arc_fauna_create`**: deer, sheep, cows, horses, wolves, rabbits, gulls, crows, ducks and fish that live on a terrain, made and moved by ARC without files. One
