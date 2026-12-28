@@ -377,6 +377,12 @@ static uint64_t dets_travel(dets_trace_fn trace) {
     }
     arc_anim_destroy(r[0]); arc_anim_destroy(r[1]); return dets_h;
 }
+/* 0.10.79 the made landscapes: every kind's heights and flow */
+static uint64_t dets_land(dets_trace_fn trace) {
+    dets_reset(); static float h[97 * 97], fl[97 * 97];
+    for (int k = 0; k < ARC_LAND_COUNT; k++) { arc_land_heights(&(arc_land_desc){ .kind = (arc_land_kind)k, .seed = 21, .samples = 97, .flat = { { 30, 20, 10 } }, .flat_count = 1 }, h, fl); for (int i = 0; i < 97 * 97; i++) { dets_f(h[i]); dets_f(fl[i]); } if (trace) trace("land", k, dets_h); }
+    return dets_h;
+}
 static const dets_scenario DETS[] = { { "physics", dets_physics }, { "navigation", dets_nav }, { "terrain", dets_terrain }, { "splat", dets_splat }, { "maths", dets_math },
-                                      { "ragdoll", dets_ragdoll }, { "rollback", dets_rollback }, { "hulls", dets_hulls }, { "vehicles", dets_vehicles }, { "travel", dets_travel } };
-#define DETS_N 10
+                                      { "ragdoll", dets_ragdoll }, { "rollback", dets_rollback }, { "hulls", dets_hulls }, { "vehicles", dets_vehicles }, { "travel", dets_travel }, { "land", dets_land } };
+#define DETS_N 11

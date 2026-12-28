@@ -455,7 +455,7 @@ static void local_lights(const arc__pass *P, arc_v3 wp, arc_v3 n, const float kd
 }
 /* 0.9.6 splat (see ARC__MAT3_*): w = the splat map's sample; each layer at world (x, z) x its scale, at the triangle's
    level for that scale (g_llod) */
-static int g_llod[ARC__MAX_LAYERS];
+static int g_llod[ARC__MAX_LAYERS], g_llod2[2][ARC__MAX_LAYERS];   /* 0.10.79: and from the side, (z, y) and (x, y) */
 static void splat(const shade_ctx *C, const float *at, const float w[4], float out[4]) {
     const float *m3 = C->m3; int n = C->nsl; float c[ARC__MAX_LAYERS][4], b[ARC__MAX_LAYERS], sum = 0, sh = m3[ARC__MAT3_SHARP];
     for (int i = 0; i < n; i++) sum += w[i];
@@ -465,6 +465,13 @@ static void splat(const shade_ctx *C, const float *at, const float w[4], float o
         b[i] = wi;
         if (wi > 0) sample_lod(C->sl[i], g_llod[i], at[A_WX] * m3[ARC__MAT3_S0 + i], at[A_WZ] * m3[ARC__MAT3_S0 + i], c[i]);
         else c[i][0] = c[i][1] = c[i][2] = c[i][3] = 0;
+    }
+    if (m3[ARC__MAT3_CLIFFS] > 0) {
+        arc_v3 a = arc_v3_norm(arc_v3_make(at[A_NX], at[A_NY], at[A_NZ])); float top = arc_clampf((fabsf(a.y) - 0.62f) / 0.18f, 0, 1), qx = a.x * a.x * a.x * a.x, qz = a.z * a.z * a.z * a.z; top = top * top * (3 - 2 * top); qx = qx / arc_maxf(qx + qz, 1e-6f);
+        if (top < 1) for (int i = 0; i < n; i++) if (b[i] > 0) {
+            float s = m3[ARC__MAT3_S0 + i], e0[4], e1[4]; sample_lod(C->sl[i], g_llod2[0][i], at[A_WZ] * s, at[A_WY] * s, e0); sample_lod(C->sl[i], g_llod2[1][i], at[A_WX] * s, at[A_WY] * s, e1);
+            for (int ch = 0; ch < 4; ch++) { float e = e0[ch] * qx + e1[ch] * (1 - qx); c[i][ch] = e + (c[i][ch] - e) * top; }
+        }
     }
     g_wrap = false;
     if (sh > 0) {   /* height blend: layer alpha is the height */
@@ -777,6 +784,10 @@ static void raster3d(const v3 *a, const v3 *b, const v3 *c, const shade_ctx *C) 
         float xa = a->at[A_WX] / a->w, za = a->at[A_WZ] / a->w, xb = b->at[A_WX] / b->w, zb = b->at[A_WZ] / b->w, xc = c->at[A_WX] / c->w, zc = c->at[A_WZ] / c->w;
         float wr = fabsf((xb - xa) * (zc - za) - (zb - za) * (xc - xa)) / fabsf(area);
         for (int i = 0; i < C->nsl; i++) g_llod[i] = lod_for(C->sl[i], wr * C->m3[ARC__MAT3_S0 + i] * C->m3[ARC__MAT3_S0 + i]);
+        if (C->m3[ARC__MAT3_CLIFFS] > 0) {
+            float ya = a->at[A_WY] / a->w, yb = b->at[A_WY] / b->w, yc = c->at[A_WY] / c->w, wz = fabsf((zb - za) * (yc - ya) - (yb - ya) * (zc - za)) / fabsf(area), wx = fabsf((xb - xa) * (yc - ya) - (yb - ya) * (xc - xa)) / fabsf(area);
+            for (int i = 0; i < C->nsl; i++) { float q = C->m3[ARC__MAT3_S0 + i] * C->m3[ARC__MAT3_S0 + i]; g_llod2[0][i] = lod_for(C->sl[i], wz * q); g_llod2[1][i] = lod_for(C->sl[i], wx * q); }
+        }
     }
     if ((C->tex && C->tex->levels > 1) || C->mat || C->dt || C->bplane >= 0 || C->pt || C->gt) {
         float ua = a->at[A_U] / a->w, va = a->at[A_V] / a->w, ub = b->at[A_U] / b->w, vb = b->at[A_V] / b->w, uc = c->at[A_U] / c->w, vc = c->at[A_V] / c->w;

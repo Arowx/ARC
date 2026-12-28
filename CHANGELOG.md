@@ -2,6 +2,17 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.79 — 28 Dec 2026: landscapes
+
+- **`arc_land_create`**: a finished terrain in one call: hills, mountains, a river valley, a lake among mountains, an island, a canyon or dunes. Running
+  water shapes it: rivers cut the valleys and leave the ridges. The same seed gives the same land on every machine, so online games can send the seed.
+- **Coloured by height and slope**: grass or sand, earth and shores, rock on steep ground, snow up high, darker hollows, layers in the rock. Six looks
+  (green, alpine, tropical, desert, snow, volcanic) with textures made to match. `arc_land_paint` does it for a game's own heights.
+- `arc_land_heights` gives only the heights, and how much rain runs through each place. Level places for houses (`flat`), wear, height and size to choose.
+- **`arc_terrain_road`**: a road or path along points: level across, gentle along, painted.
+- **Cliffs without stretched textures** (`arc_terrain_desc.cliffs`, `arc_material.splat_cliffs`; on for made landscapes).
+- `build.bat land`: keys 1 to 7, N for the next seed, L for the next look; "a canyon" in the benchmark.
+
 ## 0.10.78 — 28 Dec 2026: plants
 
 - **`arc_flora`**: a terrain's plants in one call: meadow, woodland, pinewood, tropical or dry. Trees in groups with clearings, bushes and ferns between

@@ -176,7 +176,7 @@ arc_terrain arc_terrain_create(const arc_terrain_desc *d) {
     else { uint8_t white[16 * 4]; memset(white, 255, sizeof white); arc_texture w = arc_texture_create_ex(4, 4, white, ARC_TEX_MESH); T->layers = arc_texture_array(&w, 1); arc_texture_destroy(w); }
     if (!T->splat_tex.id || !T->layers.id) { arc_log("arc_terrain_create: its textures failed"); arc_terrain t = { (uint32_t)slot + 1 }; arc_terrain_destroy(t); return none; }
     arc_material mat; if (d->material) mat = *d->material; else memset(&mat, 0, sizeof mat);
-    mat.layers = T->layers; mat.splat_sharpness = d->splat_sharpness;
+    mat.layers = T->layers; mat.splat_sharpness = d->splat_sharpness; mat.splat_cliffs = d->cliffs;
     for (int i = 0; i < 4; i++) mat.layer_scale[i] = d->layer_scale[i] > 0 ? d->layer_scale[i] : 0.25f;
     /* chunks */
     T->chunk = d->chunk > 0 ? arc_clampi(d->chunk, 4, 256) : 32;
@@ -324,8 +324,8 @@ void arc_terrain_set_heights(arc_terrain t, const float *heights) {
     memcpy(T->h, heights, sizeof(float) * (size_t)T->sx * T->sz);
     ter_update_area(T, 0, 0, T->sx - 1, T->sz - 1);
 }
-void arc_terrain_paint(arc_terrain t, float x, float z, float radius, int layer, float strength) {
-    ter_rec *T = ter_get(t); if (!T || layer < 0 || layer >= T->nlayers || !(radius > 0)) return;
+static bool ter_paint(ter_rec *T, float x, float z, float radius, int layer, float strength) {
+    if (!T || layer < 0 || layer >= T->nlayers || !(radius > 0)) return false;
     float ppx = (float)T->sres / T->size_x, ppz = (float)T->sres / T->size_z;
     int x0 = arc_maxi((int)floorf((x - radius - T->org.x) * ppx), 0), x1 = arc_mini((int)ceilf((x + radius - T->org.x) * ppx), T->sres - 1);
     int y0 = arc_maxi((int)floorf((z - radius - T->org.z) * ppz), 0), y1 = arc_mini((int)ceilf((z + radius - T->org.z) * ppz), T->sres - 1);
@@ -338,7 +338,32 @@ void arc_terrain_paint(arc_terrain t, float x, float z, float radius, int layer,
         for (int c = 0; c < 4; c++) w[c] *= 1 - k;
         w[layer] += k; ter_splat_put(T, px, py, w); any = true;
     }
-    if (any) ter_splat_upload(T);
+    return any;
+}
+void arc_terrain_paint(arc_terrain t, float x, float z, float radius, int layer, float strength) { ter_rec *T = ter_get(t); if (ter_paint(T, x, z, radius, layer, strength)) ter_splat_upload(T); }
+/* 0.10.79 a road: the ground along a line of points is levelled across and smoothed along, and a layer painted on it */
+void arc_terrain_road(arc_terrain t, const arc_v3 *pts, int n, float width, int layer) {
+    ter_rec *T = ter_get(t); if (!T || !pts || n < 2 || !(width > 0)) return;
+    float step = arc_maxf(arc_minf(T->dx, T->dz), 0.05f), len = 0; for (int i = 1; i < n; i++) { float ex = pts[i].x - pts[i - 1].x, ez = pts[i].z - pts[i - 1].z; len += arc_sqrtf(ex * ex + ez * ez); }
+    int m = arc_clampi((int)(len / step) + 2, 2, 20000); arc_v3 *q = (arc_v3 *)arc__xalloc(sizeof(arc_v3) * (size_t)m); int k = 0;
+    for (int i = 1; i < n && k < m; i++) {   /* a smooth curve through the points, a sample of ground about every `step` */
+        arc_v3 a = pts[i > 1 ? i - 2 : 0], b = pts[i - 1], c = pts[i], d = pts[i + 1 < n ? i + 1 : n - 1]; float ex = c.x - b.x, ez = c.z - b.z; int s = arc_maxi((int)(arc_sqrtf(ex * ex + ez * ez) / len * (float)(m - n)), 1);
+        for (int j = 0; j < s + (i == n - 1 ? 1 : 0) && k < m; j++) { float u = (float)j / (float)s, u2 = u * u, u3 = u2 * u, A = -0.5f * u3 + u2 - 0.5f * u, B = 1.5f * u3 - 2.5f * u2 + 1, D = 0.5f * u3 - 0.5f * u2, E = 1 - A - B - D; q[k].x = a.x * A + b.x * B + c.x * E + d.x * D; q[k].z = a.z * A + b.z * B + c.z * E + d.z * D; q[k].y = ter_height(T, q[k].x, q[k].z) - T->org.y; k++; }
+    }
+    m = k; int r = arc_maxi((int)(width * 2 / step), 2);   /* the height along it: two running means */
+    double *sum = (double *)arc__xalloc(sizeof(double) * (size_t)(m + 1)); sum[0] = 0;
+    for (int pass = 0; pass < 2; pass++) { for (int i = 0; i < m; i++) sum[i + 1] = sum[i] + (double)q[i].y; for (int i = 0; i < m; i++) { int w = arc_mini(r, arc_mini(i, m - 1 - i)); q[i].y = (float)((sum[i + w + 1] - sum[i - w]) / (double)(2 * w + 1)); } }
+    free(sum);
+    float half = width * 0.5f, out = half + arc_maxf(width, 2 * step); float *best = (float *)arc__xalloc(sizeof(float) * (size_t)T->sx * (size_t)T->sz), *hh = (float *)arc__xalloc(sizeof(float) * (size_t)T->sx * (size_t)T->sz); for (size_t i = 0; i < (size_t)T->sx * (size_t)T->sz; i++) best[i] = 1e30f;
+    int i0 = T->sx, i1 = 0, j0 = T->sz, j1 = 0;
+    for (int s = 0; s < m; s++) {
+        float fx = (q[s].x - T->org.x) / T->dx, fz = (q[s].z - T->org.z) / T->dz; int a0 = arc_maxi((int)(fx - out / T->dx), 0), a1 = arc_mini((int)(fx + out / T->dx) + 1, T->sx - 1), b0 = arc_maxi((int)(fz - out / T->dz), 0), b1 = arc_mini((int)(fz + out / T->dz) + 1, T->sz - 1);
+        for (int j = b0; j <= b1; j++) for (int i = a0; i <= a1; i++) { float ex = ((float)i - fx) * T->dx, ez = ((float)j - fz) * T->dz, d2 = ex * ex + ez * ez; size_t o = (size_t)j * (size_t)T->sx + (size_t)i; if (d2 < best[o]) { best[o] = d2; hh[o] = q[s].y; i0 = arc_mini(i0, i); i1 = arc_maxi(i1, i); j0 = arc_mini(j0, j); j1 = arc_maxi(j1, j); } }
+    }
+    for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++) { size_t o = (size_t)j * (size_t)T->sx + (size_t)i; if (best[o] > out * out) continue; float w = arc_clampf((out - arc_sqrtf(best[o])) / (out - half), 0, 1); w = w * w * (3 - 2 * w); T->h[o] += (hh[o] - T->h[o]) * w; }
+    if (i1 >= i0) ter_update_area(T, i0, j0, i1, j1);
+    if (layer >= 0 && layer < T->nlayers) for (int s = 0; s < m; s += arc_maxi((int)(half * 0.35f / step), 1)) ter_paint(T, q[s].x, q[s].z, half * 1.25f, layer, 0.8f);
+    ter_splat_upload(T); free(best); free(hh); free(q);
 }
 static float ter_band(float v, float lo, float hi, float b) {   /* 1 inside lo..hi, ramps of width b centred on the edges */
     return arc_clampf((v - (lo - b * 0.5f)) / b, 0, 1) * arc_clampf(((hi + b * 0.5f) - v) / b, 0, 1);

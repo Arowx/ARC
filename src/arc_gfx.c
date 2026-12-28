@@ -650,7 +650,7 @@ static void material_unpack2(const arc__mesh_rec *m, arc_material *out) {
     }
     if (m->mat2[ARC__MAT2_BMODE] > 1.5f) { out->base_tiling = ARC_TILE_HEX; out->base_rotate = m->mat2[ARC__MAT2_BROT]; out->base_contrast = m->mat2[ARC__MAT2_BCON]; }
     out->base_scale = m->mat2[ARC__MAT2_BSCALE];
-    if (m->layers_tex && !m->layers_mode) { out->layers.id = m->layers_tex; for (int i = 0; i < 4; i++) out->layer_scale[i] = m->mat3[ARC__MAT3_S0 + i]; out->splat_sharpness = m->mat3[ARC__MAT3_SHARP]; }
+    if (m->layers_tex && !m->layers_mode) { out->layers.id = m->layers_tex; for (int i = 0; i < 4; i++) out->layer_scale[i] = m->mat3[ARC__MAT3_S0 + i]; out->splat_sharpness = m->mat3[ARC__MAT3_SHARP]; out->splat_cliffs = m->mat3[ARC__MAT3_CLIFFS] > 0; }
 }
 static void material_pack_splat(arc__mesh_rec *m, const arc_material *q) {   /* 0.9.6 (see ARC__MAT3_*) */
     memset(m->mat3, 0, sizeof m->mat3); m->layers_tex = 0; m->layers_mode = 0;
@@ -659,6 +659,7 @@ static void material_pack_splat(arc__mesh_rec *m, const arc_material *q) {   /* 
     m->layers_tex = L;
     for (int i = 0; i < 4; i++) m->mat3[ARC__MAT3_S0 + i] = q->layer_scale[i] > 0 ? q->layer_scale[i] : 1.0f;
     m->mat3[ARC__MAT3_SHARP] = arc_clampf(q->splat_sharpness, 0, 1);
+    m->mat3[ARC__MAT3_CLIFFS] = q->splat_cliffs ? 1.0f : 0.0f;
     m->mat3[ARC__MAT3_N] = (float)arc_mini(arc__textures[L].layers, 4);   /* (0.9.9: arrays may hold 64; splatting uses 4) */
 }
 /* 0.9.9: the colour from a texture array at each draw's layer */

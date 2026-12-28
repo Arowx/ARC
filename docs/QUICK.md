@@ -60,7 +60,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md) - 10 names
 - [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md) - 29 names
 - [Action (0.10.0): AI brains, senses, shots, camera rigs](api/action.md) - 81 names
-- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 52 names
+- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 60 names
 - [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md) - 23 names
 - [RTS screens (0.10.36): box selection, bars over units, the minimap](api/rts-screens.md) - 10 names
 - [Profiling](api/profiling.md) - 3 names
@@ -1206,6 +1206,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_terrain_sculpt` - editing: raise (amount < 0: lower) with a smooth falloff to `radius`; flatten toward a he…
 - `arc_terrain_flatten`
 - `arc_terrain_set_heights` - samples_x * samples_z
+- `arc_terrain_road` - 0.10.79 a road or path along points (y not used): a smooth curve through them, levelled a…
 - `arc_terrain_paint` - the splat map: paint a layer in (strength 0..1, smooth falloff; the other layers make roo…
 - `arc_splat_rule` _(type)_
 - `arc_terrain_splat_rules` - whole map from layer 0; later rules over earlier
@@ -1224,6 +1225,13 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_scatter_count` - copies placed (drawn or not)
 - `arc_scatter_matrix` - copy i's model matrix (0 ..
 - `arc_scatter_drawn` - copies the last arc_scatter_draw drew
+- `arc_land_kind` _(type)_ - 0.10.79 landscapes made by ARC: ground shaped by running water (rivers cut the valleys an…
+- `arc_land_look` _(type)_
+- `arc_land_desc` _(type)_
+- `arc_land_create`
+- `arc_land_heights` - Only the heights (samples * samples, as arc_terrain_desc wants them); flow (may be NULL):…
+- `arc_land_textures` - The four textures of a look (free them with arc_texture_destroy after giving them to a te…
+- `arc_land_paint`
 - `arc_plant_kind` _(type)_ - 0.10.78 plants made by ARC: no files needed.
 - `arc_plant_desc` _(type)_
 - `arc_plant_make`
