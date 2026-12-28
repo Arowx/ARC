@@ -2,6 +2,18 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.77 — 27 Dec 2026: weather
+
+- **`arc_weather`**: clear, cloudy, overcast, fog, drizzle, rain, storm, snow, blizzard. `arc_weather_change(&w, ARC_WEATHER_STORM, 20)` moves to one over
+  20 seconds, `arc_weather_tick` in tick, `arc_weather_draw(&w, &day)` in draw instead of `arc_set_day`. Streaks of rain with splashes where they land,
+  drifting snow, wind, thicker clouds and fog, forked lightning that lights the scene, thunder that comes later the further away it struck, and sounds of
+  rain and wind; no files needed.
+- **Wet and white ground** (`arc_set_wet_snow`, or by itself with `arc_weather`): surfaces darken and shine, puddles form on level ground with rings from
+  the drops, and dry afterwards; snow settles on what faces up and melts. On every lit solid mesh and terrain, with no work on the game's models.
+- **Shelter**: up to 8 dry boxes (houses, porches, tunnels) where no rain falls, nothing gets wet and it sounds muffled; `arc_mesh_set_weather(m, false)`
+  keeps a mesh dry. Lightning flashes can be dimmed or turned off (`.flash`).
+- It is all in the game's struct: it saves, and the same steps give the same storm on every machine. `build.bat day`, keys 1 to 9; `frame.weather` in the dump; "rain" in the benchmark.
+
 ## 0.10.76 — 27 Dec 2026: sky and time of day
 
 - **`arc_set_day(&day)`**: a whole sky from the hour. Sun, moon with phases, stars that turn, a faint Milky Way, drifting clouds from a few to overcast, and

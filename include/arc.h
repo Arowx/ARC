@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.76"
-#define ARC_VERSION_NUM 1076  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.77"
+#define ARC_VERSION_NUM 1077  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_WEATHER        1077  /* arc_weather_*, arc_set_wet_snow, arc_mesh_set_weather */
 #define ARC_HAS_DAY            1076  /* arc_set_day: sky and time of day */
 #define ARC_HAS_OPEN_URL       1073  /* arc_open_url */
 #define ARC_HAS_FAST_LAMPS     1072  /* nothing to call: haze with lamps, and lamps behind the camera, cost far less */
@@ -1072,6 +1073,49 @@ typedef struct {
 } arc_day_look;
 ARC_API void         arc_set_day(const arc_day *d);
 ARC_API arc_day_look arc_day_now(const arc_day *d);   /* the same numbers without setting anything */
+typedef struct { uint32_t id; } arc_terrain;
+/* 0.10.77 wet and white surfaces: 0..1 each. Wet ones darken and shine, and level ground gets puddles that mirror the sky; snow settles on what
+   faces up, thinly at first, then on slopes too. On every lit solid mesh and terrain, by its place in the world, for the screen, viewports and
+   mirrors; kept until changed. arc_weather_draw does this for you. Not on see-through and unlit meshes; animated ones get wet but not white. */
+ARC_API void arc_set_wet_snow(float wet, float snow);
+ARC_API void arc_mesh_set_weather(arc_mesh m, bool on);   /* false: this mesh stays dry (indoor levels, things under a roof, a held gun) */
+/* 0.10.77 weather: clouds, rain with splashes, snow, wind, fog, lightning with thunder, the sounds, wet and white ground.
+       static arc_weather w;                                        // all 0: a clear day
+       arc_weather_change(&w, ARC_WEATHER_STORM, 20);               // turns into a storm over 20 seconds (0 = at once)
+       arc_weather_tick(&w);                                        // tick()
+       arc_weather_draw(&w, &day);                                  // draw(), after arc_set_camera, instead of arc_set_day (NULL: leaves sky and light alone)
+   The ground gets wet as it rains and dries afterwards; snow builds up and melts. All of it is in the struct: save it with the game's state, and it
+   is the same on every machine (lightning too). Give it a terrain and/or floor_y so drops stop where they land, and up to 8 dry boxes for houses,
+   tunnels and porches: no rain falls in them, nothing in them gets wet, and it sounds muffled when the camera is inside. */
+typedef enum { ARC_WEATHER_CLEAR, ARC_WEATHER_CLOUDY, ARC_WEATHER_OVERCAST, ARC_WEATHER_FOG, ARC_WEATHER_DRIZZLE, ARC_WEATHER_RAIN, ARC_WEATHER_STORM,
+               ARC_WEATHER_SNOW, ARC_WEATHER_BLIZZARD, ARC_WEATHER_COUNT } arc_weather_kind;
+typedef struct {
+    float clouds, rain, snow; /* 0..1 */
+    float wind;               /* metres a second: 2 a breeze, 12 a storm */
+    float fog;                /* arc_set_fog_exp's density (arc_day's counts if it is thicker) */
+    float lightning;          /* 0..1: 1 = a flash every ten seconds or so */
+} arc_weather_look;
+typedef struct { arc_v3 lo, hi; } arc_weather_box;
+typedef struct {
+    arc_weather_look now, to; /* set them yourself for a weather of your own; `now` moves to `to` while `left` runs out */
+    float left;
+    float wind_turn;          /* where the wind blows to, degrees: 0 = +x, 90 = +z */
+    float wet, white;         /* the ground, 0..1: moved by arc_weather_tick */
+    float speed;              /* how fast it gets wet, dries, whitens and melts: 0 = 1 (about 25 s to wet, 90 to dry, 60 to whiten, 100 to melt) */
+    float volume;             /* of the sounds (ARC_BUS_SFX): 0 = 1, negative = silent */
+    float flash;              /* brightness of the lightning: 0 = 1, negative = none (offer it: flashes can harm players with epilepsy) */
+    arc_terrain terrain;      /* drops stop on it ({0} = none) */
+    float floor_y;            /* without a terrain: drops stop at this height */
+    bool water; float water_y; /* a lake or sea at this height: drops stop on it, and what is under it gets no puddles or snow */
+    arc_weather_box dry[8]; int dry_count;
+    int max_drops;            /* most drops or flakes at a time; 0 = 2500 (phones: 800) */
+    double time; float strike_age, next_strike, strike_dir, strike_far; uint32_t seed; int strikes, thunders;   /* its own; leave them */
+} arc_weather;
+ARC_API arc_weather_look arc_weather_preset(arc_weather_kind k);
+ARC_API void  arc_weather_change(arc_weather *w, arc_weather_kind k, float seconds);
+ARC_API void  arc_weather_tick(arc_weather *w);
+ARC_API void  arc_weather_draw(const arc_weather *w, const arc_day *day);
+ARC_API float arc_weather_flash(const arc_weather *w);   /* 0..1: how bright a lightning flash is now (light a room through its windows) */
 /* billboards: camera-facing pictures and text placed in the 3D world. They are depth tested (walls in front
    hide them), unlit and see-through, sorted with particles. Sizes are world units, or screen pixels with
    ARC_BB_PIXELS (same size at any distance). pos is the centre, or the bottom middle with ARC_BB_BOTTOM.
@@ -3287,7 +3331,6 @@ ARC_API void arc_cam_rig_rts_input(arc_cam_rig *r, float dt);
      G.grass = arc_scatter_create(G.ter, &(arc_scatter_desc){ .mesh = tuft, .density = 2, .layer = 0, .seed = 1 });
      // draw():  arc_terrain_draw(G.ter, ARC_WHITE); arc_scatter_draw(G.grass);
    For physics and navmeshes hand over its triangles (arc_terrain_triangles). All handles are freed with _destroy. */
-typedef struct { uint32_t id; } arc_terrain;
 typedef struct {
     const float *heights;       /* samples_x * samples_z heights (world units), rows along +x, row after row along +z; NULL = flat (0) */
     int   samples_x, samples_z; /* 2 or more each, up to 4097 (e.g. 129, 257, 513) */

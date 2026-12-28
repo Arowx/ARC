@@ -601,6 +601,20 @@ Anything set after it wins. Shadows still need `arc_set_shadows`; `arc_set_linea
 at night: `.night = 2`. Darken `arc_water`'s own colours by `night` too. For looks only: don't decide game rules by its colours in online games, use the hour.
 `build.bat day` is a full example; checks: `expect frame.day.night == 1`.
 
+## Weather (0.10.77)
+
+    static arc_weather w;                               // in the game's state; all 0 = a clear day
+    w.terrain = ter; w.water = true; w.water_y = 0.6f;  // init: where drops stop (no terrain: w.floor_y)
+    w.dry[0] = (arc_weather_box){ lo, hi }; w.dry_count = 1;   // up to 8 places with a roof: dry, no drops, muffled inside
+    arc_weather_change(&w, ARC_WEATHER_RAIN, 15);       // CLEAR CLOUDY OVERCAST FOG DRIZZLE RAIN STORM SNOW BLIZZARD; seconds, 0 = at once
+    arc_weather_tick(&w);                               // tick
+    arc_weather_draw(&w, &day);                         // draw, after arc_set_camera, INSTEAD of arc_set_day (NULL: own sky and light)
+
+See-through things sort with the drops by themselves; `arc_draw_water` must come before it. `arc_mesh_set_weather(m, false)` for held guns and indoor
+levels; indoors only, don't call the draw. `w.wet = 1` or `w.white = 1` starts a level already wet or snowed in. Offer players `w.flash = -1`
+(no lightning flashes) and `w.volume`. Phones: `w.max_drops = 800`. Slippery roads: use `w.wet` and `w.white` in tick. `build.bat day`, keys 1 to 9;
+checks: `expect frame.weather.rain > 0.5`, `frame.weather.wet`, `.white`, `.drops`, `.flash`.
+
 ## Textures with depth: parallax mapping (0.10.71)
 
 For brick, cobbles, planks, plates, cracked ground, anything seen close and at a slant. A height map is grey: white = the surface, black = deepest.

@@ -77,7 +77,7 @@ static struct {
     uint32_t tp_id[ARC__TPOST_MAX]; float tp[ARC__TPOST_MAX][ARC__POST_COUNT];   /* 0.8.2: targets with their own post */
     bool tcasc[ARC__MAX_TEXTURES];                               /* 0.8.2: targets whose passes get shadow cascades */
     float post[ARC__POST_COUNT];
-    float sky[12], day[ARC__DAY_N * 4 + 1];
+    float sky[12], day[ARC__DAY_N * 4 + 1], wx[ARC__WX_N * 4];   /* 0.10.77 wet and snow, the dry boxes */
     bool linear;                                /* 0.10.44 arc_set_linear_light */
     bool real_fall;                             /* 0.10.47 arc_set_real_falloff */
     uint32_t lgrid; float lg_int;               /* 0.10.46 arc_set_light_grid */
@@ -1076,7 +1076,7 @@ static bool mesh_take(arc_mesh old, arc_mesh fresh) {
         arc_mesh_destroy(fresh); return false;
     }
     bool keep_tex = !o->owns_texture && o->texture && !f->texture;   /* a texture the game set stays */
-    uint32_t game_tex = o->texture; bool no_shadow = o->no_shadow, dbl = o->double_sided, unrefl = o->unreflected; float refl = o->reflect;
+    uint32_t game_tex = o->texture; bool dry = o->dry, no_shadow = o->no_shadow, dbl = o->double_sided, unrefl = o->unreflected; float refl = o->reflect;
     if (o->owns_texture && o->texture && o->texture != f->texture) tex_destroy_id(o->texture);
     bool keep_mat = o->has_mat && !o->mat_owns && !f->has_mat;    /* a material the game set (no loaded maps) stays */
     arc__mesh_rec game_mat = *o; bool cut = o->cutaway;
@@ -1089,7 +1089,7 @@ static bool mesh_take(arc_mesh old, arc_mesh fresh) {
     o->part_next = game_mat.part_next; o->part_of = game_mat.part_of; o->cutaway = cut;   /* 0.10.61 */
     if (keep_glow) { o->glow_tex = game_glow; o->glow_owned = false; }
     o->shader = game_mat.shader;   /* 0.10.52 */
-    o->no_shadow = no_shadow; o->double_sided = o->double_sided || dbl; o->reflect = refl; o->unreflected = unrefl;
+    o->dry = dry; o->no_shadow = no_shadow; o->double_sided = o->double_sided || dbl; o->reflect = refl; o->unreflected = unrefl;
     if (keep_tex) { o->texture = game_tex; o->owns_texture = false; }
     if (keep_mat) { o->has_mat = true; o->mat_owns = 0; memcpy(o->mat_tex, game_mat.mat_tex, sizeof o->mat_tex); memcpy(o->mat, game_mat.mat, sizeof o->mat); }
     if (o->morph) morph_carry(o, game_mat.morph, game_mat.mw);   /* 0.10.64 the face it was making */
@@ -1500,7 +1500,7 @@ static void pass_copy_view(arc__pass *p) {
         memset(p->post, 0, sizeof p->post);
         for (int i = 0; i < ARC__TPOST_MAX; i++) if (R.tp_id[i] == p->target) { memcpy(p->post, R.tp[i], sizeof p->post); break; }
     }
-    if (!p->target || p->vport) { memcpy(p->sky, R.sky, sizeof p->sky); memcpy(p->day, R.day, sizeof p->day); } else { memset(p->sky, 0, sizeof p->sky); memset(p->day, 0, sizeof p->day); }
+    if (!p->target || p->vport) { memcpy(p->sky, R.sky, sizeof p->sky); memcpy(p->day, R.day, sizeof p->day); memcpy(p->wx, R.wx, sizeof p->wx); } else { memset(p->wx, 0, sizeof p->wx); memset(p->sky, 0, sizeof p->sky); memset(p->day, 0, sizeof p->day); }
     if (R.env_set) memcpy(p->env, R.env, sizeof p->env);
     else if (R.sky[3] > 0) { memcpy(p->env, R.sky, sizeof p->env); p->env[3] = 1; }
     else {   /* no sky: a dim room of the ambient and light colours, brighter above */
@@ -1848,6 +1848,7 @@ static void water_json(arc_json *j) {
     for (int i = 0; i < g_water_fr.n; i++) { arc_json_obj(j); water_json_one(j, &g_water_fr.w[i], true); }
     arc_json_end(j);
 }
+void arc_mesh_set_weather(arc_mesh m, bool on) { EACH_PART(p, m.id) arc__meshes[p].dry = !on; if (m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used) arc__meshes[m.id].dry = !on; }   /* 0.10.77 */
 void arc_mesh_set_cast_shadow(arc_mesh m, bool on) { EACH_PART(p, m.id) arc__meshes[p].no_shadow = !on; if (m.id && m.id < ARC__MAX_MESHES && arc__meshes[m.id].used) { arc__meshes[m.id].no_shadow = !on; if (arc__meshes[m.id].pending) arc__meshes[m.id].pend_set |= 8; } }
 static void post_pack(const arc_post *q, float *out) {
     memset(out, 0, sizeof(float) * ARC__POST_COUNT);
@@ -2290,6 +2291,7 @@ uint64_t arc__gfx_frame;   /* frames begun: caches use it to avoid freeing what 
 static int g_rd_n; static long long g_rd_inst;   /* 0.10.30 (the resident draws: see arc_draw_instances) */
 void arc__gfx_begin(void) {
     arc__lg_frame();   /* 0.10.46: before any pass looks at them */
+    arc__weather_frame();   /* 0.10.77 */
     g_rd_n = 0; g_rd_inst = 0;
     g_last_valid = false; arc__bill_frame(); arc__gfx_frame++;
     R.raw_count = R.line_count = R.v2_count = R.b2_count = R.imm_count = R.pass_count = R.bone_count = R.lt_count = 0; R.ltri_count = 0; arc__post_nan_count = 0;
@@ -2373,7 +2375,7 @@ static raw_instance *draw_mesh_full(arc_mesh m, arc_m4 model, uint32_t tint, flo
     r->inst.params[0] = arc_clampf(mix, 0, 1); r->inst.params[1] = arc_clampf(whiten, 0, 1); r->inst.params[2] = multiply;
     r->inst.params[3] = blend ? arc_clampf(alpha, 0, 1) : 1.0f;
     r->inst.extra[0] = bone_base >= 0 ? (float)bone_base : 0; r->inst.extra[1] = bone_base >= 0 ? 1.0f : 0;
-    r->inst.extra[2] = 0; r->inst.extra[3] = blend == ARC__MB_ADD ? 1.0f : 0.0f;   /* unlit, additive (fog fades it to black) */
+    r->inst.extra[2] = arc__meshes[m.id].dry ? 262144.0f : 0; r->inst.extra[3] = blend == ARC__MB_ADD ? 1.0f : 0.0f;   /* unlit, additive (fog fades it to black) */
     memset(r->inst.fx, 0, sizeof r->inst.fx); memset(r->inst.uvx, 0, sizeof r->inst.uvx);
     g_drawn_mesh = m.id;
     return r;
@@ -2571,7 +2573,7 @@ static void draw_instances_one(arc_mesh m, const arc_m4 *models, const uint32_t 
         else memcpy(r->inst.tint, white, sizeof white);
         r->inst.tint[3] = 0;
         r->inst.params[0] = 0; r->inst.params[1] = 0; r->inst.params[2] = 1; r->inst.params[3] = 1;
-        r->inst.extra[0] = 0; r->inst.extra[1] = 0; r->inst.extra[2] = 0; r->inst.extra[3] = 0;
+        r->inst.extra[0] = 0; r->inst.extra[1] = 0; r->inst.extra[2] = arc__meshes[m.id].dry ? 262144.0f : 0; r->inst.extra[3] = 0;
         memset(r->inst.fx, 0, sizeof r->inst.fx); memset(r->inst.uvx, 0, sizeof r->inst.uvx);
     }
     R.raw_count += fit;
@@ -4113,6 +4115,7 @@ void arc__frame_json(arc_json *j) {
     arc_json_arr_k(j, "size"); arc_json_num(j, W); arc_json_num(j, H); arc_json_end(j);
     int targets = 0; for (int pi = 0; pi < R.pass_count; pi++) targets += R.passes[pi].target != 0;
     arc__day_json(j);        /* 0.10.76 */
+    arc__weather_json(j);
     arc__sh_frame_json(j);   /* 0.10.52 */
     arc__haze_json(j);
     arc_json_num_k(j, "passes", R.pass_count); arc_json_num_k(j, "target_passes", targets);

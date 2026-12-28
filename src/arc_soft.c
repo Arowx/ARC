@@ -500,6 +500,31 @@ static float hz_veil(arc_v3 eye, arc_v3 p, const float *z) {
 }
 static void soft_sh_tex(const arc__tex_rec *t, float uvr, float u, float v, float out[4]) { sample_lod(t, lod_for(t, uvr), u, v, out); }   /* 0.10.52 */
 static const float g_bayer4[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+/* 0.10.77 rain and snow on a surface: ARC__WX_SRC in C, the reference (dy_h's hash is wx_h) */
+static uint32_t dy_u(int x, int y); static float dy_vn(float x, float y); static float dy_h(int x, int y); static float dy_ss(float a, float b, float x);
+static void wx_rip(float x, float y, float t, float r[2]) {
+    float cx = floorf(x), cy = floorf(y), h = dy_h((int)cx, (int)cy), ph = t * 1.4f + h * 7, k = floorf(ph); ph -= k; float g = dy_h((int)cx + (int)k * 37, (int)cy + 91);
+    float dx = x - cx - (0.3f + 0.4f * g), dy = y - cy - (0.3f + 0.4f * h), l = arc_maxf(sqrtf(dx * dx + dy * dy), 1e-4f), w = (l - ph * 0.42f) * 16, a = sinf(w * 1.5f) * expf(-w * w) * (1 - ph) / l; r[0] += dx * a; r[1] += dy * a;
+}
+static float wx_surf(const float *wx, arc_v3 wp, arc_v3 g, bool skinned, float base[3], arc_v3 *n, float *met, float *rgh, float *ao) {
+    float o = 1;   /* 0 in a dry box, from 0.4 m inside its faces */
+    for (int i = 0; i < (int)wx[3]; i++) { const float *lo = wx + 8 + i * 8, *hi = lo + 4; float e = arc_minf(arc_minf(arc_minf(wp.x - lo[0], hi[0] - wp.x), arc_minf(wp.z - lo[2], hi[2] - wp.z)), arc_minf(wp.y - lo[1], hi[1] - wp.y)); o = arc_minf(o, 1 - arc_clampf(e * 2.5f, 0, 1)); }
+    o *= arc_clampf((wp.y - wx[6]) * 8 + 1, 0, 1); if (o <= 0) return 0;
+    float a = dy_vn(wp.x * 0.45f, wp.z * 0.45f), b = dy_vn(wp.x * 2.3f + 7, wp.z * 2.3f + 7), mx = a * 0.65f + b * 0.35f, up = dy_ss(0, 0.7f, g.y), th = 1.26f - wx[1] * o;
+    float s = wx[1] > 0 && !skinned ? dy_ss(th, th + 0.2f, g.y + (mx - 0.5f) * 0.5f) : 0, k = wx[0] * o * (0.3f + 0.7f * up) * (1 - s), pt = 0.88f - 0.42f * wx[5];
+    float pud = wx[5] > 0 && !skinned ? dy_ss(0.94f, 0.99f, g.y) * dy_ss(pt, pt + 0.07f, mx) * (1 - s) * o : 0, f = (1 - 0.34f * k) * (1 - 0.35f * pud);
+    for (int i = 0; i < 3; i++) base[i] *= f;
+    *rgh += (arc_minf(*rgh, 0.3f) - *rgh) * k * 0.85f; *rgh += (0.07f - *rgh) * pud;
+    if (pud > 0) {
+        arc_v3 m = g; if (wx[4] > 0) { float r[2] = { 0, 0 }; wx_rip(wp.x * 2.7f, wp.z * 2.7f, wx[2], r); wx_rip(wp.x * 3.9f + 5.5f, wp.z * 3.9f + 5.5f, wx[2] * 1.13f + 0.4f, r); m.x += r[0] * 0.16f * wx[4]; m.z += r[1] * 0.16f * wx[4]; }
+        *n = arc_v3_norm(arc_v3_lerp(*n, m, pud * 0.95f));
+    }
+    if (s > 0) {
+        static const float W[3] = { 0.92f, 0.94f, 0.97f }; for (int i = 0; i < 3; i++) base[i] += (W[i] * (0.92f + 0.08f * b) - base[i]) * s;
+        *met *= 1 - s; *rgh += (0.8f - *rgh) * s; *ao += (1 - *ao) * s; *n = arc_v3_norm(arc_v3_lerp(*n, g, s * 0.8f));
+    }
+    return arc_maxf(k * 0.8f, pud);
+}
 static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, int dlod, int mlod, int blod, float out[4], bool *discard) {
     const arc__pass *P = C->P; const arc__instance *in = C->in; const float *mat = C->mat;
     const float *fx = in->fx; float glow = 0;
@@ -621,6 +646,11 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
         s_met = q.metallic; s_rgh = q.roughness; ao = q.occlusion; s_al = q.alpha; unl = q.unlit > 0.5f; if (C->sh->pbr) pbr = true;
     }
     if (unl) pbr = false;
+    float wg = 1;   /* 0.10.77: how much shine a plain material gets from the wet */
+    if (P->wx[0] + P->wx[1] > 0 && !unl && !arc__ext_dry(in->extra) && C->blend == ARC__MB_OPAQUE) {
+        if (!pbr) { s_met = 0; s_rgh = 1; }
+        float q = wx_surf(P->wx, wp, g_sn, in->extra[1] > 0.5f, bc, &n, &s_met, &s_rgh, &ao); if (!pbr) { wg = q; pbr = q > 0; }
+    }
     float diff = arc_maxf(n.x * P->light_dir[0] + n.y * P->light_dir[1] + n.z * P->light_dir[2], 0.0f);
     float dist = arc_v3_dist(wp, P->eye), rim = 0;
     float vis = (!unl && diff > 0) ? shadow_vis(P, wp, g_sn) * pxl : 1.0f;
@@ -650,7 +680,7 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
         float F0[3]; for (int ch = 0; ch < 3; ch++) F0[ch] = 0.04f + (base0[ch] - 0.04f) * metal;
         if (diff > 0) {
             float fw, sp = ggx(n, V, arc_v3_make(P->light_dir[0], P->light_dir[1], P->light_dir[2]), diff, NdotV, rough, &fw);
-            for (int ch = 0; ch < 3; ch++) spec[ch] = sp * (F0[ch] + (1.0f - F0[ch]) * fw) * P->mlight[ch] * vis;
+            for (int ch = 0; ch < 3; ch++) spec[ch] = sp * (F0[ch] + (1.0f - F0[ch]) * fw) * P->mlight[ch] * vis * wg;
         }
         if (P->nlights) { float kd[3]; for (int ch = 0; ch < 3; ch++) kd[ch] = base0[ch] * (1.0f - metal); local_lights(P, wp, n, kd, true, V, NdotV, rough, F0, spec); }
         float Ry = 2.0f * NdotV * n.y - V.y, e[3], avg[3];   /* reflected ray's height */
@@ -659,12 +689,12 @@ static void shade(const shade_ctx *C, const float *at, int lod, float uv_ratio, 
         float fr = pow5(1.0f - NdotV);
         for (int ch = 0; ch < 3; ch++) {
             float ec = e[ch] + (avg[ch] - e[ch]) * rough, mx = arc_maxf(1.0f - rough, F0[ch]);
-            envs[ch] = ec * (F0[ch] + (mx - F0[ch]) * fr) * ao * P->menv[3];
+            envs[ch] = ec * (F0[ch] + (mx - F0[ch]) * fr) * ao * P->menv[3] * wg;
         }
         if (P->em[0] > 0.5f) {   /* 0.10.45 */
             float mr = arc_clampf(s_rgh, 0, 1), A, B, q[3]; em_fit(mr, NdotV, &A, &B);
             em_reflect(P, wp, arc_v3_sub(arc_v3_scale(n, 2 * NdotV), V), mr, q);
-            for (int ch = 0; ch < 3; ch++) envs[ch] = (ln ? arc__to_linear(q[ch]) : q[ch]) * (F0[ch] * A + B) * ao * P->em[1];
+            for (int ch = 0; ch < 3; ch++) envs[ch] = (ln ? arc__to_linear(q[ch]) : q[ch]) * (F0[ch] * A + B) * ao * P->em[1] * wg;
         }
     }
     float pl[3] = { 0, 0, 0 };   /* plain materials: point and spot lights, diffuse only */

@@ -19,7 +19,6 @@ A terrain is a grid of heights drawn as chunks of triangles (lower detail furthe
    For physics and navmeshes hand over its triangles (arc_terrain_triangles). All handles are freed with _destroy.
 
 ```c
-typedef struct { uint32_t id; } arc_terrain;
 typedef struct { const float *heights; int samples_x, samples_z; float size_x, size_z; arc_v3 origin; int chunk; int splat_res; arc_texture layers[4]; int layer_count; float layer_scale[4]; float splat_sharpness; const arc_material *material; float lod_distance; arc_texture color_map; } arc_terrain_desc;
 ARC_API arc_terrain arc_terrain_create(const arc_terrain_desc *d);    // {0} on bad input (logged)
 ARC_API void arc_terrain_destroy(arc_terrain t);
