@@ -14,7 +14,7 @@
 #include <math.h>
 
 typedef struct {
-    int sun, slices; float soft; int lamps, shadow_lamps; bool linear, haze, water, occlude, cull_off, relief, sky, rain, plants, land;
+    int sun, slices; float soft; int lamps, shadow_lamps; bool linear, haze, water, occlude, cull_off, relief, sky, rain, plants, land, sea;
     float ssao; bool bloom, fxaa, taa;
     int props, copies, people, particles, bodies, sprites;
 } look;
@@ -36,6 +36,7 @@ static const bench_case CASES[] = {
     { "scene", "rain: drops, wet ground, puddles", { .rain = true } },
     { "scene", "a meadow: grass, trees, wind", { .plants = true } },
     { "scene", "a canyon: terrain with cliffs", { .land = true } },
+    { "scene", "the sea: waves to the horizon", { .sea = true } },
     { "light", "64 lamps", { .lamps = 64 } },
     { "light", "4 lamps with shadows", { .shadow_lamps = 4 } },
     { "light", "linear light", { .linear = true } },
@@ -142,6 +143,7 @@ static void draw_town(const look *k, float t, float spin) {
     if (k->people && have_people) for (int i = 0; i < k->people; i++) { arc_pose p; arc_anim_layer L = { i % arc_anim_clip_count(walk), t * 4 + (float)i * 0.21f, 1, true }; arc_anim_pose(walk, &L, 1, &p); arc_draw_mesh_posed(person, arc_m4_trs_y(arc_v3_make((float)(i % 10) * 1.6f - 7, 0, (float)(i / 10) * 1.8f + 2), 3.1f + (float)i, arc_v3_make(1, 1, 1)), 0xFFFFFF, walk, &p); }
     if (k->bodies) for (int i = 0; i < k->bodies; i++) arc_draw_mesh(box, arc_m4_mul(arc_physics_matrix(phys, body[i]), arc_m4_scale(arc_v3_make(0.6f, 0.6f, 0.6f))), 0xC09060);
     if (k->water) { arc_water w = arc_water_default(); w.level = 0.12f; arc_draw_water(&w); }
+    if (k->sea) { arc_water w = arc_water_default(); w.level = 0.5f; arc_water_wind(&w, 10); w.deep = 1; arc_draw_water(&w); }   /* 0.10.82 */
     if (k->particles) arc_draw_particles();
     if (k->land) { static arc_terrain can; if (!can.id) can = arc_land_create(&(arc_land_desc){ .kind = ARC_LAND_CANYON, .seed = 1, .size = 300 }); arc_terrain_draw(can, 0xFFFFFF); }   /* 0.10.79 */
     if (k->plants) {   /* 0.10.78 */

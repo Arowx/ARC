@@ -145,7 +145,7 @@ enum { ARC__POST_ON, ARC__POST_BLOOM, ARC__POST_THRESHOLD, ARC__POST_RADIUS, ARC
        ARC__POST_SSAO, ARC__POST_SSAO_RADIUS, ARC__POST_FXAA, ARC__POST_LUT, ARC__POST_LUT_N, ARC__POST_LUT_STRENGTH,
        ARC__POST_SCANLINES, ARC__POST_CRT, ARC__POST_PIXELATE, ARC__POST_ABERRATION, ARC__POST_LINEAR /* 0.10.44: the pass's linear light */, ARC__POST_SSAO_AMB /* 0.10.47 */,
        ARC__POST_SH0 /* 0.10.58 full-screen shaders: ids, in order, 0 = none */, ARC__POST_SH2D = ARC__POST_SH0 + ARC_POST_SHADERS /* they cover the 2D too */, ARC__POST_TAA /* 0.10.69 */, ARC__POST_TAA_SHARP, ARC__POST_COUNT };
-#define ARC__WATER_N 68   /* floats in arc__water_surf.w */
+#define ARC__WATER_N 92   /* floats in arc__water_surf.w */
 typedef struct { float w[ARC__WATER_N]; uint32_t nmap, fmap, shore; } arc__water_surf;   /* 0.10.40 one water surface (see arc__pass.water) */
 typedef struct {
     uint32_t target; int width, height;
@@ -268,7 +268,7 @@ typedef struct {
        { wave layer 1 scroll x, z, layer 2 }, { normal map scroll 1, 2 }, { foam noise scroll 1, 2 } (world directions
        per second, before wave_speed), { foam map scale (0 off), threshold, mip levels, foam lines },
        { line spacing, speed, width, shore reach }, { shore x0, z0, 1 / (x1 - x0), 1 / (z1 - z0) },
-       { caustic blur (0.10.42), 0, 0, 0 }.
+       { caustic blur (0.10.42), 0, 0, 0 }, 0.10.82 the sea's waves: see arc_sea.c.
        fmap, shore: the foam map and shore field (their red; shore red + green / 256 = distance / reach). nmap: the normal map texture (0 = none). Nothing is
        drawn where another surface of the pass covers this one: the ray crosses that one inside its area and it is
        higher (or as high and later in the list). The world mask: colour = mix(dark, colour, m at H) and the caustics
@@ -384,6 +384,31 @@ typedef struct {
     "    if (dens > 0.0) { vec3 L = S.y > -0.08 ? S : M; float n2 = dy_fbm(p + L.xz * (0.16 / max(L.y + 0.4, 0.4)), 3); float n3 = dy_fbm(p, 3); float lit = clamp(0.62 + (n3 - n2) * 3.2 - (n - th) * 0.55 * dy[4].w, 0.0, 1.0);\n" \
     "      float ds = max(dot(d, L), 0.0); ds = ds * ds; ds = ds * ds; ds = ds * ds; vec3 cc = mix(dy[6].rgb, dy[5].rgb, lit) + dy[5].rgb * (ds * (1.0 - dens) * 0.6); cc = mix(hor, cc, dy_ss(0.0, 0.3, d.y)); col = mix(col, cc, dens * 0.94); } }\n" \
     "  return col + (dy_h(px) - 0.5) / 255.0;\n}\n"
+/* 0.10.82 the sea's waves, one text for GLSL and HLSL (HLSL gets ARC__HAZE_NAMES); arc_sea.c is the reference, line for line. The shader
+   before it defines SE_W(i), the surface's vec4s, and SE_SH(uv), the shore field */
+#define ARC__SEA_SRC \
+    "float se_ss(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }\n" \
+    "float se_env(float d) { return se_ss(0.0, 0.3, d) * (1.0 - se_ss(0.55, 1.0, d)); }\n" \
+    "float se_shd(vec2 p) { float r = 1.0; if (SE_W(22).y > 0.0) { vec2 u = (p - SE_W(15).xy) * SE_W(15).zw; if (u.x >= 0.0 && u.y >= 0.0 && u.x <= 1.0 && u.y <= 1.0) r = SE_SH(u); } return r; }\n" \
+    "float se_far(float dist) { return 1.0 - se_ss(0.0, 1.0, (dist - SE_W(21).z) * SE_W(21).w); }\n" \
+    "float se_h(vec2 p, float dist) { float h = 0.0, d = se_shd(p);\n" \
+    "  for (int i = 0; i < 4; i++) { vec4 q = SE_W(17 + i); float s = 0.5 + 0.5 * sin(dot(q.xy, p) + q.z); h += q.w * (2.0 * s * s - 0.75) * se_far(dist * (1.0 + 0.9 * float(i))); }\n" \
+    "  h *= 0.05 + 0.95 * se_ss(0.0, 1.0, d);\n" \
+    "  if (d < 1.0) { float s = 0.5 + 0.5 * sin(d * SE_W(22).z + SE_W(22).w); h += SE_W(21).x * 0.55 * se_env(d) * (2.0 * s * s - 0.75) * se_far(dist); }\n" \
+    "  return h; }\n" \
+    "vec4 se_slope(vec2 p, float dist) { float h = 0.0, d = se_shd(p), a = 0.05 + 0.95 * se_ss(0.0, 1.0, d), sf = 0.0; vec2 o = vec2(0.0, 0.0);\n" \
+    "  for (int i = 0; i < 4; i++) { vec4 q = SE_W(17 + i); float ph = dot(q.xy, p) + q.z, s = 0.5 + 0.5 * sin(ph), f = q.w * a * se_far(dist * (1.0 + 0.9 * float(i))); h += f * (2.0 * s * s - 0.75); o += q.xy * (f * 2.0 * s * cos(ph)); }\n" \
+    "  if (d < 1.0 && d > 0.0) { float ph = d * SE_W(22).z + SE_W(22).w, s = 0.5 + 0.5 * sin(ph), en = se_env(d), f = SE_W(21).x * 0.55 * en * se_far(dist), e = 0.04 * SE_W(14).w, g = f * 2.0 * s * cos(ph) * SE_W(22).z / (2.0 * e);\n" \
+    "    h += f * (2.0 * s * s - 0.75); o += g * vec2(se_shd(p + vec2(e, 0.0)) - se_shd(p - vec2(e, 0.0)), se_shd(p + vec2(0.0, e)) - se_shd(p - vec2(0.0, e))); sf = en * s * s * min(1.0, 0.35 + SE_W(21).x); }\n" \
+    "  return vec4(o, clamp(h / (1.25 * SE_W(21).x), 0.0, 1.0), sf); }\n" \
+    "float se_hit(vec3 O, vec3 D) { float A = SE_W(21).x, L = SE_W(0).x, hi = L + 1.25 * A, lo = L - 0.75 * A, t = 0.0, dx = length(D.xz), fin = (SE_W(21).z + 1.0 / SE_W(21).w) / max(dx, 1e-4), t1, r = -2.0; bool down = D.y < -1e-5;\n" \
+    "  if (O.y > hi) { if (!down) return -1.0; t = (hi - O.y) / D.y; } else if (O.y <= L + se_h(O.xz, 0.0)) return -1.0;\n" \
+    "  float fl = down ? (L - O.y) / (down ? D.y : -1.0) : -1.0; if (t > fin) return fl;\n" \
+    "  t1 = down ? (lo - O.y) / (down ? D.y : -1.0) : (hi - O.y) / max(D.y, 1e-5);\n" \
+    "  for (int i = 0; i < 48; i++) {\n" \
+    "    float g = O.y + D.y * t - L - se_h(O.xz + D.xz * t, t * dx); if (g < 0.002 + 0.0006 * t) { r = t; break; }\n" \
+    "    t += g / max(SE_W(21).y * dx - D.y, 0.02) * (1.0 + 0.003 * t); if (t > fin) { r = fl > 0.0 ? max(fl, fin) : -1.0; break; } if (t > t1) { r = down ? t1 : -1.0; break; } }\n" \
+    "  if (r < -1.5) r = down ? t : -1.0; return r; }\n"
 /* 0.10.78 plants in the wind (arc_mesh_set_sway), one text for GLSL and HLSL (HLSL gets ARC__HAZE_NAMES); soft: arc__sway below, line for line. Runs in the
    mesh vertex stage, shadow maps too, before a custom vertex(). wds[ARC__SWAY_N]: 0 where the wind blows to (x, z), its strength (1 = 12 m/s), pushers;
    1 four phases, wrapped at 2 pi; 2.. the pushers, { x y z radius }. wp: the vertex, o: the model's origin, ly: the vertex's height in the model, s: the
@@ -497,6 +522,10 @@ typedef struct {
     "  float t = length(p - eye); float m = min(t, z.w); if (z.x <= 0.0 || t <= 0.0) return 1.0; float y1 = eye.y + (p.y - eye.y) * (m / t); float dy = y1 - eye.y;\n" \
     "  float s = z.z <= 0.0 ? 1.0 : abs(dy) < 1e-3 ? exp(-max(eye.y - z.y, 0.0) * z.z) : (hz_fy(y1, z) - hz_fy(eye.y, z)) / dy;\n" \
     "  return exp(-z.x * m * s);\n}\n"
+void arc__water_field(const arc_water *w, arc__water_surf *ws);   /* 0.10.82: the shore field's part of w (from the api, no frame needed) */
+void arc__sea_fill(const arc_water *w, double time, arc__water_surf *S);   /* 0.10.82 arc_sea.c */
+float arc__sea_height(const arc__water_surf *S, float x, float z, float dist); void arc__sea_slope(const arc__water_surf *S, float x, float z, float dist, float out[4]);
+float arc__sea_hit(const arc__water_surf *S, const float O[3], const float D[3]);
 void arc__water_style(const arc_water *w, arc__water_surf *ws);   /* 0.10.41, arc_gfx.c: the stylised look's part of w */
 /* 0.10.40: the surfaces that can cover surface si (higher, or as high and later), for the GPU water shaders: 2 vec4
    each, its area and { level, area kind, 0, 0 }; returns how many (0..3) */

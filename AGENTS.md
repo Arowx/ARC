@@ -632,6 +632,20 @@ ARC does this itself for wind, water, weather, clouds and particles. Meshes with
 `arc_plant_make` and floras have it already. For imported trees, rocks and houses drawn many times; not for skinned meshes, custom shaders or compressed textures
 (it returns false and says so). To look at them close by: `arc_set_lod_force(3)`.
 
+## Rivers and the sea (0.10.82)
+
+    rivers = arc_river_create(ter, &(arc_river_desc){ .streams = 4 });                       // init: after the land and its roads, before plants and the shore field
+    shore = arc_water_shore_bake_terrain(ter, 0, 256, 40, (arc_texture){ 0 });               // init
+    sea = arc_water_default(); sea.deep = 2.7f; sea.shore_sdf = shore; sea.shore_reach = 40; sea.shore_x0 = sea.shore_z0 = -200; sea.shore_x1 = sea.shore_z1 = 200;
+    arc_water_wind(&sea, arc_v3_len(arc_wind()));                                            // tick: 3 breeze, 8 choppy, 15 storm
+    arc_physics_float(phys, &sea, rivers); arc_physics_step(phys, arc_dt());                 // tick: in this order
+    arc_terrain_draw(ter, 0xFFFFFF); arc_river_draw(rivers); arc_draw_water(&sea);           // draw
+
+Bodies need a mass: the default is water's own weight (1000 kg a cubic metre), which neither floats nor sinks; wood is about half. No physics: `arc_water_float`
+gives a boat's matrix. Swimmers and AI: `arc_water_at` / `arc_river_at` (height, normal, flow; in tick). `.deep` 2.7 suits a made island: its sea bed ends at that
+depth, a larger one shows the edge. Keep `swell_length` and `wave_dir` fixed while playing. Lakes: a small swell (0.05) or none. The camera must stay above the waves;
+open boats need a floor above the water line. `build.bat sea`.
+
 ## Landscapes (0.10.79)
 
     ter = arc_land_create(&(arc_land_desc){ .kind = ARC_LAND_VALLEY, .seed = 7, .size = 400, .flat = { { 40, 15, 0 } }, .flat_count = 1 });   // init

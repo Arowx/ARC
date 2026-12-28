@@ -320,9 +320,25 @@ ARC_API void arc_mesh_set_reflected(arc_mesh m, bool on);    // false: left out 
 
 ```c
 #define ARC_MAX_WATERS 4
-typedef struct { float level; float x0, z0, x1, z1; uint32_t shallow_rgb, deep_rgb; float deep; float clarity; uint32_t foam_rgb; float foam_width, foam_amount; float wave_scale, wave_speed, wave_strength; arc_texture normal_map; float reflect; float caustics; float cx, cz, radius; bool no_world_mask; uint32_t mid_rgb; float mid_depth; int bands; float band_soft; float glint_size; uint32_t glint_rgb; float glint_amount; int glint_steps; float sparkle; float wave_dir_x, wave_dir_z; arc_texture foam_map; float foam_map_scale; float foam_threshold; arc_texture shore_sdf; float shore_x0, shore_z0, shore_x1, shore_z1; float shore_reach; int foam_lines; float foam_line_spacing; float foam_line_speed; float foam_line_width; float caustic_blur; } arc_water;
+typedef struct { float level; float x0, z0, x1, z1; uint32_t shallow_rgb, deep_rgb; float deep; float clarity; uint32_t foam_rgb; float foam_width, foam_amount; float wave_scale, wave_speed, wave_strength; arc_texture normal_map; float reflect; float caustics; float cx, cz, radius; bool no_world_mask; uint32_t mid_rgb; float mid_depth; int bands; float band_soft; float glint_size; uint32_t glint_rgb; float glint_amount; int glint_steps; float sparkle; float wave_dir_x, wave_dir_z; arc_texture foam_map; float foam_map_scale; float foam_threshold; arc_texture shore_sdf; float shore_x0, shore_z0, shore_x1, shore_z1; float shore_reach; int foam_lines; float foam_line_spacing; float foam_line_speed; float foam_line_width; float caustic_blur; float swell; float swell_length; float whitecaps; } arc_water;
 ARC_API arc_water arc_water_default(void);
 ARC_API void arc_draw_water(const arc_water *w);
+```
+
+0.10.82 the sea and what floats on it. A coast in five lines:
+       shore = arc_water_shore_bake_terrain(ter, 0, 256, 40, (arc_texture){ 0 });         // init: waves get smaller towards the land, and break
+       sea = arc_water_default(); sea.deep = 2.7f; sea.shore_sdf = shore; sea.shore_reach = 40; sea.shore_x0 = sea.shore_z0 = -200; sea.shore_x1 = sea.shore_z1 = 200;
+       arc_water_wind(&sea, arc_v3_len(arc_wind()));                                      // tick: calm to storm
+       arc_physics_float(phys, &sea, rivers); arc_physics_step(phys, arc_dt());           // tick: crates, barrels, boats
+       arc_draw_water(&sea);                                                              // draw
+   Without shore_sdf the waves are as high at the beach as out at sea. The camera has to stay above the waves: nothing is drawn from below. Water is laid
+   over everything lower than it, so an open boat shows water inside where its floor is below the surface: give it a deck or a floor above.
+
+```c
+typedef struct { float y; arc_v3 normal, flow; } arc_water_spot;    // the surface there, and how it moves (metres a second; the sea: 0)
+ARC_API void arc_water_wind(arc_water *w, float speed);    // swell, whitecaps and ripples for a wind (metres a second: 3 a breeze, 8 choppy, 15 a storm)
+ARC_API bool arc_water_at(const arc_water *w, float x, float z, arc_water_spot *out);    // at the tick's time; false: outside its area (out: still water at its level)
+ARC_API arc_m4 arc_water_float(const arc_water *w, arc_v3 at, float yaw, float length, float width);    // without physics: where a boat of that size rides, tilted by the waves. at.y: how far it sits above the water. yaw as arc_m4_trs_y
 ```
 
 0.10.41: the field shore_sdf wants, from a height grid (w x h samples, row by row, the first at x0, z0 and the last

@@ -2,6 +2,16 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.82 — 28 Dec 2026: rivers and the sea
+
+- **`arc_river_create`**: streams found from where a landscape's rain gathers, the longest first, tributaries joining. Each cuts a bed that only runs downhill
+  and widens into an inlet where it meets the sea or a lake, which comes in and takes over. Steep places run fast and white; the pattern moves with the water.
+- **`arc_water.swell`**: waves with a real shape, seen against the horizon, smaller in the shallows, with breakers that follow the shore in and foam on the
+  crests. `arc_water_wind` sets it all from the wind, calm to storm. 0 (the default) is flat water, as before.
+- **`arc_physics_float`**: everything dynamic floats by its mass and size, bobs, tips, and drifts down rivers. `arc_water_at` and `arc_river_at` tell a game
+  the height, slope and flow anywhere; `arc_water_float` places a boat without physics. The same on every machine, so online games can use it.
+- `build.bat sea`: an island, valley, mountains and a lake; E and Q change the wind, B throws things in, F rides down a river. Benchmark case "the sea".
+
 ## 0.10.81 — 28 Dec 2026: far trees are pictures of themselves
 
 - **`arc_mesh_set_cutout`**: a mesh far away as a flat cut-out, photographed once from 16 sides at 3 heights. Because the picture is taken of the mesh, it

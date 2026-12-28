@@ -1718,6 +1718,18 @@ static bool water_on_screen(const arc__pass *p, const float *o) {
     return false;
 }
 static uint32_t water_tex(arc_texture t) { return tex_ok(t) && !arc__textures[t.id].layers && !arc__textures[t.id].pending ? t.id : 0; }
+void arc__water_field(const arc_water *w, arc__water_surf *ws) {   /* the shore field and what uses it: foam lines, breakers */
+    float *o = ws->w, x0 = w->shore_x0, z0 = w->shore_z0, x1 = w->shore_x1, z1 = w->shore_z1; o[0] = w->level;
+    if (x0 == 0 && z0 == 0 && x1 == 0 && z1 == 0) {   /* the surface's own area */
+        if (w->radius > 0) { x0 = w->cx - w->radius; x1 = w->cx + w->radius; z0 = w->cz - w->radius; z1 = w->cz + w->radius; }
+        else { x0 = arc_minf(w->x0, w->x1); x1 = arc_maxf(w->x0, w->x1); z0 = arc_minf(w->z0, w->z1); z1 = arc_maxf(w->z0, w->z1); }
+    }
+    ws->shore = (w->foam_lines > 0 || w->swell > 0) && x1 > x0 && z1 > z0 ? water_tex(w->shore_sdf) : 0;
+    o[55] = ws->shore ? (float)arc_clampi(w->foam_lines, 0, 8) : 0.0f;
+    o[56] = w->foam_line_spacing > 0 ? w->foam_line_spacing : 1.2f; o[57] = w->foam_line_speed > 0 ? w->foam_line_speed : 0.4f;
+    o[58] = w->foam_line_width > 0 ? arc_minf(w->foam_line_width, 1) : 0.25f; o[59] = w->shore_reach > 0 ? w->shore_reach : 6.0f;
+    o[60] = x0; o[61] = z0; o[62] = ws->shore ? 1.0f / (x1 - x0) : 0; o[63] = ws->shore ? 1.0f / (z1 - z0) : 0;
+}
 /* 0.10.41: the stylised look's part of w (see arc__pass.water) */
 void arc__water_style(const arc_water *w, arc__water_surf *ws) {
     float *o = ws->w, deep = o[1];
@@ -1743,16 +1755,7 @@ void arc__water_style(const arc_water *w, arc__water_surf *ws) {
     o[54] = 1;   /* mip levels: from the size (the CPU copy has them only for the software renderer) */
     if (ws->fmap && (arc__textures[ws->fmap].flags & ARC_TEX_MIPMAPS) && arc__textures[ws->fmap].rgba)
         for (int sz = arc_maxi(arc__textures[ws->fmap].w, arc__textures[ws->fmap].h); sz > 1; sz /= 2) o[54] += 1;
-    float x0 = w->shore_x0, z0 = w->shore_z0, x1 = w->shore_x1, z1 = w->shore_z1;
-    if (x0 == 0 && z0 == 0 && x1 == 0 && z1 == 0) {   /* the surface's own area */
-        if (o[3] > 1.5f) { x0 = o[4] - o[6]; x1 = o[4] + o[6]; z0 = o[5] - o[6]; z1 = o[5] + o[6]; }
-        else if (o[3] > 0.5f) { x0 = o[4]; z0 = o[5]; x1 = o[6]; z1 = o[7]; }
-    }
-    ws->shore = w->foam_lines > 0 && x1 > x0 && z1 > z0 ? water_tex(w->shore_sdf) : 0;
-    o[55] = ws->shore ? (float)arc_mini(w->foam_lines, 8) : 0.0f;
-    o[56] = w->foam_line_spacing > 0 ? w->foam_line_spacing : 1.2f; o[57] = w->foam_line_speed > 0 ? w->foam_line_speed : 0.4f;
-    o[58] = w->foam_line_width > 0 ? arc_minf(w->foam_line_width, 1) : 0.25f; o[59] = w->shore_reach > 0 ? w->shore_reach : 6.0f;
-    o[60] = x0; o[61] = z0; o[62] = ws->shore ? 1.0f / (x1 - x0) : 0; o[63] = ws->shore ? 1.0f / (z1 - z0) : 0;
+    arc__water_field(w, ws); arc__sea_fill(w, arc__draw_time(), ws);
 }
 /* 0.10.41 the shore field. Points next to the shore get the nearest place where the ground crosses the level on a grid
    edge; two sweeps then pass each point's nearest crossing on to its neighbours (the 8-neighbour vector distance

@@ -146,6 +146,30 @@ ARC_API void arc_land_textures(arc_land_look look, uint32_t seed, arc_texture ou
 ARC_API void arc_land_paint(arc_terrain t, arc_land_look look, uint32_t seed, float water, float snow);
 ```
 
+0.10.82 rivers and streams that follow the land: where its rain gathers, down to the water (water_y) or over the edge of a land without any. Each cuts its bed
+   into the terrain, so make them before plants and shore fields; steep places run fast and white. Water that never stands still: the pattern moves with the flow.
+       rivers = arc_river_create(ter, &(arc_river_desc){ .streams = 4 });      // init, after arc_land_create and roads, before arc_flora_create
+       arc_river_draw(rivers);                                                 // draw, after the terrain
+   Things float down them with arc_physics_float; arc_river_at tells a game where a swimmer is carried.
+
+```c
+typedef struct { int streams; float width; float depth; float water_y; float min_length; int layer; uint32_t shallow_rgb, deep_rgb; } arc_river_desc;
+typedef struct { uint32_t id; } arc_river;
+ARC_API arc_river arc_river_create(arc_terrain t, const arc_river_desc *d);
+ARC_API void arc_river_destroy(arc_river r);    // the beds stay
+ARC_API void arc_river_draw(arc_river r);
+ARC_API bool arc_river_at(arc_river r, float x, float z, arc_water_spot *out);    // false: no river there
+ARC_API int arc_river_streams(arc_river r);
+ARC_API int arc_river_points(arc_river r, int stream, arc_v3 *out, float *width, int max);    // its middle from the spring down, about a grid cell apart: for bridges, mills, fish. Returns how many there are
+```
+
+Everything dynamic in w that is in the water floats, bobs, tips and drifts, by its mass and size (lighter than 1000 kg a cubic metre floats; default bodies weigh exactly
+   that: give a wooden crate half). water or rivers may be left out (NULL, {0}). Every tick, just before arc_physics_step. Deterministic, like the rest of the physics.
+
+```c
+ARC_API void arc_physics_float(arc_physics w, const arc_water *water, arc_river rivers);
+```
+
 0.10.78 plants made by ARC: no files needed. Each is one mesh with its picture, two simpler versions for further away (arc_mesh_set_lod)
    and its movement in the wind (arc_set_wind). Different seeds give different trees of a kind: three or four are enough for a wood.
        arc_mesh oak = arc_plant_make(&(arc_plant_desc){ .kind = ARC_PLANT_BROADLEAF, .seed = 3 });      // init
