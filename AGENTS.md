@@ -632,6 +632,17 @@ ARC does this itself for wind, water, weather, clouds and particles. Meshes with
 `arc_plant_make` and floras have it already. For imported trees, rocks and houses drawn many times; not for skinned meshes, custom shaders or compressed textures
 (it returns false and says so). To look at them close by: `arc_set_lod_force(3)`.
 
+## Animals (0.10.83)
+
+    animals = arc_fauna_create(&(arc_fauna_desc){ .terrain = ter, .flora = wood, .rivers = rivers, .suits = ARC_FLORA_WOODLAND, .water = true, .seed = 1 });   // init, last of all
+    arc_fauna_scare(animals, player.pos, 0);  arc_fauna_tick(animals, &sea);              // tick (0: as near as each kind lets someone come; a gunshot: 60)
+    arc_fauna_draw(animals, alpha);                                                       // draw, before arc_draw_water
+    int i = arc_fauna_ray(animals, eye, dir, 200, &t);  if (i >= 0) arc_fauna_remove(animals, i);   // a hunter: compare t with your own walls and ground
+
+Own choice: `.group = { { ARC_ANIMAL_SHEEP, 20, { 40, 0, 10 }, 25 } }, .group_count = 1` (kind, how many, home, range). A kind with nowhere to live (fish without water) is left out:
+check `arc_fauna_count`. Eating, catching, health are the game's: loop `arc_fauna_animal(animals, i, &a)`. A horse to ride: `arc_animal_make` and `arc_animal_pose(way / 1.7f,
+speed, 0)` as the tint. No sounds of their own. Terrain only, not level meshes. `build.bat animals`.
+
 ## Rivers and the sea (0.10.82)
 
     rivers = arc_river_create(ter, &(arc_river_desc){ .streams = 4 });                       // init: after the land and its roads, before plants and the shore field

@@ -201,3 +201,40 @@ ARC_API int arc_flora_tree_count(arc_flora f);
 ARC_API arc_flora_trunk arc_flora_tree(arc_flora f, int i);
 ARC_API int arc_flora_count(arc_flora f);    // all its plants (drawn or not)
 ```
+
+0.10.83 animals, made and moved by ARC: no files needed. Herds graze, wander and run from what scares them, flocks take off and land again, ducks swim, shoals dart.
+   They keep to ground they can stand on (not in water, rivers or on cliffs), go round trees, and follow each other.
+       animals = arc_fauna_create(&(arc_fauna_desc){ .terrain = ter, .flora = wood, .rivers = rivers, .suits = ARC_FLORA_WOODLAND, .water = true });    // init: what lives in such country
+       arc_fauna_scare(animals, player, 0);  arc_fauna_tick(animals, &sea);                                                                            // tick
+       arc_fauna_draw(animals, alpha);                                                                                                                  // draw, before arc_draw_water
+   Or your own: .group = { { ARC_ANIMAL_SHEEP, 20, { 40, 0, 10 } }, { ARC_ANIMAL_GULL } }, .group_count = 2. Shoot one: arc_fauna_ray, then arc_fauna_remove. Same seed, same calls:
+   the same animals in the same places on every machine.
+
+```c
+typedef enum { ARC_ANIMAL_DEER, ARC_ANIMAL_SHEEP, ARC_ANIMAL_COW, ARC_ANIMAL_HORSE, ARC_ANIMAL_WOLF, ARC_ANIMAL_RABBIT, ARC_ANIMAL_GULL, ARC_ANIMAL_CROW, ARC_ANIMAL_DUCK, ARC_ANIMAL_FISH, ARC_ANIMAL_COUNT } arc_animal_kind;
+typedef struct { arc_animal_kind kind; int count; arc_v3 home; float range; } arc_fauna_group;
+typedef struct { arc_terrain terrain; arc_flora flora; arc_river rivers; bool water; float water_y; uint32_t seed; arc_flora_kind suits; float amount; float distance; arc_fauna_group group[16]; int group_count; } arc_fauna_desc;
+typedef struct { uint32_t id; } arc_fauna;
+typedef struct { arc_animal_kind kind; int group; arc_v3 pos, vel; float yaw, radius, height; bool scared, flying; arc_mesh mesh; uint32_t look; } arc_animal;    // pos: its feet. Draw it yourself: arc_draw_mesh(a.mesh, matrix, a.look)
+ARC_API arc_fauna arc_fauna_create(const arc_fauna_desc *d);
+ARC_API void arc_fauna_destroy(arc_fauna f);
+ARC_API void arc_fauna_tick(arc_fauna f, const arc_water *water);    // water: ducks ride its waves; NULL = still water at water_y
+ARC_API void arc_fauna_scare(arc_fauna f, arc_v3 at, float radius); /* those within radius run or fly from `at`, and take their neighbours along. 0 = as near as each kind lets
+someone come (a deer 20 m, a sheep 9): call it every tick with the player's place; a shot: 60 */
+ARC_API void arc_fauna_draw(arc_fauna f, float alpha);
+ARC_API int arc_fauna_count(arc_fauna f);    // with the removed ones: numbers stay the same
+ARC_API bool arc_fauna_animal(arc_fauna f, int i, arc_animal *out);    // false: removed, or no such number
+ARC_API void arc_fauna_remove(arc_fauna f, int i);    // shot, caught, eaten
+ARC_API int arc_fauna_ray(arc_fauna f, arc_v3 from, arc_v3 dir, float max_t, float *t);    // the first one a shot or a look meets; -1 none. Trees and hills do not stop it: compare t
+ARC_API size_t arc_fauna_save(arc_fauna f, void *buf, size_t cap);    // returns the size needed; writes when cap is enough. For rewind, rollback and saved games
+ARC_API bool arc_fauna_load(arc_fauna f, const void *buf, size_t size);    // into one made from the same description
+```
+
+One animal's mesh, for your own rules: standing on y = 0, facing +z. look: 0 to 2, different coats (a stag is deer 0). It moves by its tint: step 0..1 round a stride or a wing beat,
+   move 0..1 (0 stands or glides, 0.5 walks, 1 runs or beats hard), pose 0..1 (head down to graze; a bird's wings folded). Keep it upright (birds may bank).
+       arc_draw_mesh(cow, arc_m4_trs_y(pos, yaw, arc_v3_make(1, 1, 1)), arc_animal_pose(walked / 1.3f, 0.5f, 0));
+
+```c
+ARC_API arc_mesh arc_animal_make(arc_animal_kind kind, uint32_t look);
+ARC_API uint32_t arc_animal_pose(float step, float move, float pose);
+```

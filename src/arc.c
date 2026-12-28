@@ -98,6 +98,7 @@ static void mp3_init_tables(void) {}
 #include "arc_plant.c"     /* 0.10.78 */
 #include "arc_land.c"      /* 0.10.79 */
 #include "arc_river.c"     /* 0.10.82 */
+#include "arc_fauna.c"     /* 0.10.83 */
 #include "arc_rts.c"     /* 0.10.36 */
 #include "arc_review.c"   /* 0.10.1 */
 #include "arc_dmath.c"

@@ -2,6 +2,16 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.83 — 28 Dec 2026: animals
+
+- **`arc_fauna_create`**: deer, sheep, cows, horses, wolves, rabbits, gulls, crows, ducks and fish that live on a terrain, made and moved by ARC without files. One
+  call puts in what suits the country, or say which, how many and where. Herds graze and wander, crows feed and take off, gulls circle, ducks ride the waves, fish
+  keep in shoals; they stay out of water, rivers and tree trunks and off cliffs. Deer, sheep and rabbits run from wolves.
+- **`arc_fauna_scare`**: those near run or fly, and their neighbours after them. `arc_fauna_ray` and `arc_fauna_remove` for hunting and fishing, `arc_fauna_animal` for
+  everything else, `arc_fauna_save` / `_load` for rewind and saved games. The same on every machine; 100 animals cost about 0.02 ms a tick.
+- `arc_animal_make`, `arc_animal_pose`: one animal to move yourself (a horse to ride, a farm's cow).
+- `build.bat animals`: five countries, and every kind in a row (6).
+
 ## 0.10.82 — 28 Dec 2026: rivers and the sea
 
 - **`arc_river_create`**: streams found from where a landscape's rain gathers, the longest first, tributaries joining. Each cuts a bed that only runs downhill

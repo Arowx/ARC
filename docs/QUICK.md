@@ -60,7 +60,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md) - 10 names
 - [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md) - 29 names
 - [Action (0.10.0): AI brains, senses, shots, camera rigs](api/action.md) - 81 names
-- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 69 names
+- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 88 names
 - [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md) - 23 names
 - [RTS screens (0.10.36): box selection, bars over units, the minimap](api/rts-screens.md) - 10 names
 - [Profiling](api/profiling.md) - 3 names
@@ -1262,6 +1262,25 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_flora_tree_count`
 - `arc_flora_tree`
 - `arc_flora_count` - all its plants (drawn or not)
+- `arc_animal_kind` _(type)_ - 0.10.83 animals, made and moved by ARC: no files needed.
+- `arc_fauna_group` _(type)_
+- `arc_fauna_desc` _(type)_
+- `arc_fauna` _(type)_
+- `arc_animal` _(type)_ - pos: its feet.
+- `arc_fauna_create`
+- `arc_fauna_destroy`
+- `arc_fauna_tick` - water: ducks ride its waves; NULL = still water at water_y
+- `arc_fauna_scare`
+- `come`
+- `arc_fauna_draw`
+- `arc_fauna_count` - with the removed ones: numbers stay the same
+- `arc_fauna_animal` - false: removed, or no such number
+- `arc_fauna_remove` - shot, caught, eaten
+- `arc_fauna_ray` - the first one a shot or a look meets; -1 none.
+- `arc_fauna_save` - returns the size needed; writes when cap is enough.
+- `arc_fauna_load` - into one made from the same description
+- `arc_animal_make` - One animal's mesh, for your own rules: standing on y = 0, facing +z.
+- `arc_animal_pose`
 
 ## [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md)
 
