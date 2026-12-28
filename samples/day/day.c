@@ -56,7 +56,9 @@ static void init(void) {
     sky.dry[4] = (arc_weather_box){ { 12, -5, 7 }, { 17, 4.75f, 12 } }; sky.dry_count = 5;   /* the shelter */
     arc_set_linear_light(true); arc_set_shadow_softness(1.5f);
 }
+static arc_v3 was; static float was_hour;
 static void tick(void) {
+    was = eye; was_hour = day.hour;
     float dt = arc_dt(); if (run) day.hour += dt * 24 / 120;
     if (arc_key_down(ARC_KEY_RIGHT)) day.hour += 3 * dt;
     if (arc_key_down(ARC_KEY_LEFT)) day.hour -= 3 * dt;
@@ -73,7 +75,8 @@ static void tick(void) {
     if (day.hour >= 24) day.hour -= 24;
 }
 static void draw(float alpha) {
-    (void)alpha; arc_v3 f = arc_v3_make(sinf(yaw) * cosf(pitch), sinf(pitch), cosf(yaw) * cosf(pitch));
+    arc_v3 now_eye = eye, eye = arc_v3_dist(was, now_eye) < 2 ? arc_v3_lerp(was, now_eye, alpha) : now_eye; float now_hour = day.hour; if (fabsf(now_hour - was_hour) < 1) day.hour = was_hour + (now_hour - was_hour) * alpha;   /* smooth on any screen: between the last two ticks */
+    arc_v3 f = arc_v3_make(sinf(yaw) * cosf(pitch), sinf(pitch), cosf(yaw) * cosf(pitch));
     arc_camera cam = { eye, arc_v3_add(eye, f), { 0, 1, 0 }, 1.0f, 0, 0.2f, 500 }; arc_set_camera(&cam);
     if (!kind) arc_set_day(&day);
     arc_day_look now = arc_day_now(&day);
@@ -99,6 +102,7 @@ static void draw(float alpha) {
     arc_draw_mesh(m_box, arc_m4_trs_y(arc_v3_make(14.5f, 4.85f, 9.5f), 0, arc_v3_make(5.6f, 0.2f, 5.6f)), 0x7A5A40); arc_draw_mesh(m_box, arc_m4_trs_y(arc_v3_make(14.5f, 2.6f, 10.8f), 0, arc_v3_make(3, 0.15f, 0.7f)), 0x8A6A48);
     if (kind) arc_weather_draw(&sky, &day);   /* last: rain and snow go over the water */
     char t[128]; int hh = (int)day.hour, mm = (int)((day.hour - (float)hh) * 60); snprintf(t, sizeof t, "%02d:%02d   clouds %.0f%%   %s", hh, mm, (double)(kind ? sky.now.clouds : day.clouds) * 100, KIND[kind]); arc_draw_text(12, 10, 2, 0xFFFFFF, t);
+    day.hour = now_hour;
 }
 static bool command(const char *name, int argc, const char **argv) {
     float v = argc > 0 ? (float)atof(argv[0]) : 0;

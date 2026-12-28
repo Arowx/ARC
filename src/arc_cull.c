@@ -189,7 +189,7 @@ static const uint8_t *cull_pass(const arc__pass *p, int lo, int hi) {
         float s0 = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) * ex, s1 = sqrtf(q[4] * q[4] + q[5] * q[5] + q[6] * q[6]) * ey, s2 = sqrtf(q[8] * q[8] + q[9] * q[9] + q[10] * q[10]) * ez, rad = (s0 + s1 + s2) * 1.001f + 1e-4f, near_d = 0;   /* (the sum holds for sheared matrices too) */
         for (int k = 0; k < 6; k++) { float d = pl[k][0] * x + pl[k][1] * y + pl[k][2] * z + pl[k][3]; if (d < -rad) { OC.hide[i - lo] = 1; break; } if (k == 4) near_d = d; }
         if (OC.hide[i - lo]) { any = true; OC.out_n++; continue; }
-        if (occlude && !r->blend && !r->z && r->inst.fx[0] == 0 && r->inst.extra[1] <= 0 && !(M->cutaway && p->cut[8] > 0.5f)) {
+        if (occlude && !r->blend && !r->z && r->inst.fx[0] == 0 && r->inst.extra[1] <= 0 && r->inst.extra[3] < 128 && !(M->cutaway && p->cut[8] > 0.5f)) {
             float lim = sqrtf(s0 * s0 + s1 * s1 + s2 * s2), size = lim / fmaxf(near_d, lim * 0.5f + 0.01f); if (size > 0.04f || M->occ_user > 0) cand[nc++] = (oc_cand){ size * size / (float)(M->icount / 3 + 100), i, M->icount / 3 };   /* the most hidden for the least work */
         }
     }

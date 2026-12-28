@@ -62,7 +62,8 @@ typedef struct {            /* 160 bytes, matches the GPU instance layout */
     float params[4];        /* recolour mix, whiten, multiply (1 = tint multiplies), alpha (1 = opaque) */
     float extra[4];         /* first bone in the frame's bone list, skinned (1/0; 0.10.78: between them a plant's sway, see ARC__SWAY_SRC), unlit, additive fog. 0.9.9 packs more into the
                                last two (whole numbers, exact in floats): extra[2] = unlit (0/1) + 2 darken (0..255) + 512 char
-                               (0..255) + 131072 no world mask (0/1) + 262144 stays dry (0/1, 0.10.77); extra[3] = additive fog (0/1) + 2 texture layer (0..63) */
+                               (0..255) + 131072 no world mask (0/1) + 262144 stays dry (0/1, 0.10.77); extra[3] = additive fog (0/1) + 2 texture layer (0..63)
+                               + 128 fade (0.10.80: 0 none; 1..15 only where the 4 x 4 pattern is under it; 17..31 only where it is not under it - 16) */
     float fx[8];            /* 0.6 effects: dissolve, edge width, hologram, outline push (> 0: this is an outline hull);
                                uv scroll offset u, v, edge rgb (r + g*256 + b*65536), edge glow */
     float uvx[4];           /* 0.8.4 UV transform's 2x2 part minus the identity, all zero = none:
@@ -724,7 +725,8 @@ static inline arc_v3 arc__sway(const float *wds, arc_v3 wp, const float *model, 
 static inline int arc__ext_dry(const float *e) { return ((int)(e[2] + 0.5f) >> 18) & 1; }   /* 0.10.77 */
 static inline int arc__ext_nomask(const float *e) { return ((int)(e[2] + 0.5f) >> 17) & 1; }
 static inline int arc__ext_addfog(const float *e) { return (int)(e[3] + 0.5f) & 1; }
-static inline int arc__ext_layer(const float *e) { return (int)(e[3] + 0.5f) >> 1; }   /* 0.9.8 --no-assets (headless): loaded images keep their size, not their pixels */
+static inline int arc__ext_fade(const float *e) { return ((int)(e[3] + 0.5f) >> 7) & 31; }   /* 0.10.80 */
+static inline int arc__ext_layer(const float *e) { return ((int)(e[3] + 0.5f) >> 1) & 63; }   /* 0.9.8 --no-assets (headless): loaded images keep their size, not their pixels */
 void arc__tex_build_mips(arc__tex_rec *t);   /* CPU mip chain (box filter): the soft renderer samples it */
 
 /* 0.7.1 block-compressed textures (arc_texc.c): .arct parsing and CPU decoders */
@@ -957,6 +959,7 @@ void arc__day_json(arc_json *j);
 void arc__weather_json(arc_json *j);
 void arc__weather_frame(void);
 extern int arc__wx_drops, arc__wx_rings;
+uint32_t arc__lod_mesh(uint32_t base, int level);   /* 0.10.80 (tests) */
 bool arc__inverse_d(const float *m, double *out);   /* 0.10.69 a 4 x 4 matrix's inverse, in doubles; false: it has none */
 double arc__seconds(void); float arc__prof_ms(const char *zone);   /* 0.10.69 for bench/bench.c: the clock; a profiler zone's time in the last frame */
 extern bool arc__gpu_timing; extern float arc__gpu_ms; extern char arc__gpu_name[128];   /* 0.10.69 set by the GPU backends */
@@ -993,6 +996,9 @@ extern int arc__draw_cell;           /* 0.7.1: the cell meshes are tagged with (
 void arc__fx_shutdown(void);
 void arc__bill_shutdown(void);
 extern float arc__frame_alpha;
+/* 0.10.80 the clock of what only moves on the screen (wind, water, clouds, haze): between the last two ticks, as draw(alpha) is, so it is smooth on screens
+   faster than the ticks. Headless and when a tick was just run: arc_time() */
+static inline double arc__draw_time(void) { double t = arc_time() + ((double)arc__frame_alpha - 1) * (double)arc_dt(); return t > 0 ? t : 0; }
 
 /* UI (arc_ui.c) */
 void arc__ui_tick_begin(void);

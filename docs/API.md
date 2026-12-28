@@ -2195,6 +2195,8 @@ Levels of detail: lower-detail meshes drawn in place of `base` for instances tha
 
 ```c
 ARC_API void arc_mesh_set_lod(arc_mesh base, int level, arc_mesh lod, float screen_size);
+ARC_API void arc_mesh_set_lod_fade(arc_mesh base, bool on); /* 0.10.80: levels set with arc_mesh_set_lod melt into each other over the next 16% of size instead of swapping
+(both are drawn meanwhile). After arc_mesh_set_lod; on for arc_plant_make's. Plain arc_draw_mesh and scatters */
 ARC_API void arc_mesh_set_lod_distance(arc_mesh base, int level, arc_mesh lod, float distance);
 ```
 

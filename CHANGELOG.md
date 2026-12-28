@@ -2,6 +2,15 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.80 — 28 Dec 2026: trees no longer jump
+
+- Wind, water, clouds, rain, haze and scrolling textures moved once per game tick (60 a second): on a 144 Hz screen that was a stutter. They now
+  move with every picture drawn, as `draw(alpha)` does.
+- A plant's simpler versions had their leaves and branches in other places than the full one. All versions now share one shape, and one melts into
+  the next over a stretch of the way instead of swapping: `arc_mesh_set_lod_fade` (on for ARC's plants, for any mesh with levels of detail).
+- The samples `day`, `plants` and `land` drew their camera once per tick too; they now draw it between ticks, with the mouse as it is at that moment.
+- Plants and floras look a little different from the same seed in 0.10.79 (branches and leaves; where they stand has not changed).
+
 ## 0.10.79 — 28 Dec 2026: landscapes
 
 - **`arc_land_create`**: a finished terrain in one call: hills, mountains, a river valley, a lake among mountains, an island, a canyon or dunes. Running

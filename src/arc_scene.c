@@ -221,7 +221,7 @@ void arc__scene_after_draw(void) { if (CL.debug) { int c = arc__draw_cell; arc__
 /* Levels of detail                                                         */
 /* ======================================================================== */
 
-typedef struct { uint32_t mesh[4]; float thr[4]; uint8_t by_dist[4]; } lod_rec;   /* [1..3] used */
+typedef struct { uint32_t mesh[4]; float thr[4]; uint8_t by_dist[4]; bool fade; } lod_rec;   /* [1..3] used */
 static lod_rec *g_lod; static float g_lod_bias = 1.0f; static int g_lod_force = -1;
 static void lod_set(arc_mesh base, int level, arc_mesh lod, float thr, bool by_dist) {
     if (!mesh_ok(base) || level < 1 || level > 3) { arc_log("arc_mesh_set_lod: base mesh %u level %d (levels are 1..3)", base.id, level); return; }
@@ -250,6 +250,7 @@ static void scene_lod_forget(uint32_t id) {
     for (int i = 1; i < ARC__MAX_MESHES; i++) for (int k = 1; k < 4; k++) if (g_lod[i].mesh[k] == id) g_lod[i].mesh[k] = 0;
 }
 /* the level for one instance: its bounding sphere's size on screen (or distance) against each level's threshold */
+static float g_lod_cov;   /* what the last lod_level worked out */
 static int lod_level(uint32_t base, const float *mm) {
     const lod_rec *L = &g_lod[base];
     if (!L->mesh[1] && !L->mesh[2] && !L->mesh[3]) return -1;
@@ -260,11 +261,21 @@ static int lod_level(uint32_t base, const float *mm) {
     float sx = arc_v3_len(arc_v3_make(mm[0], mm[1], mm[2])), sy = arc_v3_len(arc_v3_make(mm[4], mm[5], mm[6])), sz = arc_v3_len(arc_v3_make(mm[8], mm[9], mm[10]));
     float r = arc_v3_len(arc_v3_sub(hi, lo)) * 0.5f * arc_maxf(sx, arc_maxf(sy, sz));
     float d = arc_v3_dist(c, R.eye), p5 = R.proj.m[5];
-    float cov = (R.view_persp ? (d > 1e-6f ? r * p5 / d : 1e30f) : r * p5) * g_lod_bias, dist = d / g_lod_bias;
+    float cov = (R.view_persp ? (d > 1e-6f ? r * p5 / d : 1e30f) : r * p5) * g_lod_bias, dist = d / g_lod_bias; g_lod_cov = cov;
     int lvl = 0;
     for (int k = 1; k < 4; k++)
         if (L->mesh[k] && (L->by_dist[k] ? dist > L->thr[k] : cov < L->thr[k]) && mesh_ok((arc_mesh){ L->mesh[k] })) lvl = k;
     return lvl;
+}
+void arc_mesh_set_lod_fade(arc_mesh base, bool on) { if (mesh_ok(base) && g_lod) g_lod[base.id].fade = on; }   /* 0.10.80 */
+/* 0.10.80 is this one between two levels? They share the pixels in a 4 x 4 pattern: returns how many of the 16 go to the further one (1..15), 0 = no */
+static int scene_lod_fade(uint32_t mesh, const float *model, uint32_t *near_m, uint32_t *far_m) {
+    if (!g_lod || !g_lod[mesh].fade || g_lod_force >= 0) return 0;
+    const lod_rec *L = &g_lod[mesh]; int lvl = lod_level(mesh, model); if (lvl <= 0 || L->by_dist[lvl]) return 0;
+    int q = (int)((1 - g_lod_cov / L->thr[lvl]) * (16 / 0.16f)) + 1; if (q > 15) return 0;
+    int up = lvl - 1; while (up > 0 && !L->mesh[up]) up--;
+    *near_m = up ? L->mesh[up] : mesh; *far_m = L->mesh[lvl]; if (!mesh_ok((arc_mesh){ *near_m })) return 0;
+    g_lod_n[lvl]++; return q;
 }
 static uint32_t scene_lod_pick(uint32_t mesh, const float *model) {
     int lvl = lod_level(mesh, model);
@@ -273,6 +284,7 @@ static uint32_t scene_lod_pick(uint32_t mesh, const float *model) {
     return lvl ? g_lod[mesh].mesh[lvl] : mesh;
 }
 static uint32_t scene_lod_mesh(uint32_t base, int lvl) { return g_lod && lvl > 0 && lvl < 4 ? g_lod[base].mesh[lvl] : 0; }   /* 0.10.78 */
+uint32_t arc__lod_mesh(uint32_t base, int level) { return scene_lod_mesh(base, level); }
 int arc_mesh_lod_level(arc_mesh base, arc_m4 model) {
     if (!mesh_ok(base) || !g_lod) return 0;
     int l = lod_level(base.id, model.m); return l < 0 ? 0 : l;

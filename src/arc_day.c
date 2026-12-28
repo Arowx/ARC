@@ -51,7 +51,7 @@ void arc_set_day(const arc_day *d) {
     day_full F; day_work(d, &F); const arc_day_look *l = &F.l; float *y = R.day, over = 1 - F.clear; g_day = *d;
     arc_set_light(l->light_dir, l->light, l->ambient); if (d->fog > 0) arc_set_fog_exp(l->fog, d->fog);
     arc_set_sky_ex(l->top, l->horizon, l->below);
-    double t = arc_time(); bool still = d->wind.x == 0 && d->wind.y == 0; float wx = still ? 0.02f : d->wind.x, wz = still ? 0.01f : d->wind.y, high = arc_clampf(F.el / 25, 0, 1);
+    double t = arc__draw_time(); bool still = d->wind.x == 0 && d->wind.y == 0; float wx = still ? 0.02f : d->wind.x, wz = still ? 0.01f : d->wind.y, high = arc_clampf(F.el / 25, 0, 1);
     y[0] = l->sun_dir.x; y[1] = l->sun_dir.y; y[2] = l->sun_dir.z; y[3] = arc_clampf((-3 - F.el) / 9, 0, 1) * day_or(d->stars, 1) * F.clear;
     float dim = 1 - 0.9f * over; y[4] = dim; y[5] = dim * (0.62f + 0.34f * high); y[6] = dim * (0.30f + 0.56f * high); y[7] = 0.020f;
     y[8] = l->moon_dir.x; y[9] = l->moon_dir.y; y[10] = l->moon_dir.z; y[11] = 0.026f;

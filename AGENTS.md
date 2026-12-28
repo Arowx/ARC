@@ -615,6 +615,15 @@ levels; indoors only, don't call the draw. `w.wet = 1` or `w.white = 1` starts a
 (no lightning flashes) and `w.volume`. Phones: `w.max_drops = 800`. Slippery roads: use `w.wet` and `w.white` in tick. `build.bat day`, keys 1 to 9;
 checks: `expect frame.weather.rain > 0.5`, `frame.weather.wet`, `.white`, `.drops`, `.flash`.
 
+## Smooth on fast screens (0.10.80)
+
+Ticks run 60 times a second, pictures up to 240: draw moving things and the camera between the last two ticks, or they stutter.
+
+    static arc_v3 pos, was;                          // tick: was = pos; then move pos
+    void draw(float alpha) { arc_v3 eye = arc_v3_lerp(was, pos, alpha); ... }      // mouse look: yaw - arc_mouse_pending().x * sensitivity
+
+ARC does this itself for wind, water, weather, clouds and particles. Meshes with `arc_mesh_set_lod` levels pop when they swap: `arc_mesh_set_lod_fade(m, true)`.
+
 ## Landscapes (0.10.79)
 
     ter = arc_land_create(&(arc_land_desc){ .kind = ARC_LAND_VALLEY, .seed = 7, .size = 400, .flat = { { 40, 15, 0 } }, .flat_count = 1 });   // init

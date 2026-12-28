@@ -12,7 +12,7 @@
 static float heights[N * N];
 static arc_terrain ter; static arc_flora flora; static arc_mesh row[ARC_PLANT_COUNT][3]; static arc_mesh post;
 static int land; static float wind = 3; static arc_day day = { .hour = 9.5f, .clouds = 0.35f, .fog = 0.0028f, .ambient = 1.4f }; static arc_weather sky;
-static bool grab; static arc_v3 pos = { 0, 0, -30 }; static float yaw = 0.3f, pitch = -0.02f; static bool fixed;
+static bool grab; static arc_v3 pos = { 0, 0, -30 }, was = { 0, 0, -30 }; static float yaw = 0.3f, pitch = -0.02f; static bool fixed;
 
 static arc_texture ground(int kind, uint32_t a, uint32_t b) {
     static uint8_t px[128 * 128 * 4]; for (int y = 0; y < 128; y++) for (int x = 0; x < 128; x++) {
@@ -41,7 +41,7 @@ static void init(void) {
     post = arc_mesh_cube(0xFFFFFF); grow(2); arc_set_linear_light(true); arc_set_shadow_softness(1.2f); sky.wind_turn = 20;
 }
 static void tick(void) {
-    float dt = arc_dt(); for (int i = 0; i < 6; i++) if (arc_key_pressed((arc_key)(ARC_KEY_1 + i))) grow(i + 1);
+    float dt = arc_dt(); was = pos; for (int i = 0; i < 6; i++) if (arc_key_pressed((arc_key)(ARC_KEY_1 + i))) grow(i + 1);
     if (arc_key_pressed(ARC_MOUSE_LEFT)) grab = true;
     if (arc_key_pressed(ARC_KEY_ESCAPE)) grab = false;
     arc_mouse_capture(grab);
@@ -58,7 +58,8 @@ static void tick(void) {
     pos.y = ter.id ? arc_maxf(arc_terrain_height(ter, pos.x, pos.z), LAKE - 0.6f) : 0;
 }
 static void draw(float alpha) {
-    (void)alpha; arc_v3 eye = arc_v3_make(pos.x, pos.y + 1.7f, pos.z), f = arc_v3_make(sinf(yaw) * cosf(pitch), sinf(pitch), cosf(yaw) * cosf(pitch));
+    arc_v2 m = arc_mouse_pending(); float yw = yaw - m.x * 0.0025f, pt = arc_clampf(pitch - m.y * 0.0025f, -1.4f, 1.4f);   /* smooth on any screen: between the last two ticks, the mouse as it is now */
+    arc_v3 at = arc_v3_lerp(was, pos, alpha), eye = arc_v3_make(at.x, at.y + 1.7f, at.z), f = arc_v3_make(sinf(yw) * cosf(pt), sinf(pt), cosf(yw) * cosf(pt));
     if (land == 6 && !fixed) { eye = arc_v3_make(0, 2.6f, -27.5f); f = arc_v3_make(0, 0.02f, 1); }
     arc_camera cam = { eye, arc_v3_add(eye, f), { 0, 1, 0 }, 1.0f, 0, 0.1f, 500 }; arc_set_camera(&cam);
     arc_set_shadow_cascades(3, 90); arc_set_shadows(eye, 60, 2048);
@@ -66,7 +67,7 @@ static void draw(float alpha) {
     if (land == 6) {
         arc_draw_mesh(post, arc_m4_trs_y(arc_v3_make(0, -0.5f, 0), 0, arc_v3_make(240, 1, 240)), 0x55703A);
         for (int k = 0; k < ARC_PLANT_COUNT; k++) for (int s = 0; s < 3; s++) { bool big = k >= ARC_PLANT_BROADLEAF; float x = big ? ((float)(k - ARC_PLANT_BROADLEAF) - 2) * 11 + (float)s * 3.4f - 3.4f : ((float)k - 2) * 2.5f + (float)s * 0.8f - 0.8f; arc_draw_mesh(row[k][s], arc_m4_trs_y(arc_v3_make(-x, 0, big ? 2 + (float)s * 3 : -20), (float)s, arc_v3_make(1, 1, 1)), 0xFFFFFF); }
-    } else { arc_push_plants(pos, 1.1f); arc_terrain_draw(ter, 0xFFFFFF); arc_flora_draw(flora); arc_water w = arc_water_default(); w.level = LAKE; w.x0 = -2; w.z0 = -30; w.x1 = 75; w.z1 = 48; arc_draw_water(&w); }
+    } else { arc_push_plants(at, 1.1f); arc_terrain_draw(ter, 0xFFFFFF); arc_flora_draw(flora); arc_water w = arc_water_default(); w.level = LAKE; w.x0 = -2; w.z0 = -30; w.x1 = 75; w.z1 = 48; arc_draw_water(&w); }
     arc_weather w = sky; w.now.clouds = arc_maxf(day.clouds, sky.now.clouds); w.now.wind = arc_maxf(wind, sky.now.wind); arc_weather_draw(&w, &day);
     static const char *const NAME[] = { "", "meadow", "woodland", "pinewood", "tropical", "dry", "every plant" }; char t[160]; snprintf(t, sizeof t, "%s   wind %.0f m/s   %d plants", NAME[land], (double)w.now.wind, arc_flora_count(flora)); arc_draw_text(12, 10, 2, 0xFFFFFF, t);
 }

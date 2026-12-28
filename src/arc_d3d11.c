@@ -244,7 +244,8 @@ static const char *HLSL =
     "float4 ps_mesh(VM i, bool ffc : SV_IsFrontFace) : SV_Target {\n"
     "  float ez = floor(i.ext.z + 0.5), ew = floor(i.ext.w + 0.5);\n"   /* 0.9.9 packed flags (see arc__instance.extra) */
     "  float e_unlit = fmod(ez, 2.0), e_dark = fmod(floor(ez * 0.5), 256.0) / 255.0, e_char = fmod(floor(ez / 512.0), 256.0) / 255.0, e_nomask = fmod(floor(ez / 131072.0), 2.0), e_dry = floor(ez / 262144.0);\n"
-    "  float e_addfog = fmod(ew, 2.0), e_layer = floor(ew * 0.5);\n"
+    "  float e_addfog = fmod(ew, 2.0), e_layer = fmod(floor(ew * 0.5), 64.0), e_fade = floor(ew / 128.0);\n"
+    "  bool gone = false; if (e_fade > 0.5) { int2 fq = int2(i.pos.xy) & 3; int2 fa = fq & 1, fb = fq >> 1; float ft = (float)((fa.x ^ fa.y) * 8 + fa.y * 4 + (fb.x ^ fb.y) * 2 + fb.y); gone = e_fade < 16.0 ? ft >= e_fade : ft < e_fade - 16.0; }\n"   /* 0.10.80 */
     "  if (dot(clipp.xyz, i.wp) + clipp.w < 0.0) discard;\n"   /* 0.8.7 mirror passes: nothing under the plane */
     "  float wmv = 1.0;\n"   /* 0.9.9 world mask: four texels around the point, softness-shaped weights */
     "  if (wm1.w > 0.5 && e_nomask < 0.5) {\n"
@@ -380,6 +381,7 @@ static const char *HLSL =
     "  lit = lerp(lit, float3(1, 1, 1), i.par.y);\n"
     "  float f = fog_f(d);\n"
     "  if (wmv < 1.0) lit = lerp(wm1.rgb, lit, wmv);\n"
+    "  if (gone) discard;\n"   /* (last, as GL) */
     "  float4 oc = float4(e_addfog > 0.5 ? lit * (1.0 - f) : lerp(lit, fc.rgb, f), misc.x > 0.5 ? 1.0 : tx.a * s_al * i.par.w * i.c.a);\n"
     "  if (misc.x > 1.5) oc.a = saturate(shr * (1.0 - f) / max(dot(oc.rgb, LW), 1e-6));\n"
     "  if (i.fx0.z > 0.0) {\n"   /* hologram (additive) */

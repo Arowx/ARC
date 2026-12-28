@@ -374,7 +374,8 @@ static const char *MESH_FS =
     "void main() {\n"
     "  float ez = floor(v_ext.z + 0.5), ew = floor(v_ext.w + 0.5);\n"   /* 0.9.9 packed flags (see arc__instance.extra) */
     "  float e_unlit = mod(ez, 2.0), e_dark = mod(floor(ez * 0.5), 256.0) / 255.0, e_char = mod(floor(ez / 512.0), 256.0) / 255.0, e_nomask = mod(floor(ez / 131072.0), 2.0), e_dry = floor(ez / 262144.0);\n"
-    "  float e_addfog = mod(ew, 2.0), e_layer = floor(ew * 0.5);\n"
+    "  float e_addfog = mod(ew, 2.0), e_layer = mod(floor(ew * 0.5), 64.0), e_fade = floor(ew / 128.0);\n"
+    "  bool gone = false; if (e_fade > 0.5) { ivec2 fq = ivec2(gl_FragCoord.xy) & 3; ivec2 fa = fq & 1, fb = fq >> 1; float ft = float(((fa.x ^ fa.y) * 8 + fa.y * 4 + (fb.x ^ fb.y) * 2 + fb.y)); gone = e_fade < 16.0 ? ft >= e_fade : ft < e_fade - 16.0; }\n"   /* 0.10.80 one level of detail giving way to the next */
     "  if (dot(u_clip.xyz, v_wp) + u_clip.w < 0.0) discard;\n"   /* mirror passes: nothing under the plane */
     "  float wmv = 1.0;\n"   /* 0.9.9 world mask: four texels around the point, softness-shaped weights */
     "  if (u_wm1.w > 0.5 && e_nomask < 0.5) {\n"
@@ -498,6 +499,7 @@ static const char *MESH_FS =
     "  lit = mix(lit, vec3(1.0), v_par.y);\n"
     "  float f = fog_f(d);\n"
     "  if (wmv < 1.0) lit = mix(u_wm1.rgb, lit, wmv);\n"
+    "  if (gone) discard;\n"   /* (not sooner: a pixel that is gone spoils the texture detail of its neighbours) */
     "  o_col = vec4(e_addfog > 0.5 ? lit * (1.0 - f) : mix(lit, u_fog_col.rgb, f), u_opaque > 0.5 ? 1.0 : tx.a * s_al * v_par.w * v_col.a);\n"
     "  if (u_opaque > 1.5) o_col.a = clamp(sh * (1.0 - f) / max(dot(o_col.rgb, LW), 1e-6), 0.0, 1.0);\n"
     "  if (v_fx0.z > 0.0) {\n"   /* hologram (additive) */
