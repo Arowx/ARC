@@ -387,6 +387,12 @@ static uint64_t dets_sea(dets_trace_fn trace) {
     for (int k = 0; k < 240; k++) { arc_physics_float(ph, &w, r); arc_physics_step(ph, 1.0f / 60); if (k % 20 == 0) { for (int i = 0; i < 6; i++) { arc_v3 q = arc_physics_pos(ph, b[i]); dets_f(q.x); dets_f(q.y); dets_f(q.z); } if (trace) trace("sea", k, dets_h); } }
     arc_physics_destroy(ph); arc_river_destroy(r); arc_terrain_destroy(t); return dets_h;
 }
+/* 0.10.83 animals: half a minute of herds, a flock and a shoal, frightened now and then */
+static uint64_t dets_fauna(dets_trace_fn trace) {
+    dets_reset(); arc_terrain t = arc_land_create(&(arc_land_desc){ .kind = ARC_LAND_BASIN, .seed = 6, .samples = 97, .size = 200 }); arc_fauna f = arc_fauna_create(&(arc_fauna_desc){ .terrain = t, .water = true, .seed = 2, .suits = ARC_FLORA_WOODLAND }); arc_animal a;
+    for (int k = 0; k < 1800; k++) { if (k % 400 == 300 && arc_fauna_animal(f, k / 40, &a)) arc_fauna_scare(f, a.pos, 25); arc_fauna_tick(f, NULL); if (k % 60 == 0) { for (int i = 0; i < arc_fauna_count(f); i++) { arc_fauna_animal(f, i, &a); dets_v(a.pos); dets_f(a.yaw); dets_u(a.look); } if (trace) trace("fauna", k, dets_h); } }
+    arc_fauna_destroy(f); arc_terrain_destroy(t); return dets_h;
+}
 /* 0.10.79 the made landscapes: every kind's heights and flow */
 static uint64_t dets_land(dets_trace_fn trace) {
     dets_reset(); static float h[97 * 97], fl[97 * 97];
@@ -394,5 +400,5 @@ static uint64_t dets_land(dets_trace_fn trace) {
     return dets_h;
 }
 static const dets_scenario DETS[] = { { "physics", dets_physics }, { "navigation", dets_nav }, { "terrain", dets_terrain }, { "splat", dets_splat }, { "maths", dets_math },
-                                      { "ragdoll", dets_ragdoll }, { "rollback", dets_rollback }, { "hulls", dets_hulls }, { "vehicles", dets_vehicles }, { "travel", dets_travel }, { "land", dets_land }, { "sea", dets_sea } };
-#define DETS_N 12
+                                      { "ragdoll", dets_ragdoll }, { "rollback", dets_rollback }, { "hulls", dets_hulls }, { "vehicles", dets_vehicles }, { "travel", dets_travel }, { "land", dets_land }, { "sea", dets_sea }, { "fauna", dets_fauna } };
+#define DETS_N 13
