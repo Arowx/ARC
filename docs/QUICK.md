@@ -42,7 +42,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Colours, meshes and materials](api/graphics-meshes.md) - 58 names
 - [Textures and images](api/graphics-textures.md) - 27 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
-- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 89 names
+- [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 93 names
 - [Drawing meshes and mesh styles](api/graphics-drawing.md) - 46 names
 - [Skeletal animation](api/graphics-animation.md) - 56 names
 - [Particles, trails, decals and stamps](api/graphics-effects.md) - 34 names
@@ -60,7 +60,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md) - 10 names
 - [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md) - 29 names
 - [Action (0.10.0): AI brains, senses, shots, camera rigs](api/action.md) - 81 names
-- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 60 names
+- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 69 names
 - [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md) - 23 names
 - [RTS screens (0.10.36): box selection, bars over units, the minimap](api/rts-screens.md) - 10 names
 - [Profiling](api/profiling.md) - 3 names
@@ -465,6 +465,10 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_water` _(type)_
 - `arc_water_default`
 - `arc_draw_water`
+- `arc_water_spot` _(type)_ - the surface there, and how it moves (metres a second; the sea: 0)
+- `arc_water_wind` - swell, whitecaps and ripples for a wind (metres a second: 3 a breeze, 8 choppy, 15 a stor…
+- `arc_water_at` - at the tick's time; false: outside its area (out: still water at its level)
+- `arc_water_float` - without physics: where a boat of that size rides, tilted by the waves.
 - `arc_water_shore_bake` - 0.10.41: the field shore_sdf wants, from a height grid (w x h samples, row by row, the fi…
 - `ARC_POST_SHADERS` _(macro)_
 - `arc_post` _(type)_ - Post-processing of the 3D picture (2D drawing stays untouched on top).
@@ -1234,6 +1238,15 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_land_heights` - Only the heights (samples * samples, as arc_terrain_desc wants them); flow (may be NULL):…
 - `arc_land_textures` - The four textures of a look (free them with arc_texture_destroy after giving them to a te…
 - `arc_land_paint`
+- `arc_river_desc` _(type)_ - 0.10.82 rivers and streams that follow the land: where its rain gathers, down to the wate…
+- `arc_river` _(type)_
+- `arc_river_create`
+- `arc_river_destroy` - the beds stay
+- `arc_river_draw`
+- `arc_river_at` - false: no river there
+- `arc_river_streams`
+- `arc_river_points` - its middle from the spring down, about a grid cell apart: for bridges, mills, fish.
+- `arc_physics_float` - Everything dynamic in w that is in the water floats, bobs, tips and drifts, by its mass a…
 - `arc_plant_kind` _(type)_ - 0.10.78 plants made by ARC: no files needed.
 - `arc_plant_desc` _(type)_
 - `arc_plant_make`

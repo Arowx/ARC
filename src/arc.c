@@ -61,6 +61,7 @@ enum { ARC__NO_AGENT = 0 };
 #include "arc_spatial.c"   /* 0.10.34 */
 #include "arc_nav.c"
 #include "arc_phys.c"
+#include "arc_sea.c"       /* 0.10.82 */
 #include "arc_terrain.c"
 #include "arc_flow.c"   /* 0.10.35 */
 #include "arc_ui.c"
@@ -96,6 +97,7 @@ static void mp3_init_tables(void) {}
 #include "arc_weather.c"   /* 0.10.77 */
 #include "arc_plant.c"     /* 0.10.78 */
 #include "arc_land.c"      /* 0.10.79 */
+#include "arc_river.c"     /* 0.10.82 */
 #include "arc_rts.c"     /* 0.10.36 */
 #include "arc_review.c"   /* 0.10.1 */
 #include "arc_dmath.c"

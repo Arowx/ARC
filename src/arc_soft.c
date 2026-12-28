@@ -1309,11 +1309,11 @@ static bool water_px(const arc__pass *P, int si, int x, int y, float depth, floa
     float D[3] = { M[0] - O[0], M[1] - O[1], M[2] - O[2] }, dl = sqrtf(D[0] * D[0] + D[1] * D[1] + D[2] * D[2]);
     if (dl < 1e-12f) return false;
     D[0] /= dl; D[1] /= dl; D[2] /= dl;
-    if (O[1] <= L || D[1] > -1e-5f) return false;
-    float tp = (L - O[1]) / D[1], H[3] = { O[0] + D[0] * tp, L, O[2] + D[2] * tp };
+    float tp; bool sea = w[84] > 0; if (sea) { tp = arc__sea_hit(&P->wsurf[si], O, D); if (tp < 0) return false; } else { if (O[1] <= L || D[1] > -1e-5f) return false; tp = (L - O[1]) / D[1]; }
+    float H[3] = { O[0] + D[0] * tp, sea ? O[1] + D[1] * tp : L, O[2] + D[2] * tp }, sl[4] = { 0, 0, 0, 0 };
     if (!water_in(w, H[0], H[2])) return false;
     for (int k = 0; k < P->water; k++) {   /* 0.10.40: another surface in front covers this one */
-        const float *q = P->wsurf[k].w; if (k == si || O[1] <= q[0] || !(q[0] > L || (q[0] == L && k > si))) continue;
+        const float *q = P->wsurf[k].w; if (k == si || D[1] > -1e-5f || O[1] <= q[0] || !(q[0] > L || (q[0] == L && k > si))) continue;
         float tq = (q[0] - O[1]) / D[1]; if (water_in(q, O[0] + D[0] * tq, O[2] + D[2] * tq)) return false;
     }
     bool scene = P->zrev ? depth > 0.0f : depth < 1.0f;
@@ -1322,7 +1322,7 @@ static bool water_px(const arc__pass *P, int si, int x, int y, float depth, floa
         wn_unproject(P, nx, ny, P->zrev ? depth * 2.0f - 1.0f : depth, Sp);
         ts = (Sp[0] - O[0]) * D[0] + (Sp[1] - O[1]) * D[1] + (Sp[2] - O[2]) * D[2];
         if (ts <= tp) return false;
-        dv = L - Sp[1];
+        dv = H[1] - Sp[1];
     }
     float dr = ts - tp, t = P->time;
     /* waves: normals from the noise's slope (or the game's normal map) */
@@ -1338,6 +1338,7 @@ static bool water_px(const arc__pass *P, int si, int x, int y, float depth, floa
         float hz = (wn_height(qx, qz + e, t, sp, w + 40) - wn_height(qx, qz - e, t, sp, w + 40)) / (2.0f * e);
         n[0] = -hx * k; n[1] = 1.0f; n[2] = -hz * k;
     }
+    if (sea) { arc__sea_slope(&P->wsurf[si], H[0], H[2], tp * sqrtf(D[0] * D[0] + D[2] * D[2]), sl); n[0] -= sl[0]; n[2] -= sl[1]; }   /* 0.10.82 */
     float nl = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]); n[0] /= nl; n[1] /= nl; n[2] /= nl;
     float V[3] = { -D[0], -D[1], -D[2] };
     /* depth colour, lit */
@@ -1347,6 +1348,7 @@ static bool water_px(const arc__pass *P, int si, int x, int y, float depth, floa
     if (w[27] > 0) { float q = ku * w[27], qi = floorf(q), sq = arc_clampf(w[39] * dkd * w[27], 0.001f, 1.0f); ku = arc_clampf((qi + wsmooth(1.0f - sq, 1.0f, q - qi)) / (w[27] - 1.0f), 0, 1); }
     for (int c = 0; c < 3; c++) {
         float b = w[31] > 0 ? (ku < 0.5f ? w[8 + c] + (w[28 + c] - w[8 + c]) * (ku * 2.0f) : w[28 + c] + (w[12 + c] - w[28 + c]) * (ku * 2.0f - 1.0f)) : w[8 + c] + (w[12 + c] - w[8 + c]) * ku;
+        b += (w[8 + c] - b) * sl[2] * sl[2] * 0.45f;   /* light through the crests */
         col[c] = b * (P->ambient[c] + P->light_col[c] * ndl);
     }
     /* reflection: the mirror pass at this pixel, or the environment gradient along the reflected ray */
@@ -1391,12 +1393,13 @@ static bool water_px(const arc__pass *P, int si, int x, int y, float depth, floa
         wn_unproject(P, nx, ny + 2.0f / (float)S.ch, P->zrev ? 1.0f : -1.0f, O2); wn_unproject(P, nx, ny + 2.0f / (float)S.ch, 0.0f, M2);
         float l2 = 0; for (int c = 0; c < 3; c++) { M2[c] -= O2[c]; l2 += M2[c] * M2[c]; }
         l2 = sqrtf(l2); for (int c = 0; c < 3; c++) { float v = O2[c] - O[c] + (M2[c] / l2 - D[c]) * tp; e2 += v * v; }
-        float tx = sqrtf(e2 / -D[1]) * w[52] * (float)ft->w; int lv = arc_clampi((int)floorf(log2f(arc_maxf(tx, 1.0f)) + 0.5f), 0, (int)w[54] - 1);
+        float tx = sqrtf(e2 / arc_maxf(-D[1], 1e-3f)) * w[52] * (float)ft->w; int lv = arc_clampi((int)floorf(log2f(arc_maxf(tx, 1.0f)) + 0.5f), 0, (int)w[54] - 1);
         pat = wn_tile(ft, lv, (H[0] + t * sp * w[48] * 2.0f) * w[52], (H[2] + t * sp * w[49] * 2.0f) * w[52]) * 0.6f
             + wn_tile(ft, lv, (H[0] * 0.73f + t * sp * w[50] * 2.0f) * w[52] + 0.37f, (H[2] * 0.73f + t * sp * w[51] * 2.0f) * w[52] + 0.61f) * 0.4f;
     }
     float foam = fmap ? arc_clampf((pat - 1.0f + edge * cut) * 6.0f, 0, 1) : arc_clampf((edge * edge * 1.3f + (fn - 0.5f) * 1.0f - 0.45f) * 5.0f, 0, 1);
     foam = arc_maxf(foam, wsmooth(0.85f, 1.0f, edge));
+    if (sea) foam = arc_maxf(foam, arc_maxf(w[88] * wsmooth(0.5f, 0.85f, sl[2] + (fn - 0.5f) * 1.3f), wsmooth(0.62f, 0.95f, sl[3] + (fn - 0.5f) * 0.9f)));   /* whitecaps, breakers */
     if (w[55] > 0 && P->wsurf[si].shore) {   /* 0.10.41 lines rolling in: crests of the distance to the shore, thinner and fainter further out */
         float su = (H[0] - w[60]) * w[62], sv2 = (H[2] - w[61]) * w[63];
         if (su >= 0 && su <= 1 && sv2 >= 0 && sv2 <= 1) {

@@ -377,6 +377,16 @@ static uint64_t dets_travel(dets_trace_fn trace) {
     }
     arc_anim_destroy(r[0]); arc_anim_destroy(r[1]); return dets_h;
 }
+/* 0.10.82 waves, rivers and what floats on them */
+static uint64_t dets_sea(dets_trace_fn trace) {
+    dets_h = 1469598103934665603ull; arc_water w = arc_water_default(); w.swell = 1.4f; w.wave_dir_x = 1; w.wave_dir_z = 0.3f;
+    for (int i = 0; i < 400; i++) { arc_water_spot s; arc_water_at(&w, (float)i * 1.7f - 300, (float)(i * i % 97), &s); dets_f(s.y); dets_f(s.normal.x); dets_f(s.normal.z); }
+    arc_terrain t = arc_land_create(&(arc_land_desc){ .kind = ARC_LAND_ISLAND, .seed = 9, .samples = 97, .size = 200 }); arc_river r = arc_river_create(t, NULL); static arc_v3 p[1024]; arc_physics ph = arc_physics_create(NULL); int b[6];
+    for (int q = 0; q < arc_river_streams(r); q++) { int n = arc_mini(arc_river_points(r, q, p, NULL, 1024), 1024); for (int i = 0; i < n; i++) { dets_f(p[i].x); dets_f(p[i].y); dets_f(p[i].z); } }
+    for (int i = 0; i < 6; i++) b[i] = arc_physics_add(ph, &(arc_body_desc){ .shape = i % 3, .size = { 0.4f, 0.5f, 0.6f }, .mass = 90, .pos = { i < 3 ? p[8 + i * 9].x : (float)i * 3 - 140, i < 3 ? p[8 + i * 9].y : 2, i < 3 ? p[8 + i * 9].z : 0 } });
+    for (int k = 0; k < 240; k++) { arc_physics_float(ph, &w, r); arc_physics_step(ph, 1.0f / 60); if (k % 20 == 0) { for (int i = 0; i < 6; i++) { arc_v3 q = arc_physics_pos(ph, b[i]); dets_f(q.x); dets_f(q.y); dets_f(q.z); } if (trace) trace("sea", k, dets_h); } }
+    arc_physics_destroy(ph); arc_river_destroy(r); arc_terrain_destroy(t); return dets_h;
+}
 /* 0.10.79 the made landscapes: every kind's heights and flow */
 static uint64_t dets_land(dets_trace_fn trace) {
     dets_reset(); static float h[97 * 97], fl[97 * 97];
@@ -384,5 +394,5 @@ static uint64_t dets_land(dets_trace_fn trace) {
     return dets_h;
 }
 static const dets_scenario DETS[] = { { "physics", dets_physics }, { "navigation", dets_nav }, { "terrain", dets_terrain }, { "splat", dets_splat }, { "maths", dets_math },
-                                      { "ragdoll", dets_ragdoll }, { "rollback", dets_rollback }, { "hulls", dets_hulls }, { "vehicles", dets_vehicles }, { "travel", dets_travel }, { "land", dets_land } };
-#define DETS_N 11
+                                      { "ragdoll", dets_ragdoll }, { "rollback", dets_rollback }, { "hulls", dets_hulls }, { "vehicles", dets_vehicles }, { "travel", dets_travel }, { "land", dets_land }, { "sea", dets_sea } };
+#define DETS_N 12

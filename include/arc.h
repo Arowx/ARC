@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.81"
-#define ARC_VERSION_NUM 1081  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.82"
+#define ARC_VERSION_NUM 1082  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,8 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_SEA            1082  /* arc_water.swell: waves with a shape; arc_water_at, arc_water_wind, arc_water_float, arc_physics_float */
+#define ARC_HAS_RIVERS         1082  /* arc_river_*: streams that follow the land */
 #define ARC_HAS_CUTOUTS        1081  /* arc_mesh_set_cutout */
 #define ARC_HAS_LOD_FADE       1080  /* arc_mesh_set_lod_fade */
 #define ARC_HAS_LAND           1079  /* arc_land_*, arc_terrain_road, cliffs */
@@ -1320,9 +1322,25 @@ typedef struct {
     float foam_line_width;             /* 0..1 of the spacing (0.25); they thin out and fade with the distance */
     float caustic_blur;                /* 0.10.42, 0..1: the caustic lines go out of focus with depth: sharp at the surface, this much
                                           softer, wider and dimmer from half of `deep` down (0 = equally sharp everywhere) */
+    /* 0.10.82 the sea: real waves, seen against the horizon, that boats and crates ride (arc_water_at, arc_physics_float) */
+    float swell;                       /* how high the waves are, trough to crest, metres (0 = flat water: only its ripples move). May change every frame */
+    float swell_length;                /* metres from crest to crest of the longest (24). They run with wave_dir_x, _z. Set both once: changing them makes the sea jump */
+    float whitecaps;                   /* 0..1: foam on the crests */
 } arc_water;
 ARC_API arc_water arc_water_default(void);
 ARC_API void      arc_draw_water(const arc_water *w);
+/* 0.10.82 the sea and what floats on it. A coast in five lines:
+       shore = arc_water_shore_bake_terrain(ter, 0, 256, 40, (arc_texture){ 0 });         // init: waves get smaller towards the land, and break
+       sea = arc_water_default(); sea.deep = 2.7f; sea.shore_sdf = shore; sea.shore_reach = 40; sea.shore_x0 = sea.shore_z0 = -200; sea.shore_x1 = sea.shore_z1 = 200;
+       arc_water_wind(&sea, arc_v3_len(arc_wind()));                                      // tick: calm to storm
+       arc_physics_float(phys, &sea, rivers); arc_physics_step(phys, arc_dt());           // tick: crates, barrels, boats
+       arc_draw_water(&sea);                                                              // draw
+   Without shore_sdf the waves are as high at the beach as out at sea. The camera has to stay above the waves: nothing is drawn from below. Water is laid
+   over everything lower than it, so an open boat shows water inside where its floor is below the surface: give it a deck or a floor above. */
+typedef struct { float y; arc_v3 normal, flow; } arc_water_spot;                     /* the surface there, and how it moves (metres a second; the sea: 0) */
+ARC_API void   arc_water_wind(arc_water *w, float speed);                            /* swell, whitecaps and ripples for a wind (metres a second: 3 a breeze, 8 choppy, 15 a storm) */
+ARC_API bool   arc_water_at(const arc_water *w, float x, float z, arc_water_spot *out);   /* at the tick's time; false: outside its area (out: still water at its level) */
+ARC_API arc_m4 arc_water_float(const arc_water *w, arc_v3 at, float yaw, float length, float width);   /* without physics: where a boat of that size rides, tilted by the waves. at.y: how far it sits above the water. yaw as arc_m4_trs_y */
 /* 0.10.41: the field shore_sdf wants, from a height grid (w x h samples, row by row, the first at x0, z0 and the last
    at x1, z1): how far each point under `level` is from the nearest shore. Give the last result as `reuse` and a field
    of the same size is written into it (another size replaces it), so call it again whenever the tide has moved a step.
@@ -3515,6 +3533,31 @@ ARC_API int  arc_land_heights(const arc_land_desc *d, float *out, float *flow);
    slope: your own heights, or after sculpting. water: y of the water (shores); snow: 0..1 how far up snow starts (0 = the look's own, -1 = none) */
 ARC_API void arc_land_textures(arc_land_look look, uint32_t seed, arc_texture out[4]);
 ARC_API void arc_land_paint(arc_terrain t, arc_land_look look, uint32_t seed, float water, float snow);
+
+/* 0.10.82 rivers and streams that follow the land: where its rain gathers, down to the water (water_y) or over the edge of a land without any. Each cuts its bed
+   into the terrain, so make them before plants and shore fields; steep places run fast and white. Water that never stands still: the pattern moves with the flow.
+       rivers = arc_river_create(ter, &(arc_river_desc){ .streams = 4 });      // init, after arc_land_create and roads, before arc_flora_create
+       arc_river_draw(rivers);                                                 // draw, after the terrain
+   Things float down them with arc_physics_float; arc_river_at tells a game where a swimmer is carried. */
+typedef struct {
+    int   streams;                         /* at most this many (0 = 4, up to 12): the longest first. Flat or small lands may have fewer */
+    float width;                           /* metres, the widest (0 = what suits the size); springs start at half of it. The ground's grid sets a least width */
+    float depth;                           /* metres (0 = by width) */
+    float water_y;                         /* the sea or lake they run into */
+    float min_length;                      /* metres; shorter ones are left out (0 = a seventh of the land) */
+    int   layer;                           /* the terrain layer painted along them (0 = layer 1, earth and shores; -1 = none): plants on layer 0 keep off it */
+    uint32_t shallow_rgb, deep_rgb;        /* 0 = 0x6CB8A8, 0x1C5560 */
+} arc_river_desc;
+typedef struct { uint32_t id; } arc_river;
+ARC_API arc_river arc_river_create(arc_terrain t, const arc_river_desc *d);
+ARC_API void   arc_river_destroy(arc_river r);           /* the beds stay */
+ARC_API void   arc_river_draw(arc_river r);
+ARC_API bool   arc_river_at(arc_river r, float x, float z, arc_water_spot *out);     /* false: no river there */
+ARC_API int    arc_river_streams(arc_river r);
+ARC_API int    arc_river_points(arc_river r, int stream, arc_v3 *out, float *width, int max);   /* its middle from the spring down, about a grid cell apart: for bridges, mills, fish. Returns how many there are */
+/* Everything dynamic in w that is in the water floats, bobs, tips and drifts, by its mass and size (lighter than 1000 kg a cubic metre floats; default bodies weigh exactly
+   that: give a wooden crate half). water or rivers may be left out (NULL, {0}). Every tick, just before arc_physics_step. Deterministic, like the rest of the physics. */
+ARC_API void   arc_physics_float(arc_physics w, const arc_water *water, arc_river rivers);
 
 /* 0.10.78 plants made by ARC: no files needed. Each is one mesh with its picture, two simpler versions for further away (arc_mesh_set_lod)
    and its movement in the wind (arc_set_wind). Different seeds give different trees of a kind: three or four are enough for a wood.
