@@ -624,6 +624,14 @@ Ticks run 60 times a second, pictures up to 240: draw moving things and the came
 
 ARC does this itself for wind, water, weather, clouds and particles. Meshes with `arc_mesh_set_lod` levels pop when they swap: `arc_mesh_set_lod_fade(m, true)`.
 
+## Far away: cut-outs (0.10.81)
+
+    arc_mesh_set_cutout(tree, 128);      // init, once: far away the mesh is a flat picture of itself, taken now from 16 sides
+    arc_set_lod_bias(0.7f);              // slow graphics card: pictures nearer; 1.5: meshes longer
+
+`arc_plant_make` and floras have it already. For imported trees, rocks and houses drawn many times; not for skinned meshes, custom shaders or compressed textures
+(it returns false and says so). To look at them close by: `arc_set_lod_force(3)`.
+
 ## Landscapes (0.10.79)
 
     ter = arc_land_create(&(arc_land_desc){ .kind = ARC_LAND_VALLEY, .seed = 7, .size = 400, .flat = { { 40, 15, 0 } }, .flat_count = 1 });   // init

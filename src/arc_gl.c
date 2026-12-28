@@ -374,8 +374,8 @@ static const char *MESH_FS =
     "void main() {\n"
     "  float ez = floor(v_ext.z + 0.5), ew = floor(v_ext.w + 0.5);\n"   /* 0.9.9 packed flags (see arc__instance.extra) */
     "  float e_unlit = mod(ez, 2.0), e_dark = mod(floor(ez * 0.5), 256.0) / 255.0, e_char = mod(floor(ez / 512.0), 256.0) / 255.0, e_nomask = mod(floor(ez / 131072.0), 2.0), e_dry = floor(ez / 262144.0);\n"
-    "  float e_addfog = mod(ew, 2.0), e_layer = mod(floor(ew * 0.5), 64.0), e_fade = floor(ew / 128.0);\n"
-    "  bool gone = false; if (e_fade > 0.5) { ivec2 fq = ivec2(gl_FragCoord.xy) & 3; ivec2 fa = fq & 1, fb = fq >> 1; float ft = float(((fa.x ^ fa.y) * 8 + fa.y * 4 + (fb.x ^ fb.y) * 2 + fb.y)); gone = e_fade < 16.0 ? ft >= e_fade : ft < e_fade - 16.0; }\n"   /* 0.10.80 one level of detail giving way to the next */
+    "  float e_addfog = mod(ew, 2.0), e_layer = mod(floor(ew * 0.5), 64.0), e_fade = mod(floor(ew / 128.0), 512.0), e_deep = floor(ew / 65536.0) * 0.25;\n"
+    "  bool gone = false; if (e_fade > 0.5) { ivec2 fq = ivec2(gl_FragCoord.xy) & 3; ivec2 fa = fq & 1, fb = fq >> 1; float ft = float(((fa.x ^ fa.y) * 8 + fa.y * 4 + (fb.x ^ fb.y) * 2 + fb.y)); float fl = floor((e_fade - 1.0) / 17.0); gone = ft < fl || ft >= e_fade - 17.0 * fl; }\n"   /* 0.10.80 one level of detail giving way to the next */
     "  if (dot(u_clip.xyz, v_wp) + u_clip.w < 0.0) discard;\n"   /* mirror passes: nothing under the plane */
     "  float wmv = 1.0;\n"   /* 0.9.9 world mask: four texels around the point, softness-shaped weights */
     "  if (u_wm1.w > 0.5 && e_nomask < 0.5) {\n"
@@ -436,15 +436,15 @@ static const char *MESH_FS =
     "  if (e_dark > 0.0) base *= 1.0 - 0.85 * e_dark;\n"   /* 0.9.9 darken and char (as the software renderer) */
     "  if (e_char > 0.0) { float n1 = dissolve_noise(v_op * 1.7), soot = smoothstep(0.35, 0.7, n1); float n2 = dissolve_noise(v_op * 7.0 + 31.0), sc = 1.0 - smoothstep(0.0, 0.035, abs(n2 - 0.5));\n"
     "    base = base * (1.0 - 0.8 * e_char) * (1.0 - 0.6 * e_char * soot) + vec3(0.55) * sc * e_char * (1.0 - soot); }\n"
-    "  vec3 n = normalize(v_n); g_sn = n;\n"
+    "  vec3 n = normalize(v_n), s_wp = v_wp; g_sn = n;\n"
     "  if (u_m0.x > 0.5) {\n"   /* normal map: frame T = dP/du, B = -dP/dv from the triangle (screen derivatives) */
     "    vec3 e1 = dFdx(v_wp), e2 = dFdy(v_wp); vec2 t1 = dFdx(v_uv), t2 = dFdy(v_uv); float det = t1.x * t2.y - t2.x * t1.y;\n"
     "    if (abs(det) > 1e-30) {\n"
     "      vec3 T = (t2.y * e1 - t1.y * e2) / det, B = -(t1.x * e2 - t2.x * e1) / det;\n"
     "      T -= n * dot(n, T); float tl = length(T);\n"
     "      if (tl > 1e-12) { T /= tl; vec3 Bo = cross(n, T); if (dot(Bo, B) < 0.0) Bo = -Bo;\n"
-    "        vec3 nm = px_tex(u_ntex, muv).xyz * 2.0 - 1.0; if (u_m2.w > 1.5) nm.z = sqrt(max(1.0 - dot(nm.xy, nm.xy), 0.0));\n"   /* BC5: Z rebuilt */
-    "        n = normalize(T * (nm.x * u_m0.y) + Bo * (nm.y * u_m0.y) + n * nm.z); }\n"
+    "        vec4 nq = px_tex(u_ntex, muv); vec3 nm = nq.xyz * 2.0 - 1.0; if (u_m2.w > 1.5) nm.z = sqrt(max(1.0 - dot(nm.xy, nm.xy), 0.0));\n"   /* BC5: Z rebuilt */
+    "        n = normalize(T * (nm.x * u_m0.y) + Bo * (nm.y * u_m0.y) + n * nm.z); if (e_deep > 0.0) { s_wp += g_sn * ((nq.a - 0.5) * e_deep); g_sn = n; } }\n"   /* 0.10.81 a cut-out: where the pictured point really is */
     "    }\n"
     "  }\n"
     "  vec4 orm = u_m1.z > 0.5 ? px_tex(u_otex, muv) : vec4(1.0);\n"
@@ -457,9 +457,9 @@ static const char *MESH_FS =
     "#ifdef ARC_USER_PBR\n  s_pbr = true;\n#endif\n"
     "#endif\n"
     "  float wg = 1.0; if (wxs[0].x + wxs[0].y > 0.0 && e_unlit < 0.5 && e_dry < 0.5 && u_opaque > 0.5) { if (!s_pbr) { s_met = 0.0; s_rgh = 1.0; }\n"   /* 0.10.77 */
-    "    float q = wx_surf(v_wp, g_sn, v_ext.y, base, n, s_met, s_rgh, ao); if (!s_pbr) { wg = q; s_pbr = q > 0.0; } }\n"
+    "    float q = wx_surf(s_wp, g_sn, v_ext.y, base, n, s_met, s_rgh, ao); if (!s_pbr) { wg = q; s_pbr = q > 0.0; } }\n"
     "  float diff = max(dot(n, u_light_dir.xyz), 0.0), d = length(v_wp - u_eye.xyz), rim = 0.0;\n"
-    "  float vis = (e_unlit < 0.5 && diff > 0.0) ? shadow_vis(v_wp, g_sn) * pxl : 1.0;\n"
+    "  float vis = (e_unlit < 0.5 && diff > 0.0) ? shadow_vis(s_wp, g_sn) * pxl : 1.0;\n"
     "  if (u_rim.r + u_rim.g + u_rim.b > 0.0) rim = pow(1.0 - max(dot(n, normalize(u_eye.xyz - v_wp)), 0.0), u_rim.w);\n"
     "  vec3 lit, eb = vec3(0.0); bool ln = u_ambient.w > 0.5 && e_unlit < 0.5; float tw = ln ? 0.0 : v_tint.w; vec3 rc0 = u_rim.rgb * rim; if (ln) rc0 = toL(rc0);\n"
     "  if (ln) { eb = toL(base * v_tint.w); base = toL(base); }\n"

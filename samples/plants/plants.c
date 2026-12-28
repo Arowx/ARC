@@ -1,6 +1,6 @@
 /* ARC sample (0.10.78): plants. A walk through a landscape that ARC grows by itself: 1 meadow, 2 woodland, 3 pinewood, 4 tropical, 5 dry; 6 shows every
    plant in a row. WASD walks (Shift runs), the mouse (click first, ESC lets go) looks, grass bends away from your feet, trees stop you.
-   Q / E less / more wind, R rain or snow on and off, T the time of day. Commands: `land 1..6`, `at X Z`, `look YAW PITCH`, `wind SPEED`, `hour H`, `weather 0..9`. */
+   Q / E less / more wind, R rain or snow on and off, T the time of day, C shows every plant as its flat cut-out (as they are far away). Commands: `land 1..6`, `at X Z`, `look YAW PITCH`, `wind SPEED`, `hour H`, `weather 0..9`. */
 #include "../../include/arc.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,6 +48,7 @@ static void tick(void) {
     if (arc_mouse_captured()) { arc_v2 m = arc_mouse_delta(); yaw -= m.x * 0.0025f; pitch = arc_clampf(pitch - m.y * 0.0025f, -1.4f, 1.4f); }
     if (arc_key_down(ARC_KEY_E)) wind = arc_minf(wind + 6 * dt, 20);
     if (arc_key_down(ARC_KEY_Q)) wind = arc_maxf(wind - 6 * dt, 0);
+    static bool flat; if (arc_key_pressed(ARC_KEY_C)) { flat = !flat; arc_set_lod_force(flat ? 3 : -1); }
     if (arc_key_down(ARC_KEY_T)) day.hour = fmodf(day.hour + 3 * dt, 24);
     if (arc_key_pressed(ARC_KEY_R)) arc_weather_change(&sky, sky.to.rain > 0 ? ARC_WEATHER_SNOW : sky.to.snow > 0 ? ARC_WEATHER_CLEAR : ARC_WEATHER_RAIN, 4);
     arc_weather_tick(&sky);

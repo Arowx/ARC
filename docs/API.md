@@ -2197,6 +2197,18 @@ Levels of detail: lower-detail meshes drawn in place of `base` for instances tha
 ARC_API void arc_mesh_set_lod(arc_mesh base, int level, arc_mesh lod, float screen_size);
 ARC_API void arc_mesh_set_lod_fade(arc_mesh base, bool on); /* 0.10.80: levels set with arc_mesh_set_lod melt into each other over the next 16% of size instead of swapping
 (both are drawn meanwhile). After arc_mesh_set_lod; on for arc_plant_make's. Plain arc_draw_mesh and scatters */
+```
+
+0.10.81 far away, a mesh as a flat picture of itself: two triangles instead of thousands, and because the picture is taken of the mesh, it matches it.
+   Taken once, here, from 16 sides at 3 heights; `pixels` is the size of each (0 = 128; -1 takes the cut-out away). The mesh melts into its picture where it is
+   about that size on the screen, so more pixels keep the mesh longer; arc_set_lod_bias moves it for every mesh. The picture takes sun, lamps, shadows, wet
+   and snow as the mesh does, sways with it, and the shadow goes on being the mesh's. For things that stand upright and do not change: trees (your own
+   models too), bushes, rocks, houses. Plain arc_draw_mesh, arc_draw_mesh_instances and scatters. With levels of detail as well
+   (arc_mesh_set_lod) those come first. Memory: 2 MB of pictures at 64 pixels, 8 MB at 128.
+   false (and a line in the log) for skinned meshes, ones with a custom shader or a compressed texture.
+
+```c
+ARC_API bool arc_mesh_set_cutout(arc_mesh m, int pixels);
 ARC_API void arc_mesh_set_lod_distance(arc_mesh base, int level, arc_mesh lod, float distance);
 ```
 

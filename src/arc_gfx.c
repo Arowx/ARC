@@ -32,6 +32,8 @@ static int g_culled, g_lod_n[4], g_static_draws; static uint32_t g_cam_version =
 static bool scene_cell_drawable(int cell);
 static uint32_t scene_lod_pick(uint32_t mesh, const float *model);
 static int scene_lod_fade(uint32_t mesh, const float *model, uint32_t *near_m, uint32_t *far_m);   /* 0.10.80 */
+static bool cut_draw(arc_mesh m, const arc_m4 *model, uint32_t tint, float multiply, float mix, float emissive, float whiten);   /* 0.10.81 arc_cutout.c */
+static void cut_forget(uint32_t id);
 static void scene_lod_forget(uint32_t mesh);
 static int g_lines_thick, g_lines2d_frame; static float g_lines_wmax, g_lines_gmax;
 bool arc__post_nan; int arc__post_nan_count; int arc__max_v2 = ARC__MAX_VERTS2D; int arc__max_inst = ARC__MAX_INSTANCES;   /* 0.10.12 (see arc_internal.h) */   /* 0.10.11 this frame's thick lines, widest, brightest */
@@ -574,6 +576,7 @@ void arc_mesh_destroy(arc_mesh mh) {
     arc__gfx->mesh_destroy(mh.id);
     free(m->v); free(m->idx); free(m->skin); memset(m, 0, sizeof(arc__mesh_rec)); g_mname[mh.id][0] = 0;
     if (g_lod_any) scene_lod_forget(mh.id);
+    cut_forget(mh.id);
 }
 int arc_mesh_triangles(arc_mesh m) { if (!mesh_ok(m)) return 0; int n = arc__meshes[m.id].icount / 3; EACH_PART(p, m.id) n += arc__meshes[p].icount / 3; return n; }
 int arc_mesh_vertex_count(arc_mesh m) { return mesh_ok(m) ? arc__meshes[m.id].vcount : 0; }
@@ -2402,9 +2405,10 @@ static raw_instance *draw_mesh_full(arc_mesh m, arc_m4 model, uint32_t tint, flo
    A part with no skin in a posed model stays where the model is. */
 static void draw_mesh_parts(arc_mesh m, arc_m4 model, uint32_t tint, float multiply, float mix, float emissive, float whiten, int blend, float alpha, int bone_base) {
     if (g_lod_any && !blend && bone_base < 0 && !g_draw_shader && mesh_ok(m) && R.in_frame && !arc__meshes[m.id].shader) {   /* 0.10.80 between two levels: both, sharing the pixels */
+        if (cut_draw(m, &model, tint, multiply, mix, emissive, whiten)) return;   /* 0.10.81 */
         uint32_t a = 0, b = 0; int q = scene_lod_fade(m.id, model.m, &a, &b);
         if (q && !arc__meshes[a].part_next && !arc__meshes[b].part_next && !arc__meshes[a].skin && !arc__meshes[b].skin && arc__meshes[a].see <= 0 && arc__meshes[b].see <= 0) {
-            g_draw_part = true; raw_instance *r = draw_mesh_full((arc_mesh){ a }, model, tint, multiply, mix, emissive, whiten, 0, 1, -1); if (r) r->inst.extra[3] += 128.0f * (float)(16 + q);
+            g_draw_part = true; raw_instance *r = draw_mesh_full((arc_mesh){ a }, model, tint, multiply, mix, emissive, whiten, 0, 1, -1); if (r) r->inst.extra[3] += 128.0f * (float)(q * 17 + 16);
             r = draw_mesh_full((arc_mesh){ b }, model, tint, multiply, mix, emissive, whiten, 0, 1, -1); if (r) r->inst.extra[3] += 128.0f * (float)q;
             g_draw_part = false; return;
         }

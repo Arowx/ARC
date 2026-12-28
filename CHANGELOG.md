@@ -2,6 +2,15 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.81 — 28 Dec 2026: far trees are pictures of themselves
+
+- **`arc_mesh_set_cutout`**: a mesh far away as a flat cut-out, photographed once from 16 sides at 3 heights. Because the picture is taken of the mesh, it
+  matches it; the mesh melts into it, and one side into the next, so nothing swaps in a single frame. Sun, lamps, shadow, wet, snow and wind treat it as the
+  mesh, and the mesh's own shadow stays. For your own trees, rocks and houses too.
+- ARC's trees, bushes, ferns and reeds use it instead of the coarse versions that did not match. A wood in view: 209,000 triangles instead of 335,000.
+- Making a tree takes longer (0.1 to 0.2 s each here on two cores), as its pictures are taken then.
+- `build.bat plants` and `land`: C shows every plant as its cut-out.
+
 ## 0.10.80 — 28 Dec 2026: trees no longer jump
 
 - Wind, water, clouds, rain, haze and scrolling textures moved once per game tick (60 a second): on a 144 Hz screen that was a stutter. They now

@@ -63,7 +63,8 @@ typedef struct {            /* 160 bytes, matches the GPU instance layout */
     float extra[4];         /* first bone in the frame's bone list, skinned (1/0; 0.10.78: between them a plant's sway, see ARC__SWAY_SRC), unlit, additive fog. 0.9.9 packs more into the
                                last two (whole numbers, exact in floats): extra[2] = unlit (0/1) + 2 darken (0..255) + 512 char
                                (0..255) + 131072 no world mask (0/1) + 262144 stays dry (0/1, 0.10.77); extra[3] = additive fog (0/1) + 2 texture layer (0..63)
-                               + 128 fade (0.10.80: 0 none; 1..15 only where the 4 x 4 pattern is under it; 17..31 only where it is not under it - 16) */
+                               + 128 share (0.10.80: 0 all pixels, else from * 17 + to: only where the 4 x 4 pattern, 0..15, is from .. to - 1;
+                               511 = none: only its shadow) + 65536 depth of a cut-out (0.10.81: quarters of a metre, see arc_cutout.c) */
     float fx[8];            /* 0.6 effects: dissolve, edge width, hologram, outline push (> 0: this is an outline hull);
                                uv scroll offset u, v, edge rgb (r + g*256 + b*65536), edge glow */
     float uvx[4];           /* 0.8.4 UV transform's 2x2 part minus the identity, all zero = none:
@@ -725,7 +726,8 @@ static inline arc_v3 arc__sway(const float *wds, arc_v3 wp, const float *model, 
 static inline int arc__ext_dry(const float *e) { return ((int)(e[2] + 0.5f) >> 18) & 1; }   /* 0.10.77 */
 static inline int arc__ext_nomask(const float *e) { return ((int)(e[2] + 0.5f) >> 17) & 1; }
 static inline int arc__ext_addfog(const float *e) { return (int)(e[3] + 0.5f) & 1; }
-static inline int arc__ext_fade(const float *e) { return ((int)(e[3] + 0.5f) >> 7) & 31; }   /* 0.10.80 */
+static inline int arc__ext_fade(const float *e) { return ((int)(e[3] + 0.5f) >> 7) & 511; }   /* 0.10.80 */
+static inline float arc__ext_deep(const float *e) { return (float)((int)(e[3] + 0.5f) >> 16) * 0.25f; }   /* 0.10.81 */
 static inline int arc__ext_layer(const float *e) { return ((int)(e[3] + 0.5f) >> 1) & 63; }   /* 0.9.8 --no-assets (headless): loaded images keep their size, not their pixels */
 void arc__tex_build_mips(arc__tex_rec *t);   /* CPU mip chain (box filter): the soft renderer samples it */
 
