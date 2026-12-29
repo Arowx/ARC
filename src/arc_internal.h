@@ -1059,6 +1059,20 @@ size_t arc__editor_state(arc_writer *w);
 bool arc__editor_state_read(arc_reader *r, bool commit);
 void arc__editor_command(int argc, const char **argv);
 void arc__editor_dump_json(arc_json *j);
+/* 0.10.89 scenes (arc_scenefile.c) and their editor (arc_sceneedit.c) */
+#define ARC__SCENE_EDIT_MAGIC 0x31454353u       /* "SCE1": in a saved state while it was open */
+bool arc__scene_hot_reload(uint32_t id, const char *path);
+bool arc__scene_edit_tick(void);                /* true = the game's tick is held */
+void arc__scene_edit_draw_begin(void); void arc__scene_edit_draw_end(void);
+void arc__scene_edit_draw(const arc_scene *s);
+void arc__scene_edit_render(void);
+size_t arc__scene_edit_state(arc_writer *w); bool arc__scene_edit_state_read(arc_reader *r, bool commit);
+bool arc__scene_edit_begun(void);
+int  arc__scene_edit_models(void);
+void arc__scene_edit_command(int argc, const char **argv);
+void arc__scene_edit_dump_json(arc_json *j);
+void arc__scene_edit_gone(const arc_scene *s);
+void arc__scene_edit_reloaded(arc_scene *s);
 bool arc__dev_keys(void);                       /* dev keys on (arc_app.dev_keys or --dev) */
 bool arc__sim_replaying(void);                  /* a replay or a silent re-simulation is running: no files written */
 
@@ -1085,7 +1099,7 @@ bool arc__shader_reload(uint32_t id, const char *path);
 void arc__sh_frame_json(arc_json *j);
 void arc__haze_json(arc_json *j);
 void arc__sh_command(int argc, const char **argv);
-enum { ARC__HOT_TEXTURE = 1, ARC__HOT_MESH, ARC__HOT_ANIM, ARC__HOT_SOUND, ARC__HOT_LEVEL, ARC__HOT_SHADER };
+enum { ARC__HOT_TEXTURE = 1, ARC__HOT_MESH, ARC__HOT_ANIM, ARC__HOT_SOUND, ARC__HOT_LEVEL, ARC__HOT_SHADER, ARC__HOT_SCENE };
 void arc__hot_watch(int kind, uint32_t id, const char *path);
 void arc__hot_watch_ex(int kind, uint32_t id, const char *path, bool from_pack);   /* 0.7.1: a file the loader read */
 /* 0.7.1: thread-safe reads for the loader (packs first, like arc_file_read): malloc'd, NUL-terminated */

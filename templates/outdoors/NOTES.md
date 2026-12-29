@@ -23,4 +23,6 @@
   `version` when the struct changes. "Detail distance" scales grass, trees and animals together: turn it down on slow machines.
 - **Art:** boat, tent, animals, sounds and music were made with Ludo (assets/manifest.json has what was asked for). Animals of your own:
   `tools/animal_import.py`; put them in `assets/animals` under the same names.
+- **Placed by hand** (`placed`, assets/isle.arcscene): the jetty and its lantern. Start with `--dev`, press F2, fly round and put models, plants, lights and shapes
+  where you like, CTRL+S. You can walk on what is no more than a step high (`floor_at`) and not through the rest.
 - **Not in it:** diving, falling damage, collisions between the boat and animals (they get out of its way).

@@ -34,6 +34,23 @@ bool arc__editor_state_read(arc_reader *r, bool commit) { (void)r; (void)commit;
 void arc__editor_command(int argc, const char **argv) { (void)argc; (void)argv; printf("ARC error editor: left out of this build (ARC_NO_EDITOR)\n"); }
 void arc__editor_dump_json(arc_json *j) { (void)j; }
 void arc__editor_level_reloaded(arc_level *l) { (void)l; }
+void arc_scene_edit(const arc_scene_edit_desc *d) { (void)d; }   /* 0.10.89: a game may leave its call in: scenes work, F2 does nothing */
+void arc_scene_edit_open(bool on) { (void)on; }
+bool arc_scene_editing(void) { return false; }
+bool arc_scene_edit_save(void) { return false; }
+void arc_scene_edit_end(void) {}
+bool arc__scene_edit_tick(void) { return false; }
+void arc__scene_edit_draw_begin(void) {}
+void arc__scene_edit_draw_end(void) {}
+void arc__scene_edit_draw(const arc_scene *s) { (void)s; }
+void arc__scene_edit_render(void) {}
+size_t arc__scene_edit_state(arc_writer *w) { return w->len; }
+bool arc__scene_edit_state_read(arc_reader *r, bool commit) { (void)r; (void)commit; return true; }
+bool arc__scene_edit_begun(void) { return false; }
+void arc__scene_edit_command(int argc, const char **argv) { (void)argc; (void)argv; }
+void arc__scene_edit_dump_json(arc_json *j) { (void)j; }
+void arc__scene_edit_gone(const arc_scene *s) { (void)s; }
+void arc__scene_edit_reloaded(arc_scene *s) { (void)s; }
 #endif
 #if defined(ARC_NO_NET)
 bool arc__net_in_session(void) { return false; }

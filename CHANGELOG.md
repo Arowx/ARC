@@ -2,6 +2,17 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.89 — 29 Dec 2026: a scene editor
+
+- **Put things where you want them, in the running game**: F2 stops it, you fly round (right mouse + WASD), pick a model, plant, lamp, shape, herd or one of the game's
+  own kinds on the left and click where it goes. Click a thing to drag it over the ground, or use the arrows, rings and boxes (W E R); exact numbers, tints and
+  fields on the right. Several at once, copies, snapping, undo, painting a row of trees by dragging. CTRL+S saves, F2 plays on in it at once.
+- **`arc_scene`**: the file behind it, a line of text a thing, easy to read, compare and write by hand. `arc_scene_draw`, `arc_scene_solids` (its bodies in the physics),
+  `arc_scene_ray`, `arc_scene_next(scene, "spawn", 0)`, fields and settings of your own; followed while the game runs with `--hot`.
+- `arc_scene_edit`: one call in init(). It works over the game's own picture, so land, light and weather are the real ones. Left out of `web-lean` builds.
+- Agents: `scene add model 3 ground 5 file=assets/meshes/crate.arcm turn=90`, `scene set`, `scene save`, `scene` in dumps.
+- Sample `scene`: a ball, coins and a ramp to rebuild as you play (`build.bat scene`). Snapshot Isle has a jetty placed with it, and F2 with `--dev`.
+
 ## 0.10.88 — 29 Dec 2026: Snapshot Isle: swimming, and an album that is kept
 
 - Template `outdoors`: walk into deep water and you swim, carried by the waves, slower and without the camera. E boards the boat from the water, and out at sea

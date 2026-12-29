@@ -66,7 +66,8 @@ arc_app arc_main(int argc, char **argv) {
 - [Profiling](api/profiling.md) - 3 names
 - [Files](api/files.md) - 5 names
 - [Loading in the background (0.7.1)](api/loading-in-the-background.md) - 21 names
-- [Developer tools (0.7.2): tile level editor, replay timeline](api/developer-tools.md) - 99 names
+- [Developer tools (0.7.2): tile level editor, replay timeline](api/developer-tools.md) - 90 names
+- [Scenes: things placed by hand, and the editor that places them (0.10.89)](api/scenes.md) - 50 names
 - [Multiplayer (0.8): deterministic maths, turn-based LAN sessions](api/multiplayer.md) - 119 names
 
 ## [Math (header-only, inlined)](api/math.md)
@@ -1465,6 +1466,50 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_editor_onion` - the layer above (-1: layer - 1), below (+1) or none (0), faint in 2D
 - `arc_editor_playtest` - calls desc.playtest (false without it)
 - `arc_editor_launch_file` - --editor FILE's file ("" without)
+
+## [Scenes: things placed by hand, and the editor that places them (0.10.89)](api/scenes.md)
+
+- `arc_scene` _(type)_ - A scene is a list of things: models, plants, lights, simple shapes, herds of animals, and…
+- `arc_scene_item` _(type)_
+- `arc_scene_new`
+- `arc_scene_load` - NULL on failure: arc_scene_error() has file:line and why
+- `arc_scene_parse`
+- `arc_scene_error`
+- `arc_scene_save` - NULL = where it came from
+- `arc_scene_reload` - its file again, in place; one with mistakes changes nothing
+- `arc_scene_reloaded` - true once after a reload (--hot: whenever the file changes): build what you build from it…
+- `arc_scene_text` - the file's text (free() it)
+- `arc_scene_path`
+- `arc_scene_free` - with the models it loaded
+- `arc_scene_count`
+- `arc_scene_at` - NULL out of range
+- `arc_scene_next` - the first of that kind at `from` or after, -1
+- `arc_scene_find` - by name, -1
+- `arc_scene_add` - its index; -1: not a word
+- `arc_scene_set_item` - name, pos, turn, size, tint (rounded as the file holds them: millimetres)
+- `arc_scene_remove`
+- `arc_scene_field`
+- `arc_scene_field_num`
+- `arc_scene_set_field` - NULL removes it
+- `arc_scene_field_count`
+- `arc_scene_field_key`
+- `arc_scene_get` - the scene's own settings
+- `arc_scene_get_num`
+- `arc_scene_set`
+- `arc_scene_matrix` - where its mesh stands
+- `arc_scene_mesh` - {0}: it has none
+- `arc_scene_bounds` - the box round it in the world
+- `arc_scene_ray` - the first thing with a mesh that a ray meets, -1.
+- `arc_scene_draw` - models, plants, shapes, lights
+- `arc_scene_solids` - static bodies: boxes as boxes, models by their triangles, trees by their trunk; how many
+- `arc_scene_herds` - for arc_fauna_desc.group
+- `arc_scene_kind` _(type)_ - The editor.
+- `arc_scene_edit_desc` _(type)_
+- `arc_scene_edit` - --editor opens it at the start.
+- `arc_scene_edit_open`
+- `arc_scene_editing` - open now
+- `arc_scene_edit_save`
+- `arc_scene_edit_end`
 - `arc_timeline_show` - ---- Replay timeline (scrubber) ---- A bar along the bottom of the screen over a running…
 - `arc_timeline_shown`
 - `arc_timeline_seek` - false (and an "ARC error" line) if it can't get there

@@ -282,6 +282,7 @@ static int hot_check(bool force) {
         else if (h->kind == ARC__HOT_MESH) ok = arc__mesh_reload((arc_mesh){ h->id }, h->path);
         else if (h->kind == ARC__HOT_SOUND) ok = arc__sound_reload((arc_sound){ h->id }, h->path);
         else if (h->kind == ARC__HOT_LEVEL) ok = arc__level_hot_reload(h->id, h->path);   /* 0.10.8 */
+        else if (h->kind == ARC__HOT_SCENE) ok = arc__scene_hot_reload(h->id, h->path);   /* 0.10.89 */
         else if (h->kind == ARC__HOT_SHADER) ok = arc__shader_reload(h->id, h->path);   /* 0.10.52 */
         else if (h->kind == ARC__HOT_ANIM) {
             g_hot_on = false; arc_anim f = arc_anim_load(h->path); g_hot_on = true;
@@ -697,7 +698,8 @@ size_t arc__saves_state(arc_writer *w) {
 bool arc__saves_state_read(arc_reader *r, bool commit) {
     if (r->pos >= r->size) return true;
     uint32_t magic = 0, n = 0;
-    if (r->size - r->pos >= 4 && !memcmp(r->data + r->pos, "SHT1", 4)) return true;   /* 0.10.0: no loads' block, the shots' follows */
+    if (r->size - r->pos >= 4 && !memcmp(r->data + r->pos, "SHT1", 4)) return true;
+    if (r->size - r->pos >= 4 && !memcmp(r->data + r->pos, "SCE1", 4)) return true;   /* 0.10.89 */   /* 0.10.0: no loads' block, the shots' follows */
     if (!arc_read(r, &magic, 4) || magic != SAVES_STATE_MAGIC || !arc_read(r, &n, 4) || n > SAVES_KEYS) { r->fail = true; return false; }
     static struct { char key[64]; uint64_t pos; } tmp[SAVES_KEYS];
     for (uint32_t i = 0; i < n; i++) { if (!arc_read(r, tmp[i].key, sizeof tmp[i].key) || !arc_read(r, &tmp[i].pos, 8)) return false; tmp[i].key[sizeof tmp[i].key - 1] = 0; }
@@ -1685,6 +1687,7 @@ static void write_dump(arc_json *j) {
         for (int i = 0; i < g_var_count; i++) arc_json_num_k(j, g_vars[i].name, *g_vars[i].ptr);
         arc_json_end(j);
     }
+    arc__scene_edit_dump_json(j);                   /* 0.10.89: only once a game has begun one */
     arc__editor_dump_json(j);                       /* 0.7.2: only once a game has begun an editor */
     arc__net_dump_json(j);                          /* 0.8: only once the net layer is used */
     arc__mic_dump(j);                               /* 0.10.86: only once opened */
@@ -1783,12 +1786,12 @@ size_t arc__ui_state(arc_writer *w); bool arc__ui_state_read(arc_reader *r, bool
 size_t arc__decal_state(arc_writer *w); bool arc__decal_state_read(arc_reader *r, bool commit);   /* 0.7: only once decals are used */
 size_t arc__net_state(arc_writer *w); bool arc__net_state_read(arc_reader *r, bool commit);       /* 0.8: only once the net layer is used */
 static size_t arc__engine_state_write(uint8_t *buf, size_t cap) {   /* (0.8.1: then the replayed loads' read positions) */
-    arc_writer w = { buf, cap, 0 }; arc__fx_state(&w); arc__ui_state(&w); arc__decal_state(&w); arc__editor_state(&w); arc__net_state(&w); arc__saves_state(&w); arc__shots_state(&w); return w.len;
+    arc_writer w = { buf, cap, 0 }; arc__fx_state(&w); arc__ui_state(&w); arc__decal_state(&w); arc__editor_state(&w); arc__net_state(&w); arc__saves_state(&w); arc__shots_state(&w); arc__scene_edit_state(&w); return w.len;
 }
 static bool arc__engine_state_read(const uint8_t *buf, size_t n, bool commit) {   /* commit false: only check it */
     arc_reader r = { buf, n, 0, false };
     return arc__fx_state_read(&r, commit) && arc__ui_state_read(&r, commit) && arc__decal_state_read(&r, commit) && arc__editor_state_read(&r, commit) &&
-           arc__net_state_read(&r, commit) && arc__saves_state_read(&r, commit) && arc__shots_state_read(&r, commit) && !r.fail;
+           arc__net_state_read(&r, commit) && arc__saves_state_read(&r, commit) && arc__shots_state_read(&r, commit) && arc__scene_edit_state_read(&r, commit) && !r.fail;
 }
 /* the whole state (header, game, engine) into *data, growing it when it is too small (0.8.1: rollback snapshots reuse
    their buffers); returns the size, 0 if the game has no save_state or it failed */
@@ -2258,11 +2261,11 @@ static bool render_now(void) {
     arc__gfx_begin();
     int pd = arc_prof_begin("draw");
     arc__frame_alpha = G.headless ? 1.0f : (float)(G.acc / G.dt);
-    arc__phase = ARC__PHASE_DRAW; G.app.draw(arc__frame_alpha); arc__phase = 0;
+    arc__phase = ARC__PHASE_DRAW; arc__scene_edit_draw_begin(); G.app.draw(arc__frame_alpha); arc__scene_edit_draw_end(); arc__phase = 0;
     arc__viewport_close();   /* 0.10.2 */
     arc__scene_after_draw();
     arc__popups_render();   /* 0.10.14: after the game's 3D, before ARC's UI */
-    arc__ui_render(); if (G.app.draw_top) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render();
+    arc__scene_edit_render(); arc__ui_render(); if (G.app.draw_top && !arc_scene_editing()) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render();
     arc_prof_end(pd);
     arc__gfx_end(true);
     return true;
@@ -2456,6 +2459,7 @@ static bool run_command(const char *line) {
     }
     if (!strcmp(c, "cull")) { arc__cull_command(argc, argv); return false; }   /* 0.10.67 */
     if (!strcmp(c, "cells") || !strcmp(c, "lod")) { arc__scene_command(argc, argv); return false; }
+    if (!strcmp(c, "scene") && arc__scene_edit_begun()) { arc__scene_edit_command(argc, argv); return false; }   /* 0.10.89 */
     if (!strcmp(c, "editor")) { arc__editor_command(argc, argv); return false; }                 /* 0.7.2 */
     if (!strcmp(c, "net")) { arc__net_agent(argc, argv, line); return arc__net_waiting(); }       /* 0.8 */
     if (!strcmp(c, "timeline") || !strcmp(c, "scrub")) { tl_command(argc, argv); return false; }
@@ -2922,7 +2926,8 @@ static void sim_tick_body(bool imm) {
     TL.ticking = true;
     arc__rb_tick_begin();                            /* 0.8.1: a rollback match's tick (its START at match tick 0) */
     arc__net_tick_begin();                           /* 0.8: sequenced commands that have arrived, in order, before the game's tick */
-    bool hold = arc__editor_tick();                  /* 0.7.2: an open editor pauses the game (and takes the input first) */
+    bool hold = arc__editor_tick(); if (!hold) hold = arc__scene_edit_tick();   /* 0.10.89 */
+                    /* 0.7.2: an open editor pauses the game (and takes the input first) */
     arc__ui_fit_before_tick();    /* 0.10.1: `ui_fit` sizes */
     if (G.app.tick && !hold) { arc__phase = ARC__PHASE_TICK; G.app.tick(); arc__phase = 0; }
     if (!g_resim && !g_sim_clock) { if (g_audio_sim) audio_sim_tick(1.0 / (double)(G.tick_hz > 0 ? G.tick_hz : 60)); arc__mic_tick(G.dt); }   /* 0.10.13; 0.10.86 --voice-mic */
@@ -2932,7 +2937,7 @@ static void sim_tick_body(bool imm) {
     TL.ticking = false;
     if (g_inspector && !ARC__NO_AGENT) arc_ui_inspector((float)(arc_width()) - 360.0f * arc_dpi_scale(), 10);
     arc__ui_tick_end();
-    if (imm) { arc__popups_render(); arc__ui_render(); if (G.app.draw_top) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render(); }
+    if (imm) { arc__popups_render(); arc__scene_edit_render(); arc__ui_render(); if (G.app.draw_top && !arc_scene_editing()) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render(); }
     if (!g_resim) arc__rumble_tick(G.dt);   /* 0.10.55 */
     arc__fx_tick(G.dt);
     arc__popups_tick(G.dt);   /* 0.10.14 */
@@ -3068,11 +3073,11 @@ bool arc__frame(void) {
             arc__gfx_begin();
             int pd = arc_prof_begin("draw");
             arc__frame_alpha = G.headless ? 1.0f : (float)(G.acc / G.dt);
-            arc__phase = ARC__PHASE_DRAW; G.app.draw(arc__frame_alpha); arc__phase = 0;
+            arc__phase = ARC__PHASE_DRAW; arc__scene_edit_draw_begin(); G.app.draw(arc__frame_alpha); arc__scene_edit_draw_end(); arc__phase = 0;
             arc__viewport_close();   /* 0.10.2 */
             arc__scene_after_draw();
     arc__popups_render();   /* 0.10.14: after the game's 3D, before ARC's UI */
-            arc__ui_render(); if (G.app.draw_top) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render();
+            arc__scene_edit_render(); arc__ui_render(); if (G.app.draw_top && !arc_scene_editing()) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render();
             arc_prof_end(pd);
             arc__gfx_end(true);
         }

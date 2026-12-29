@@ -20,6 +20,7 @@
  */
 #include "arc.h"
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 #define SEED 11u
@@ -53,6 +54,7 @@ typedef struct {
 enum { MENU_NONE, MENU_PAUSE, MENU_OPTIONS };
 static Game G;
 static arc_terrain land; static arc_river rivers; static arc_flora wood; static arc_fauna animals; static arc_texture shore, photo[KIND_N], darkroom, star; static arc_water sea; static arc_flora_trunk *trunk; static int trunks;
+static arc_scene *placed;   /* what was put on the island by hand: assets/isle.arcscene, F2 (with --dev) to add to it */
 static arc_mesh m_boat, m_tent; static arc_font font; static arc_sound s_call[KIND_N], s_shutter, s_step, s_engine, s_surf; static arc_music music; static arc_voice v_engine, v_surf;
 static bool has_photo[KIND_N], is_print[KIND_N]; static int keep_photo = -1; static uint32_t want_photo;       /* kinds whose picture the next draw() renders */
 static arc_camera shot_cam[KIND_N]; static uint32_t rng = 7;
@@ -62,6 +64,8 @@ static float rnd(void) { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; re
 static float smooth(float a, float b, float x) { x = arc_clampf((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); }
 static arc_v3 aim(float yaw, float pitch) { return arc_v3_make(arc_sinf(yaw) * arc_cosf(pitch), arc_sinf(pitch), arc_cosf(yaw) * arc_cosf(pitch)); }
 static float ground(float x, float z) { return arc_terrain_height(land, x, z); }
+/* what you stand on there: the land, or a placed thing (a jetty, a crate) no more than a step above your feet */
+static float floor_at(float x, float z, float feet) { float g = ground(x, z); arc_hit h; int i = arc_scene_ray(placed, arc_v3_make(x, feet + 0.5f, z), arc_v3_make(0, -1, 0), arc_maxf(0, feet + 0.5f - g), &h); return i >= 0 && strcmp(arc_scene_at(placed, i)->kind, "plant") ? arc_maxf(g, h.point.y) : g; }
 static void say(uint32_t rgb, const char *t) { strncpy(G.note, t, sizeof G.note - 1); G.note[sizeof G.note - 1] = 0; G.note_t = 3.5f; G.note_rgb = rgb; }
 
 /* ---- the world ---- */
@@ -172,23 +176,24 @@ static arc_v2 stick(void) {   /* x: right, y: ahead */
 }
 static bool standable(float x, float z) { return fabsf(x) < HALF - 4 && fabsf(z) < HALF - 4 && ground(x, z) > -WADE; }
 static void tick_player(float dt) {
-    arc_v2 m = stick(); G.creep = arc_key_down(ARC_KEY_CTRL) || arc_pad_down(0, ARC_PAD_B); bool run = (arc_key_down(ARC_KEY_SHIFT) || arc_pad_down(0, ARC_PAD_LSTICK)) && !G.creep && G.lens < 0.5f; float g = ground(G.pos.x, G.pos.z), deep = arc_clampf(-g / WADE, 0, 1);
+    arc_v2 m = stick(); G.creep = arc_key_down(ARC_KEY_CTRL) || arc_pad_down(0, ARC_PAD_B); bool run = (arc_key_down(ARC_KEY_SHIFT) || arc_pad_down(0, ARC_PAD_LSTICK)) && !G.creep && G.lens < 0.5f; float g = floor_at(G.pos.x, G.pos.z, G.pos.y), deep = arc_clampf(-g / WADE, 0, 1);
     float v = *SPEED * (G.swim && run ? 0.75f : 1) * (G.creep ? 0.4f : run ? 1.75f : 1) * (G.lens > 0.5f ? 0.45f : 1) * (1 - 0.55f * deep), l = arc_v2_len(m);
     arc_v3 step = arc_v3_make((arc_sinf(G.yaw) * m.y - arc_cosf(G.yaw) * m.x) * v * dt, 0, (arc_cosf(G.yaw) * m.y + arc_sinf(G.yaw) * m.x) * v * dt);
     for (int a = 0; a < 2; a++) {   /* one axis after the other: along a cliff or the deep, not stuck on it */
         arc_v3 n = G.pos; if (a) n.z += step.z; else n.x += step.x;
-        float h = ground(n.x, n.z), rise = h - ground(G.pos.x, G.pos.z), way = fabsf(a ? step.z : step.x); if (fabsf(n.x) < HALF - 4 && fabsf(n.z) < HALF - 4 && (rise < way * 1.35f + 1e-5f || G.pos.y > h + 0.2f || G.swim)) { G.pos.x = n.x; G.pos.z = n.z; }
+        float h = floor_at(n.x, n.z, G.pos.y), rise = h - g, way = fabsf(a ? step.z : step.x), side = a ? step.z : step.x; if (way > 0 && arc_scene_ray(placed, arc_v3_make(G.pos.x, G.pos.y + 0.55f, G.pos.z), a ? arc_v3_make(0, 0, side > 0 ? 1.0f : -1.0f) : arc_v3_make(side > 0 ? 1.0f : -1.0f, 0, 0), way + 0.3f, NULL) >= 0) continue;   /* a wall */
+        if (fabsf(n.x) < HALF - 4 && fabsf(n.z) < HALF - 4 && (rise < way * 1.35f + 1e-5f || h > ground(n.x, n.z) || G.pos.y > h + 0.2f || G.swim)) { G.pos.x = n.x; G.pos.z = n.z; g = h; }
     }
     for (int i = 0; i < trunks; i++) { float ex = G.pos.x - trunk[i].pos.x, ez = G.pos.z - trunk[i].pos.z, d2 = ex * ex + ez * ez, r = trunk[i].radius + 0.32f; if (d2 < r * r && d2 > 1e-6f) { float d = arc_sqrtf(d2); G.pos.x += ex / d * (r - d); G.pos.z += ez / d * (r - d); } }
     { float ex = G.pos.x - G.camp.x, ez = G.pos.z - G.camp.z, d = arc_sqrtf(ex * ex + ez * ez); if (d < 2.1f && d > 0.01f) { G.pos.x += ex / d * (2.1f - d); G.pos.z += ez / d * (2.1f - d); } }   /* the tent */
-    arc_water_spot sp; g = ground(G.pos.x, G.pos.z); G.swim = false; if (g < -SWIM + 1 && arc_water_at(&sea, G.pos.x, G.pos.z, &sp) && g < sp.y - SWIM) { g = sp.y - SWIM; G.swim = true; }   /* afloat: carried by the waves */
+    arc_water_spot sp; g = floor_at(G.pos.x, G.pos.z, G.pos.y); G.swim = false; if (g < -SWIM + 1 && arc_water_at(&sea, G.pos.x, G.pos.z, &sp) && g < sp.y - SWIM) { g = sp.y - SWIM; G.swim = true; }   /* afloat: carried by the waves */
     if (G.ground && (arc_key_pressed(ARC_KEY_SPACE) || arc_pad_pressed(0, ARC_PAD_A)) && deep < 0.5f) { G.vy = 4.6f; G.ground = false; }
     if (!G.ground) { G.vy -= 13 * dt; G.pos.y += G.vy * dt; if (G.pos.y <= g) { G.pos.y = g; G.vy = 0; G.ground = true; } } else if (G.pos.y > g + 0.45f && !G.swim) G.ground = false; else G.pos.y = g;
     float bob = G.bob; if (G.ground && l > 0) { G.bob += v * l * dt * (G.swim ? 0.45f : 0.62f); if ((int)G.bob != (int)bob) arc_play_ex(s_step, (G.creep ? 0.05f : run ? 0.3f : 0.16f) * (deep > 0.1f ? 1.6f : 1), 0, (deep > 0.1f ? 0.6f : 0.85f) + 0.3f * rnd(), false); }
     if (l > 0 || !G.ground) arc_fauna_scare(animals, G.pos, G.creep ? -0.3f : run ? -1.3f : -0.75f); else arc_fauna_scare(animals, G.pos, -0.15f);   /* they notice you by how you move */
 }
 static bool boat_near(void) { return !G.aboard && arc_v2_len(arc_v2_make(G.pos.x - G.boat.pos.x, G.pos.z - G.boat.pos.z)) < 4.5f; }
-static bool landing(arc_v3 *out) { for (float r = 2; r < 7.5f; r += 0.5f) for (int k = 0; k < 16; k++) { float a = G.boat.yaw + (float)k * ARC_TAU / 16, x = G.boat.pos.x + arc_sinf(a) * r, z = G.boat.pos.z + arc_cosf(a) * r; if (standable(x, z) && ground(x, z) > -0.8f) { *out = arc_v3_make(x, ground(x, z), z); return true; } } return false; }
+static bool landing(arc_v3 *out) { for (float r = 2; r < 7.5f; r += 0.5f) for (int k = 0; k < 16; k++) { float a = G.boat.yaw + (float)k * ARC_TAU / 16, x = G.boat.pos.x + arc_sinf(a) * r, z = G.boat.pos.z + arc_cosf(a) * r; float y = floor_at(x, z, 0.6f); if (fabsf(x) < HALF - 4 && fabsf(z) < HALF - 4 && y > -0.8f) { *out = arc_v3_make(x, y, z); return true; } } return false; }
 static void tick_boat(float dt) {
     Boat *b = &G.boat; arc_v2 m = G.aboard ? stick() : arc_v2_make(0, 0); b->speed += (m.y * (m.y > 0 ? 9.0f : 3.5f) - b->speed) * arc_minf((fabsf(m.y) > 0 ? 0.7f : 0.5f) * dt, 1); if (!G.aboard && fabsf(b->speed) < 0.05f) b->speed = 0;
     float turn = -m.x * (0.25f + 0.09f * fabsf(b->speed)) * dt * (b->speed < -0.2f ? -1.0f : 1.0f); b->yaw = arc_wrap_angle(b->yaw + turn); if (G.lens < 0.5f) G.yaw = arc_wrap_angle(G.yaw + turn);   /* the view turns with it */
@@ -265,7 +270,7 @@ static void scene(float alpha, bool picture) {
     arc_day day = { .hour = G.hour, .clouds = 0.3f, .fog = 0.0009f, .ambient = 1.7f + 3.0f * (1 - smooth(5, 7, G.hour) * (1 - smooth(17.5f, 19, G.hour))) }; arc_weather w = G.sky; w.now.clouds = arc_maxf(w.now.clouds, 0.25f); arc_weather_draw(&w, &day);
     arc_set_shadow_cascades(picture ? 1 : 3, 130); arc_set_shadows(G.pos, 60, 2048);
     if (!G.aboard) arc_push_plants(G.pos, 1.0f);
-    arc_terrain_draw(land, 0xFFFFFF); arc_flora_draw(wood); arc_river_draw(rivers); arc_fauna_draw(animals, alpha);
+    arc_terrain_draw(land, 0xFFFFFF); arc_flora_draw(wood); arc_river_draw(rivers); arc_scene_draw(placed); arc_fauna_draw(animals, alpha);
     arc_draw_mesh(m_tent, arc_m4_trs_y(G.camp, ARC_PI + 0.3f, arc_v3_make(1, 1, 1)), 0xFFFFFF);
     arc_v3 bp = arc_v3_lerp(G.boat.was, G.boat.pos, alpha); float by = G.boat.was_yaw + arc_wrap_angle(G.boat.yaw - G.boat.was_yaw) * alpha; if (!(G.aboard && (G.lens > 0.5f || picture))) arc_draw_mesh(m_boat, boat_matrix(&G.boat, bp, by), 0xFFFFFF);
     arc_draw_water(&sea);
@@ -345,14 +350,16 @@ static void init(void) {
     { static int16_t p[4410]; float a = 0, b = 0; for (int i = 0; i < 4410; i++) { float n = rnd() * 2 - 1, t = (float)i / 4410; a += (n - a) * 0.16f; b += (a - b) * 0.5f; p[i] = (int16_t)(b * 30000 * (1 - t) * (1 - t) * arc_minf(t * 30, 1)); } s_step = arc_sound_from_pcm(p, 4410, 44100); }   /* a soft footfall */
     { static uint8_t px[64 * 64 * 4]; for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) { float ex = ((float)x - 31.5f) / 31, ey = ((float)y - 33.5f) / 31, r = arc_sqrtf(ex * ex + ey * ey), a = fmodf(arc_atan2f(ex, -ey) + ARC_TAU, ARC_TAU / 5), q = fabsf(a - ARC_TAU / 10), edge = 0.42f * 0.951f / arc_maxf(arc_cosf(q) * 0.0f + arc_sinf(ARC_TAU / 10 - q) * (1 - 0.42f * 0.809f) + 0.42f * 0.588f * arc_cosf(ARC_TAU / 10 - q), 0.01f) * 0.62f; uint8_t *o = px + (y * 64 + x) * 4; o[0] = o[1] = o[2] = 255; o[3] = (uint8_t)(arc_clampf((edge - r) * 16 + 0.5f, 0, 1) * 255); } star = arc_texture_create(64, 64, px, true); }
     music = arc_music_load("assets/music/music.opus"); arc_music_set_volume(music, 0.35f); arc_music_play(music, true);
-    make_world(); reset(); album_load();
+    make_world(); placed = arc_scene_load("assets/isle.arcscene"); if (!placed) { printf("ARC error %s\n", arc_scene_error()); placed = arc_scene_new(); }
+    arc_scene_edit(&(arc_scene_edit_desc){ .scene = placed, .path = "assets/isle.arcscene", .models = "assets/meshes", .terrain = land });
+    reset(); album_load();
 }
 
 /* ---- for tests and agents ---- */
 static int kind_named(const char *s) { static const char *const N[KIND_N] = { "deer", "sheep", "cow", "horse", "wolf", "rabbit", "gull", "crow", "duck", "fish" }; for (int i = 0; i < KIND_N; i++) if (!strcmp(s, N[i])) return i; return arc_clampi(atoi(s), 0, KIND_N - 1); }
 static bool command(const char *name, int argc, const char **argv) {
     float a = argc > 0 ? (float)atof(argv[0]) : 0, b = argc > 1 ? (float)atof(argv[1]) : 0;
-    if (!strcmp(name, "tp")) { G.aboard = false; G.pos = arc_v3_make(a, ground(a, b), b); G.was = G.pos; G.ground = true; return true; }
+    if (!strcmp(name, "tp")) { G.aboard = false; G.pos = arc_v3_make(a, floor_at(a, b, ground(a, b) + 3), b); G.was = G.pos; G.ground = true; return true; }
     if (!strcmp(name, "look")) { G.yaw = a * ARC_PI / 180; G.pitch = b * ARC_PI / 180; return true; }
     if (!strcmp(name, "lens")) { G.lens_fixed = a > 0; G.lens = G.was_lens = a > 0 ? 1.0f : 0.0f; if (b >= 1) G.zoom = G.was_zoom = arc_clampf(b, 1, 6); return true; }
     if (!strcmp(name, "snap")) { if (!G.album) { G.lens = 1; take_picture(); } return true; }

@@ -1,0 +1,25 @@
+arcscene 1
+hour = 16.5
+start at=0,4.251,0
+shape "ramp" at=0,5.72,8.6 turn=-17.5,0,0 size=4,0.6,12.2 tint=c8a878 type=box
+shape "deck" at=0,5.04,17 size=4,3,6 tint=c8a878 type=box
+shape "beam" at=0,5.04,24.5 size=1.6,3,9 tint=d8b888 type=box
+shape "tower" at=0,5.04,32 size=6,3,6 tint=c8a878 type=box
+model at=5,4.251,6 turn=20 file=assets/meshes/crate.arcm
+model at=6.2,4.247,7.2 turn=-14 file=assets/meshes/crate.arcm
+model at=-5,4.481,12 file=assets/meshes/barrel.arcm
+model at=-5.9,4.591,12.6 file=assets/meshes/barrel.arcm
+model at=9,3.339,33 size=2 file=assets/meshes/flag.arcm
+light at=-2.4,8.184,15 color=ffc070 range=10 power=2.5
+light at=2.4,10.712,32 color=80c0ff range=10 power=2.5
+plant at=-9,4.276,4 type=broadleaf seed=2
+plant at=10,4.106,14 type=birch
+plant at=13,3.721,17 type=birch seed=2
+plant at=-12,7.786,20 size=1.2 type=broadleaf
+plant at=14,3.11,30 type=conifer
+plant at=-8,5.313,34 type=bush
+coin at=0,8.04,17 worth=1
+coin at=0,8.04,24.5 worth=1
+coin at=5,4.35,14 worth=1
+coin at=9,3.908,24 worth=3
+goal at=0,8.04,32

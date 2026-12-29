@@ -1289,7 +1289,7 @@ bool arc__editor_state_read(arc_reader *r, bool commit) {
         return true;
     }
     uint32_t magic = 0; memcpy(&magic, r->data + r->pos, r->size - r->pos >= 4 ? 4 : 0);
-    if (magic == 0x3154454Eu || magic == 0x31564153u || magic == 0x31544853u) {   /* (0.10.0: or the shots' block) */   /* 0.8: no editor block, the net layer's follows (0.8.1: or the loads' block) */
+    if (magic == 0x3154454Eu || magic == 0x31564153u || magic == 0x31544853u || magic == ARC__SCENE_EDIT_MAGIC) {   /* (0.10.0: or the shots' block) */   /* 0.8: no editor block, the net layer's follows (0.8.1: or the loads' block) */
         if (commit && E.begun) { memset(&E.s, 0, sizeof E.s); E.s.osel = -1; E.s.edit_row = -1; E.base = E.top = E.end = 0; E.obase = E.otop = E.oend = 0; E.too_big = 0; ed_validate(); }
         return true;
     }

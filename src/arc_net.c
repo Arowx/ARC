@@ -1995,7 +1995,7 @@ size_t arc__net_state(arc_writer *w) {
 bool arc__net_state_read(arc_reader *r, bool commit) {
     net_machine *N = NET;
     uint32_t peek = 0; if (r->pos + 4 <= r->size) memcpy(&peek, r->data + r->pos, 4);
-    if (r->pos >= r->size || peek == 0x31564153u || peek == 0x31544853u) {   /* (0.10.0: or the shots' block) */   /* saved before any net use (0.8.1: the replayed loads' block may follow) */
+    if (r->pos >= r->size || peek == 0x31564153u || peek == 0x31544853u || peek == ARC__SCENE_EDIT_MAGIC) {   /* (0.10.0: or the shots' block) */   /* saved before any net use (0.8.1: the replayed loads' block may follow) */
         if (commit && N->touched) {
             N->napplied = 0; view_reset(&N->V, net_session(), N->mode == MODE_OFFLINE ? g_seed : N->session);
             if (N->mode == MODE_OFFLINE && !N->replay) { N->log_n = 0; N->text.n = 0; }
