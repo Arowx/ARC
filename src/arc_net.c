@@ -273,7 +273,7 @@ typedef struct {
     net_sock fd; net_memlink *mem; int side;
     uint32_t ip; int port;
     net_buf in, wire, simq;                            /* received; ready for the transport; held back by --net-sim */
-    double last_recv, next_ping, opened, sim_last; int ping_ms, sim_losses; bool hello_sent, peer_closed;
+    double last_recv, next_ping, opened, sim_last; int ping_ms, sim_losses; size_t sim_at; bool hello_sent, peer_closed;
     /* 0.8.5 WebSocket over a socket (a client of the relay): frames out and in, the handshake's expected accept value */
     bool ws, ws_open, ws_bad; net_buf wsout, wsin; char ws_accept[32]; int web_id;
 } net_conn;
@@ -343,6 +343,14 @@ static double net_now(void) { return NET->clock ? NET->clock() : arc__plat_time(
 static void rb_arm(uint64_t seed);
 static void rb_link_dgram(int from, const uint8_t *d, int n);   /* 0.10.43 */
 static void rb_drop_player(int p, const char *why);
+static void vc_along(net_conn *c);
+static void vc_frame(void);                            /* 0.10.87 voice chat (arc_voicechat.c) */
+static void vc_receive(int from, const uint8_t *d, int n);
+static void vc_key_in(int from, const uint8_t *d, size_t n);
+static bool vc_touched(void);
+static void vc_dump(arc_json *j);
+static void vc_agent(int argc, const char **argv);
+static void vc_shutdown(void);
 static void rb_lost_host(const char *why);
 static void rb_end(void);
 static void rb_frame(void);
@@ -507,9 +515,15 @@ static void conn_queue(net_conn *c) {          /* the message in g_msg */
     while (N->sim.loss > 0 && (double)arc_rng_float(&N->sim.rng) < N->sim.loss) { rel += 0.2 * (double)(1 << k); if (++k >= 6) break; }
     if (k >= 6) { c->sim_losses = 99; return; }   /* the link dies (seen by conn_pump) */
     if (rel < c->sim_last) rel = c->sim_last;
-    c->sim_last = rel;
+    c->sim_last = rel; c->sim_at = c->simq.n;
     uint32_t n = (uint32_t)g_msg.n;
     nb_put(&c->simq, &rel, sizeof rel); nb_put(&c->simq, &n, 4); nb_put(&c->simq, g_msg.b, n);
+}
+/* 0.10.87 the message in g_msg in the same packet as the one queued just before it (nothing pumped between): it adds no packet that could get lost */
+static void conn_queue_along(net_conn *c) {
+    m_finish();
+    if (!NET->sim.on || c->sim_at + sizeof(double) + 4 > c->simq.n) { nb_put(&c->wire, g_msg.b, g_msg.n); return; }
+    uint32_t n; memcpy(&n, c->simq.b + c->sim_at + sizeof(double), 4); n += (uint32_t)g_msg.n; memcpy(c->simq.b + c->sim_at + sizeof(double), &n, 4); nb_put(&c->simq, g_msg.b, g_msg.n);
 }
 /* ---- 0.8.5 WebSocket client framing over a socket (RFC 6455: a client masks every frame) ---- */
 #if NET_SOCKETS
@@ -1196,6 +1210,8 @@ static void client_message(int type, net_rd *r) {
     case M_DGRAM: { int from = (int)r_u8(r); if (!r->bad) rb_link_dgram(from, r->p + r->i, (int)(r->n - r->i)); break; }   /* 0.10.43 */
     case M_PING: { double t = r_f64(r); m_begin(M_PONG); m_f64(t); conn_queue(c); break; }
     case M_PONG: { double t = r_f64(r); c->ping_ms = (int)((net_now() - t) * 1000.0 + 0.5); break; }
+    case M_VOICE: { int from = (int)r_u8(r); if (!r->bad) vc_receive(from, r->p + r->i, (int)(r->n - r->i)); break; }   /* 0.10.87 */
+    case M_VKEY: { int from = (int)r_u8(r); if (!r->bad) vc_key_in(from, r->p + r->i, r->n - r->i); break; }
     case M_PINGS: { unsigned n = r_u8(r); for (unsigned i = 0; i < n && i < NET_MAXP; i++) { unsigned v = r_u16(r); N->ping_table[i] = v == 0xFFFF ? -1 : (int)v; } break; }
     case M_SYNCED: { uint32_t id = r_u32(r), s = r_u32(r); if (id == N->sync_id) { N->sync_target = s; N->sync_known = true; } break; }
     case M_BYE: {
@@ -1327,6 +1343,7 @@ void arc__net_frame(void) {
     else if (N->mode == MODE_CLIENT) client_frame();
     if (N->relay_old) net_refuse_relay();              /* 0.10.43: found out at the start */
     if (N->rb) rb_frame();                             /* 0.8.1: the rollback match's datagrams */
+    vc_frame();                                        /* 0.10.87: voice, after them */
     if (N->find_until > 0) find_frame();
     if (N->desync_pending && (uint32_t)N->napplied >= N->desync_upto) net_write_report();
     if (N->wait.kind && G.headless && !N->clock && G.plat) G.plat->sleep(0.001);   /* a script waiting on the network: don't spin */
@@ -1998,7 +2015,7 @@ bool arc__net_state_read(arc_reader *r, bool commit) {
 /* ---- dump ---- */
 void arc__net_dump_json(arc_json *j) {
     net_machine *N = NET;
-    if (!N->touched && N->status == ARC_NET_OFFLINE && !N->rb && N->cfg_mode < 0) return;   /* (0.10.50: also with a mode chosen, or a synctest) */
+    if (!N->touched && N->status == ARC_NET_OFFLINE && !N->rb && N->cfg_mode < 0 && !vc_touched()) return;   /* (0.10.50: also with a mode chosen, or a synctest) */
     arc_json_obj_k(j, "net");
     arc_json_str_k(j, "status", arc_net_status_name(N->status));
     if (N->message[0]) arc_json_str_k(j, "message", N->message);
@@ -2041,6 +2058,7 @@ void arc__net_dump_json(arc_json *j) {
         arc_json_end(j);
     }
     arc_json_bool_k(j, "private_supported", arc_net_private_supported());
+    vc_dump(j);                                        /* 0.10.87 */
     rb_dump(j);                                        /* 0.8.1 */
     arc_json_end(j);
 }
@@ -2096,6 +2114,7 @@ void arc__net_startup(void) {
 }
 void arc__net_shutdown(void) {
     if (NET->mode != MODE_OFFLINE) arc_net_leave();
+    vc_shutdown();
     if (NET->rec) { fclose(NET->rec); NET->rec = NULL; }
 }
 
@@ -2183,6 +2202,7 @@ void arc__net_agent(int argc, const char **argv, const char *line) {
     else if (!strcmp(sub, "cmd") || !strcmp(sub, "free")) {
         if (!*rest) printf("ARC error net %s TEXT\n", sub);
         else if (arc_net_command_ex(rest, !strcmp(sub, "free") ? ARC_NET_FREE : 0)) printf("ARC ok net %s %s\n", sub, rest);
+    } else if (!strcmp(sub, "voice")) { vc_agent(argc, argv);   /* 0.10.87 */
     } else if (!strcmp(sub, "end_turn")) { if (arc_net_turn_end()) printf("ARC ok net end_turn\n"); }
     else if (!strcmp(sub, "whisper")) {                /* 0.10.32: net whisper MASK TEXT (MASK: 0b0110, 0x6 or 6) */
         if (argc < 4) printf("ARC error net whisper MASK TEXT\n");

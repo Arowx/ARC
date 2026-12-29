@@ -114,6 +114,10 @@ static void sp_put_bit(op_ec *e, int val, unsigned logp) { (void)e; (void)val; (
 #if !defined(ARC_NO_NET)
 #include "arc_net.c"
 #include "arc_rollback.c"
+#if !defined(ARC_NO_MIC) && !defined(ARC_NO_OPUS)
+#include "arc_seal.c"       /* 0.10.87 */
+#endif
+#include "arc_voicechat.c"
 #endif
 #if defined(ARC__LEFT_OUT)
 #include "arc_lean.c"   /* 0.10.75 stand-ins for what is left out */

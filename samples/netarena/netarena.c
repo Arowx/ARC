@@ -10,6 +10,7 @@
      host:    build/netarena_headless --headless --cmd "net host 47950; net wait players 2; net start; bot 1; net wait tick 600; ..."
      join:    build/netarena_headless --headless --cmd "net join localhost:47950; bot 2; ..."
      window:  build/netarena: the lobby (host / LAN games / join); keys A/D or LEFT/RIGHT turn, W/UP thrust, SPACE fire;
+              V (held) talks to everyone in the room (0.10.87; the first press opens the microphone);
               O in the lobby plays offline against a simple computer ship.
    Agent commands: bot N (this machine's ship plays itself, style N) | bot off | cheat P (changes ship P on this machine
    only: a desync on purpose) | offline (a match against the computer, no network). */
@@ -221,7 +222,13 @@ static void init(void) {
     arc_var("turn", &v_turn, v_turn); arc_var("accel", &v_accel, v_accel);
     if (arc_arg_flag("offline")) command("offline", 0, NULL);
 }
+static void voice(void) {                 /* 0.10.87 push to talk: this machine only, outside the rules */
+    if (arc_net_resimulating()) return;
+    if (arc_key_pressed(ARC_KEY_V) && (arc_net_voice_state() == ARC_VOICE_OFF || arc_net_voice_state() == ARC_VOICE_DENIED)) arc_net_voice_open();
+    arc_net_voice_talk(arc_key_down(ARC_KEY_V) ? 0xFFFF : 0);
+}
 static void tick(void) {
+    voice();
     if (!S.started) {
         if (!arc_headless() && !P.lobby_done) {
             int r = arc_net_lobby(NULL);
@@ -256,6 +263,7 @@ static void draw(float alpha) {
     float k = arc_dpi_scale();
     if (S.started) {
         for (int i = 0; i < S.players; i++) arc_draw_textf(10 * k + (float)(i % 4) * 230 * k, (float)arc_height() - (30 + 20 * (float)(i / 4)) * k, 2 * k, ship_col[i], "P%d %d  hp %d", i + 1, S.s[i].score, S.s[i].hp);
+        for (int i = 0; i < S.players; i++) if (i == arc_net_local_player() ? arc_net_voice_talking() : arc_net_voice_heard(i)) arc_draw_text(10 * k + (float)(i % 4) * 230 * k, (float)arc_height() - (44 + 20 * (float)(i / 4)) * k, 1.5f * k, 0xFFE070, "TALKING");
         int w = arc_net_waiting_for();
         if (w >= 0) arc_draw_text((float)arc_width() * 0.5f - 160 * k, 40 * k, 2.5f * k, 0xFFE070, arc_fmt("Waiting for player %d...", w + 1));
     }

@@ -82,7 +82,7 @@ build `wss://` (or `ws://` when the page itself is plain http, such as a local t
 **Why desktop builds speak plain ws://.** TLS on desktop would need OpenSSL (an external library, not allowed in ARC) or
 the operating system's TLS (Windows SChannel through SSPI, macOS Secure Transport): a few hundred lines of fiddly,
 platform-specific code with certificate checks to get right, and nothing on Linux without a library. The commands are a
-game's moves, not secrets, so ARC 0.8.5 sends desktop traffic in the clear to the relay's own port (47880): open that
+game's moves, not secrets (voice is sealed by the players themselves: see "Voice"), so ARC 0.8.5 sends desktop traffic in the clear to the relay's own port (47880): open that
 port in the firewall next to the proxy's 443. If a desktop build must go through TLS one day, SChannel is the way on
 Windows; until then a desktop player behind a proxy that only allows 443 cannot connect.
 
@@ -239,6 +239,27 @@ can't: see below):
   players, a dropped player and a dropped hub; 0.10.43 also players without UDP (`--net-no-udp`: a desktop build that does
   as a browser does) hosting, joining, dropped and with a link that hangs, an older relay, and with `--web` the web build in
   headless Chromium (`--client-exe "wine .../netarena_headless.exe"` for Windows players).
+
+## Voice (0.10.87)
+
+`arc_net_voice_*`: players of a room talk to each other, in the lobby and in a match. **Update the relay to 0.10.87 for it** (games already sent out keep
+working with the new one; `NET_PROTO` is unchanged). On an older relay, or with `--no-voice`, a game sees `ARC_VOICE_UNSUPPORTED` and plays as before.
+
+- **Who hears whom:** a talker sends each packet once, with a mask, and the relay copies it to those players. The others get nothing, so they can't tell that
+  anybody talks. Voice never takes a direct path, for the same reason.
+- **Privacy:** voice is encrypted between the players (keys agreed with X25519, packets sealed with ChaCha20-Poly1305), on desktop and in browsers. Someone on
+  the network between them, or reading what passes the relay, gets packets of equal size and can see who talks to whom and when, but not what is said. The
+  relay keeps and logs nothing but a count. What this does not stop: a relay changed on purpose to take part in the key exchange in the players' place.
+  Players trust whoever runs the relay that far, and every player in the mask, who could record what they hear. New keys for every room.
+- **Paths:** UDP while a match runs and the player has it (`NCORE_UDP_VOICE`, `NCORE_UDP_VFROM`, the same port), else the room's link (`M_VOICE`). Keys always go
+  over the link (`M_VKEY`).
+- **The match comes first:** on a link, voice waits behind everything else, at most 16 packets and 0.3 s, and is dropped after that.
+- **Load:** one talker costs about 43 kbit/s for each listener (32 of them speech). Three people talking at once in a room of 16: 45 copies, about 1.9 Mbit/s out.
+- **Limits:** 40 packets a second a talker (25 are needed), and 200 copies a second for each seat of the room, so about eight people at once in a full one.
+  What is past that is dropped; on a link it counts as ordinary messages too, so a flood is cut off.
+- **Delay:** 40 ms to fill a packet, about 50 ms or more of buffer at the listener (it grows with the network's unevenness, to 260 ms), the network, and the sound
+  devices of both.
+- **Testing:** `python3 tests/voice_test.py [--web]`. By hand: `--voice-mic tone:440` on each player, `net voice open`, `net voice 0b110`, `dump`.
 
 ## As a Cloudflare Worker with a Durable Object (not implemented)
 

@@ -4,7 +4,7 @@
  * plays back or ticks run again the device is never opened. */
 #define MIC_CAP 48000                    /* a second waits for the game; older sound is dropped */
 static struct {
-    int state; bool open, fake; int16_t ring[MIC_CAP]; volatile unsigned w; unsigned r; volatile float level;
+    int state; bool open, fake; int16_t ring[MIC_CAP]; volatile unsigned w; unsigned r; volatile float level, gain;
     double t; float last, lo, hp; double phase, due; float hz; int16_t *pcm; int frames, rate; double at;   /* the platform's side; the pretend one */
 } MIC;
 
@@ -13,7 +13,7 @@ void arc__mic_push(const float *x, int n, int rate) {
     double step = (double)rate / 48000; unsigned w = MIC.w; float sum = 0; int made = 0;
     for (int i = 0; i < n; i++) {
         float v = x[i]; if (!(v > -4 && v < 4)) v = 0;
-        MIC.lo += (v - MIC.lo) * 440.0f / (float)rate; v -= MIC.lo;                /* (below about 70 Hz: hum, bumps, a crooked zero) */
+        MIC.lo += (v - MIC.lo) * 440.0f / (float)rate; v = (v - MIC.lo) * (1 + MIC.gain);   /* (below about 70 Hz: hum, bumps, a crooked zero) */
         for (; MIC.t < 1; MIC.t += step) {
             float s = arc_clampf(MIC.last + (v - MIC.last) * (float)MIC.t, -1, 1); sum += s * s; made++;
             MIC.ring[w++ % MIC_CAP] = (int16_t)(s * 32767);
@@ -50,6 +50,7 @@ arc_mic_state arc_mic_status(void) {
     if (MIC.open && !MIC.fake) { MIC.state = arc__plat_mic(-1); if (MIC.state > ARC_MIC_READY) { arc__plat_mic(0); MIC.open = false; MIC.level = 0; } }
     return (arc_mic_state)MIC.state;
 }
+void  arc_mic_set_gain(float gain) { MIC.gain = arc_clampf(gain, 0, 16) - 1; }   /* (kept less 1: a cleared struct is 1) */
 float arc_mic_level(void) { return MIC.open ? MIC.level : 0; }
 int arc_mic_read(int16_t *pcm, int max) {
     unsigned w = MIC.w; ARC__BARRIER();

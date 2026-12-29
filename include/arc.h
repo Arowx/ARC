@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.86"
-#define ARC_VERSION_NUM 1086  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.87"
+#define ARC_VERSION_NUM 1087  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_NET_VOICE      1087  /* arc_net_voice_*: live voice between the players of an online room */
 #define ARC_HAS_MIC            1086  /* arc_mic_*: the player's microphone; arc_speech_*: speech packed small and back */
 #define ARC_HAS_FAUNA_CREEP    1085  /* arc_fauna_scare with a negative radius: times what each kind allows */
 #define ARC_HAS_ANIMAL_MODELS  1084  /* arc_animal_models, arc_animal_model, arc_draw_animal: your own animal models, moved by ARC */
@@ -2340,6 +2341,7 @@ ARC_API bool          arc_mic_open(void);                          /* false: not
 ARC_API void          arc_mic_close(void);                         /* lets go of the device */
 ARC_API arc_mic_state arc_mic_status(void);
 ARC_API float         arc_mic_level(void);                         /* 0..1, for a meter: speech is about 0.5 to 0.9 */
+ARC_API void          arc_mic_set_gain(float gain);                /* 1 as it comes; up to 16 for a quiet one, from the options (0.10.87) */
 ARC_API int           arc_mic_read(int16_t *pcm, int max);         /* what it heard since the last read (at most the last second); returns samples */
 /* Speech packed small (0.10.86): 20 ms (960 samples, mono, 48 kHz) at a time into kbps * 2.5 bytes, always as many: 32 kbit/s is 80 bytes, clear speech;
    16 is still easy to follow. The frames are Opus (CELT, up to 12 kHz). One arc_speech for each talker and each direction; frames go in order, a lost
@@ -4505,6 +4507,26 @@ ARC_API bool  arc_net_key_down(int player, arc_key k);
 ARC_API bool  arc_net_key_pressed(int player, arc_key k);   /* down this tick, not the tick before */
 ARC_API float arc_net_axis(int player, arc_axis a);          /* -1..1 (0..1 triggers), in 1/127 steps */
 ARC_API bool  arc_net_resimulating(void);           /* re-running ticks after a correction: no side effects outside the state */
+/* Live voice between the players of an online room (0.10.87), in the lobby and in a match, up to 16 players on Windows, Linux and the web mixed. Beside
+   the session, never in it: no command, input, state or hash has anything of it, and a room where nobody opens a microphone sends nothing. The relay
+   (0.10.87 or later) copies a packet to the players in the mask and to nobody else; it is sealed by the talker for the others (X25519,
+   ChaCha20-Poly1305), so the relay and the lines carry what they can't read. The match goes first: voice waits behind it and is dropped rather than late.
+     open the microphone from a key or click once the player wants it; then each tick
+         arc_net_voice_talk(arc_key_down(ARC_KEY_V) ? who_hears_me : 0);        (bits: 1 << player; from outside the rules, not while resimulating)
+     hearing others needs no microphone and no call. It plays on ARC_BUS_VOICE (arc_set_bus_volume, arc_bus_duck).
+   Uses arc_mic_* itself: don't read the microphone at the same time. On desktop there is no echo removal: headphones, or push to talk.
+   Tests: --voice-mic tone:440, `net voice open`, `net voice MASK`, and net.voice in a dump. */
+typedef enum { ARC_VOICE_OFF = 0, ARC_VOICE_ASKING, ARC_VOICE_READY, ARC_VOICE_DENIED, ARC_VOICE_NO_MIC, ARC_VOICE_UNSUPPORTED } arc_voice_state;   /* UNSUPPORTED: also an older relay, or a session on the LAN */
+ARC_API bool  arc_net_voice_open(void);              /* this machine's microphone; false: see arc_net_voice_state */
+ARC_API void  arc_net_voice_close(void);             /* lets go of the device */
+ARC_API arc_voice_state arc_net_voice_state(void);
+ARC_API float arc_net_voice_level(void);             /* 0..1, for a meter in the options (arc_mic_set_gain for a quiet microphone) */
+ARC_API void  arc_net_voice_talk(uint32_t to_mask);  /* each tick: who hears me now; 0 = nobody. Not called for half a second: nobody */
+ARC_API bool  arc_net_voice_talking(void);           /* this machine's voice is going out now */
+ARC_API bool  arc_net_voice_heard(int player);       /* theirs is playing here now: for a "talking" mark */
+ARC_API void  arc_net_voice_set(int player, float volume, float pan);   /* defaults 1, 0 in every new room: volume 0..4, pan -1..1; any time, glides */
+ARC_API void  arc_net_voice_mute(int player, bool mute);                /* on this machine only, until the room is left */
+ARC_API bool  arc_net_voice_muted(int player);
 ARC_API void  arc_net_set_input_delay(int ticks);   /* 0..10, this machine, at any time (also `net delay N`) */
 ARC_API int   arc_net_input_delay(void);
 ARC_API int   arc_net_waiting_for(void);            /* the player the match waits for (-1 = running) */

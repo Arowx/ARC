@@ -366,6 +366,30 @@ ARC_API bool arc_net_key_down(int player, arc_key k);
 ARC_API bool arc_net_key_pressed(int player, arc_key k);    // down this tick, not the tick before
 ARC_API float arc_net_axis(int player, arc_axis a);    // -1..1 (0..1 triggers), in 1/127 steps
 ARC_API bool arc_net_resimulating(void);    // re-running ticks after a correction: no side effects outside the state
+```
+
+Live voice between the players of an online room (0.10.87), in the lobby and in a match, up to 16 players on Windows, Linux and the web mixed. Beside
+   the session, never in it: no command, input, state or hash has anything of it, and a room where nobody opens a microphone sends nothing. The relay
+   (0.10.87 or later) copies a packet to the players in the mask and to nobody else; it is sealed by the talker for the others (X25519,
+   ChaCha20-Poly1305), so the relay and the lines carry what they can't read. The match goes first: voice waits behind it and is dropped rather than late.
+     open the microphone from a key or click once the player wants it; then each tick
+         arc_net_voice_talk(arc_key_down(ARC_KEY_V) ? who_hears_me : 0);        (bits: 1 << player; from outside the rules, not while resimulating)
+     hearing others needs no microphone and no call. It plays on ARC_BUS_VOICE (arc_set_bus_volume, arc_bus_duck).
+   Uses arc_mic_* itself: don't read the microphone at the same time. On desktop there is no echo removal: headphones, or push to talk.
+   Tests: --voice-mic tone:440, `net voice open`, `net voice MASK`, and net.voice in a dump.
+
+```c
+typedef enum { ARC_VOICE_OFF = 0, ARC_VOICE_ASKING, ARC_VOICE_READY, ARC_VOICE_DENIED, ARC_VOICE_NO_MIC, ARC_VOICE_UNSUPPORTED } arc_voice_state;    // UNSUPPORTED: also an older relay, or a session on the LAN
+ARC_API bool arc_net_voice_open(void);    // this machine's microphone; false: see arc_net_voice_state
+ARC_API void arc_net_voice_close(void);    // lets go of the device
+ARC_API arc_voice_state arc_net_voice_state(void);
+ARC_API float arc_net_voice_level(void);    // 0..1, for a meter in the options (arc_mic_set_gain for a quiet microphone)
+ARC_API void arc_net_voice_talk(uint32_t to_mask);    // each tick: who hears me now; 0 = nobody. Not called for half a second: nobody
+ARC_API bool arc_net_voice_talking(void);    // this machine's voice is going out now
+ARC_API bool arc_net_voice_heard(int player);    // theirs is playing here now: for a "talking" mark
+ARC_API void arc_net_voice_set(int player, float volume, float pan);    // defaults 1, 0 in every new room: volume 0..4, pan -1..1; any time, glides
+ARC_API void arc_net_voice_mute(int player, bool mute);    // on this machine only, until the room is left
+ARC_API bool arc_net_voice_muted(int player);
 ARC_API void arc_net_set_input_delay(int ticks);    // 0..10, this machine, at any time (also `net delay N`)
 ARC_API int arc_net_input_delay(void);
 ARC_API int arc_net_waiting_for(void);    // the player the match waits for (-1 = running)

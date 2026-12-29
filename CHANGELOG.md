@@ -2,6 +2,17 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.87 — 29 Dec 2026: live voice between players (voice chat, part 2 of 2)
+
+- **`arc_net_voice_*`** (#87): the players of an online room talk, up to 16, Windows, Linux and web mixed, in the lobby and in a match. The game says each tick who
+  hears this player; nobody else gets a packet. Volume, left / right and mute for each player, a "talking" mark, `ARC_BUS_VOICE`. **Needs a 0.10.87 relay**;
+  an older one says unsupported and the match plays on. Games already sent out work with the new relay.
+- Voice is encrypted between the players: the relay copies packets it can't read. `docs/RELAY.md`, "Voice".
+- The match goes first: voice waits behind it, and is dropped rather than late. Lost packets are filled in, the buffer fits itself to the network.
+- Outside the game: not in the commands, inputs, recordings, state or hashes. A room where nobody opens a microphone has the traffic it had.
+- `arc_mic_set_gain` for quiet microphones. `--real-time` (headless by the clock), `--audio-out FILE.wav` (what `--audio-sim` mixes), relay option `--no-voice`.
+- Sample `netarena`: hold V to talk. Tests: `tests/voice_test.py`, `--web` with the browser's fake microphone.
+
 ## 0.10.86 — 29 Dec 2026: the microphone and speech (voice chat, part 1 of 2)
 
 - **`arc_mic_*`**: the player's microphone on Windows (waveIn), Linux (ALSA) and the web (getUserMedia, with the browser's echo and noise removal), as mono

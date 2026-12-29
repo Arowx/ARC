@@ -233,6 +233,7 @@ static void rb_ws_flush(net_rb *rb, bool last) {
         if (last) conn_queue_now(c); else conn_queue(c);
         rb->wsq[p].n = 0; rb->wsq[p].sent++; any = true;
     }
+    if (any && !last) vc_along(c);                        /* 0.10.87: voice that waits, in the same packet */
     if (any) conn_pump(c);                                /* (a broken link is noticed by client_frame) */
 }
 /* one that came in on the link (M_DGRAM) */
@@ -283,6 +284,7 @@ static void rb_aru(net_rb *rb, const uint8_t *d, int n, uint32_t ip, int port) {
     if (!rb->online || n < NCORE_UDP_HDR + 1 || d[3] != NCORE_UDP_VER || !rb_aru_mine(d)) return;
     int type = d[4]; const uint8_t *q = d + NCORE_UDP_HDR; int qn = n - NCORE_UDP_HDR; double now = net_now();
     if (type == NCORE_UDP_FROM && ip == rb->relay_ip && port == rb->relay_port) { rb_receive(rb, q + 1, qn - 1, ip, port); return; }
+    if (type == NCORE_UDP_VFROM && ip == rb->relay_ip && port == rb->relay_port) { vc_receive(q[0], q + 1, qn - 1); return; }   /* 0.10.87 */
     if (type == NCORE_UDP_PEERS && ip == rb->relay_ip && port == rb->relay_port) {
         int cnt = q[0]; rb->peers_heard = true;
         for (int i = 0; i < cnt && 1 + i * 7 + 7 <= qn; i++) {

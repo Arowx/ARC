@@ -1495,7 +1495,7 @@ static cmd_queue g_cmds;
 static bool g_stdin_mode;
 void arc__audio_init(int rate); void arc__audio_mix(float *out, int frames);   /* 0.10.13 --audio-sim */
 extern bool arc__audio_test_mode;
-static bool g_audio_sim; static double g_audio_sim_acc;
+static bool g_audio_sim, g_sim_clock; static double g_audio_sim_acc;
 static uint64_t g_wait_until;            /* script is paused until this tick */
 /* 0.10.10: a window build with --stdin reading a pipe (tools/arc_mcp.py) never blocks on it: the window keeps drawing
    and answering the OS while ARC waits for a command, and ticks run only when asked (step / wait, or `live run`) */
@@ -2886,11 +2886,19 @@ int arc__startup(int argc, char **argv, const arc__platform *plat) {
 /* one tick of game logic (input is already in g_cur) */
 /* 0.10.13 --audio-sim: a headless run mixes its sound into nothing, one tick's worth a tick, so music positions,
    voices and loop sections advance exactly as when playing (tests of music; otherwise headless runs have no mixer) */
-static void audio_sim_tick(void) {
+static void audio_out(const float *x, int n) {   /* 0.10.87 --audio-out FILE.wav: what --audio-sim mixes, to listen to or measure */
+    static FILE *f; static bool asked; static uint32_t bytes;
+    if (!asked) { asked = true; const char *p = arc_arg_value("audio-out"); if (p) f = fopen(p, "wb"); if (f) for (int i = 0; i < 44; i++) fputc(0, f); }
+    if (!f) return;
+    for (int i = 0; i < n * 2; i++) { int v = (int)(x[i] * 32767.0f); fputc(v & 255, f); fputc((v >> 8) & 255, f); }
+    bytes += (uint32_t)n * 4; uint32_t h[11] = { 0x46464952u, bytes + 36, 0x45564157u, 0x20746D66u, 16, 1 | 2u << 16, 44100, 176400, 4 | 16u << 16, 0x61746164u, bytes };
+    long at = ftell(f); fseek(f, 0, SEEK_SET); fwrite(h, 1, 44, f); fseek(f, at, SEEK_SET); fflush(f);
+}
+static void audio_sim_tick(double dt) {
     static float scratch[2 * 4096];
-    g_audio_sim_acc += 44100.0 / (double)(G.tick_hz > 0 ? G.tick_hz : 60);
+    g_audio_sim_acc += 44100.0 * dt;
     int n = (int)g_audio_sim_acc; g_audio_sim_acc -= n;
-    while (n > 0) { int k = n < 4096 ? n : 4096; arc__audio_mix(scratch, k); n -= k; }
+    while (n > 0) { int k = n < 4096 ? n : 4096; arc__audio_mix(scratch, k); audio_out(scratch, k); n -= k; }
 }
 static void sim_tick_body(bool imm) {
     if (imm) arc__frame_alpha = 1.0f;
@@ -2905,8 +2913,7 @@ static void sim_tick_body(bool imm) {
     bool hold = arc__editor_tick();                  /* 0.7.2: an open editor pauses the game (and takes the input first) */
     arc__ui_fit_before_tick();    /* 0.10.1: `ui_fit` sizes */
     if (G.app.tick && !hold) { arc__phase = ARC__PHASE_TICK; G.app.tick(); arc__phase = 0; }
-    if (g_audio_sim && !g_resim) audio_sim_tick();   /* 0.10.13 */
-    if (!g_resim) arc__mic_tick(G.dt);               /* 0.10.86 --voice-mic */
+    if (!g_resim && !g_sim_clock) { if (g_audio_sim) audio_sim_tick(1.0 / (double)(G.tick_hz > 0 ? G.tick_hz : 60)); arc__mic_tick(G.dt); }   /* 0.10.13; 0.10.86 --voice-mic */
     arc__viewport_close();   /* 0.10.2: one left open */
     if (!hold) arc__rig_tick();   /* 0.10.0: the `cam rig` override moves with the ticks */
     arc__ui_fit_after_tick();     /* 0.10.1 */
@@ -2957,7 +2964,10 @@ bool arc__frame(void) {
 
     tl_frame();                                     /* 0.7.2: the timeline's keys and mouse (desktop) */
     int ticks_to_run;
-    bool rb_paced = arc__rb_mode() == 1;            /* 0.8.1: a live rollback match runs on the clock, headless too */
+    static int by_clock = -1; if (by_clock < 0) by_clock = arc_arg_flag("real-time");   /* 0.10.87 --real-time: headless ticks by the clock, for what other programs and the network have a part in */
+    bool rb_paced = arc__rb_mode() == 1 || (by_clock && G.headless);            /* 0.8.1: a live rollback match runs on the clock, headless too */
+    g_sim_clock = rb_paced && real_dt < 1;           /* 0.10.87: the pretend sound devices go by the clock then, as real ones do (a match that waits does not hold them up) */
+    if (g_sim_clock) { if (g_audio_sim) audio_sim_tick(real_dt); arc__mic_tick((float)real_dt); }
     bool tl_hold = (TL.on && TL.paused && !G.headless && !g_stdin_mode && !rb_paced) || arc__con_hold();   /* (0.10.57: or the console is open) */
     if (g_live && !rb_paced) {                      /* 0.10.10: a window driven through a pipe: draw always, tick when asked */
         agent_before_tick();
@@ -3032,7 +3042,7 @@ bool arc__frame(void) {
         }
     }
     if (ticks_to_run > 0) rumble_send(now, true, false);
-    if (rb_paced && G.headless && arc__rb_mode() == 1) {   /* nothing drawn or presented: wait for the next tick instead of spinning */
+    if (rb_paced && G.headless) {   /* nothing drawn or presented: wait for the next tick instead of spinning */
         double wait = (double)G.dt - G.acc;
         if (wait > 0.0005) G.plat->sleep(wait < 0.002 ? wait : 0.002);
     }
