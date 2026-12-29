@@ -202,6 +202,11 @@ def plan(workers):
     script('MCP server', ['tests/mcp_test.py', os.path.join(B, 'target_headless' + X)], L('target'))
     script('agent tools', ['tests/agent_tools_test.py', '--exe', os.path.join(B, 'board_headless' + X)], L('board'), 60, prebuilt)
     lean = os.path.join(OBJ, 'lean_engine' + O)   # 0.10.75: ARC with all but the renderer left out still builds (warnings show) and runs
+    mingw = None if WIN else shutil.which('x86_64-w64-mingw32-gcc')
+    if mingw:   # the tests' own code as Windows sees it (its headers are not where Linux has them)
+        def windows(j):
+            for s in ('test_core', 'test_post'): j.run([mingw, '-std=c11', '-O0', '-Wall', '-Wextra', '-Wno-misleading-indentation', '-Werror', '-Iinclude', '-DARC_HEADLESS_ONLY', '-c', f'tests/{s}.c', '-o', f'{B}/{s}_win.o'])
+        job('compile for Windows', windows, cost=60)
     job('lean engine', compile_c('src/arc.c', lean, *['-DARC_NO_' + p for p in ('AGENT', 'NET', 'EDITOR', 'OPUS', 'MP3')]), cost=600)
     job('compile lean_hello', compile_c('samples/hello/hello.c', os.path.join(OBJ, 'lean_hello' + O)))
     def lean_link(j):

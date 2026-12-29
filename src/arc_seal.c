@@ -1,6 +1,7 @@
 /* ARC 0.10.87 sealing for voice chat: X25519 (RFC 7748) to agree on a key, ChaCha20-Poly1305 (RFC 8439) to seal with it. Small and plain rather than
  * fast (a key agreement takes well under a millisecond, a voice packet a few microseconds); no secret-dependent branches or table look-ups.
  * tests/test_v1087_voice.c checks it against the RFCs' own examples. */
+#if !defined(ARC__SEAL_ONLY)   /* (the self-test includes this file by itself, without the system's headers) */
 #if defined(__EMSCRIPTEN__)
 int getentropy(void *, size_t);   /* (unistd.h hides it from strict C11) */
 #endif
@@ -15,6 +16,7 @@ static bool sl_random(void *out, size_t n) {   /* the system's own randomness; f
     bool ok = fread(out, 1, n, f) == n; fclose(f); return ok;
 #endif
 }
+#endif
 static uint32_t sl_le32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 static void sl_put32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i)); }
 
