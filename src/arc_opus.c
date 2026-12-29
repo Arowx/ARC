@@ -35,7 +35,7 @@ static int op_imax(int a, int b) { return a > b ? a : b; }
 static int op_ilog(uint32_t v) { int r = 0; while (v) { r++; v >>= 1; } return r; }
 
 /* ---- range decoder (celt/entdec.c, entcode.c) ---- */
-typedef struct { const uint8_t *buf; uint32_t storage, end_offs, end_window, offs, rng, val, ext; int nend_bits, nbits_total, rem, error; } op_ec;
+typedef struct { const uint8_t *buf; uint32_t storage, end_offs, end_window, offs, rng, val, ext; int nend_bits, nbits_total, rem, error; uint8_t *out; int keep_prev, keep_max; } op_ec;   /* out: not NULL while encoding (arc_speech.c) */
 static int op_byte(op_ec *d) { return d->offs < d->storage ? d->buf[d->offs++] : 0; }
 static int op_byte_end(op_ec *d) { return d->end_offs < d->storage ? d->buf[d->storage - ++d->end_offs] : 0; }
 static void op_norm(op_ec *d) {
@@ -47,7 +47,7 @@ static void op_norm(op_ec *d) {
     }
 }
 static void op_ec_init(op_ec *d, const uint8_t *buf, uint32_t n) {
-    d->buf = buf; d->storage = n; d->end_offs = 0; d->end_window = 0; d->nend_bits = 0;
+    d->out = NULL; d->buf = buf; d->storage = n; d->end_offs = 0; d->end_window = 0; d->nend_bits = 0;
     d->nbits_total = 32 + 1 - ((32 - 7) / 8) * 8; d->offs = 0; d->rng = 1u << 7;
     d->rem = op_byte(d); d->val = d->rng - 1 - (uint32_t)(d->rem >> 1); d->error = 0;
     op_norm(d);
@@ -545,6 +545,7 @@ static void op_energy_finalise(int start, int end, float *oldE, const int *fine_
 }
 
 /* ---- bit allocation (celt/rate.c) ---- */
+static void sp_put_bit(op_ec *e, int val, unsigned logp);   /* arc_speech.c */
 static const uint8_t op_log2_frac[24] = { 0, 8, 13, 16, 19, 21, 23, 24, 26, 27, 28, 29, 30, 31, 32, 32, 33, 34, 34, 35, 36, 36, 37, 37 };
 static int op_interp_bits2pulses(int start, int end, int skip_start, const int *bits1, const int *bits2, const int *thresh, const int *cap, int32_t total, int32_t *_balance,
                                  int skip_rsv, int *intensity, int intensity_rsv, int *dual_stereo, int dual_stereo_rsv, int *bits, int *ebits, int *fine_priority, int C, int LM, op_ec *ec) {
@@ -575,7 +576,10 @@ static int op_interp_bits2pulses(int start, int end, int skip_start, const int *
         band_width = op_E(codedBands) - op_E(j);
         band_bits = (int)(bits[j] + percoeff * band_width + rem);
         if (band_bits >= op_imax(thresh[j], alloc_floor + (1 << OP_BITRES))) {
-            if (op_bit_logp(ec, 1)) break;
+            if (ec->out) {   /* the encoder's choice: is this band worth its bits? */
+                int keep = codedBands <= start + 2 || (band_bits > ((j < ec->keep_prev ? 7 : 9) * band_width << LM << OP_BITRES) >> 4 && j <= ec->keep_max);
+                sp_put_bit(ec, keep, 1); if (keep) break;
+            } else if (op_bit_logp(ec, 1)) break;
             psum += 1 << OP_BITRES; band_bits -= 1 << OP_BITRES;
         }
         psum -= bits[j] + intensity_rsv;

@@ -766,6 +766,7 @@ const char *arc_app_dir(void) {
     return dir;
 }
 
+int arc__plat_mic(int want) { return G.plat && G.plat->mic ? G.plat->mic(want) : ARC_MIC_UNSUPPORTED; }   /* 0.10.86 */
 double arc__plat_time(void) { return G.plat ? G.plat->time() : 0.0; }
 
 void arc_log(const char *fmt, ...) {
@@ -1678,6 +1679,7 @@ static void write_dump(arc_json *j) {
     }
     arc__editor_dump_json(j);                       /* 0.7.2: only once a game has begun an editor */
     arc__net_dump_json(j);                          /* 0.8: only once the net layer is used */
+    arc__mic_dump(j);                               /* 0.10.86: only once opened */
     arc__brain_dump_json(j); arc__senses_dump_json(j);   /* 0.10.0: only once watched */
     if (G.app.dump) { arc_json_obj_k(j, "game"); G.app.dump(j); arc_json_end(j); }
     arc_json_end(j);
@@ -2904,6 +2906,7 @@ static void sim_tick_body(bool imm) {
     arc__ui_fit_before_tick();    /* 0.10.1: `ui_fit` sizes */
     if (G.app.tick && !hold) { arc__phase = ARC__PHASE_TICK; G.app.tick(); arc__phase = 0; }
     if (g_audio_sim && !g_resim) audio_sim_tick();   /* 0.10.13 */
+    if (!g_resim) arc__mic_tick(G.dt);               /* 0.10.86 --voice-mic */
     arc__viewport_close();   /* 0.10.2: one left open */
     if (!hold) arc__rig_tick();   /* 0.10.0: the `cam rig` override moves with the ticks */
     arc__ui_fit_after_tick();     /* 0.10.1 */
@@ -3070,7 +3073,7 @@ void arc__shutdown(void) {
     if (v) do_dump(v);
     session_end();
     rec_close();
-    arc__net_shutdown();
+    arc__net_shutdown(); arc__mic_shutdown();
     rumble_send(0, false, true);                    /* 0.10.55: no pad is left shaking */
     if (G.app.shutdown) G.app.shutdown();
     arc__load_shutdown();
@@ -3149,4 +3152,4 @@ static bool hl_init(const arc_app *app, int w, int h) { (void)app; return arc__g
 static void hl_poll(void) {}
 static void hl_present(void) {}
 static void hl_shutdown(void) {}
-const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+const arc__platform arc__platform_headless = { "headless", hl_init, hl_poll, hl_present, hl_shutdown, hl_time, hl_sleep, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };

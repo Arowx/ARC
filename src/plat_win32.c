@@ -420,8 +420,44 @@ static bool w_open_url(const char *url) {
     if (!go || !MultiByteToWideChar(CP_UTF8, 0, url, -1, w, 2048)) return false;
     return (INT_PTR)go(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL) > 32;
 }
+/* ---- 0.10.86 the microphone: waveIn on its own thread (opening can take a while, and Windows may ask) ---- */
+#if defined(ARC_NO_MIC)
+#define w_mic NULL
+#else
+static struct { HANDLE thread, ev; volatile LONG run, state; } MI;
+static DWORD WINAPI mic_thread(LPVOID p) {
+    enum { N = 480, BUFS = 8 }; HWAVEIN dev = NULL; WAVEHDR hdr[BUFS]; int16_t buf[BUFS][N]; float x[N]; (void)p;
+    WAVEFORMATEX wf = { WAVE_FORMAT_PCM, 1, 48000, 96000, 2, 16, 0 };
+    MMRESULT r = waveInGetNumDevs() ? waveInOpen(&dev, WAVE_MAPPER, &wf, (DWORD_PTR)MI.ev, 0, CALLBACK_EVENT) : MMSYSERR_NODRIVER;
+    if (r != MMSYSERR_NOERROR) {
+        bool none = r == MMSYSERR_NODRIVER || r == MMSYSERR_BADDEVICEID;
+        printf(none ? "ARC log no microphone found\n" : "ARC log the microphone does not open (error %d): another program may hold it, or Windows Settings > Privacy > Microphone refuses it\n", (int)r);
+        InterlockedExchange(&MI.state, none ? ARC_MIC_NONE : ARC_MIC_DENIED); return 0;
+    }
+    memset(hdr, 0, sizeof hdr);
+    for (int i = 0; i < BUFS; i++) { hdr[i].lpData = (LPSTR)buf[i]; hdr[i].dwBufferLength = sizeof buf[i]; waveInPrepareHeader(dev, &hdr[i], sizeof hdr[i]); waveInAddBuffer(dev, &hdr[i], sizeof hdr[i]); }
+    waveInStart(dev); InterlockedExchange(&MI.state, ARC_MIC_READY);
+    for (int at = 0; MI.run; ) {   /* buffers come back in the order they went */
+        if (!(hdr[at].dwFlags & WHDR_DONE)) { WaitForSingleObject(MI.ev, 50); continue; }
+        int n = (int)(hdr[at].dwBytesRecorded / 2); for (int k = 0; k < n; k++) x[k] = (float)buf[at][k] / 32768.0f;
+        arc__mic_push(x, n, 48000); hdr[at].dwBytesRecorded = 0;
+        if (waveInAddBuffer(dev, &hdr[at], sizeof hdr[at]) != MMSYSERR_NOERROR) { InterlockedExchange(&MI.state, ARC_MIC_NONE); break; }   /* pulled out */
+        at = (at + 1) % BUFS;
+    }
+    waveInReset(dev); for (int i = 0; i < BUFS; i++) waveInUnprepareHeader(dev, &hdr[i], sizeof hdr[i]);
+    waveInClose(dev); return 0;
+}
+static int w_mic(int want) {
+    if (want >= 0 && MI.thread) { MI.run = 0; SetEvent(MI.ev); WaitForSingleObject(MI.thread, 3000); CloseHandle(MI.thread); CloseHandle(MI.ev); MI.thread = MI.ev = NULL; MI.state = ARC_MIC_OFF; }
+    if (want == 1) {
+        MI.ev = CreateEventA(NULL, FALSE, FALSE, NULL); MI.run = 1; MI.state = ARC_MIC_ASKING;
+        MI.thread = CreateThread(NULL, 0, mic_thread, NULL, 0, NULL); if (!MI.thread) { CloseHandle(MI.ev); MI.state = ARC_MIC_NONE; }
+    }
+    return (int)MI.state;
+}
+#endif
 static const arc__platform plat_win32 = { "win32", w_init, w_poll, w_present, w_shutdown, w_time, w_sleep,
-                                          w_set_icon, w_toggle_fullscreen, w_fullscreen, NULL, NULL, NULL, w_mouse_capture, w_mouse_captured, &w_threads, w_key_label, w_mouse_raw, w_set_size, w_display_modes, w_display_current, w_fullscreen_mode, w_set_vsync, w_pad_rumble, w_open_url };
+                                          w_set_icon, w_toggle_fullscreen, w_fullscreen, NULL, NULL, NULL, w_mouse_capture, w_mouse_captured, &w_threads, w_key_label, w_mouse_raw, w_set_size, w_display_modes, w_display_current, w_fullscreen_mode, w_set_vsync, w_pad_rumble, w_open_url, w_mic };
 
 int main(int argc, char **argv) {
     /* make stdout line-buffered so agents see ARC lines immediately even when piped */

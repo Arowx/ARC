@@ -880,6 +880,14 @@ rewinds and replays stay exact. `samples/action/action.c` shows all four togethe
 - **Checking it:** `frame.viewports[*]` lists each view's `rect`, camera and meshes; `arc_screen_ray(arc_mouse())` in
   tick picks through the view under the mouse.
 
+## Microphone and speech (0.10.86)
+
+`arc_mic_open` (from a key or click), `arc_mic_status`, `arc_mic_level`, `arc_mic_read` give the player's microphone as mono 48 kHz; `arc_speech_encode` /
+`arc_speech_decode` pack 960 samples into `kbps * 2.5` bytes and back, a lost frame as NULL. samples/mic uses all of it. Test with a pretend microphone:
+`--voice-mic tone:440` or `--voice-mic FILE.wav` (headless too; add `--audio-sim` to have the sound mixed); `dump` then has `mic.state` and `mic.level`.
+Nothing the microphone hears may reach the game's state: replays, rollback and hashes would differ. A web page in a frame gets the microphone only if the
+frame says `allow="microphone"`, and only over https or on localhost.
+
 ## Feature macros (0.9.8)
 
 `arc.h` defines `ARC_HAS_<GROUP>` for each feature group (value: the `ARC_VERSION_NUM` it arrived in), e.g.

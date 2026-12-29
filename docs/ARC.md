@@ -211,7 +211,7 @@ All of the API is in `include/arc.h`, with comments. The groups:
 | 3D | `arc_set_camera`, `arc_set_day` (sky, sun, moon, stars, clouds and light from the hour), `arc_weather_change/tick/draw` (rain, snow, fog, storms, wet and white ground), `arc_set_wet_snow`, `arc_land_create` (landscapes shaped by water, coloured by height and slope), `arc_terrain_road`, `arc_flora_create/draw` and `arc_plant_make` (grass, flowers, bushes, trees), `arc_set_wind`, `arc_set_light`, `arc_set_linear_light`, `arc_set_environment_map`, `arc_light_grid_create/bake`, `arc_set_light_grid`, `arc_set_real_falloff`, `arc_set_fog`, `arc_set_fog_exp`, `arc_set_haze`, `arc_set_rim`, `arc_draw_mesh(_ex)`, `arc_draw_mesh_tinted`, `arc_draw_mesh_alpha/additive/styled`, `arc_draw_box`, `arc_draw_triangles/tri/quad3` (immediate), `arc_draw_cube/sphere`, `arc_draw_line`, `arc_draw_box_lines`, `arc_draw_grid`, `arc_world_to_screen`, `arc_screen_ray`, `arc_camera_ray`, `arc_camera_to_screen` (no drawing state: use in `tick`) |
 | 2D | `arc_draw_rect`, `arc_draw_rect_lines`, `arc_draw_line2d`, `arc_draw_sprite`, `arc_draw_text(f)`, `arc_draw_text_ex` (aligned, shadow, outline), `arc_text_width/height`, `arc_text_fit_scale` |
 | Output | `arc_screenshot`, `arc_stats` |
-| Audio | `arc_sound_make` (synth), `arc_sound_load` (MP3, QOA, WAV), `arc_play`, `arc_play_ex` (pitch, loop) → `arc_voice` (stop, volume, pan, pitch, low-pass, reverb send), `arc_set_listener` + `arc_play_3d` (positional), `arc_set_reverb`, `arc_set_master_lowpass`, `arc_music_*`, `arc_stream_*` (PCM queues), `arc_set_master_volume`, buses (`arc_set_bus_volume`, `arc_play_bus`, `arc_sound_set_bus`, `arc_audio_save/load_settings`) |
+| Audio | `arc_sound_make` (synth), `arc_sound_load` (MP3, QOA, WAV), `arc_play`, `arc_play_ex` (pitch, loop) → `arc_voice` (stop, volume, pan, pitch, low-pass, reverb send), `arc_set_listener` + `arc_play_3d` (positional), `arc_set_reverb`, `arc_set_master_lowpass`, `arc_music_*`, `arc_stream_*` (PCM queues), `arc_mic_*` (the player's microphone), `arc_speech_*` (speech in 40 to 80 bytes for 20 ms), `arc_set_master_volume`, buses (`arc_set_bus_volume`, `arc_play_bus`, `arc_sound_set_bus`, `arc_audio_save/load_settings`) |
 | Turns / grids | `arc_turns_init/frame/player_ready/spend/next_ai/end_player_phase/set_mode`, `arc_grid_init/get/set/los/path_step/path_length` |
 | Profiling | `ARC_PROF("name") { ... }`, `arc_prof_begin/end` |
 | Files | `arc_file_read`, `arc_file_write`, `arc_file_exists`, `arc_pack_mount` (`.arcpak`) |
@@ -329,7 +329,7 @@ are decoded whole when loaded; music stays compressed in memory and is decoded a
 
 ## Limits and roadmap
 
-As of 0.10.85 ARC does not have:
+As of 0.10.86 ARC does not have:
 
 - macOS, iOS, Android, consoles or VR (Windows, Linux and the web only), and one render backend each: no Vulkan, Metal or D3D12;
 - custom shaders for single sprites, particles, water or terrain (meshes have them, 0.10.52, and the whole screen, 0.10.58);
@@ -343,5 +343,5 @@ As of 0.10.85 ARC does not have:
 - OGG Vorbis (convert with `tools/audio_convert.py`);
 - hot reload on the web (desktop only: assets with `--hot`, code with the `hot` builds);
 - a job system for the game's own code (loading, light grids and shader compiling use threads of ARC's own);
-- matchmaking, voice chat, or client-server netcode for more than 16 players;
+- matchmaking, voice chat over the network (its first half is there: `arc_mic_*`, `arc_speech_*`), or client-server netcode for more than 16 players;
 - a scene editor or visual scripting (there is a tile and level editor).

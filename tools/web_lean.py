@@ -7,17 +7,19 @@ GAME: the game's folder (its .c, .cpp and .h files and assets/), or one source f
 Prints the switches for the compiler on one line (-DARC_NO_NET ...), and what it kept and why on stderr.
 Left out unless the game needs it: the agent and developer tools (commands but set / get / the game's own, dumps, console,
 timeline, captures, sessions), the software renderer (the web never draws with it), networking (arc_net_*), the level editor
-(arc_editor_*), Opus and MP3 (kept if a file or a name in the code ends in .opus / .ogg / .mp3, or sounds come from memory).
+(arc_editor_*), Opus and MP3 (kept if a file or a name in the code ends in .opus / .ogg / .mp3, or sounds come from memory),
+the microphone and the speech codec (arc_mic_*, arc_speech_*).
 A wrong guess about code can't pass unseen: the link then stops and names the function. A sound of a format that was left
 out prints "ARC error this build plays no ...": keep it with --keep (WEB_KEEP in the build scripts).
 """
 import argparse, os, re, sys
 
-PARTS = ('agent', 'soft', 'net', 'editor', 'opus', 'mp3')
+PARTS = ('agent', 'soft', 'net', 'editor', 'opus', 'mp3', 'mic')
 SKIP = {'build', 'dist', 'arc', '.git', 'tests', 'node_modules', 'sessions', 'arc_saves'}
 MEMORY = r'\barc_(?:sound|music)_from_memory\b'
 CODE = {'agent': r'\barc_timeline_\w+', 'net': r'\barc_net_\w+', 'editor': r'\barc_editor_\w+',
-        'opus': r'[\w./%-]*\.(?:opus|ogg)\b|' + MEMORY, 'mp3': r'[\w./%-]*\.mp3\b|' + MEMORY}
+        'opus': r'[\w./%-]*\.(?:opus|ogg)\b|\barc_speech_\w+|' + MEMORY, 'mp3': r'[\w./%-]*\.mp3\b|' + MEMORY,
+        'mic': r'\barc_(?:mic|speech)_\w+'}
 FILES = {'.opus': 'opus', '.ogg': 'opus', '.mp3': 'mp3'}
 
 
