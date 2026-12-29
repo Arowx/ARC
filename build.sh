@@ -47,6 +47,7 @@ case "$target" in
             [ "$target" = web-lean ] && WOPT="$WOPT $(python3 tools/web_lean.py "$game" --keep "$WEB_KEEP")"   # (set -e: stops if it fails)
             PRE=""; [ -d assets ] && PRE="--preload-file assets"
             gdir=$(dirname "$game"); [ -z "$PRE" ] && [ "$gdir" != . ] && [ -d "$gdir/assets" ] && PRE="--preload-file $gdir/assets"   # 0.10.18: a sample's own assets (the demo)
+            case "$PRE:$gdir" in "--preload-file templates/"*) PRE="$PRE@assets" ;; esac   # 0.10.85: a template runs from its own folder
             [ -n "$WEB_CACHE" ] && [ -d assets ] && PRE="$PRE --use-preload-cache"
             if [ -n "$WEB_PACKS" ] && [ -d assets ]; then   # 0.8.6: a small first package + packs next to the page
               python3 tools/web_packs.py assets build/web build/webstage --packs "$WEB_PACKS"

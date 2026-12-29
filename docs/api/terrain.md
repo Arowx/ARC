@@ -220,8 +220,8 @@ ARC_API arc_fauna arc_fauna_create(const arc_fauna_desc *d);
 ARC_API void arc_fauna_destroy(arc_fauna f);
 ARC_API void arc_fauna_tick(arc_fauna f, const arc_water *water);    // water: ducks ride its waves; NULL = still water at water_y
 ARC_API void arc_fauna_scare(arc_fauna f, arc_v3 at, float radius); /* those within radius run or fly from `at`, and take their neighbours along. 0 = as near as each kind lets
-someone come (a deer 20 m, a sheep 9): call it every tick with the player's place; a shot: 60 */
-ARC_API void arc_fauna_draw(arc_fauna f, float alpha);
+someone come (a deer 20 m, a sheep 9): call it every tick with the player's place; a shot: 60.
+0.10.85 negative: so many times that: -0.4 creeping, -1.4 running */ ARC_API void arc_fauna_draw(arc_fauna f, float alpha);
 ARC_API int arc_fauna_count(arc_fauna f);    // with the removed ones: numbers stay the same
 ARC_API bool arc_fauna_animal(arc_fauna f, int i, arc_animal *out);    // false: removed, or no such number
 ARC_API void arc_fauna_remove(arc_fauna f, int i);    // shot, caught, eaten

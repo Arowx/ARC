@@ -306,7 +306,7 @@ static float fa_turn(float yaw, float to, float most) { return arc_wrap_angle(ya
 static void fa_frighten(fa_rec *F, fa_herd *H, fa_one *A, arc_v3 at) { if (A->gone) return; if (A->fear <= 0) A->timer = fa_rr(F, 0.0f, 0.35f); A->fear = fa_rr(F, 3, 5.5f); A->from = at; (void)H; }
 void arc_fauna_scare(arc_fauna f, arc_v3 at, float radius) {
     fa_rec *F = fa_get(f); if (!F) return;
-    for (int i = 0; i < F->nh; i++) { fa_herd *H = &F->h[i]; for (int k = H->first; k < H->first + H->n; k++) { fa_one *A = &F->a[k]; float r = radius > 0 ? radius : FA_KIND[H->g.kind].shy, ex = A->p.x - at.x, ey = A->p.y - at.y, ez = A->p.z - at.z; if (!A->gone && ex * ex + ey * ey + ez * ez < r * r) fa_frighten(F, H, A, at); } }
+    for (int i = 0; i < F->nh; i++) { fa_herd *H = &F->h[i]; for (int k = H->first; k < H->first + H->n; k++) { fa_one *A = &F->a[k]; float r = radius > 0 ? radius : FA_KIND[H->g.kind].shy * (radius < 0 ? -radius : 1), ex = A->p.x - at.x, ey = A->p.y - at.y, ez = A->p.z - at.z; if (!A->gone && ex * ex + ey * ey + ez * ez < r * r) fa_frighten(F, H, A, at); } }
 }
 static void fa_tick_land(fa_rec *F, fa_herd *H, fa_one *A, int self, float dt) {
     arc_animal_kind k = H->g.kind; float walk = FA_KIND[k].walk, run = FA_KIND[k].run, gap = FA_KIND[k].gap, want = 0, wx = 0, wz = 0; arc_v3 push = { 0, 0, 0 }, with = { 0, 0, 0 }; int near_n = 0;

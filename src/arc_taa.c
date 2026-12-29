@@ -8,7 +8,7 @@
    it is off unless --render-all draws every one. */
 typedef struct { uint32_t key; bool shd; float extra[4], fx3, model[16]; } taa_item;   /* a mesh of the last picture */
 typedef struct { uint64_t *h; int *at; taa_item *it; int cap, itcap, n; } taa_set;   /* them, found by a hash of mesh and matrix */
-typedef struct { uint32_t target; int w, h, n; uint64_t used; float vp[16]; taa_set was; uint16_t mark[144]; } taa_view;   /* one surface: 0 the screen, or a target / viewport */
+typedef struct { uint32_t target; int w, h, n; uint64_t used; float vp[16]; taa_set was; uint16_t mark[144]; arc_v3 eye, ahead; float step; } taa_view;   /* one surface: 0 the screen, or a target / viewport */
 static taa_view g_taa[1 + ARC__PSET_MAX];
 /* What moves by itself: a mesh instance that was not in the last picture with the very same matrix (and every posed or shader-moved one),
    or was there and is not now. The areas it touches, now and in the last picture, are joined strictly. The screen is 64 x 36 areas, 16 to a number. */
@@ -80,6 +80,11 @@ static void taa_passes(int mode) {
         for (int i = 0; i < (int)(sizeof g_taa / sizeof g_taa[0]); i++) { if (g_taa[i].used && g_taa[i].target == p->target) V = &g_taa[i]; if (g_taa[i].used < old->used) old = &g_taa[i]; }
         if (!V) { V = old; free(V->was.h); free(V->was.at); free(V->was.it); memset(V, 0, sizeof *V); V->target = p->target; }
         if (V->w != p->width || V->h != p->height || V->used + 8 < arc__gfx_frame) V->n = 0;
+        {   /* 0.10.85 a cut (a teleport, another camera): turned by more than 40 degrees in one frame, or moved far more than the frame before: starts afresh, or the old view lingers in the new one */
+            const float *m = src->view_proj_std.m; arc_v3 ahead = arc_v3_norm(arc_v3_make(m[3], m[7], m[11])); float step = arc_v3_dist(src->eye, V->eye);
+            if (V->n && (arc_v3_dot(ahead, V->ahead) < 0.766f || step > 4 + V->step * 6)) V->n = 0;
+            V->eye = src->eye; V->ahead = ahead; V->step = step;
+        }
         int n = V->n; float jx = n ? taa_halton((n - 1) % 8 + 1, 2) - 0.5f : 0, jy = n ? taa_halton((n - 1) % 8 + 1, 3) - 0.5f : 0;   /* pixels, y up */
         for (int k = pi; k < R.pass_count; k++) {
             arc__pass *q = &R.passes[k]; if (q->target != p->target) continue;
