@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.88"
-#define ARC_VERSION_NUM 1088  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.89"
+#define ARC_VERSION_NUM 1089  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_SCENE_EDITOR  1089  /* arc_scene: things placed by hand, in a file; arc_scene_edit: placing them in the running game */
 #define ARC_HAS_TARGET_READ    1088  /* arc_target_read, arc_image_encode_jpeg: keep a picture the game took */
 #define ARC_HAS_NET_VOICE      1087  /* arc_net_voice_*: live voice between the players of an online room */
 #define ARC_HAS_MIC            1086  /* arc_mic_*: the player's microphone; arc_speech_*: speech packed small and back */
@@ -4119,6 +4120,102 @@ ARC_API void arc_editor_flip_clipboard(bool vertical);    /* left-right (or top-
 ARC_API void arc_editor_onion(int which);                 /* the layer above (-1: layer - 1), below (+1) or none (0), faint in 2D */
 ARC_API bool arc_editor_playtest(int x, int y);           /* calls desc.playtest (false without it) */
 ARC_API const char *arc_editor_launch_file(void);         /* --editor FILE's file ("" without) */
+
+/* ======================================================================== */
+/* Scenes: things placed by hand, and the editor that places them (0.10.89)  */
+/* ======================================================================== */
+
+/* A scene is a list of things: models, plants, lights, simple shapes, herds of animals, and your game's own kinds (a spawn, a door, a pick-up). It lives in a
+   small text file. Load it, draw it, and press F2 in the running game (dev keys on, `--dev`, or .any_build) to put things where you want them:
+
+       scene = arc_scene_load("assets/village.arcscene");  if (!scene) scene = arc_scene_new();                                  // init
+       arc_scene_edit(&(arc_scene_edit_desc){ .scene = scene, .path = "assets/village.arcscene", .terrain = land,
+                                              .kinds = kinds, .kind_count = 2, .changed = rebuild });
+       arc_scene_solids(scene, world);                                     // its bodies in the physics, if you use it
+       for (int i = -1; (i = arc_scene_next(scene, "spawn", i + 1)) >= 0; ) add_player(arc_scene_at(scene, i)->pos);
+       arc_scene_draw(scene);                                              // draw(), among the rest
+
+   The file (each kind has fields of its own; anything you add is kept):
+       arcscene 1
+       hour = 9.5                                                              a setting: arc_scene_get(scene, "hour", "12")
+       model "gate" at=12,0,-3.5 turn=90 file=assets/meshes/gate.arcm          solid=auto|no|box|mesh
+       plant at=3,0.2,8 size=1.2 type=birch seed=4                             grass flowers reeds fern bush broadleaf birch conifer palm deadwood
+       light at=0,2.4,0 color=ffd090 range=9 power=2                           angle=60: a spot that shines down unless turned; shadow=1
+       shape at=5,0,5 size=4,0.5,4 type=box tint=808890                        box ball cylinder cone, one metre each before size
+       animals at=40,0,60 type=sheep count=12 range=30                         arc_scene_herds gives them to arc_fauna_create
+       spawn at=0,0,0 team=1                                                   your own: ARC does not draw it, only the editor marks it
+   Lines that start with # are comments (Save in the editor writes the file afresh, without them).
+   at: metres. turn: degrees round the vertical, or pitch,yaw,roll. size: a factor, or x,y,z.
+
+   A scene is a loaded level, not the state of the game: what moves or is taken away in play belongs in your own structs, copied from it at the start.
+   Indices run 0 .. count - 1 and move down when one is removed; an item's id stays. */
+typedef struct arc_scene arc_scene;
+typedef struct {
+    int id;                    /* unlike its index the same for as long as the scene is open (not in the file) */
+    char kind[24], name[32];   /* name "" = none */
+    arc_v3 pos, turn, size;    /* metres; degrees: x pitch, y yaw, z roll; a factor */
+    uint32_t tint;             /* multiplies a model's colours; 0xFFFFFF = as they are */
+} arc_scene_item;
+ARC_API arc_scene  *arc_scene_new(void);
+ARC_API arc_scene  *arc_scene_load(const char *path);     /* NULL on failure: arc_scene_error() has file:line and why */
+ARC_API arc_scene  *arc_scene_parse(const char *text, size_t len, const char *name);
+ARC_API const char *arc_scene_error(void);
+ARC_API bool        arc_scene_save(arc_scene *s, const char *path);   /* NULL = where it came from */
+ARC_API bool        arc_scene_reload(arc_scene *s);       /* its file again, in place; one with mistakes changes nothing */
+ARC_API bool        arc_scene_reloaded(arc_scene *s);     /* true once after a reload (--hot: whenever the file changes): build what you build from it again */
+ARC_API char       *arc_scene_text(const arc_scene *s, size_t *len);   /* the file's text (free() it) */
+ARC_API const char *arc_scene_path(const arc_scene *s);
+ARC_API void        arc_scene_free(arc_scene *s);         /* with the models it loaded */
+ARC_API int         arc_scene_count(const arc_scene *s);
+ARC_API const arc_scene_item *arc_scene_at(const arc_scene *s, int i);   /* NULL out of range */
+ARC_API int         arc_scene_next(const arc_scene *s, const char *kind, int from);   /* the first of that kind at `from` or after, -1 */
+ARC_API int         arc_scene_find(const arc_scene *s, const char *name);             /* by name, -1 */
+ARC_API int         arc_scene_add(arc_scene *s, const char *kind, arc_v3 pos);        /* its index; -1: not a word */
+ARC_API bool        arc_scene_set_item(arc_scene *s, int i, const arc_scene_item *it);   /* name, pos, turn, size, tint (rounded as the file holds them: millimetres) */
+ARC_API void        arc_scene_remove(arc_scene *s, int i);
+ARC_API const char *arc_scene_field(const arc_scene *s, int i, const char *key, const char *def);
+ARC_API float       arc_scene_field_num(const arc_scene *s, int i, const char *key, float def);
+ARC_API void        arc_scene_set_field(arc_scene *s, int i, const char *key, const char *value);   /* NULL removes it */
+ARC_API int         arc_scene_field_count(const arc_scene *s, int i);
+ARC_API const char *arc_scene_field_key(const arc_scene *s, int i, int k);
+ARC_API const char *arc_scene_get(const arc_scene *s, const char *key, const char *def);     /* the scene's own settings */
+ARC_API float       arc_scene_get_num(const arc_scene *s, const char *key, float def);
+ARC_API void        arc_scene_set(arc_scene *s, const char *key, const char *value);
+ARC_API arc_m4      arc_scene_matrix(const arc_scene *s, int i);     /* where its mesh stands */
+ARC_API arc_mesh    arc_scene_mesh(const arc_scene *s, int i);       /* {0}: it has none */
+ARC_API bool        arc_scene_bounds(const arc_scene *s, int i, arc_v3 *lo, arc_v3 *hi);   /* the box round it in the world */
+ARC_API int         arc_scene_ray(const arc_scene *s, arc_v3 o, arc_v3 d, float max_t, arc_hit *h);   /* the first thing with a mesh that a ray meets, -1. Straight down: a floor to stand on */
+ARC_API void        arc_scene_draw(const arc_scene *s);              /* models, plants, shapes, lights */
+ARC_API int         arc_scene_solids(const arc_scene *s, arc_physics w);   /* static bodies: boxes as boxes, models by their triangles, trees by their trunk; how many */
+ARC_API int         arc_scene_herds(const arc_scene *s, arc_fauna_group *out, int max);   /* for arc_fauna_desc.group */
+
+/* The editor. F2 stops the game and lets you fly through it (right mouse + WASD QE, wheel). Pick a thing on the left and click where it goes; click one to
+   move, turn or size it (W E R), type exact numbers on the right; CTRL+Z, CTRL+S; F2 again plays on. The game's draw() runs all the while with the editor's
+   camera, so it must draw the scene with arc_scene_draw; its HUD is hidden. Agents: `scene add model 3 ground 5 file=... turn=90`, `scene save`, `scene` for the list.
+   Left out of web-lean builds. Not for arc_app.immediate or online games. Edits are not in replays: record those with the finished scene. */
+typedef struct {
+    const char *kind;                      /* "spawn" */
+    uint32_t rgb;                          /* its mark in the editor */
+    const char *model;                     /* or this model, drawn only while editing; NULL = a mark with its name */
+    const arc_editor_field *fields; int field_count;
+} arc_scene_kind;
+typedef struct {
+    arc_scene *scene;
+    const char *path;                      /* where Save writes; NULL = the scene's own file */
+    const char *models;                    /* the folder whose .arcm files are offered, with those below it; NULL = "assets" */
+    arc_terrain terrain;                   /* what things are put on, besides each other: this land, or ground(), or flat at 0 */
+    float (*ground)(float x, float z, void *user);
+    const arc_scene_kind *kinds; int kind_count;             /* the game's own kinds (at most 64; copied) */
+    const arc_editor_field *settings; int setting_count;     /* the scene's settings, shown when nothing is selected (at most 32) */
+    void (*changed)(void *user);           /* after each change, also undo and a reload: rebuild physics, move the sun */
+    void *user;
+    bool any_build;                        /* F2 works without dev keys (a game that ships its editor) */
+} arc_scene_edit_desc;
+ARC_API void arc_scene_edit(const arc_scene_edit_desc *d);   /* --editor opens it at the start. With an arc_editor in the same game: SHIFT+F2 */
+ARC_API void arc_scene_edit_open(bool on);
+ARC_API bool arc_scene_editing(void);                        /* open now */
+ARC_API bool arc_scene_edit_save(void);
+ARC_API void arc_scene_edit_end(void);
 
 /* ---- Replay timeline (scrubber) ----
    A bar along the bottom of the screen over a running game or a replay (--replay FILE, e.g. a play session's input.rec):

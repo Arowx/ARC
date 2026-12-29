@@ -197,34 +197,3 @@ ARC_API void arc_editor_onion(int which);    // the layer above (-1: layer - 1),
 ARC_API bool arc_editor_playtest(int x, int y);    // calls desc.playtest (false without it)
 ARC_API const char *arc_editor_launch_file(void);    // --editor FILE's file ("" without)
 ```
-
----- Replay timeline (scrubber) ----
-   A bar along the bottom of the screen over a running game or a replay (--replay FILE, e.g. a play session's input.rec):
-   the current tick and the length, F8 bookmarks and arc_event markers (from events.jsonl beside the replay, and from
-   this run), play / pause, one tick forward / back, speed 0.25x..8x, and click or drag to go to any tick.
-   F9 shows it (with dev keys, or in any --replay run); --timeline opens it at the start. Keys while it is open: SPACE
-   play / pause, LEFT / RIGHT (or , .) a tick back / forward, - = slower / faster, HOME / END the start / the end. In a live
-   game those keys stay the game's while it plays: only when paused does the timeline take them; clicks on the bar never
-   reach the game. A paused desktop game runs no ticks but keeps drawing. Headless runs ignore the pause (`step` steps).
-   Going back needs the game's save_state / load_state: ARC keeps snapshots every 60 ticks (spaced out further on long
-   runs) and re-simulates silently from the nearest one, so seeking is exact: the state at tick T is the same whether
-   you seek there or play straight to it. Without the callbacks only forward seeking works (a game cannot be restarted
-   inside one run: replay it again from the start). Going forward in a replay re-simulates silently, without drawing.
-   In a live game the timeline's end is the newest tick played; going back and playing again replays the recorded input
-   up to there and then hands control back to the player. While recording (--record, play sessions) going back is
-   allowed this way and the recording stays exact (the past is only replayed, never re-recorded).
-   Agent commands: timeline [on|off] | timeline seek T | timeline step [N] | timeline back [N] | timeline play | timeline pause |
-   timeline speed X | timeline marks (prints `ARC mark tick=N kind=bookmark|event name=...`) | timeline info.
-   Display only: nothing here changes what a tick computes.
-
-```c
-ARC_API void arc_timeline_show(bool on);
-ARC_API bool arc_timeline_shown(void);
-ARC_API bool arc_timeline_seek(uint64_t tick);    // false (and an "ARC error" line) if it can't get there
-ARC_API void arc_timeline_set_paused(bool paused);
-ARC_API bool arc_timeline_paused(void);
-ARC_API void arc_timeline_set_speed(float x);    // clamped to 0.25..8
-ARC_API uint64_t arc_timeline_length(void);    // the replay's length, or the newest tick of a live game
-ARC_API int arc_timeline_mark_count(void);
-ARC_API bool arc_timeline_mark(int i, uint64_t *tick, const char **name, bool *bookmark);
-```

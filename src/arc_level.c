@@ -215,7 +215,7 @@ static bool lv_value(lv_cur *c, char *out, size_t cap) {
         if (c->p >= c->e) return false;
         c->p++;
     } else {
-        while (c->p < c->e && lv_bare((unsigned char)*c->p)) { if (k + 1 < cap) out[k++] = *c->p; c->p++; }
+        while (c->p < c->e && (lv_bare((unsigned char)*c->p) || *c->p == ',')) { if (k + 1 < cap) out[k++] = *c->p; c->p++; }
         if (!k) return false;
     }
     out[k] = 0; return true;

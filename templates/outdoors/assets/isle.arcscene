@@ -1,0 +1,7 @@
+arcscene 1
+shape "jetty" at=-23.5,0.55,-171.5 size=1.9,0.16,17 tint=8f7c66 type=box
+shape at=-24.35,-3,-179.4 size=0.26,4.4,0.26 tint=6a5038 type=cylinder
+shape at=-22.65,-3,-179.4 size=0.26,4.4,0.26 tint=6a5038 type=cylinder
+shape at=-24.35,-3,-173.5 size=0.26,4.4,0.26 tint=6a5038 type=cylinder
+shape at=-22.65,-3,-173.5 size=0.26,4.4,0.26 tint=6a5038 type=cylinder
+light "lantern" at=-22.65,1.75,-179.4 color=ffc070 range=7 power=1.6

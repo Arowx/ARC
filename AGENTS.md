@@ -880,6 +880,17 @@ rewinds and replays stay exact. `samples/action/action.c` shows all four togethe
 - **Checking it:** `frame.viewports[*]` lists each view's `rect`, camera and meshes; `arc_screen_ray(arc_mouse())` in
   tick picks through the view under the mouse.
 
+## Scenes: things placed by hand (0.10.89)
+
+A `.arcscene` file has one thing a line: `model "gate" at=12,0,-3.5 turn=90 size=1 tint=ffffff file=assets/meshes/gate.arcm`, `plant at=.. type=birch seed=2`,
+`light at=.. color=ffd090 range=9 power=2 [angle=60] [shadow=1]`, `shape at=.. size=4,0.5,4 type=box|ball|cylinder|cone`, `animals at=.. type=sheep count=12 range=30`, or any kind of the
+game's own with its own fields; `key = value` lines are settings. The format and API are described at `arc_scene` in include/arc.h; samples/scene uses all of it.
+Write the file yourself, or place things in the game (needs `arc_scene_edit` in init): `scene add KIND X ground Z name=value ...` puts it on the ground there,
+`scene` lists, `scene set N NAME VALUE` (x y z yaw size tint name or a field; N a number or a name), `scene select|remove|copy|drop N`, `scene undo`, `scene save`.
+Look: `scene open; scene camera X Y Z YAW PITCH; shot`. `dump` has `scene` with the selected thing as `scene.item`.
+The scene is the level, not the game's state: copy out what moves or is taken. Rebuild what you made from it in `.changed` and after `arc_scene_reloaded`.
+A person who wants to arrange things themselves: tell them F2 (with `--dev`), and don't overwrite their file: read it again before you edit it.
+
 ## Keeping a picture the game took (0.10.88)
 
 `arc_target_read(target, rgba)` in the frame after the target was drawn, `arc_image_encode_jpeg(rgba, w, h, 88, &n)`, `arc_save(key, jpg, n)`; later `arc_load`,

@@ -125,6 +125,23 @@ do rewind 90; state_check
 expect game.kinds == 10
 ```
 
+## Placed by hand: the jetty carries you, its posts stop you
+
+```arc-check
+game .
+do tp -23.5 -160; look 180 0; press W; step 230; release W; step 5
+expect game.z < -172
+expect game.y > 0.6
+expect game.swim == false
+expect game.ground < -0.5
+do tp -24.35 -160; press W; step 700; release W
+expect game.z > -173.4
+do tp -23.5 -176; step 5
+expect game.y > 0.6
+do tap E; step 5
+expect game.aboard == true
+```
+
 ## The album is still there next time
 
 ```arc-check
