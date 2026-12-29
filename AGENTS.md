@@ -663,6 +663,7 @@ speed, 0)` as the tint. No sounds of their own. Terrain only, not level meshes. 
     sea = arc_water_default(); sea.deep = 2.7f; sea.shore_sdf = shore; sea.shore_reach = 40; sea.shore_x0 = sea.shore_z0 = -200; sea.shore_x1 = sea.shore_z1 = 200;
     arc_water_wind(&sea, arc_v3_len(arc_wind()));                                            // tick: 3 breeze, 8 choppy, 15 storm
     arc_physics_float(phys, &sea, rivers); arc_physics_step(phys, arc_dt());                 // tick: in this order
+    arc_wake_tick(wake, &sea, boat, yaw, speed);  arc_draw_water(&sea); arc_wake_draw(wake, &sea, alpha); arc_draw_particles();   // 0.10.94: foam behind a boat, and its spray; arc_water_splash(at, size)
     arc_terrain_draw(ter, 0xFFFFFF); arc_river_draw(rivers); arc_draw_water(&sea);           // draw
 
 Bodies need a mass: the default is water's own weight (1000 kg a cubic metre), which neither floats nor sinks; wood is about half. No physics: `arc_water_float`

@@ -5,3 +5,9 @@ shape at=-22.65,-3,-179.4 size=0.26,4.4,0.26 tint=6a5038 type=cylinder
 shape at=-24.35,-3,-173.5 size=0.26,4.4,0.26 tint=6a5038 type=cylinder
 shape at=-22.65,-3,-173.5 size=0.26,4.4,0.26 tint=6a5038 type=cylinder
 light "lantern" at=-22.65,1.75,-179.4 color=ffc070 range=7 power=1.6
+shape "groundsheet" at=-19.965,1.550,-155.885 turn=0,197.19,0 size=2.8,0.05,3.36 tint=5c6a58 type=box
+shape "bed" at=-18.931,1.628,-155.860 turn=0,197.19,0 size=0.62,0.14,1.85 tint=4a6076 type=box
+shape "blanket" at=-19.049,1.657,-156.242 turn=0,197.19,0 size=0.66,0.14,1.0 tint=c9603a type=box
+shape "pillow" at=-18.733,1.738,-155.220 turn=0,197.19,0 size=0.46,0.12,0.3 tint=ece4d2 type=box
+shape "chest" at=-20.675,1.738,-154.797 turn=0,203.19,0 size=0.55,0.36,0.8 tint=7a5c3c type=box
+light "tent lamp" at=-19.911,3.258,-155.713 color=ffd9a0 range=4.5 power=0.9

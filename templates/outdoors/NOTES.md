@@ -11,6 +11,10 @@
   standing still 0.15. This is the whole stealth game: change it there.
 - **The boat** is moved by hand (`tick_boat`: thrust, turn, stops where its bow finds less than 0.55 m of water) and drawn with
   `arc_water_float`, which tilts it by the waves. For a boat that is pushed about, use `arc_physics_float` (samples/sea).
+- **Its wake** is `arc_wake` (foam and spray, looks only); `arc_water_splash` for feet, strokes and jumping in.
+- **The person** (`draw_you`, person.arcm / .arca): at the wheel, or on foot in the view from behind (V); not in the album's pictures. The clips follow the
+  metres walked (`stride`), so the feet keep up; another person: any Mixamo-rigged model with clips of the same eight names.
+- **The tent** is open: `tent_stops` leaves its middle free, you stoop inside. Bed, chest and lamp are in isle.arcscene.
 - **The camera** (`judge`): the animal nearest the middle counts. Its length against the picture's width gives the stars (over 5% one, 22% two,
   38%, near the middle and calm three); hills and trunks hide it, bushes and grass do not. `take_picture` keeps the best of each kind and asks
   the next `draw()` to render it (`render_pictures`: the scene once more into `darkroom`, printed into `photo[kind]`; one a frame).
@@ -18,7 +22,7 @@
   another island starts an empty one. "Restart" empties it. Headless keeps none unless `--album` is given; the command `again` is a new start.
 - **Time and weather** (`tick_sky`): a day is `day_minutes` (18), nights go four times as fast. The weather turns every 70 to 150 seconds
   (`NEXT[]`), the waves follow its wind. Calls come from real animals near you (`arc_play_3d_ex`): following a howl finds the wolves.
-- **View:** on foot first person; at the helm the camera is behind the boat, and goes to the bow as you raise it.
+- **View:** on foot first person, V for from behind (never inside the tent; raising the camera goes back to your eyes); at the helm the camera is behind the boat, and goes to the bow as you raise it.
 - **The menu** is the fps template's: an option is a field in `Options`, a line in `options_now` and `options_apply`, and a widget; change
   `version` when the struct changes. "Detail distance" scales grass, trees and animals together: turn it down on slow machines.
 - **Art:** boat, tent, animals, sounds and music were made with Ludo (assets/manifest.json has what was asked for). Animals of your own:

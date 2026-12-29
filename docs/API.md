@@ -3540,6 +3540,30 @@ Everything dynamic in w that is in the water floats, bobs, tips and drifts, by i
 ARC_API void arc_physics_float(arc_physics w, const arc_water *water, arc_river rivers);
 ```
 
+0.10.94 what a boat leaves on the water: foam along the two waves its bow throws out, churned water behind the stern that thins out into lace, riding the sea's own
+   waves; and spray off the bow, more when it meets a wave. All made by ARC, for any arc_water (still or with swell).
+       wake = arc_wake_create(&(arc_wake_desc){ .length = 5.6f, .width = 1.8f });               // init, one for each boat
+       arc_wake_tick(wake, &sea, boat.pos, boat.yaw, boat.speed);                                // tick, always: a boat that lies still leaves none
+       arc_draw_water(&sea); arc_wake_draw(wake, &sea, alpha); arc_draw_particles();             // draw
+   Looks only: not in saved states. A boat that is somewhere else at once (a new game) starts a new wake; the old one fades where it is.
+
+```c
+typedef struct { float length, width; float seconds; float spray; } arc_wake_desc;
+typedef struct { uint32_t id; } arc_wake;
+ARC_API arc_wake arc_wake_create(const arc_wake_desc *d);    // at most 16
+ARC_API void arc_wake_destroy(arc_wake w);
+ARC_API void arc_wake_tick(arc_wake w, const arc_water *water, arc_v3 at, float yaw, float speed);    // at: its middle; yaw as arc_m4_trs_y; speed: metres a second along its nose, below 0 backwards
+ARC_API void arc_wake_draw(arc_wake w, const arc_water *water, float alpha);
+ARC_API void arc_wake_clear(arc_wake w);
+ARC_API int arc_wake_points(arc_wake w);    // how much of a trail there is (0: none), for tests
+```
+
+drops and mist thrown up from `at`: 0.1 a foot in the shallows, 1 somebody jumps in, 3 a boulder. In tick; arc_draw_particles shows them
+
+```c
+ARC_API void arc_water_splash(arc_v3 at, float size);
+```
+
 0.10.78 plants made by ARC: no files needed. Each is one mesh with its picture, two simpler versions for further away (arc_mesh_set_lod)
    and its movement in the wind (arc_set_wind). Different seeds give different trees of a kind: three or four are enough for a wood.
        arc_mesh oak = arc_plant_make(&(arc_plant_desc){ .kind = ARC_PLANT_BROADLEAF, .seed = 3 });      // init

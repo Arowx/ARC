@@ -54,7 +54,7 @@ typedef int rsock;
 #define RERR() errno
 #define R_WOULDBLOCK(e) ((e) == EAGAIN || (e) == EWOULDBLOCK || (e) == EINTR)
 #endif
-#define RELAY_VERSION "0.10.93"   /* the ARC release it came with (gen_api_docs.py --check, in `build test`, wants it the same as ARC_VERSION); built from this file and arc_net_core.h alone */
+#define RELAY_VERSION "0.10.94"   /* the ARC release it came with (gen_api_docs.py --check, in `build test`, wants it the same as ARC_VERSION); built from this file and arc_net_core.h alone */
 #include "../../src/arc_net_core.h"
 #include <stdarg.h>
 #include <time.h>

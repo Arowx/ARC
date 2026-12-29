@@ -7,14 +7,35 @@
     "--into",
     "meshes",
     "--height",
-    "1.8",
+    "2.52",
     "--yaw",
     "90",
     "--texture-size",
     "512",
     "--compress"
    ],
-   "prompt": "Ludo (ludo.ai) create3DModel, from its own picture: small white motor boat, red stripe, wheelhouse; texture lightened"
+   "prompt": "Ludo (ludo.ai) create3DModel, from its own picture: small white motor boat, red stripe, wheelhouse; texture lightened; wheelhouse raised by hand to standing height"
+  },
+  "meshes/person.arcm": {
+   "source": "person.glb",
+   "options": [
+    "--height",
+    "1.78",
+    "--texture-size",
+    "512",
+    "--compress"
+   ],
+   "anims": [
+    "helm.glb",
+    "idle.glb",
+    "walk.glb",
+    "run.glb",
+    "creep.glb",
+    "crouch.glb",
+    "swim.glb",
+    "tread.glb"
+   ],
+   "prompt": "Ludo create3DModelImage + create3DModel (prop, 9000 faces, rig mixamo): nature photographer, orange jacket, teal beanie; texture lightened; clips from Ludo presets counter_idle, idle, walk, jog_fwd, crouch_fwd, crouch_idle, swim_fwd, swim_idle (all _loop_quaternius, in place)"
   },
   "meshes/tent.arcm": {
    "source": "tent.glb",
@@ -27,7 +48,7 @@
     "512",
     "--compress"
    ],
-   "prompt": "Ludo create3DModel: orange and cream canvas tent; texture lightened"
+   "prompt": "Ludo create3DModel: orange and cream canvas tent; texture lightened, the inside painted as plain canvas"
   },
   "music/music.opus": {
    "source": "music.mp3",

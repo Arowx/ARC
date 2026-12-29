@@ -60,7 +60,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md) - 10 names
 - [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md) - 29 names
 - [Action (0.10.0): AI brains, senses, shots, camera rigs](api/action.md) - 81 names
-- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 92 names
+- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 101 names
 - [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md) - 23 names
 - [RTS screens (0.10.36): box selection, bars over units, the minimap](api/rts-screens.md) - 10 names
 - [Profiling](api/profiling.md) - 3 names
@@ -1264,6 +1264,15 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_river_streams`
 - `arc_river_points` - its middle from the spring down, about a grid cell apart: for bridges, mills, fish.
 - `arc_physics_float` - Everything dynamic in w that is in the water floats, bobs, tips and drifts, by its mass a…
+- `arc_wake_desc` _(type)_ - 0.10.94 what a boat leaves on the water: foam along the two waves its bow throws out, chu…
+- `arc_wake` _(type)_
+- `arc_wake_create` - at most 16
+- `arc_wake_destroy`
+- `arc_wake_tick` - at: its middle; yaw as arc_m4_trs_y; speed: metres a second along its nose, below 0 backw…
+- `arc_wake_draw`
+- `arc_wake_clear`
+- `arc_wake_points` - how much of a trail there is (0: none), for tests
+- `arc_water_splash` - drops and mist thrown up from `at`: 0.1 a foot in the shallows, 1 somebody jumps in, 3 a…
 - `arc_plant_kind` _(type)_ - 0.10.78 plants made by ARC: no files needed.
 - `arc_plant_desc` _(type)_
 - `arc_plant_make`

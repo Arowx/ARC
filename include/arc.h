@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.93"
-#define ARC_VERSION_NUM 1093  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.94"
+#define ARC_VERSION_NUM 1094  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -151,6 +151,7 @@ extern "C" {
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
 #define ARC_HAS_FAUNA_SCENE   1091  /* arc_fauna_desc.scene: the animals placed in a scene come alive; arc_fauna_stale */
 #define ARC_HAS_SCENE_FEEL    1092  /* the scene editor: box select, orbit, two-way handles, own axes, snap steps, tilt, a brush for plants */
+#define ARC_HAS_WAKE          1094  /* arc_wake_*: what a boat leaves on the water, and its spray; arc_water_splash */
 #define ARC_HAS_SCENE_LIVE    1093  /* arc_scene_edit_desc.live: move the running game's own things (a ball, the player) in the editor */
 #define ARC_HAS_FIELD_COLOR   1090  /* ARC_FIELD_COLOR: a field with a colour picker in the scene editor */
 #define ARC_HAS_SCENE_EDITOR  1089  /* arc_scene: things placed by hand, in a file; arc_scene_edit: placing them in the running game */
@@ -3595,6 +3596,27 @@ ARC_API int    arc_river_points(arc_river r, int stream, arc_v3 *out, float *wid
 /* Everything dynamic in w that is in the water floats, bobs, tips and drifts, by its mass and size (lighter than 1000 kg a cubic metre floats; default bodies weigh exactly
    that: give a wooden crate half). water or rivers may be left out (NULL, {0}). Every tick, just before arc_physics_step. Deterministic, like the rest of the physics. */
 ARC_API void   arc_physics_float(arc_physics w, const arc_water *water, arc_river rivers);
+
+/* 0.10.94 what a boat leaves on the water: foam along the two waves its bow throws out, churned water behind the stern that thins out into lace, riding the sea's own
+   waves; and spray off the bow, more when it meets a wave. All made by ARC, for any arc_water (still or with swell).
+       wake = arc_wake_create(&(arc_wake_desc){ .length = 5.6f, .width = 1.8f });               // init, one for each boat
+       arc_wake_tick(wake, &sea, boat.pos, boat.yaw, boat.speed);                                // tick, always: a boat that lies still leaves none
+       arc_draw_water(&sea); arc_wake_draw(wake, &sea, alpha); arc_draw_particles();             // draw
+   Looks only: not in saved states. A boat that is somewhere else at once (a new game) starts a new wake; the old one fades where it is. */
+typedef struct {
+    float length, width;                   /* the hull at the water, metres (0 = 5, and a third of the length) */
+    float seconds;                         /* how long foam stays (0 = 12) */
+    float spray;                           /* how much of it (0 = 1; -1 = none) */
+} arc_wake_desc;
+typedef struct { uint32_t id; } arc_wake;
+ARC_API arc_wake arc_wake_create(const arc_wake_desc *d);      /* at most 16 */
+ARC_API void   arc_wake_destroy(arc_wake w);
+ARC_API void   arc_wake_tick(arc_wake w, const arc_water *water, arc_v3 at, float yaw, float speed);   /* at: its middle; yaw as arc_m4_trs_y; speed: metres a second along its nose, below 0 backwards */
+ARC_API void   arc_wake_draw(arc_wake w, const arc_water *water, float alpha);
+ARC_API void   arc_wake_clear(arc_wake w);
+ARC_API int    arc_wake_points(arc_wake w);                    /* how much of a trail there is (0: none), for tests */
+/* drops and mist thrown up from `at`: 0.1 a foot in the shallows, 1 somebody jumps in, 3 a boulder. In tick; arc_draw_particles shows them */
+ARC_API void   arc_water_splash(arc_v3 at, float size);
 
 /* 0.10.78 plants made by ARC: no files needed. Each is one mesh with its picture, two simpler versions for further away (arc_mesh_set_lod)
    and its movement in the wind (arc_set_wind). Different seeds give different trees of a kind: three or four are enough for a wood.

@@ -44,6 +44,8 @@ expect game.aboard == true
 do press W; step 240; release W
 expect game.boat_speed > 6
 expect game.boat_z < -190
+expect game.wake > 15
+expect game.spray > 40
 do step 5; tap E; step 5
 expect game.aboard == false
 expect game.swim == true
@@ -157,4 +159,17 @@ expect frame.texts[*].text contains "Welcome back: 1 of 10"
 do restart; again; step 2
 expect game.found == 0
 expect game.pictures == 0
+```
+
+## The person, seen from behind; into the tent, but not through its side
+
+```arc-check
+game .
+do tap V; step 30
+expect game.third == true
+do tap V; tp -21.3 -160.3; look 17.2 0; press W; step 200; release W
+expect game.z > -157
+expect game.z < -154
+do tp -23.5 -155.5; look 90 0; press W; step 120; release W
+expect game.x < -21
 ```

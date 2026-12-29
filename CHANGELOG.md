@@ -2,6 +2,18 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.94 — 29 Dec 2026: a wake, spray, and somebody at the wheel
+
+- **`arc_wake_*`**: what a boat leaves on the water. Foam along the two waves its bow throws out, churned water behind the stern that thins into lace, on any `arc_water`
+  and riding its waves; spray off the bow, more when it meets a wave. Three calls: create, tick, draw. **`arc_water_splash`** throws up drops and mist anywhere.
+- **Snapshot Isle** (Allan: "could the boat generate a wake and foam and particle splashes and the third person view show a character. The tent interior has a very odd
+  texture?"):
+  - the photographer stands at the wheel and leans into the turns; the wheelhouse is tall enough for him now ("the boat cabin is too short");
+  - **V** shows him from behind on foot too: walking, running, creeping, swimming. Raising the camera goes back to your own eyes;
+  - feet in the shallows, strokes and jumping over the side splash;
+  - the tent's inside is plain canvas with a laced back door, on level ground, with a groundsheet, a bed, a chest and a lamp, and you can walk in.
+- Acceptance: `third 0..1`; `game.wake`, `game.spray`, `game.third`.
+
 ## 0.10.93 — 29 Dec 2026: the scene editor can move the game's own things
 
 - **Fix** (Allan: "the ball is not in the scene list so when I got it stuck under the ramp I could not remove it or reposition it"): the ball belongs to the running game,
