@@ -44,6 +44,7 @@ void arc__scene_edit_draw_begin(void) {}
 void arc__scene_edit_draw_end(void) {}
 void arc__scene_edit_draw(const arc_scene *s) { (void)s; }
 void arc__scene_edit_render(void) {}
+bool arc__scene_edit_hides(const arc_scene *s, int id) { (void)s; (void)id; return false; }
 size_t arc__scene_edit_state(arc_writer *w) { return w->len; }
 bool arc__scene_edit_state_read(arc_reader *r, bool commit) { (void)r; (void)commit; return true; }
 bool arc__scene_edit_begun(void) { return false; }

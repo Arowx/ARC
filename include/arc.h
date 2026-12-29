@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.89"
-#define ARC_VERSION_NUM 1089  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.90"
+#define ARC_VERSION_NUM 1090  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_FIELD_COLOR   1090  /* ARC_FIELD_COLOR: a field with a colour picker in the scene editor */
 #define ARC_HAS_SCENE_EDITOR  1089  /* arc_scene: things placed by hand, in a file; arc_scene_edit: placing them in the running game */
 #define ARC_HAS_TARGET_READ    1088  /* arc_target_read, arc_image_encode_jpeg: keep a picture the game took */
 #define ARC_HAS_NET_VOICE      1087  /* arc_net_voice_*: live voice between the players of an online room */
@@ -4017,7 +4018,7 @@ typedef struct { arc_mesh mesh; arc_m4 model; uint32_t tint; } arc_editor_part;
 #define ARC_EDITOR_PARTS 8
 /* 0.10.8 a field of an object kind (or of a layer's settings), edited in the editor's panel and kept in the arc_level as
    text. FACING: 0 = up the grid (-y), turning clockwise: 0..3 (N E S W), or 0..7 (N NE E ... NW) with max 7. */
-enum { ARC_FIELD_INT, ARC_FIELD_NUM, ARC_FIELD_TEXT, ARC_FIELD_FACING, ARC_FIELD_CHOICE, ARC_FIELD_BOOL };
+enum { ARC_FIELD_INT, ARC_FIELD_NUM, ARC_FIELD_TEXT, ARC_FIELD_FACING, ARC_FIELD_CHOICE, ARC_FIELD_BOOL, ARC_FIELD_COLOR /* 0.10.90: "ffd090" */ };
 typedef struct {
     const char *name;        /* the field's name in the file ("class") */
     int type;                /* ARC_FIELD_* */
@@ -4189,8 +4190,9 @@ ARC_API void        arc_scene_draw(const arc_scene *s);              /* models, 
 ARC_API int         arc_scene_solids(const arc_scene *s, arc_physics w);   /* static bodies: boxes as boxes, models by their triangles, trees by their trunk; how many */
 ARC_API int         arc_scene_herds(const arc_scene *s, arc_fauna_group *out, int max);   /* for arc_fauna_desc.group */
 
-/* The editor. F2 stops the game and lets you fly through it (right mouse + WASD QE, wheel). Pick a thing on the left and click where it goes; click one to
-   move, turn or size it (W E R), type exact numbers on the right; CTRL+Z, CTRL+S; F2 again plays on. The game's draw() runs all the while with the editor's
+/* The editor. F2 stops the game and lets you fly through it (right mouse + WASD QE, wheel). Pick a thing on the left (or find it by name) and
+   click where it goes, or drag its picture there; click one, in the view or in the list on the right, to move, turn or size it (W E R). Its values are on the
+   right: drag a number sideways, or click and type (2*3+0.5 works). The bar along the bottom says what the keys do now. CTRL+Z, CTRL+S; F2 plays on. The game's draw() runs all the while with the editor's
    camera, so it must draw the scene with arc_scene_draw; its HUD is hidden. Agents: `scene add model 3 ground 5 file=... turn=90`, `scene save`, `scene` for the list.
    Left out of web-lean builds. Not for arc_app.immediate or online games. Edits are not in replays: record those with the finished scene. */
 typedef struct {

@@ -2,6 +2,18 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.90 — 29 Dec 2026: the scene editor gets a proper face
+
+- **New panels** (Allan: "needs better ui/ux"; after what Unity, Unreal and Blender do): its own readable font, icons and colours, whatever the game's UI looks like;
+  tools along the top, what can be added on the left, the scene and the selected thing's values on the right.
+- **Pictures of what you can add**, made from your own models, with a search over everything and a tab of what you used last. Click one and then the ground, or drag it in.
+- **A list of everything in the scene**: find, select (SHIFT, CTRL), double-click to go there, an eye to hide something while you edit. It follows what you click in the view.
+- **Numbers you can drag** (SHIFT fine, CTRL in steps) or type, sums too; TAB to the next. X, Y and Z in the colours of the arrows. Sizes change together unless
+  unlinked. With several things selected a drag moves each by as much, and values they do not share say "mixed".
+- A colour picker for tints, lights and your own `ARC_FIELD_COLOR` fields; choices as a list instead of `< >`; sections that fold.
+- **The bottom bar says what the keys do now**, and what the pointer is on.
+- Next (0.10.91): the feel of it: highlight under the pointer, box select, orbit, better handles, snapping steps, a brush for plants.
+
 ## 0.10.89 — 29 Dec 2026: a scene editor
 
 - **Put things where you want them, in the running game**: F2 stops it, you fly round (right mouse + WASD), pick a model, plant, lamp, shape, herd or one of the game's

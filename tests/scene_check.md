@@ -92,17 +92,23 @@ expect scene.items == 23
 expect game.coins == 4
 ```
 
-## Typed values, settings and the game's own font
+## Typed values and settings
 
 ```arc-check
 game samples/scene/scene.c
-do step 5; tap F2; step 2; ui_click hour; step 3
-expect scene.open == true
+do step 5; tap F2; step 2; ui_click hour; step 2; type 12; tap ENTER; step 2
+expect game.hour == 12
 do scene set scene hour 21; step 1
 expect game.hour == 21
 expect scene.dirty == true
-do scene select tower; step 2; ui_click x; step 3; type 7.5; step 2; tap ENTER; step 3
+do scene select tower; step 2; ui_click x; step 2; type 7.5; step 2; tap ENTER; step 3
 expect scene.item.x == 7.5
+# a sum; TAB keeps it and goes on to the next number, ESC leaves it as it was
+do ui_click y; step 2; type 2*3+0.5; tap TAB; step 2; type 40; tap ESCAPE; step 2
+expect scene.item.y == 6.5
+expect scene.item.z == 32
+do ui_click z; step 2; type 4 apples; tap ENTER; step 2
+expect scene.item.z == 32
 do tap F2; step 5
 expect scene.open == false
 expect scene.item.x == 7.5
@@ -112,10 +118,50 @@ expect scene.item.x == 7.5
 
 ```arc-check
 game samples/scene/scene.c
-do step 5; tap F2; step 2; scene camera 0 20 0 0 0; press MOUSE_RIGHT; step 1; press W; step 60; release W; release MOUSE_RIGHT; step 2
+do step 5; tap F2; step 2; scene camera 0 20 0 0 0; mouse 640 360; step 1; press MOUSE_RIGHT; step 1; press W; step 60; release W; release MOUSE_RIGHT; step 2
 expect scene.eye_z > 9
 expect scene.eye_z < 11
 do wheel 1; step 2; tap H; step 2; scene select 5; tap B; step 2; tap F2; step 10
 expect scene.open == false
 expect scene.items == 23
+```
+
+## The panels: finding, the list, dragging a picture in, dragging numbers
+
+```arc-check
+game samples/scene/scene.c
+do step 5; tap F2; step 2; ui_click Find; step 2; type rat; step 2
+expect frame.ui[*].label contains "crate"
+do tap ENTER; ui_click "Find in scene"; step 2; type tow; tap ENTER; step 2; ui_click tower; step 2
+expect scene.item.name == "tower"
+expect scene.selected == 1
+# the box and the list agree the other way round too: hidden things cannot be clicked in the view
+do scene camera 5 24 6 0 -89.9; scene select none; step 1; mouse 606 365; step 1; click; step 2
+expect scene.item.fields.file == "assets/meshes/crate.arcm"
+```
+
+```arc-check
+game samples/scene/scene.c
+# the barrel's picture, held and let go over the ground; then a click on it and two on the ground
+do step 5; tap F2; step 2; scene camera 5 24 -10 0 -89.9; mouse 42 180; step 1; press MOUSE_LEFT; step 1; mouse 300 300; step 1; mouse 606 365; step 1; release MOUSE_LEFT; step 2
+expect scene.items == 24
+expect scene.item.fields.file == "assets/meshes/barrel.arcm"
+expect scene.placing == ""
+do mouse 42 180; step 1; click; step 2; mouse 500 300; step 1; click; step 2; mouse 700 420; step 1; click; step 2
+expect scene.items == 26
+expect scene.placing == "barrel"
+do tap ESCAPE; step 1; scene select tower; step 2
+expect scene.item.size_x == 6
+# all three sides together: drag the first size field to the right
+do mouse 1080 500; step 1; press MOUSE_LEFT; step 1; mouse 1090 500; step 1; mouse 1110 500; step 1; release MOUSE_LEFT; step 2
+expect scene.item.size_x > 6.5
+expect scene.item.size_y > 3.2
+do press CTRL; tap Z; step 2; release CTRL; step 1
+expect scene.item.size_x == 6
+do scene select 5 6; step 1; mouse 1087 416; step 1; press MOUSE_LEFT; step 1; mouse 1137 416; step 1; release MOUSE_LEFT; step 2
+expect scene.item.x == 7.2
+do scene select 5; step 1
+expect scene.item.x == 6
+do ui_click Play; step 3
+expect scene.open == false
 ```

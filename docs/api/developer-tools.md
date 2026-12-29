@@ -136,7 +136,7 @@ typedef struct { arc_mesh mesh; arc_m4 model; uint32_t tint; } arc_editor_part;
    text. FACING: 0 = up the grid (-y), turning clockwise: 0..3 (N E S W), or 0..7 (N NE E ... NW) with max 7.
 
 ```c
-enum { ARC_FIELD_INT, ARC_FIELD_NUM, ARC_FIELD_TEXT, ARC_FIELD_FACING, ARC_FIELD_CHOICE, ARC_FIELD_BOOL };
+enum { ARC_FIELD_INT, ARC_FIELD_NUM, ARC_FIELD_TEXT, ARC_FIELD_FACING, ARC_FIELD_CHOICE, ARC_FIELD_BOOL, ARC_FIELD_COLOR };
 typedef struct { const char *name; int type; float min, max, step; const char *def; const char *choices; bool optional; } arc_editor_field;
 ```
 

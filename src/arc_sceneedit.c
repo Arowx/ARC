@@ -20,7 +20,7 @@ EM_JS(void, web_scene_download, (const char *path, const char *text), {   /* a p
 #define SE_SEL 1024
 #define SE_PALETTE 512
 enum { SE_MOVE, SE_TURN, SE_SIZE, SE_TOOLS };
-enum { SE_NONE, SE_AXIS, SE_RING, SE_GROW, SE_FREE, SE_PAINT, SE_LOOK, SE_PAN };
+enum { SE_NONE, SE_AXIS, SE_RING, SE_GROW, SE_FREE, SE_PAINT, SE_LOOK, SE_PAN, SE_TILE };
 enum { SE_G_MODELS, SE_G_PLANTS, SE_G_SHAPES, SE_G_LIGHTS, SE_G_ANIMALS, SE_G_OWN, SE_GROUPS };
 static const char *const se_groups[SE_GROUPS] = { "Models", "Plants", "Shapes", "Lights", "Animals", "Game" };
 static const char *const se_tools[SE_TOOLS] = { "move", "turn", "size" };
@@ -34,7 +34,7 @@ static struct {
     arc_v3 eye, eye_was; float yaw, pitch, speed, yaw_was, pitch_was, part;   /* part: of the way from the last tick to this one, while drawing */
      arc_camera base; bool cam_set, was_captured, camo_was, hud_was;
     int drag, axis; bool moved; arc_v2 from; arc_v3 grab, centre, last; float a0; arc_scene_item *start; int nstart; float ghost_yaw; arc_v3 ghost; bool ghost_on;
-    char edit[256], edit_id[96]; bool edit_on; float scroll, iscroll;
+    char edit[256]; bool edit_on; float scroll, iscroll;
     char say[160]; float say_t; uint32_t rng;
 } SE;
 
@@ -113,10 +113,11 @@ static void se_palette(void) {
 static const arc_scene_kind *se_kind(const char *kind) { for (int i = 0; i < SE.d.kind_count; i++) if (!strcmp(SE.kinds[i].kind, kind)) return &SE.kinds[i]; return NULL; }
 
 /* ---- starting and stopping ---- */
+static void se_ui_free(void);
 void arc_scene_edit_end(void) {
     if (!SE.begun) return;
     if (SE.open) arc_scene_edit_open(false);
-    se_drop(SE.undo, &SE.nundo); se_drop(SE.redo, &SE.nredo); free(SE.start); memset(&SE, 0, sizeof SE);
+    se_drop(SE.undo, &SE.nundo); se_drop(SE.redo, &SE.nredo); free(SE.start); se_ui_free(); memset(&SE, 0, sizeof SE);
 }
 void arc_scene_edit(const arc_scene_edit_desc *d) {
     arc_scene_edit_end(); if (!d || !d->scene) { printf("ARC error arc_scene_edit: no scene\n"); return; }
@@ -218,94 +219,7 @@ static void se_focus(void) {
     arc_v3 mid = arc_v3_scale(arc_v3_add(lo, hi), 0.5f); float r = arc_maxf(1, arc_v3_dist(lo, hi) * 0.5f); if (SE.pitch > -0.2f) SE.pitch = -0.35f; SE.eye = arc_v3_sub(mid, arc_v3_scale(se_fwd(), r * 2.6f));
 }
 
-/* ---- panels (ARC's own widgets, in the tick) ---- */
-static float se_ds(void) { return arc_dpi_scale() * uis(); }
-static bool se_text(const char *label, const char *id, char *val, size_t cap) {   /* a value typed in place: true when it is done. Clicking empties a number */
-    bool mine = SE.edit_on && !strcmp(SE.edit_id, id); char full[160]; snprintf(full, sizeof full, "%s##%s", label, id);
-    bool enter = arc_ui_text(full, mine ? SE.edit : val, (int)(mine ? sizeof SE.edit : cap)); bool focus = U.kb_focus && U.kb_focus == hash_str(U.panel_id ^ 2166136261u, full);
-    if (focus && !mine) { SE.edit_on = true; snprintf(SE.edit_id, sizeof SE.edit_id, "%s", id); float a[3]; snprintf(SE.edit, sizeof SE.edit, "%s", sc_read_nums(val, a) == 1 ? "" : val); }
-    else if (mine && (enter || !focus)) { SE.edit_on = false; bool keep = strcmp(SE.edit, val) != 0 && !arc_key_pressed(ARC_KEY_ESCAPE); float a[3]; if (!*SE.edit && sc_read_nums(val, a) == 1) keep = false; if (keep) snprintf(val, cap, "%s", SE.edit); return keep; }
-    return false;
-}
-static void se_num_text(char *b, size_t n, float v) { snprintf(b, n, "%.3f", (double)v); char *e = b + strlen(b); while (e > b + 1 && e[-1] == '0') *--e = 0; if (e[-1] == '.') e[-1] = 0; if (!strcmp(b, "-0")) snprintf(b, n, "0"); }
-/* one field by its description: true when changed (the new text in val) */
-static bool se_field(const arc_editor_field *f, const char *id, char *val, size_t cap) {
-    char lab[96]; snprintf(lab, sizeof lab, "%s##%s", f->name, id);
-    if (f->type == ARC_FIELD_BOOL) { bool v = !strcmp(val, "1") || !strcmp(val, "true"); if (!arc_ui_toggle(lab, &v)) return false; snprintf(val, cap, "%s", v ? "1" : "0"); return true; }
-    if (f->type == ARC_FIELD_CHOICE) {
-        static char names[24][48]; const char *ptr[24]; int n = arc_mini(ed_choice_count(f->choices), 24), at = 0; for (int k = 0; k < n; k++) { ed_choice(f->choices, k, names[k], sizeof names[k]); ptr[k] = names[k]; if (!strcmp(names[k], val)) at = k; }
-        if (n < 1 || !arc_ui_select(lab, &at, ptr, n)) return false;
-        snprintf(val, cap, "%s", names[at]); return true;
-    }
-    if ((f->type == ARC_FIELD_NUM || f->type == ARC_FIELD_INT || f->type == ARC_FIELD_FACING) && f->max > f->min) {
-        float v = sc_num(val, f->min), st = f->step > 0 ? f->step : f->type == ARC_FIELD_NUM ? 0.01f : 1; if (!arc_ui_slider(lab, &v, f->min, f->max)) return false;
-        char b[32]; se_num_text(b, sizeof b, arc_clampf(f->min + floorf((v - f->min) / st + 0.5f) * st, f->min, f->max)); if (!strcmp(b, val)) return false; snprintf(val, cap, "%s", b); return true;
-    }
-    return se_text(f->name, id, val, cap);
-}
-static const arc_editor_field se_f_model[] = { { .name = "solid", .type = ARC_FIELD_CHOICE, .choices = "auto|no|box|mesh" }, { .name = "file", .type = ARC_FIELD_TEXT } };
-static const arc_editor_field se_f_plant[] = { { .name = "type", .type = ARC_FIELD_CHOICE, .choices = "grass|flowers|reeds|fern|bush|broadleaf|birch|conifer|palm|deadwood" }, { .name = "seed", .type = ARC_FIELD_INT, .min = 1, .max = 12 } };
-static const arc_editor_field se_f_light[] = { { .name = "color", .type = ARC_FIELD_TEXT, .def = "ffe0b0" }, { .name = "power", .type = ARC_FIELD_NUM, .min = 0, .max = 10, .step = 0.1f, .def = "1.5" }, { .name = "range", .type = ARC_FIELD_NUM, .min = 1, .max = 60, .step = 0.5f, .def = "8" },
-    { .name = "angle", .type = ARC_FIELD_NUM, .min = 0, .max = 170, .step = 5, .def = "0" }, { .name = "shadow", .type = ARC_FIELD_BOOL } };
-static const arc_editor_field se_f_shape[] = { { .name = "type", .type = ARC_FIELD_CHOICE, .choices = "box|ball|cylinder|cone" }, { .name = "solid", .type = ARC_FIELD_CHOICE, .choices = "auto|no|box|mesh" } };
-static const arc_editor_field se_f_animals[] = { { .name = "type", .type = ARC_FIELD_CHOICE, .choices = "deer|sheep|cow|horse|wolf|rabbit|gull|crow|duck|fish" }, { .name = "count", .type = ARC_FIELD_INT, .min = 0, .max = 60 }, { .name = "range", .type = ARC_FIELD_NUM, .min = 0, .max = 200, .step = 1 } };
-static const arc_editor_field *se_fields(const char *kind, int *n) {
-    static const struct { const arc_editor_field *f; int n; } B[SC_OWN] = { { se_f_model, 2 }, { se_f_plant, 2 }, { se_f_light, 5 }, { se_f_shape, 2 }, { se_f_animals, 3 } };
-    int t = sc_name_in(kind, sc_kind_names, SC_OWN, SC_OWN); if (t < SC_OWN) { *n = B[t].n; return B[t].f; }
-    const arc_scene_kind *k = se_kind(kind); *n = k ? k->field_count : 0; return k ? k->fields : NULL;
-}
-static void se_apply(const char *key, const char *val, bool all) {   /* to everything selected of the same kind (all: every one) */
-    int m = se_main(); if (m < 0) return;
-    char kind[24]; snprintf(kind, sizeof kind, "%s", SCN()->a[m].it.kind); se_mark(se_hash(key) | 1);
-    for (int k = 0; k < SE.nsel; k++) { int i = sc_of_id(SCN(), SE.sel[k]); if (i == m || ((all || !strcmp(SCN()->a[i].it.kind, kind)) && strcmp(key, "name"))) se_set_key(i, key, val); }
-    se_changed();
-}
-static void se_item_panel(void) {
-    int i = se_main(); sc_item *t = sc_ready(SCN(), i); char b[256], id[96]; arc_scene_item it = t->it;
-    if (SE.nsel > 1) arc_ui_labelf("%d selected, last: %s", SE.nsel, it.kind); else arc_ui_label(it.kind);
-    snprintf(b, sizeof b, "%s", it.name); if (se_text("name", "name", b, sizeof it.name)) se_apply("name", b, false);
-    static const char *const K[9] = { "x", "y", "z", "pitch", "yaw", "roll", "size_x", "size_y", "size_z" }, *const L[9] = { "x", "y", "z", "rx", "ry", "rz", "w", "h", "d" };
-    float v[9] = { it.pos.x, it.pos.y, it.pos.z, it.turn.x, it.turn.y, it.turn.z, it.size.x, it.size.y, it.size.z };
-    arc_ui_columns(3); for (int k = 0; k < 9; k++) { se_num_text(b, sizeof b, v[k]); if (se_text(L[k], K[k], b, 32)) se_apply(K[k], b, true); }
-    arc_ui_columns(1); se_num_text(b, sizeof b, it.size.x); if (se_text("size", "size", b, 32)) se_apply("size", b, true);
-    if (t->mesh.id) { snprintf(b, sizeof b, "%06x", (unsigned)it.tint); if (se_text("tint", "tint", b, 16)) se_apply("tint", b, true); }
-    int n; const arc_editor_field *f = se_fields(it.kind, &n);
-    for (int k = 0; k < n; k++) { char d[64]; const char *def = ed_field_default(&f[k], d, sizeof d); snprintf(id, sizeof id, "f_%s", f[k].name); snprintf(b, sizeof b, "%s", arc_scene_field(SCN(), i, f[k].name, def ? def : "")); if (se_field(&f[k], id, b, sizeof b)) se_apply(f[k].name, b, false); }
-    for (int k = 0; k < arc_scene_field_count(SCN(), i); k++) {   /* fields nobody described */
-        char key[64]; snprintf(key, sizeof key, "%s", arc_scene_field_key(SCN(), i, k)); bool known = false; for (int q = 0; q < n; q++) known |= !strcmp(f[q].name, key); if (known) continue;
-        snprintf(id, sizeof id, "f_%s", key); snprintf(b, sizeof b, "%s", arc_scene_field(SCN(), i, key, "")); if (se_text(key, id, b, sizeof b)) se_apply(key, b, false);
-    }
-    arc_ui_columns(3); if (arc_ui_button("Drop")) se_drop_down();
-    if (arc_ui_button("Copy")) { se_mark(0); se_duplicate(arc_v3_make(1, 0, 0)); se_changed(); }
-    if (arc_ui_button("Delete")) se_delete();
-    arc_ui_columns(1);
-}
-static void se_scene_panel(void) {
-    arc_ui_labelf("%d things%s", arc_scene_count(SCN()), se_dirty() ? ", not saved" : ""); char b[256], id[96];
-    for (int k = 0; k < SE.d.setting_count; k++) {
-        const arc_editor_field *f = &SE.settings[k]; char d[64]; const char *def = ed_field_default(f, d, sizeof d); snprintf(id, sizeof id, "s_%s", f->name); snprintf(b, sizeof b, "%s", arc_scene_get(SCN(), f->name, def ? def : ""));
-        if (se_field(f, id, b, sizeof b)) { se_mark(se_hash(f->name) | 1); arc_scene_set(SCN(), f->name, b); se_changed(); }
-    }
-    arc_ui_text_wrapped(SE.placing ? "Click the ground to put it there. Hold and drag to put down many. [ and ] turn it. ESC when done." :
-        "Pick something on the left to add it, or click a thing to select it (SHIFT: more). Right mouse + WASD QE: fly. Wheel: closer. W E R: move, turn, size. G: snap. F: go to it. B: drop it. CTRL+D: copy. H: hide these. F2: play.");
-}
-static void se_panels(void) {
-    float k = se_ds(), W = (float)arc_width(), H = (float)arc_height(), top = 10 * k; const char *names[SE_GROUPS]; int idx[SE_GROUPS], n = 0, at = 0;
-    for (int g = 0; g < SE_GROUPS; g++) { bool any = false; for (int i = 0; i < SE.npal && !any; i++) any = SE.pal[i].group == g; if (any) { if (g == SE.group) at = n; idx[n] = g; names[n++] = se_groups[g]; } }
-    arc_ui_begin_scroll("Add##scene", 10 * k, top, 210, (H - 20 * k) / k, &SE.scroll);
-    if (n && arc_ui_select("##group", &at, names, n)) { SE.group = idx[at]; SE.scroll = 0; SE.placing = 0; }
-    if (SE.group == SE_G_PLANTS) arc_ui_toggle("each different", &SE.vary);
-    for (int i = 0; i < SE.npal; i++) if (SE.pal[i].group == SE.group) { char b[64]; snprintf(b, sizeof b, "%s%s##p%d", SE.placing == i + 1 ? "> " : "", SE.pal[i].label, i); if (arc_ui_button(b)) { SE.placing = SE.placing == i + 1 ? 0 : i + 1; SE.nsel = 0; } }
-    arc_ui_end();
-    arc_ui_begin("", W * 0.5f - 290 * k, top, 580); arc_ui_columns(7);
-    static const char *const T[SE_TOOLS] = { "Move", "Turn", "Size" }; for (int t = 0; t < SE_TOOLS; t++) { char b[32]; snprintf(b, sizeof b, "%s%s##t%d", SE.tool == t ? ">" : "", T[t], t); if (arc_ui_button(b)) SE.tool = t; }
-    if (arc_ui_button(SE.snap ? ">Snap##snap" : "Snap##snap")) SE.snap = !SE.snap;
-    if (arc_ui_button_ex("Undo", SE.nundo > 0)) se_step(SE.undo, &SE.nundo, SE.redo, &SE.nredo);
-    if (arc_ui_button_ex("Redo", SE.nredo > 0)) se_step(SE.redo, &SE.nredo, SE.undo, &SE.nundo);
-    if (arc_ui_button("Save")) arc_scene_edit_save();
-    arc_ui_end();
-    arc_ui_begin_scroll("Thing##scene", W - 350 * k, top, 340, (H - 20 * k) / k, &SE.iscroll); if (se_main() >= 0) se_item_panel(); else se_scene_panel(); arc_ui_end();
-}
+#include "arc_sceneui.c"
 
 /* ---- the handles: arrows, rings or boxes at the last thing selected ---- */
 static arc_v3 se_unit(int k) { return arc_v3_make(k == 0 ? 1.0f : 0.0f, k == 1 ? 1.0f : 0.0f, k == 2 ? 1.0f : 0.0f); }
@@ -365,12 +279,9 @@ bool arc__scene_edit_tick(void) {
     if (SE.say_t > 0) SE.say_t -= dt;
     SE.eye_was = SE.eye; SE.yaw_was = SE.yaw; SE.pitch_was = SE.pitch;
     if (!arc_key_down(ARC_MOUSE_LEFT)) SE.tag = 0;
-    if (!SE.panels_off) {   /* in ARC's own look, whatever the game's is */
-        static ui_skin skin[ARC_UI_SKIN_COUNT]; arc_ui_theme th0 = U.th; bool set = U.th_set, rich = U.rich; arc_font font = U.font; float fs = U.font_scale; memcpy(skin, U.skin, sizeof skin);
-        memset(U.skin, 0, sizeof U.skin); U.th_set = false; U.rich = false; if (U.font.id && arc_font_is_sdf(U.font)) U.font_scale = 17.0f * arc_dpi_scale() / (float)arc_font_size(U.font); else U.font = (arc_font){ 0 };   /* (a sharp font of the game's is easier to read) */
-         se_panels(); U.th = th0; U.th_set = set; U.font = font; U.font_scale = fs; U.rich = rich; memcpy(U.skin, skin, sizeof skin);
-    } else SE.edit_on = false;
-    bool over = arc_ui_wants_mouse(), typing = SE.edit_on || U.kb_focus != 0; if (typing) SE.ghost_on = false;
+    bool typed = SE.edit_on;   /* (the key that ends typing means nothing else) */
+    if (!se_panels()) { arc_scene_edit_open(false); return true; }
+    bool over = SE.drag == SE_TILE ? U.mouse_over_ui : arc_ui_wants_mouse(), typing = typed || SE.edit_on || U.kb_focus != 0; if (typing) SE.ghost_on = false;
     /* flying */
     if (arc_key_pressed(ARC_MOUSE_RIGHT) && !over && SE.drag == SE_NONE) SE.drag = SE_LOOK;
     if (arc_key_pressed(ARC_MOUSE_MIDDLE) && !over && SE.drag == SE_NONE) SE.drag = SE_PAN;
@@ -414,8 +325,11 @@ bool arc__scene_edit_tick(void) {
     if (SE.placing && SE.drag != SE_LOOK && SE.drag != SE_PAN && !over && se_surface(o, d, SE.drag == SE_PAINT, &at)) {
         if (SE.snap != ctrl) { at.x = se_snapped(at.x, 0.5f); at.z = se_snapped(at.z, 0.5f); }
         SE.ghost = at; SE.ghost_on = true; float wh = arc_mouse_wheel(); if (wh != 0) SE.ghost_yaw += wh * 15;
-        if (arc_key_pressed(ARC_MOUSE_LEFT)) { se_mark(0); se_place(at); SE.drag = SE_PAINT; }
+        if (arc_key_pressed(ARC_MOUSE_LEFT) && SE.drag != SE_TILE) { se_mark(0); se_place(at); SE.drag = SE_PAINT; }
         else if (SE.drag == SE_PAINT && arc_key_down(ARC_MOUSE_LEFT)) { float gx = at.x - SE.last.x, gz = at.z - SE.last.z, sp = se_spacing(); if (gx * gx + gz * gz > sp * sp) se_place(at); }
+    }
+    if (SE.drag == SE_TILE && !arc_key_down(ARC_MOUSE_LEFT)) {   /* pulled from the panel and let go */
+        SE.drag = SE_NONE; if (SE.ghost_on) { se_mark(0); se_place(SE.ghost); se_changed(); } SE.placing = 0; SE.ghost_on = false;
     }
     if (SE.drag == SE_PAINT && !arc_key_down(ARC_MOUSE_LEFT)) { SE.drag = SE_NONE; se_changed(); }
     if (!SE.placing && SE.drag == SE_NONE && arc_key_pressed(ARC_MOUSE_LEFT) && !over && !typing) {
@@ -429,7 +343,7 @@ bool arc__scene_edit_tick(void) {
 }
 
 /* ---- drawing ---- */
-void arc__scene_edit_draw_begin(void) { if (!arc_scene_editing()) return; SE.part = 1 - arc__frame_alpha; SE.camo_was = CAMO.on; SE.hud_was = arc_hud_hidden(); if (!CAMO.on) { arc_camera c = se_cam(); arc_set_camera_override(&c); } arc_set_hud_hidden(true); }
+void arc__scene_edit_draw_begin(void) { if (!arc_scene_editing()) return; se_make_thumb(); SE.part = 1 - arc__frame_alpha; SE.camo_was = CAMO.on; SE.hud_was = arc_hud_hidden(); if (!CAMO.on) { arc_camera c = se_cam(); arc_set_camera_override(&c); } arc_set_hud_hidden(true); }
 void arc__scene_edit_draw_end(void) { if (!arc_scene_editing()) return; SE.part = 0; if (!SE.camo_was) arc_set_camera_override(NULL); arc_set_hud_hidden(SE.hud_was); }
 static void se_circle(arc_v3 c, float r, uint32_t rgb) { for (int s = 0; s < 48; s++) arc_draw_line(se_ring(c, 1, r, s), se_ring(c, 1, r, s + 1), rgb); }
 void arc__scene_edit_draw(const arc_scene *s) {   /* in the game's draw(), after the scene's own things: what only the editor shows */
@@ -441,12 +355,8 @@ void arc__scene_edit_draw(const arc_scene *s) {   /* in the game's draw(), after
         else if (t->type == SC_OWN) { const arc_scene_kind *k = se_kind(t->it.kind); if (k && k->model) { arc_mesh ms = sc_mesh_of(SCN(), k->model, SC_MODEL, 0, t); if (ms.id) arc_draw_mesh(ms, t->m, 0xFFFFFF); } }
     }
     if (SE.ghost_on && SE.placing && SE.drag != SE_PAINT) {
-        const se_entry *e = &SE.pal[SE.placing - 1]; sc_item g; memset(&g, 0, sizeof g); char key[300]; arc_mesh ms = { 0 }; arc_m4 at = arc_m4_mul(arc_m4_translate(SE.ghost), arc_m4_rotate_y(SE.ghost_yaw * ARC_PI / 180.0f));
-        if (e->group == SE_G_MODELS) { ms = sc_mesh_of(SCN(), e->file, SC_MODEL, 0, &g); arc_v3 lo, hi; if (ms.id) { arc_mesh_bounds(ms, &lo, &hi); if (lo.y < -0.25f * (hi.y - lo.y)) at.m[13] -= lo.y; } }
-        else if (e->group == SE_G_PLANTS) { snprintf(key, sizeof key, "plant:%d:1", e->sub); ms = sc_mesh_of(SCN(), key, SC_PLANT, e->sub, &g); }
-        else if (e->group == SE_G_SHAPES) { snprintf(key, sizeof key, "shape:%d", e->sub); ms = sc_mesh_of(SCN(), key, SC_SHAPE, e->sub, &g); at = arc_m4_mul(at, arc_m4_translate(arc_v3_make(0, 0.5f, 0))); }
-        else if (e->group == SE_G_ANIMALS) arc_draw_animal((arc_animal_kind)e->sub, 1, at, arc_animal_pose(0, 0, 0));
-        else if (e->group == SE_G_OWN && SE.kinds[e->sub].model) ms = sc_mesh_of(SCN(), SE.kinds[e->sub].model, SC_MODEL, 0, &g);
+        const se_entry *e = &SE.pal[SE.placing - 1]; arc_m4 at = arc_m4_mul(arc_m4_translate(SE.ghost), arc_m4_rotate_y(SE.ghost_yaw * ARC_PI / 180.0f)); arc_mesh ms = se_entry_mesh(e, &at);
+        if (e->group == SE_G_ANIMALS) arc_draw_animal((arc_animal_kind)e->sub, 1, at, arc_animal_pose(0, 0, 0));
         if (ms.id) arc_draw_mesh(ms, at, 0xFFFFFF);
     }
 }
@@ -459,10 +369,11 @@ void arc__scene_edit_render(void) {
     for (int i = 0; i < arc_scene_count(SCN()); i++) {   /* things without a body get a mark and their name */
         sc_item *t = sc_ready(SCN(), i); if (t->mesh.id || t->type == SC_ANIMALS || !se_to_screen(t->it.pos, &p)) continue;
         const arc_scene_kind *own = se_kind(t->it.kind); if (own && own->model) continue;
-        uint32_t c = t->type == SC_LIGHT ? t->rgb : own && own->rgb ? own->rgb : 0xFF60FF; float r = 6 * k; arc_draw_rect(p.x - r - 1, p.y - r - 1, 2 * r + 2, 2 * r + 2, 0xC0000000); arc_draw_rect(p.x - r, p.y - r, 2 * r, 2 * r, 0xFF000000u | c);
-        if (t->type != SC_LIGHT) arc_draw_text(p.x + r + 4 * k, p.y - 8 * k, 2 * k, c, *t->it.name ? t->it.name : t->it.kind);
+        uint32_t c = t->type == SC_LIGHT ? t->rgb : own && own->rgb ? own->rgb : 0xFF60FF; float r = 11 * k; bool sel = se_is_sel(t->it.id); if (arc__scene_edit_hides(SCN(), t->it.id)) continue;
+        char nm[64]; se_name_of(i, nm, sizeof nm, false); bool word = t->type != SC_LIGHT || *t->it.name; float w = word ? arc_font_width(SI.font, 12 * k / ARC__EDFONT_SIZE, 0, nm) + 6 * k : 0;
+        arc_draw_rect(p.x - r, p.y - r, 2 * r + w, 2 * r, sel ? 0xE02F5FBFu : 0xC01E2126u); se_icon_now(se_icon_of(t->type, t->angle > 0 && t->type == SC_LIGHT), p.x, p.y, 14, 1.5f, 0xFF000000u | c); if (word) se_text_now(p.x + r, p.y - 6 * k, 12, 0xFFE4E7ECu, nm);
     }
-    for (int q = 0; q < SE.nsel; q++) { sc_item *t = sc_ready(SCN(), sc_of_id(SCN(), SE.sel[q])); if (t) se_box(t, q == SE.nsel - 1 ? 0xFFE060 : 0xC09030, q == SE.nsel - 1 ? 2.0f : 1.0f); }
+    for (int q = 0; q < SE.nsel; q++) { sc_item *t = sc_ready(SCN(), sc_of_id(SCN(), SE.sel[q])); if (t && !arc__scene_edit_hides(SCN(), t->it.id)) se_box(t, q == SE.nsel - 1 ? 0xFFE060 : 0xC09030, q == SE.nsel - 1 ? 2.0f : 1.0f); }
     int i = se_main(); if (i >= 0 && !SE.placing && SE.drag != SE_FREE) {
         arc_v3 c = SCN()->a[i].it.pos; float r = se_reach(c); int hot = SE.drag >= SE_AXIS && SE.drag <= SE_GROW ? SE.axis : SE.drag == SE_NONE ? se_handle(arc_mouse()) : -1;
         for (int x = 0; x < 3; x++) {
@@ -474,7 +385,7 @@ void arc__scene_edit_render(void) {
         }
         if (SE.tool == SE_SIZE && se_to_screen(c, &p)) arc_draw_rect(p.x - 8 * k, p.y - 8 * k, 16 * k, 16 * k, 0xFF000000u | (hot == 3 ? 0xFFFFFF : C[3]));
     }
-    if (SE.say_t > 0) { float w = (float)strlen(SE.say) * 16 * k; arc_draw_rect(((float)arc_width() - w) * 0.5f - 10 * k, (float)arc_height() - 60 * k, w + 20 * k, 30 * k, 0xD0101418); arc_draw_text(((float)arc_width() - w) * 0.5f, (float)arc_height() - 53 * k, 2 * k, 0xFFE8A0, SE.say); }
+    if (SE.say_t > 0 && SI.font.id) { float w = arc_font_width(SI.font, 13 * k / ARC__EDFONT_SIZE, 0, SE.say), x = ((SI.lx + SI.rx) - w) * 0.5f, y = SI.bottom - 44 * k; arc_draw_rect(x - 14 * k, y, w + 28 * k, 30 * k, 0xF01E2126u); arc_draw_rect(x - 14 * k, y, 3 * k, 30 * k, SE_ACCENT); se_text_now(x, y + 8 * k, 13, 0xFFE4E7ECu, SE.say); }
     arc_set_blend(bl); SE.part = 0;
 }
 
