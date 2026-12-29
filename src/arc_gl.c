@@ -4,7 +4,9 @@
 
 #if defined(ARC_GLES)
 #include <GLES3/gl3.h>
+#if defined(__EMSCRIPTEN__)
 #include <emscripten/html5.h>   /* WebGL extensions (compressed textures) are switched on by name */
+#endif
 #define GLSL_HEADER "#version 300 es\nprecision highp float;\nprecision highp int;\n"
 #define GLF(ret, name, args)
 #define ARC_GL_LOAD() true
@@ -879,6 +881,7 @@ static struct {
 typedef struct gl_pset gl_pset;
 static gl_pset *PS = &GL.ps[0];   /* the post buffers in use */
 #if defined(ARC_GLES)
+#if defined(__EMSCRIPTEN__)
 #include <emscripten/emscripten.h>
 EM_JS(int, arc_web_clip_control_init, (void), {
     var e = GLctx ? GLctx.getExtension('EXT_clip_control') : null; Module.arcClipCtl = e; return e ? 1 : 0;
@@ -886,6 +889,12 @@ EM_JS(int, arc_web_clip_control_init, (void), {
 EM_JS(void, arc_web_clip_control, (int zero_one), {
     var e = Module.arcClipCtl; if (e) e.clipControlEXT(e.LOWER_LEFT_EXT, zero_one ? e.ZERO_TO_ONE_EXT : e.NEGATIVE_ONE_TO_ONE_EXT);
 });
+#else   /* Android: the same extension of OpenGL ES */
+static bool gl_has_ext(const char *name); void *arc__gl_get_proc(const char *name);
+static void (*p_glClipControlEXT)(GLenum, GLenum);
+static int arc_web_clip_control_init(void) { p_glClipControlEXT = gl_has_ext("GL_EXT_clip_control") ? (void (*)(GLenum, GLenum))arc__gl_get_proc("glClipControlEXT") : NULL; return p_glClipControlEXT != NULL; }
+static void arc_web_clip_control(int zero_one) { if (p_glClipControlEXT) p_glClipControlEXT(0x8CA1, zero_one ? 0x935F : 0x935E); }
+#endif
 static void gl_clear_depth(float v) { glClearDepthf(v); }
 #else
 typedef void (APIENTRYP arc_clip_control_fn)(GLenum, GLenum);
@@ -984,7 +993,7 @@ static GLuint gl_depth_tex2(int n, int h) {   /* a comparison-sampled depth text
 static GLuint gl_depth_tex(int n) { return gl_depth_tex2(n, n); }
 /* 0.7.1 compressed texture formats this GL takes (S3TC = BC1/BC3, RGTC = BC4/BC5 (core in desktop GL 3), BPTC = BC7) */
 static bool gl_has_ext(const char *name) {
-#if defined(ARC_GLES)
+#if defined(__EMSCRIPTEN__)
     return emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), name) != 0;   /* also switches it on */
 #else
     GLint n = 0; glGetIntegerv(GL_NUM_EXTENSIONS, &n);
@@ -994,7 +1003,12 @@ static bool gl_has_ext(const char *name) {
 }
 static void gl_detect_ctex(void) {
     GL.ctex = 0;
-#if defined(ARC_GLES)
+#if defined(__ANDROID__)
+    if (gl_has_ext("GL_EXT_texture_compression_s3tc")) GL.ctex |= (1 << ARC_TEXFMT_BC1) | (1 << ARC_TEXFMT_BC3);
+    if (gl_has_ext("GL_EXT_texture_compression_rgtc")) GL.ctex |= (1 << ARC_TEXFMT_BC4) | (1 << ARC_TEXFMT_BC5);
+    if (gl_has_ext("GL_EXT_texture_compression_bptc")) GL.ctex |= 1 << ARC_TEXFMT_BC7;
+    if (gl_has_ext("GL_KHR_texture_compression_astc_ldr")) GL.ctex |= 1 << ARC_TEXFMT_ASTC4;   /* what phones have */
+#elif defined(ARC_GLES)
     if (gl_has_ext("WEBGL_compressed_texture_s3tc")) GL.ctex |= (1 << ARC_TEXFMT_BC1) | (1 << ARC_TEXFMT_BC3);
     if (gl_has_ext("EXT_texture_compression_rgtc")) GL.ctex |= (1 << ARC_TEXFMT_BC4) | (1 << ARC_TEXFMT_BC5);
     if (gl_has_ext("EXT_texture_compression_bptc")) GL.ctex |= 1 << ARC_TEXFMT_BC7;
@@ -1289,7 +1303,7 @@ static bool gl_tex_create_compressed(uint32_t id, int fmt, int w, int h, int lev
     GL.tfmt[id] = (uint8_t)fmt;
     return true;
 }
-#if defined(ARC_GLES)
+#if defined(__EMSCRIPTEN__)
 /* 0.8.6: a texture straight from an image the browser decoded (arc_webload.c), mips made on the GPU as for RGBA8 */
 static bool gl_tex_create_web(uint32_t id, int job, int w, int h, int flags) {
     GL.tfmt[id] = ARC_TEXFMT_RGBA8;
@@ -2172,14 +2186,16 @@ static void gl_ibuf_destroy(uint32_t id) {
     if (id < ARC__MAX_IBUFS && GL.ibuf[id]) { glDeleteBuffers(1, &GL.ibuf[id]); GL.ibuf[id] = 0; GL.ibuf_cap[id] = 0; }
 }
 const arc__backend arc__backend_gl = {
-#if defined(ARC_GLES)
+#if defined(__EMSCRIPTEN__)
     "webgl2",
+#elif defined(ARC_GLES)
+    "gles3",
 #else
     "gl33",
 #endif
     gl_init, gl_shutdown, gl_mesh_create, gl_mesh_update, gl_mesh_destroy, gl_tex_create, gl_target_create, gl_tex_destroy, gl_tex_set_smooth,
     gl_tex_update, gl_render, gl_read, gl_compressed_formats, gl_tex_create_compressed,
-#if defined(ARC_GLES)
+#if defined(__EMSCRIPTEN__)
     gl_tex_create_web,
 #else
     NULL,

@@ -2,6 +2,18 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.96 — 29 Dec 2026: ARC games on Android, part 1: they run
+
+- **`build.bat android NAME`** builds a game as an app, puts it on the phone that is plugged in, starts it and shows what it prints. No Gradle and no Java: Google's NDK and four of the
+  SDK's tools, run by `tools/android_build.py`. Needs Android Studio with the NDK, once; `--check` says what is missing. **docs/ANDROID.md** has the rest.
+- `src/plat_android.c`: OpenGL ES 3 (the web's renderer), touch, keys, sound (AAudio), assets straight from the package, saves in the app's folder, full screen. Leaving and coming back
+  keeps the game where it was; the back button is ESC. Android 8 and later, 64-bit.
+- **An on-screen gamepad**, `arc_set_touch_pad`: on phones by itself. It shows a stick and only the buttons your game reads, so a game with gamepad support plays on a phone unchanged; one that
+  knows only the keyboard gets a stick for W A S D or the arrows, and SPACE. `arc_touch_pad_label(ARC_PAD_RT, "FIRE")` names a button. On the web with `ARC_TOUCH_PAD_ON`.
+- The FPS and Snapshot Isle have named buttons.
+- Tried: Android 11 in an emulator (drawing, touch, saves, leaving and returning, the back button). Not yet: a real phone, its speed and its sound.
+- To come: gamepads, the phone's keyboard, rotation and the notch, rumble, the microphone (part 2); icons, signing for Google Play, settings for slower phones (part 3).
+
 ## 0.10.95 — 29 Dec 2026: distant wolves have a body and four legs again
 
 - **Fix** (Allan: "the wolves turn to stick legged blocks at distance?"): the wolf's far version had lost half its surface, all but one leg among it. Its mesh is tangled, and the

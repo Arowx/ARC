@@ -571,6 +571,7 @@ static void set_relief(void) {   /* the depth is a material setting, so it can c
 }
 
 static void init(void) {
+    arc_touch_pad_label(ARC_PAD_RT, "FIRE"); arc_touch_pad_label(ARC_PAD_X, "LOAD"); arc_touch_pad_label(ARC_PAD_A, "JUMP");   /* on a phone */
     arc_set_occlusion_culling(true);   /* 0.10.67: what the walls hide is not drawn */
     SPEED = arc_var("speed", &v_speed, 5.0f); SENS = arc_var("sensitivity", &v_sens, 1.0f);
     FOV = arc_var("fov", &v_fov, 75.0f); DAMAGE = arc_var("damage", &v_damage, 20.0f);
@@ -1142,14 +1143,14 @@ static void draw_hud(void) {
         if (sc > 0.1f) hud(cx, SH * 0.2f, 76 * sc, 0xFFC040, C, msg);
         if (t >= 1) hud(cx, SH * 0.2f + 80 * U, 24, 0xFFFFFF, C, G.phase == PHASE_BETWEEN ? (count_drops() ? "SUPPLY DROP IN THE YARD" : dark_wave(G.wave + 1) ? "THE POWER IS FAILING" : "GET READY") : dark_wave(G.wave) ? "LIGHTS OUT - GET THE GOGGLES" : "SCRAP THEM ALL");
     }
-    if (!G.captured && G.phase < PHASE_DYING && !arc_headless()) hud(cx, SH * 0.72f, 26, 0xFFFFFF, C, "CLICK TO PLAY  -  ESC FOR THE MENU");
+    if (!G.captured && G.phase < PHASE_DYING && !arc_headless() && !arc_touch_pad_shown()) hud(cx, SH * 0.72f, 26, 0xFFFFFF, C, "CLICK TO PLAY  -  ESC FOR THE MENU");
     if (G.phase == PHASE_OVER) {
         arc_draw_rect(0, 0, SW, SH, arc_rgba(0x000000, 0.55f));
         hud(cx, SH * 0.26f, 92, 0xFF6060, C, "SCRAPPED");
         hud(cx, SH * 0.26f + 100 * U, 48, 0xFFFFFF, C, G.score >= G.best && G.score > 0 ? arc_fmt("NEW BEST %d", G.score) : arc_fmt("SCORE %d   BEST %d", G.score, G.best));
         hud(cx, SH * 0.26f + 160 * U, 26, 0xC0C8D0, C,
             arc_fmt("WAVE %d    KILLS %d    HEADSHOTS %d    BEST COMBO %d    ACCURACY %d%%", G.wave, G.kills, G.headshots, G.best_combo, G.shots ? arc_mini(100, G.hits * 100 / G.shots) : 0));
-        hud(cx, SH * 0.26f + 220 * U, 30, 0xFFC040, C, "R TO RESTART");
+        hud(cx, SH * 0.26f + 220 * U, 30, 0xFFC040, C, arc_touch_pad_shown() ? "TAP MENU TO RESTART" : "R TO RESTART");
     }
 }
 

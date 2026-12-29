@@ -19,6 +19,8 @@ rem   build.bat web-lean [game.c]   web-small without the parts of ARC the game 
 rem   build.bat web [game.c]    -> build\web\game.html (+ .js .wasm), WebGL2 (0.9.6; needs emsdk: emcc on PATH, in EMSDK,
 rem                                C:\emsdk or %USERPROFILE%\emsdk), then asks "Serve ... and open it in the browser now?
 rem                                [Y/N]" (0.10.19; No after 15 s; ARC_NO_LAUNCH=1 never asks): tools\web_serve.py
+rem   build.bat android [game]    -> build\android\NAME.apk, installed on the phone that is plugged in and started (0.10.96, docs\ANDROID.md);
+rem                                --build: only build; --args "--fps": the game's flags; --check: is everything there
 rem   build.bat serve [game.c]  -> serve build\web and open the page in the browser (Ctrl+C stops the server)
 rem   build.bat post-d3d        -> the post test in a window on Direct3D 11 (not the software renderer), standard depth then
 rem                                reversed (which is compared with standard); pictures in build\postd3d
@@ -36,6 +38,7 @@ if /i "%1"=="web" goto web
 if /i "%1"=="web-small" (set WOPT=-Oz -flto -sENVIRONMENT=web --closure 1 "--closure-args=--externs=web/externs.js"& goto web)
 if /i "%1"=="web-lean" (set WOPT=-Oz -flto -sENVIRONMENT=web --closure 1 "--closure-args=--externs=web/externs.js"& set "WEB_LEAN=1"& goto web)
 if /i "%1"=="serve" goto serve
+if /i "%1"=="android" goto android
 rem Find the MSVC compiler: use it if it's already on PATH, otherwise locate Visual Studio with vswhere and
 rem load vcvars64.bat (so this works from plain PowerShell or cmd too).
 where cl >nul 2>nul && goto :have_cl
@@ -85,7 +88,7 @@ for %%F in ("%GAME%") do cd /d "%%~dpF"
 exit /b %ERRORLEVEL%
 
 :usage
-echo "%GAME%" is not a game or a file. Use: build.bat [name [args] ^| game.c ^| test ^| bench ^| web [game.c] ^| post-d3d ^| relay ^| hot [game.c] ^| hot-host]
+echo "%GAME%" is not a game or a file. Use: build.bat [name [args] ^| game.c ^| test ^| bench ^| web [game.c] ^| android [game] ^| post-d3d ^| relay ^| hot [game.c] ^| hot-host]
 echo names:
 for %%D in (templates samples) do for /d %%F in (%%D\*) do echo   %%~nxF   (%%F)
 exit /b 1
@@ -176,6 +179,16 @@ where python >nul 2>nul
 if errorlevel 1 set "PY=py -3"
 %PY% tools\web_serve.py build\web --open %NAME%.html
 exit /b 0
+
+rem ---- Android (0.10.96, docs\ANDROID.md): built with the NDK, put on the phone that is plugged in, started ----
+:android
+set "PY=python"
+where python >nul 2>nul
+if errorlevel 1 set "PY=py -3"
+set "AARGS="
+for /f "tokens=1,*" %%A in ("%*") do set AARGS=%%B
+%PY% tools\android_build.py %AARGS%
+exit /b %ERRORLEVEL%
 
 rem ---- the post test on Direct3D 11: standard depth, then reversed compared with it ----
 :postd3d

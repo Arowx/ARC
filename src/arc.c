@@ -66,6 +66,7 @@ enum { ARC__NO_AGENT = 0 };
 #include "arc_terrain.c"
 #include "arc_flow.c"   /* 0.10.35 */
 #include "arc_ui.c"
+#include "arc_touchpad.c"   /* 0.10.96 */
 #include "arc_ux.c"
 #include "arc_level.c"   /* 0.10.8 */
 #if !defined(ARC_NO_EDITOR)
@@ -135,6 +136,11 @@ int main(int argc, char **argv) { return arc__run(argc, argv, &arc__platform_hea
 #define ARC_GLES 1
 #include "arc_gl.c"
 #include "plat_web.c"
+#elif defined(__ANDROID__)   /* 0.10.96, docs/ANDROID.md */
+#define ARC_GL 1
+#define ARC_GLES 1
+#include "arc_gl.c"
+#include "plat_android.c"
 #elif defined(_WIN32)
 #define ARC_D3D11 1
 #include "arc_d3d11.c"

@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.95"
-#define ARC_VERSION_NUM 1095  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.96"
+#define ARC_VERSION_NUM 1096  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -151,6 +151,7 @@ extern "C" {
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
 #define ARC_HAS_FAUNA_SCENE   1091  /* arc_fauna_desc.scene: the animals placed in a scene come alive; arc_fauna_stale */
 #define ARC_HAS_SCENE_FEEL    1092  /* the scene editor: box select, orbit, two-way handles, own axes, snap steps, tilt, a brush for plants */
+#define ARC_HAS_ANDROID       1096  /* Android apps (tools/android_build.py, docs/ANDROID.md); arc_set_touch_pad: an on-screen gamepad */
 #define ARC_HAS_WAKE          1094  /* arc_wake_*: what a boat leaves on the water, and its spray; arc_water_splash */
 #define ARC_HAS_SCENE_LIVE    1093  /* arc_scene_edit_desc.live: move the running game's own things (a ball, the player) in the editor */
 #define ARC_HAS_FIELD_COLOR   1090  /* ARC_FIELD_COLOR: a field with a colour picker in the scene editor */
@@ -689,6 +690,14 @@ typedef struct {
 ARC_API int              arc_touch_count(void);    /* fingers listed this tick (down, or lifted this tick) */
 ARC_API const arc_touch *arc_touch_get(int i);     /* NULL past the end; ordered by when they went down */
 ARC_API const arc_touch *arc_touch_find(int id);   /* NULL: no such finger this tick */
+/* 0.10.96 The on-screen gamepad: a stick that comes up under the left thumb, on the right a second one to look with, and round buttons. It shows the ones your tick() reads and
+   nothing else, and they arrive as gamepad 0, so a game that can be played with a gamepad can be played on a phone as it is. A game that knows only the keyboard gets a stick that
+   presses W A S D (or the arrows) and a button for SPACE. Taps beside it are still the mouse's. AUTO: on Android, unless a real gamepad is connected or the game looks at the
+   fingers itself (arc_touch_get, arc_touch_find). ON works on the web too. Scripts: `touch_pad on|off|auto`, then `touch down ID X Y`. */
+enum { ARC_TOUCH_PAD_AUTO, ARC_TOUCH_PAD_OFF, ARC_TOUCH_PAD_ON };
+ARC_API void arc_set_touch_pad(int mode);
+ARC_API bool arc_touch_pad_shown(void);
+ARC_API void arc_touch_pad_label(arc_key pad_button, const char *text);   /* what it says instead of its letter: arc_touch_pad_label(ARC_PAD_RT, "FIRE"); NULL: this one is not shown */
 
 /* ======================================================================== */
 /* Tunable variables (agents can list/set them: `vars`, `set name value`)  */

@@ -759,11 +759,16 @@ bool arc_save_remove(const char *key) {
 #elif !defined(__EMSCRIPTEN__)
 #include <unistd.h>
 #endif
+#if defined(__ANDROID__)
+const char *arc__android_dir(void); void arc__android_mount(void);
+#endif
 const char *arc_app_dir(void) {
     static char dir[1024];
     if (dir[0]) return dir;
 #if defined(__EMSCRIPTEN__)
     snprintf(dir, sizeof dir, "/");
+#elif defined(__ANDROID__)   /* 0.10.96: the app's own folder on the phone; its assets come from the package */
+    snprintf(dir, sizeof dir, "%s/", arc__android_dir());
 #else
 #if defined(_WIN32)
     DWORD n = GetModuleFileNameA(NULL, dir, (DWORD)sizeof dir - 1); if (n >= sizeof dir - 1) n = 0; dir[n] = 0;
@@ -817,6 +822,8 @@ bool arc_arg_flag(const char *name) {
 /* Input                                                                    */
 /* ======================================================================== */
 
+/* 0.10.96 what the game's tick reads (not what ARC's own menus do): the on-screen gamepad shows these */
+static struct { bool on, wasd, arrows, space, touch; uint8_t stick; uint32_t btn; } g_pr;   /* stick: 1 left, 2 right */
 static arc__input_snap g_raw, g_cur, g_prev, g_virtual;   /* raw from platform, virtual from scripts */
 static uint8_t g_latch[ARC_KEY_COUNT / 8];                /* keys that went down since the last tick */
 static char g_text[sizeof g_raw.text], g_vtext[sizeof g_raw.text];   /* typed since the last tick (platform, scripts) */
@@ -951,8 +958,8 @@ static void touch_view(void) {
     }
 }
 int arc_touch_count(void) { touch_view(); return g_tvn; }
-const arc_touch *arc_touch_get(int i) { touch_view(); return i >= 0 && i < g_tvn ? &g_tv[i] : NULL; }
-const arc_touch *arc_touch_find(int id) { touch_view(); for (int i = 0; i < g_tvn; i++) if (g_tv[i].id == id) return &g_tv[i]; return NULL; }
+const arc_touch *arc_touch_get(int i) { if (g_pr.on) g_pr.touch = true; touch_view(); return i >= 0 && i < g_tvn ? &g_tv[i] : NULL; }
+const arc_touch *arc_touch_find(int id) { if (g_pr.on) g_pr.touch = true; touch_view(); for (int i = 0; i < g_tvn; i++) if (g_tv[i].id == id) return &g_tv[i]; return NULL; }
 void arc__input_mouse(float x, float y) { g_raw.mx = x; g_raw.my = y; }
 void arc__input_mouse_rel(float dx, float dy) { if (arc_console_is_open()) return; g_raw.mx += dx; g_raw.my += dy; }
 /* 0.6.7 mouse look. Headless (no platform support): captured as asked, and `mouse X Y` moves it, so tests run */
@@ -1047,7 +1054,11 @@ void arc__input_test_step(void) {
     g_cur = s; pad_use_update();
 }
 
-bool   arc_key_down(arc_key k) { if (k == ARC_KEY_F11) g_f11_game = true; return k > 0 && k < ARC_KEY_COUNT && snap_get(&g_cur, k); }
+static void pr_key(arc_key k) {
+    if (k >= ARC_PAD_A && k <= ARC_PAD_GUIDE) g_pr.btn |= 1u << (k - ARC_PAD_A); else if (k == ARC_KEY_W) g_pr.wasd = true; else if (k == ARC_KEY_UP || k == ARC_KEY_LEFT) g_pr.arrows = true; else if (k == ARC_KEY_SPACE) g_pr.space = true;
+}
+static void pr_axis(arc_axis a) { if (a <= ARC_AXIS_LY) g_pr.stick |= 1; else if (a <= ARC_AXIS_RY) g_pr.stick |= 2; else g_pr.btn |= 1u << ((a == ARC_AXIS_LT ? ARC_PAD_LT : ARC_PAD_RT) - ARC_PAD_A); }
+bool   arc_key_down(arc_key k) { if (g_pr.on) pr_key(k); if (k == ARC_KEY_F11) g_f11_game = true; return k > 0 && k < ARC_KEY_COUNT && snap_get(&g_cur, k); }
 bool   arc_key_pressed(arc_key k) { return arc_key_down(k) && !snap_get(&g_prev, k); }
 bool   arc_key_released(arc_key k) { return k > 0 && k < ARC_KEY_COUNT && !snap_get(&g_cur, k) && snap_get(&g_prev, k); }
 arc_v2 arc_mouse(void) {   /* (0.10.2: in a viewport's pixels inside it) */
@@ -1056,15 +1067,15 @@ arc_v2 arc_mouse(void) {   /* (0.10.2: in a viewport's pixels inside it) */
 }
 arc_v2 arc_mouse_delta(void) { return arc_v2_make(g_cur.mx - g_prev.mx, g_cur.my - g_prev.my); }
 float  arc_mouse_wheel(void) { return g_cur.wheel; }
-float  arc_pad_axis(arc_axis a) { return a >= 0 && a < ARC_AXIS_COUNT ? g_cur.axes[a] : 0.0f; }
+float  arc_pad_axis(arc_axis a) { if (g_pr.on) pr_axis(a); return a >= 0 && a < ARC_AXIS_COUNT ? g_cur.axes[a] : 0.0f; }
 bool   arc_pad_connected(void) { return (g_cur.flags & ARC__IN_PAD) != 0; }
 int    arc_pad_count(void) { int n = 0; for (int p = 0; p < ARC_MAX_PADS; p++) n += (int)(g_cur.padmask >> p & 1); return n; }
 bool   arc_pad_is_connected(int p) { return p >= 0 && p < ARC_MAX_PADS && (g_cur.padmask >> p & 1); }
 static bool pad_bit(const arc__input_snap *s, int p, arc_key k) { return p >= 0 && p < ARC_MAX_PADS && k >= ARC_PAD_A && k <= ARC_PAD_GUIDE && (s->pbtn[p] >> (k - ARC_PAD_A) & 1); }
-bool   arc_pad_down(int p, arc_key k) { return pad_bit(&g_cur, p, k); }
-bool   arc_pad_pressed(int p, arc_key k) { return pad_bit(&g_cur, p, k) && !pad_bit(&g_prev, p, k); }
+bool   arc_pad_down(int p, arc_key k) { if (g_pr.on) pr_key(k); return pad_bit(&g_cur, p, k); }
+bool   arc_pad_pressed(int p, arc_key k) { if (g_pr.on) pr_key(k); return pad_bit(&g_cur, p, k) && !pad_bit(&g_prev, p, k); }
 bool   arc_pad_released(int p, arc_key k) { return !pad_bit(&g_cur, p, k) && pad_bit(&g_prev, p, k); }
-float  arc_pad_axis_of(int p, arc_axis a) { return p >= 0 && p < ARC_MAX_PADS && a >= 0 && a < ARC_AXIS_COUNT ? g_cur.pax[p][a] : 0.0f; }
+float  arc_pad_axis_of(int p, arc_axis a) { if (g_pr.on) pr_axis(a); return p >= 0 && p < ARC_MAX_PADS && a >= 0 && a < ARC_AXIS_COUNT ? g_cur.pax[p][a] : 0.0f; }
 int    arc_pad_first(void) { for (int p = 0; p < ARC_MAX_PADS; p++) if (g_cur.padmask >> p & 1) return p; return -1; }
 int    arc_pad_any_pressed(arc_key *button) {
     for (int p = 0; p < ARC_MAX_PADS; p++) for (int k = ARC_PAD_A; k <= ARC_PAD_GUIDE; k++)
@@ -1636,6 +1647,7 @@ static void write_dump(arc_json *j) {
             arc_json_obj_k(j, "mouse_pending"); arc_json_num_k(j, "x", mp.x); arc_json_num_k(j, "y", mp.y); arc_json_end(j);
             arc_json_bool_k(j, "mouse_raw", arc_mouse_raw());
         }
+        arc_json_bool_k(j, "touch_pad", arc_touch_pad_shown());   /* 0.10.96 */
         arc_json_arr_k(j, "touch");
         for (int i = 0; i < n; i++) {
             const arc_touch *t = arc_touch_get(i);
@@ -2265,7 +2277,7 @@ static bool render_now(void) {
     arc__viewport_close();   /* 0.10.2 */
     arc__scene_after_draw();
     arc__popups_render();   /* 0.10.14: after the game's 3D, before ARC's UI */
-    arc__scene_edit_render(); arc__ui_render(); if (G.app.draw_top && !arc_scene_editing()) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render();
+    arc__scene_edit_render(); arc__touch_pad_render(); arc__ui_render(); if (G.app.draw_top && !arc_scene_editing()) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render();
     arc_prof_end(pd);
     arc__gfx_end(true);
     return true;
@@ -2352,6 +2364,7 @@ static bool run_command(const char *line) {
         if (!strcmp(a, "down") || !strcmp(a, "move") || !strcmp(a, "up")) {   /* 0.10.11: touch down|move ID X Y, touch up ID */
             if (argc < 3 || (strcmp(a, "up") && argc < 5)) { printf("ARC error touch: use 'touch down ID X Y', 'touch move ID X Y' or 'touch up ID'\n"); fflush(stdout); return false; }
             int id = arc_clampi(atoi(argv[2]), 0, 254); float x = argc >= 5 ? (float)atof(argv[3]) : 0, y = argc >= 5 ? (float)atof(argv[4]) : 0;
+            if (arc__touch_pad_finger(id, !strcmp(a, "down") ? 0 : a[0] == 'm' ? 1 : 2, x, y)) return false;   /* 0.10.96 */
             int at = -1; for (int i = 0; i < g_virtual.tcount; i++) if (g_virtual.touch[i].id == id) at = i;
             if (!strcmp(a, "up")) {
                 if (at < 0) { printf("ARC error touch up %d: no such finger down\n", id); fflush(stdout); return false; }
@@ -2374,6 +2387,7 @@ static bool run_command(const char *line) {
         if (!strcmp(a, "on")) g_virtual.flags |= ARC__IN_TOUCH; else g_virtual.flags &= (uint8_t)~ARC__IN_TOUCH;
         return false;
     }
+    if (!strcmp(c, "touch_pad")) { arc_set_touch_pad(argc > 1 && !strcmp(argv[1], "on") ? ARC_TOUCH_PAD_ON : argc > 1 && !strcmp(argv[1], "off") ? ARC_TOUCH_PAD_OFF : ARC_TOUCH_PAD_AUTO); printf("ARC ok touch_pad\n"); fflush(stdout); return false; }   /* 0.10.96 */
     if (!strcmp(c, "ui")) { arc__ui_print(); return false; }
     if (!strcmp(c, "frame")) {   /* 0.9.0: what the frame shows, as text (see AGENTS.md) */
         /* immediate mode: the last tick recorded its frame as it drew it (0.10.9); else record while drawing it now */
@@ -2886,6 +2900,9 @@ int arc__startup(int argc, char **argv, const arc__platform *plat) {
     if (replay_path) tl_load_events(replay_path);
     arc__net_startup();                                                          /* 0.8 */
     if (replay_path) arc__net_replay_open(replay_path);
+#if defined(__ANDROID__) && !defined(ARC_HEADLESS_ONLY)
+    arc__android_mount();
+#endif
     {   /* an assets.arcpak next to the program (or in the working folder) is mounted automatically */
         const char *ap = arc_fmt("%sassets.arcpak", arc_app_dir()); FILE *pf = fopen(ap, "rb");
         if (!pf) { ap = "assets.arcpak"; pf = fopen(ap, "rb"); }
@@ -2929,7 +2946,7 @@ static void sim_tick_body(bool imm) {
     bool hold = arc__editor_tick(); if (!hold) hold = arc__scene_edit_tick();   /* 0.10.89 */
                     /* 0.7.2: an open editor pauses the game (and takes the input first) */
     arc__ui_fit_before_tick();    /* 0.10.1: `ui_fit` sizes */
-    if (G.app.tick && !hold) { arc__phase = ARC__PHASE_TICK; G.app.tick(); arc__phase = 0; }
+    if (G.app.tick && !hold) { arc__phase = ARC__PHASE_TICK; g_pr.on = true; G.app.tick(); g_pr.on = false; arc__phase = 0; }
     if (!g_resim && !g_sim_clock) { if (g_audio_sim) audio_sim_tick(1.0 / (double)(G.tick_hz > 0 ? G.tick_hz : 60)); arc__mic_tick(G.dt); }   /* 0.10.13; 0.10.86 --voice-mic */
     arc__viewport_close();   /* 0.10.2: one left open */
     if (!hold) arc__rig_tick();   /* 0.10.0: the `cam rig` override moves with the ticks */
@@ -2937,7 +2954,7 @@ static void sim_tick_body(bool imm) {
     TL.ticking = false;
     if (g_inspector && !ARC__NO_AGENT) arc_ui_inspector((float)(arc_width()) - 360.0f * arc_dpi_scale(), 10);
     arc__ui_tick_end();
-    if (imm) { arc__popups_render(); arc__scene_edit_render(); arc__ui_render(); if (G.app.draw_top && !arc_scene_editing()) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render(); }
+    if (imm) { arc__popups_render(); arc__scene_edit_render(); arc__touch_pad_render(); arc__ui_render(); if (G.app.draw_top && !arc_scene_editing()) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render(); }
     if (!g_resim) arc__rumble_tick(G.dt);   /* 0.10.55 */
     arc__fx_tick(G.dt);
     arc__popups_tick(G.dt);   /* 0.10.14 */
@@ -2955,6 +2972,7 @@ bool arc__frame(void) {
     BG.tick = BG.audio = BG.present = 0; arc__gpu_timing = g_gpu_timing || g_fps_on;
     arc_arena_reset(&g_frame);
     G.plat->poll();
+    arc__touch_pad_frame();                         /* 0.10.96 */
     fs_apply();                                     /* 0.10.49 */
     if (arc__quit_requested) G.quit = true;
     arc__net_frame();                               /* 0.8: sockets, once a frame */
@@ -3077,7 +3095,7 @@ bool arc__frame(void) {
             arc__viewport_close();   /* 0.10.2 */
             arc__scene_after_draw();
     arc__popups_render();   /* 0.10.14: after the game's 3D, before ARC's UI */
-            arc__scene_edit_render(); arc__ui_render(); if (G.app.draw_top && !arc_scene_editing()) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render();
+            arc__scene_edit_render(); arc__touch_pad_render(); arc__ui_render(); if (G.app.draw_top && !arc_scene_editing()) G.app.draw_top(arc__frame_alpha); arc__editor_render(); tl_render(); fps_render(); toast_render(); arc__con_render();
             arc_prof_end(pd);
             arc__gfx_end(true);
         }

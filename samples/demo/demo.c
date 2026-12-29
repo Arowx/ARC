@@ -225,6 +225,7 @@ static void load_art(void) {
 }
 
 static void init(void) {
+    arc_touch_pad_label(ARC_PAD_RT, "FIRE"); arc_touch_pad_label(ARC_PAD_A, NULL);   /* on a phone (0.10.96) */
     arc_var("player.speed", &v_speed, 9.0f);
     arc_var("enemy.speed", &v_enemy_speed, 3.2f);
     arc_var("fire.rate", &v_fire_rate, 9.0f);
@@ -308,7 +309,7 @@ static void tick(void) {
     float dt = arc_dt();
     if (G.bench) { G.bench_t += dt; return; }
     if (arc_key_pressed(ARC_KEY_C)) G.cam_mode ^= 1;
-    if (arc_key_pressed(ARC_KEY_R)) reset();
+    if (arc_key_pressed(ARC_KEY_R) || arc_pad_pressed(0, ARC_PAD_START)) reset();
     G.prev_pos = G.pos; G.prev_yaw = G.yaw; G.prev_cam_yaw = G.cam_yaw; G.prev_cam_pitch = G.cam_pitch;
 
     /* mouse look: a click captures the pointer (not over the UI, not with fingers), ESC lets go */
@@ -698,10 +699,10 @@ static void draw(float alpha) {
     }
     if (G.dead) {
         hud_text(W * 0.5f, H * 0.42f, 72, 0xFFFFFF, ARC_TEXT_CENTER | ARC_TEXT_MIDDLE | ARC_TEXT_OUTLINE, "WOUND DOWN!");
-        hud_text(W * 0.5f, H * 0.42f + 60, 30, 0xFFD040, ARC_TEXT_CENTER | ARC_TEXT_MIDDLE | ARC_TEXT_OUTLINE, arc_fmt("SCORE %d   BEST COMBO %d   PRESS R", G.score, G.best_combo));
+        hud_text(W * 0.5f, H * 0.42f + 60, 30, 0xFFD040, ARC_TEXT_CENTER | ARC_TEXT_MIDDLE | ARC_TEXT_OUTLINE, arc_fmt("SCORE %d   BEST COMBO %d   %s", G.score, G.best_combo, arc_touch_pad_shown() ? "TAP MENU" : "PRESS R"));
     }
     arc_draw_textf(W - 300, H - 20, 1, 0x7F8CA0, "%s %.1fms %d obj %d calls", st.backend, st.avg_frame_ms, st.instances, st.draw_calls);
-    hud_text(16, H - 30, 20, 0xE8ECF4, ARC_TEXT_OUTLINE, G.captured ? "WASD MOVE   HOLD MOUSE FIRE   ESC FREE MOUSE   C TOP VIEW   R RESTART"
+    if (!arc_touch_pad_shown()) hud_text(16, H - 30, 20, 0xE8ECF4, ARC_TEXT_OUTLINE, G.captured ? "WASD MOVE   HOLD MOUSE FIRE   ESC FREE MOUSE   C TOP VIEW   R RESTART"
                                                                    : "CLICK TO AIM WITH THE MOUSE   WASD MOVE   SPACE FIRE   C TOP VIEW   R RESTART");
 }
 

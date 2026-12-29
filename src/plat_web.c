@@ -171,6 +171,7 @@ static bool on_touch(int type, const EmscriptenTouchEvent *e, void *u) {
         const EmscriptenTouchPoint *t = &e->touches[i];
         if (!t->isChanged) continue;
         float px, py; css_to_px(t->targetX, t->targetY, &px, &py);
+        if (arc__touch_pad_finger((long long)t->identifier, type == EMSCRIPTEN_EVENT_TOUCHSTART ? 0 : type == EMSCRIPTEN_EVENT_TOUCHMOVE ? 1 : 2, px, py)) continue;   /* 0.10.96 */
         arc__input_touch((long long)t->identifier, type == EMSCRIPTEN_EVENT_TOUCHSTART ? 0 : type == EMSCRIPTEN_EVENT_TOUCHMOVE ? 1 : 2, px, py);
         if (type == EMSCRIPTEN_EVENT_TOUCHSTART && WB.touch_id < 0) {
             WB.touch_id = t->identifier; arc__input_touch_mode(true); pointer_at(t->targetX, t->targetY); arc__input_key(ARC_MOUSE_LEFT, true);

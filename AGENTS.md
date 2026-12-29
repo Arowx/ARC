@@ -902,6 +902,13 @@ A person who wants to arrange things themselves: tell them F2 (with `--dev`), an
 `arc_image_decode`, `arc_texture_create`. For photographs and pictures of saved games; not each frame. False in headless (nothing is drawn), so rules must not
 depend on it. templates/outdoors does all of it (`render_pictures`, `album_load`).
 
+## Android and the on-screen gamepad (0.10.96, docs/ANDROID.md)
+
+`python tools/android_build.py GAME` (or `build.bat android GAME`) makes build/android/NAME.apk, installs and starts it on the phone that is plugged in and shows its log; `--build` only builds, `--check`
+says what is missing, `--args "--fps"` are the game's flags. A script on the phone: `--args "--cmd 'step 60; shot a.png'"`, then `adb exec-out run-as PACKAGE cat files/a.png > a.png`.
+Phones have no keys: read a gamepad in tick() (`arc_pad_axis`, `arc_pad_pressed`) and the on-screen pad shows just those buttons; name them with `arc_touch_pad_label(ARC_PAD_RT, "FIRE")`.
+Try it anywhere: `touch_pad on; touch down 1 200 520; touch move 1 260 460; step 30`; `input.touch_pad` in the dump. Saves go through `arc_save`, assets through ARC's loaders: no `fopen("assets/...")`.
+
 ## Microphone and speech (0.10.86)
 
 `arc_mic_open` (from a key or click), `arc_mic_status`, `arc_mic_level`, `arc_mic_read` give the player's microphone as mono 48 kHz; `arc_speech_encode` /
