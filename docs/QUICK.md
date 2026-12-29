@@ -67,7 +67,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Files](api/files.md) - 5 names
 - [Loading in the background (0.7.1)](api/loading-in-the-background.md) - 21 names
 - [Developer tools (0.7.2): tile level editor, replay timeline](api/developer-tools.md) - 90 names
-- [Scenes: things placed by hand, and the editor that places them (0.10.89)](api/scenes.md) - 50 names
+- [Scenes: things placed by hand, and the editor that places them (0.10.89)](api/scenes.md) - 51 names
 - [Multiplayer (0.8): deterministic maths, turn-based LAN sessions](api/multiplayer.md) - 119 names
 
 ## [Math (header-only, inlined)](api/math.md)
@@ -1505,6 +1505,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_scene_solids` - static bodies: boxes as boxes, models by their triangles, trees by their trunk; how many
 - `arc_scene_herds` - the same as groups, to do it yourself
 - `arc_scene_kind` _(type)_ - The editor.
+- `arc_scene_live` _(type)_
 - `arc_scene_edit_desc` _(type)_
 - `arc_scene_edit` - --editor opens it at the start.
 - `arc_scene_edit_open`

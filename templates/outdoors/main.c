@@ -342,6 +342,11 @@ static void draw(float alpha) {
     arc_set_post(&(arc_post){ .bloom = 0.3f, .bloom_threshold = 1.0f, .tonemap = true, .exposure = 1.3f, .taa = true, .ssao = 0.6f, .ssao_ambient = true, .vignette = 0.25f * G.lens });
     scene(alpha, false); draw_hud();
 }
+/* what the scene editor (F2) may move of the running game */
+static arc_v3 you_where(void *u) { (void)u; return arc_v3_make(G.pos.x, G.pos.y + 0.85f, G.pos.z); }
+static void you_put(arc_v3 p, void *u) { (void)u; G.aboard = G.swim = false; G.pos = G.was = arc_v3_make(p.x, p.y - 0.85f, p.z); G.vy = 0; G.ground = false; }
+static arc_v3 boat_where(void *u) { (void)u; return arc_v3_make(G.boat.pos.x, 0.6f, G.boat.pos.z); }
+static void boat_put(arc_v3 p, void *u) { (void)u; G.boat.pos.x = p.x; G.boat.pos.z = p.z; G.boat.was = G.boat.pos; G.boat.speed = 0; }   /* it floats: only where, not how high */
 static void init(void) {
     SPEED = arc_var("speed", &v_speed, 4.2f); SENS = arc_var("sensitivity", &v_sens, 1.0f); FOV = arc_var("fov", &v_fov, 65.0f); DAY = arc_var("day_minutes", &v_day, 18.0f); DIST = arc_var("distance", &v_dist, 1.0f);
     arc_set_linear_light(true); arc_set_shadow_softness(1.2f); options_load();
@@ -352,7 +357,8 @@ static void init(void) {
     { static uint8_t px[64 * 64 * 4]; for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) { float ex = ((float)x - 31.5f) / 31, ey = ((float)y - 33.5f) / 31, r = arc_sqrtf(ex * ex + ey * ey), a = fmodf(arc_atan2f(ex, -ey) + ARC_TAU, ARC_TAU / 5), q = fabsf(a - ARC_TAU / 10), edge = 0.42f * 0.951f / arc_maxf(arc_cosf(q) * 0.0f + arc_sinf(ARC_TAU / 10 - q) * (1 - 0.42f * 0.809f) + 0.42f * 0.588f * arc_cosf(ARC_TAU / 10 - q), 0.01f) * 0.62f; uint8_t *o = px + (y * 64 + x) * 4; o[0] = o[1] = o[2] = 255; o[3] = (uint8_t)(arc_clampf((edge - r) * 16 + 0.5f, 0, 1) * 255); } star = arc_texture_create(64, 64, px, true); }
     music = arc_music_load("assets/music/music.opus"); arc_music_set_volume(music, 0.35f); arc_music_play(music, true);
     make_world(); placed = arc_scene_load("assets/isle.arcscene"); if (!placed) { printf("ARC error %s\n", arc_scene_error()); placed = arc_scene_new(); }
-    arc_scene_edit(&(arc_scene_edit_desc){ .scene = placed, .path = "assets/isle.arcscene", .models = "assets/meshes", .terrain = land, .changed = placed_changed });
+    static const arc_scene_live live[] = { { "you", 0.85f, you_where, you_put }, { "boat", 1.2f, boat_where, boat_put } };
+    arc_scene_edit(&(arc_scene_edit_desc){ .scene = placed, .path = "assets/isle.arcscene", .models = "assets/meshes", .terrain = land, .changed = placed_changed, .live = live, .live_count = 2 });
     reset(); album_load();
 }
 
