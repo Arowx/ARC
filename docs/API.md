@@ -4124,7 +4124,9 @@ ARC_API int arc_scene_herds(const arc_scene *s, arc_fauna_group *out, int max); 
 
 The editor. F2 stops the game and lets you fly through it (right mouse + WASD QE, wheel). Pick a thing on the left (or find it by name) and
    click where it goes, or drag its picture there; click one, in the view or in the list on the right, to move, turn or size it (W E R). Its values are on the
-   right: drag a number sideways, or click and type (2*3+0.5 works). The bar along the bottom says what the keys do now. CTRL+Z, CTRL+S; F2 plays on. The game's draw() runs all the while with the editor's
+   right: drag a number sideways, or click and type (2*3+0.5 works). The bar along the bottom says what the keys do now. CTRL+Z, CTRL+S; F2 plays on.
+   0.10.92: drag over the ground selects what is in the box; click again for what is behind; ALT+drag looks round it, ALT + an arrow pulls out a copy; L its own axes,
+   G snapping, T lean with the slope; ESC or the right button stops a drag; plants have a brush ([ ] its size, SHIFT wipes). The game's draw() runs all the while with the editor's
    camera, so it must draw the scene with arc_scene_draw; its HUD is hidden. Agents: `scene add model 3 ground 5 file=... turn=90`, `scene save`, `scene` for the list.
    Left out of web-lean builds. Not for arc_app.immediate or online games. Edits are not in replays: record those with the finished scene.
 

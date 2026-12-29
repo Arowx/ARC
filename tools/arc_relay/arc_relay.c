@@ -54,6 +54,7 @@ typedef int rsock;
 #define RERR() errno
 #define R_WOULDBLOCK(e) ((e) == EAGAIN || (e) == EWOULDBLOCK || (e) == EINTR)
 #endif
+#define RELAY_VERSION "0.10.92"   /* the ARC release it came with (gen_api_docs.py --check, in `build test`, wants it the same as ARC_VERSION); built from this file and arc_net_core.h alone */
 #include "../../src/arc_net_core.h"
 #include <stdarg.h>
 #include <time.h>
@@ -587,7 +588,7 @@ static void on_start(int ci, double now) {
     ncore_http_header(head, "Upgrade", up, sizeof up); ncore_http_header(head, "Connection", conn, sizeof conn);
     ncore_http_header(head, "Sec-WebSocket-Key", key, sizeof key); ncore_http_header(head, "Sec-WebSocket-Version", ver, sizeof ver);
     if (!ncore_http_token(up, "websocket")) {          /* a plain GET: status, for health checks */
-        char body[200]; snprintf(body, sizeof body, "ARC relay (protocol %d): %d rooms, %d connections\n", NET_PROTO, room_count(), STAT.conns_now);
+        char body[200]; snprintf(body, sizeof body, "ARC relay (protocol %d): %d rooms, %d connections, ARC %s, voice %s\n", NET_PROTO, room_count(), STAT.conns_now, RELAY_VERSION, CFG.no_voice ? "off" : "on");
         http_answer(c, "200 OK", body, now); nb_drop_front(&c->in, hl); return;
     }
     if (!ncore_http_token(conn, "upgrade") || !key[0] || strcmp(ver, "13")) { http_answer(c, "400 Bad Request", "bad WebSocket request\n", now); return; }

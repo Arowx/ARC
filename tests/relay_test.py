@@ -278,6 +278,9 @@ def scen_simul(a, d):
         check(ok, f'simul {where}: the turn advanced once (to 2, owner everyone), at the third turn end, on every machine (turn {tn[0]}, ends {td[0]})')
         check(all(j.get('net', {}).get('turns') == 'simultaneous' for j in js), f'simul {where}: the dumps say simultaneous')
 
+def arc_version():
+    return re.search(r'#define ARC_VERSION "([^"]+)"', open(os.path.join(ROOT, 'include/arc.h'), encoding='utf-8').read()).group(1)
+
 def scen_limits(a, d):
     r = Relay(a, d, a.port + 10, extra=['--creates-per-min', '2'])
     outs = []
@@ -286,7 +289,8 @@ def scen_limits(a, d):
     check(all('status=hosting' in o for o in outs[:2]) and 'too many rooms made from your address' in outs[2], 'limits: room creations per address are limited')
     try: body = urllib.request.urlopen(f'http://127.0.0.1:{a.port + 10}/health', timeout=5).read().decode()
     except Exception as e: body = str(e)
-    check(body.startswith('ARC relay (protocol 2)'), f'limits: a plain GET answers the status ({body.strip()})')
+    check(body.startswith('ARC relay (protocol 2)') and f'ARC {arc_version()}, voice on' in body,
+          f'limits: a plain GET answers the status, with ARC\'s version ({body.strip()}; RELAY_VERSION in tools/arc_relay/arc_relay.c goes with ARC_VERSION)')
     r.stop()
     check('shutting down' in r.out() and 'stopped' in r.out() and r.p.returncode == 0, 'limits: SIGTERM shuts the relay down cleanly')
 

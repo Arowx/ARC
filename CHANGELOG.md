@@ -2,6 +2,19 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.92 — 29 Dec 2026: how the scene editor feels in the hand
+
+- **What a click would take lights up**, in the view and in the list. Click again in the same place for what is behind it. Drag over the ground for a box round several
+  (SHIFT adds).
+- **Look round a thing**: ALT + drag. ALT + pulling an arrow leaves the thing and pulls out a copy.
+- **Handles**: small squares move along two axes at once; the one under the pointer lights up; World or Local axes (L); a drag says how far or how many degrees.
+  ESC or the right button puts it back.
+- **Snapping you can set**: 0.1 to 5 m, 5 to 90 degrees (the two values in the bar), with the grid drawn while you drag. **Tilt** (T) leans things with the slope they stand on.
+- **A brush for plants**: a size and how many; hold and paint, never on top of each other. SHIFT wipes what the brush covers of that plant. One undo a stroke.
+- **The relay says which ARC it is**, and whether it carries voice: `ARC relay (protocol 2): 0 rooms, 1 connections, ARC 0.10.92, voice on`. docs/RELAY.md has how to
+  update one: it is two files.
+- Agents: `scene snap|local|tilt|brush`; `dump` has `scene.hover`, `scene.tell`.
+
 ## 0.10.91 — 29 Dec 2026: animals placed in the scene editor live in the game
 
 - **Fix** (Allan: "sheep and animals are not saved when you place them save and play"): they were in the file, but only the editor showed them. The `scene` sample and

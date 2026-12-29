@@ -201,6 +201,12 @@ if '--check' in sys.argv:
              if f.endswith('.md') and os.path.join('docs', 'api', f) not in files]
     if stale or extra:
         print('ARC error api docs out of date (run python3 tools/gen_api_docs.py):', ', '.join(stale + extra)); sys.exit(1)
+    # the relay is built from two files without arc.h, so it carries the version itself
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    ver = [re.search(r'#define %s "([^"]+)"' % n, open(os.path.join(here, f), encoding='utf-8').read()).group(1)
+           for n, f in (('ARC_VERSION', 'include/arc.h'), ('RELAY_VERSION', 'tools/arc_relay/arc_relay.c'))]
+    if ver[0] != ver[1]:
+        print('ARC error RELAY_VERSION in tools/arc_relay/arc_relay.c is %s, ARC_VERSION is %s: make them the same' % (ver[1], ver[0])); sys.exit(1)
     print('ARC ok api docs (%d files)' % len(files)); sys.exit(0)
 os.makedirs(os.path.join(ROOT, 'docs', 'api'), exist_ok=True)
 for p, txt in files.items():
