@@ -147,6 +147,13 @@ def main():
         add('ERROR', root, 'the arc_app has no .dump: agents and tests can only check what the dump holds',
             'add static void dump(arc_json *j) { arc_json_num_k(j, "score", score); ... } and .dump = dump')
 
+    for d, _, files in os.walk(os.path.join(root, 'assets')):   # 0.10.89: and the models placed in scenes
+        for f in files:
+            if not f.endswith('.arcscene'): continue
+            for n, l in enumerate(open(os.path.join(d, f), encoding='utf-8', errors='replace'), 1):
+                m = re.search(r'\sfile=(?:"([^"]+)"|(\S+))', l) if l.startswith('model ') else None
+                if m: named_assets.setdefault(m.group(1) or m.group(2), '%s:%d' % (f, n))
+
     # assets named in the code
     for name, where in sorted(named_assets.items()):
         if '%' in name or '*' in name: continue
