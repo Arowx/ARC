@@ -16,5 +16,11 @@ static void v1084_tick(int f) {
         CHECK(arc_animal_model((arc_animal_kind)k, 1, (arc_mesh){ 0 }, (arc_mesh){ 0 })); arc_mesh_destroy(m); free(v); free(was); (void)tail;
     }
     arc_mesh box = arc_mesh_cube(0xFFFFFF); CHECK(!arc_animal_model(ARC_ANIMAL_COW, 0, box, (arc_mesh){ 0 }) && !arc_animal_model(ARC_ANIMAL_COW, 3, box, (arc_mesh){ 0 }) && !arc_animal_model(ARC_ANIMAL_COUNT, 0, box, (arc_mesh){ 0 })); arc_mesh_destroy(box);
+    {   /* 0.10.95: a far version that lost its legs and body is not used, a whole one is (used: ARC has marked its legs in the uv) */
+        arc_mesh m = arc_animal_make(ARC_ANIMAL_WOLF, 1); int n = arc__meshes[m.id].vcount, ni = arc__meshes[m.id].icount, marks[2] = { 0, 0 }; arc_vertex *v = (arc_vertex *)malloc(sizeof(arc_vertex) * (size_t)n); memcpy(v, arc__meshes[m.id].v, sizeof(arc_vertex) * (size_t)n);
+        for (int i = 0; i < n; i++) v[i].u = v[i].v = 0;
+        for (int whole = 0; whole < 2; whole++) { arc_mesh f_ = arc_mesh_create(v, n, arc__meshes[m.id].idx, whole ? ni : ni / 6 * 3); CHECK(arc_animal_model(ARC_ANIMAL_WOLF, 1, m, f_)); for (int i = 0; i < n; i++) marks[whole] += arc__meshes[f_.id].v[i].u > 0; arc_animal_model(ARC_ANIMAL_WOLF, 1, (arc_mesh){ 0 }, (arc_mesh){ 0 }); arc_mesh_destroy(f_); }
+        CHECK(marks[0] == 0 && marks[1] > 100); arc_mesh_destroy(m); free(v);
+    }
     CHECK(arc_animal_models("no/such/folder") == 0); probe = arc_mesh_cube(0); CHECK(probe.id == top); arc_mesh_destroy(probe);
 }

@@ -2,6 +2,13 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.95 — 29 Dec 2026: distant wolves have a body and four legs again
+
+- **Fix** (Allan: "the wolves turn to stick legged blocks at distance?"): the wolf's far version had lost half its surface, all but one leg among it. Its mesh is tangled, and the
+  simplifier spent its 700 triangles on the tangles. `tools/animal_import.py` now measures what is left and gives such a mesh more (the wolf: 1007); the other ten were sound.
+- `arc_animal_model` does not use a far version that has lost more than a quarter of its near one's surface, and says so.
+- A long lens counts: through the zoomed camera animals stay in their near version for as long as they look near.
+
 ## 0.10.94 — 29 Dec 2026: a wake, spray, and somebody at the wheel
 
 - **`arc_wake_*`**: what a boat leaves on the water. Foam along the two waves its bow throws out, churned water behind the stern that thins into lace, on any `arc_water`
