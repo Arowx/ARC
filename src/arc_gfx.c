@@ -1978,6 +1978,10 @@ void arc_target_end(void) {
     R.target_depth--;
     begin_pass(R.target_stack[R.target_depth], false, 0);
 }
+bool arc_target_read(arc_texture t, uint8_t *rgba) {   /* 0.10.88 */
+    if (!rgba || !tex_ok(t) || !arc__gfx->tex_read) return false;
+    return arc__gfx->tex_read(t.id, rgba, arc__textures[t.id].w, arc__textures[t.id].h);
+}
 int arc_target_width(void) { return R.pass_count ? cur_pass()->width : R.w; }
 int arc_target_height(void) { return R.pass_count ? cur_pass()->height : R.h; }
 

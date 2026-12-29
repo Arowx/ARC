@@ -419,7 +419,13 @@ static const uint8_t JW_AC_C_V[162] = { 0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05
     0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xe2, 0xe3, 0xe4, 0xe5,
     0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa };
 typedef struct { uint16_t code[256]; uint8_t len[256]; } jw_huff;
-typedef struct { FILE *f; uint32_t acc; int nbits; bool err; } jw_out;
+typedef struct { uint8_t *d; size_t n, cap; } jw_buf;     /* 0.10.88: into memory first */
+typedef struct { jw_buf *f; uint32_t acc; int nbits; } jw_out;
+static void jw_put(jw_buf *f, const void *p, size_t n) {
+    if (f->n + n > f->cap) { f->cap = (f->n + n) * 2 + 4096; uint8_t *d = (uint8_t *)arc__xalloc(f->cap); if (f->n) memcpy(d, f->d, f->n); free(f->d); f->d = d; }
+    memcpy(f->d + f->n, p, n); f->n += n;
+}
+static void jw_c(jw_buf *f, int c) { uint8_t b = (uint8_t)c; jw_put(f, &b, 1); }
 static void jw_build(jw_huff *h, const uint8_t *n, const uint8_t *v) {
     memset(h, 0, sizeof *h); uint16_t code = 0; int k = 0;
     for (int l = 1; l <= 16; l++) { for (int i = 0; i < n[l - 1]; i++, k++) { h->code[v[k]] = code++; h->len[v[k]] = (uint8_t)l; } code <<= 1; }
@@ -428,12 +434,10 @@ static void jw_bits(jw_out *o, uint32_t bits, int n) {
     o->acc = (o->acc << n) | (bits & ((1u << n) - 1)); o->nbits += n;
     while (o->nbits >= 8) {
         uint8_t b = (uint8_t)(o->acc >> (o->nbits - 8)); o->nbits -= 8;
-        if (fputc(b, o->f) == EOF) o->err = true;
-        if (b == 0xFF && fputc(0, o->f) == EOF) o->err = true;   /* byte stuffing */
+        jw_c(o->f, b); if (b == 0xFF) jw_c(o->f, 0);             /* byte stuffing */
     }
 }
-static void jw_put(FILE *f, const void *p, size_t n) { fwrite(p, 1, n, f); }
-static void jw_marker(FILE *f, uint8_t m, int len) { uint8_t h[4] = { 0xFF, m, (uint8_t)(len >> 8), (uint8_t)len }; jw_put(f, h, 4); }
+static void jw_marker(jw_buf *f, uint8_t m, int len) { uint8_t h[4] = { 0xFF, m, (uint8_t)(len >> 8), (uint8_t)len }; jw_put(f, h, 4); }
 static void jw_dct(float *d) {   /* separable 8x8 DCT-II, orthonormal scaling as JPEG expects */
     static float C[8][8]; static bool init;
     if (!init) { for (int u = 0; u < 8; u++) for (int x = 0; x < 8; x++) C[u][x] = (u ? 0.5f : 0.35355339f) * cosf((float)((2 * x + 1) * u) * 3.14159265f / 16); init = true; }
@@ -458,9 +462,10 @@ static void jw_block(jw_out *o, float *d, const float *q, int *dc, const jw_huff
     }
     if (run) jw_bits(o, hac->code[0], hac->len[0]);   /* end of block */
 }
-bool arc_image_save_jpeg(const char *path, const uint8_t *rgba, int w, int h, int quality) {
-    if (!path || !rgba || w <= 0 || h <= 0 || w > 65535 || h > 65535) return false;
-    FILE *f = fopen(path, "wb"); if (!f) return false;
+uint8_t *arc_image_encode_jpeg(const uint8_t *rgba, int w, int h, int quality, size_t *size) {
+    if (size) *size = 0;
+    if (!rgba || w <= 0 || h <= 0 || w > 65535 || h > 65535) return NULL;
+    jw_buf buf = { NULL, 0, 0 }, *f = &buf;
     quality = quality <= 0 ? 90 : quality > 100 ? 100 : quality;
     int sc = quality < 50 ? 5000 / quality : 200 - quality * 2;
     uint8_t ql[64], qc[64]; float fql[64], fqc[64];
@@ -471,17 +476,17 @@ bool arc_image_save_jpeg(const char *path, const uint8_t *rgba, int w, int h, in
     }
     static const uint8_t soi_app0[] = { 0xFF, 0xD8, 0xFF, 0xE0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0 };
     jw_put(f, soi_app0, sizeof soi_app0);
-    jw_marker(f, 0xDB, 2 + 2 * 65); fputc(0, f); jw_put(f, ql, 64); fputc(1, f); jw_put(f, qc, 64);
+    jw_marker(f, 0xDB, 2 + 2 * 65); jw_c(f, 0); jw_put(f, ql, 64); jw_c(f, 1); jw_put(f, qc, 64);
     uint8_t sof[15] = { 8, (uint8_t)(h >> 8), (uint8_t)h, (uint8_t)(w >> 8), (uint8_t)w, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1 };
     jw_marker(f, 0xC0, 2 + 15); jw_put(f, sof, 15);
     const uint8_t *tn[4] = { JW_DC_L_N, JW_AC_L_N, JW_DC_C_N, JW_AC_C_N }, *tv[4] = { JW_DC_L_V, JW_AC_L_V, JW_DC_C_V, JW_AC_C_V };
     const int tid[4] = { 0x00, 0x10, 0x01, 0x11 }, tc[4] = { 12, 162, 12, 162 };
-    for (int t = 0; t < 4; t++) { jw_marker(f, 0xC4, 2 + 1 + 16 + tc[t]); fputc(tid[t], f); jw_put(f, tn[t], 16); jw_put(f, tv[t], (size_t)tc[t]); }
+    for (int t = 0; t < 4; t++) { jw_marker(f, 0xC4, 2 + 1 + 16 + tc[t]); jw_c(f, tid[t]); jw_put(f, tn[t], 16); jw_put(f, tv[t], (size_t)tc[t]); }
     static const uint8_t sos[10] = { 3, 1, 0x00, 2, 0x11, 3, 0x11, 0, 63, 0 };
     jw_marker(f, 0xDA, 2 + 10); jw_put(f, sos, 10);
     jw_huff hdl, hal, hdc, hac; jw_build(&hdl, JW_DC_L_N, JW_DC_L_V); jw_build(&hal, JW_AC_L_N, JW_AC_L_V);
     jw_build(&hdc, JW_DC_C_N, JW_DC_C_V); jw_build(&hac, JW_AC_C_N, JW_AC_C_V);
-    jw_out o = { f, 0, 0, false }; int dcy = 0, dcb = 0, dcr = 0;
+    jw_out o = { f, 0, 0 }; int dcy = 0, dcb = 0, dcr = 0;
     for (int my = 0; my < h; my += 16) for (int mx = 0; mx < w; mx += 16) {   /* one MCU: four 8x8 Y blocks, one Cb, one Cr */
         float Y[4][64], Cb[64] = { 0 }, Cr[64] = { 0 };
         for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) {
@@ -497,9 +502,14 @@ bool arc_image_save_jpeg(const char *path, const uint8_t *rgba, int w, int h, in
         jw_block(&o, Cb, fqc, &dcb, &hdc, &hac); jw_block(&o, Cr, fqc, &dcr, &hdc, &hac);
     }
     if (o.nbits) jw_bits(&o, 0x7F, 8 - o.nbits);   /* pad with ones */
-    fputc(0xFF, f); fputc(0xD9, f);
-    bool ok = !o.err && !ferror(f); if (fclose(f)) ok = false;
-    return ok;
+    jw_c(f, 0xFF); jw_c(f, 0xD9);
+    if (size) *size = buf.n;
+    return buf.d;
+}
+bool arc_image_save_jpeg(const char *path, const uint8_t *rgba, int w, int h, int quality) {
+    size_t n = 0; uint8_t *d = path ? arc_image_encode_jpeg(rgba, w, h, quality, &n) : NULL; if (!d) return false;
+    FILE *f = fopen(path, "wb"); bool ok = f && fwrite(d, 1, n, f) == n; if (f && fclose(f)) ok = false;
+    free(d); return ok;
 }
 static bool jw_ext(const char *e, const char *want) { for (; *e && *want; e++, want++) if ((*e | 32) != *want) return false; return !*e && !*want; }
 /* PNG or JPEG by the file's extension (.jpg/.jpeg -> JPEG quality 90) */

@@ -1,5 +1,12 @@
 /* ARC core: math, RNG, memory, input, vars, JSON, profiling, files, the main loop and the agent interface. */
 #include "arc_internal.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+EM_JS(void, web_page_name, (char *out, int cap), {   /* .../isle.html: isle; .../isle/ and .../isle/index.html too */
+    var p = typeof location === 'undefined' ? [] : location.pathname.split('/').filter(function (s) { return s && s !== 'index.html' && s !== 'index.htm'; });
+    var n = p.length ? p[p.length - 1] : 'arc'; try { n = decodeURIComponent(n); } catch (e) {} stringToUTF8(n, out, cap);
+});
+#endif
 #include <ctype.h>
 #include <errno.h>
 
@@ -736,6 +743,7 @@ uint8_t *arc_load(const char *key, arc_arena *a, size_t *size_out) {
 }
 bool arc_save_remove(const char *key) {
     if (!save_key_ok(key)) return false;
+    if (g_saves_replay) return true;                       /* 0.10.88: nor removes them */
     if (G.plat && G.plat->save_remove && !G.headless) return G.plat->save_remove(key);
     return remove(arc_fmt("%s/%s", save_dir(), key)) == 0;
 }
@@ -2767,7 +2775,11 @@ int arc__startup(int argc, char **argv, const arc__platform *plat) {
     if (!strcmp(G.app.title, "{title}")) {   /* 0.10.56: a template started as it is (build.bat fps): the program's name */
         static char name[64]; const char *a = argc > 0 ? argv[0] : "", *b = a;
         for (; *a; a++) if (*a == '/' || *a == '\\') b = a + 1;
-        snprintf(name, sizeof name, "%s", b); char *dot = strrchr(name, '.'); if (dot) *dot = 0;
+        snprintf(name, sizeof name, "%s", b);
+#ifdef __EMSCRIPTEN__   /* 0.10.88: every page's program is called this.program: the page's name, or two such games share their saves */
+        web_page_name(name, (int)sizeof name);
+#endif
+        char *dot = strrchr(name, '.'); if (dot) *dot = 0;
         if (name[0] >= 'a' && name[0] <= 'z') name[0] = (char)(name[0] - 32);
         G.app.title = name[0] ? name : "ARC";
     }

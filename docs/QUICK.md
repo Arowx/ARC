@@ -40,7 +40,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md) - 4 names
 - [JSON writer (for dump() and tools)](api/json-writer.md) - 14 names
 - [Colours, meshes and materials](api/graphics-meshes.md) - 58 names
-- [Textures and images](api/graphics-textures.md) - 27 names
+- [Textures and images](api/graphics-textures.md) - 28 names
 - [Camera and depth](api/graphics-camera.md) - 9 names
 - [Lighting, shadows, reflections and post-processing](api/graphics-lighting.md) - 93 names
 - [Drawing meshes and mesh styles](api/graphics-drawing.md) - 46 names
@@ -49,7 +49,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Immediate geometry, quick shapes and 3D lines](api/graphics-shapes.md) - 16 names
 - [2D drawing: rects, sprites, nine-slice, blend, clip](api/graphics-2d.md) - 19 names
 - [Text: built-in font, baked fonts, rich text](api/graphics-text.md) - 36 names
-- [Render targets, screenshots and frame timing](api/graphics-targets.md) - 27 names
+- [Render targets, screenshots and frame timing](api/graphics-targets.md) - 28 names
 - [Scene speed-ups: cells, portals, LOD, static batches](api/graphics-scene.md) - 38 names
 - [Audio: synth effects, sound files, streamed music, 32-voice mixer](api/audio.md) - 90 names
 - [Turns and grids (time-unit scheduler, tile grid, line of sight, paths)](api/turns-and-grids.md) - 39 names
@@ -365,6 +365,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_image_decode` - PNG, QOI or baseline JPEG bytes (or .arct: its first level)
 - `arc_image_save_png` - RGBA if any pixel has alpha < 255, else RGB
 - `arc_image_save_jpeg` - baseline 4:2:0; quality 1..100 (0 = 90)
+- `arc_image_encode_jpeg` - 0.10.88 the same in memory, for arc_save; arc_image_decode reads it.
 - `arc_texture_size`
 - `arc_breakup` _(type)_ - Grime overlays (0.8.4): turn a dirt photo into a see-through overlay whose alpha says whe…
 - `arc_image_breakup` - size x size RGBA, free() it; NULL b = defaults
@@ -704,6 +705,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_target_end`
 - `arc_target_width` - size of what is being drawn into now (the screen outside any target)
 - `arc_target_height`
+- `arc_target_read` - 0.10.88 what a target held when the last frame was finished: width x height x 4 bytes, RG…
 - `ARC_MAX_VIEWPORTS` _(macro)_ - ---- 0.10.2 split-screen: several views of one world in one window ---- Between arc_viewp…
 - `arc_viewport_begin`
 - `arc_viewport_end`

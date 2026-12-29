@@ -768,6 +768,7 @@ ARC_API uint8_t *arc_image_load(const char *path, int *w, int *h);
 ARC_API uint8_t *arc_image_decode(const uint8_t *data, size_t size, int *w, int *h);    // PNG, QOI or baseline JPEG bytes (or .arct: its first level)
 ARC_API bool arc_image_save_png(const char *path, const uint8_t *rgba, int w, int h);    // RGBA if any pixel has alpha < 255, else RGB
 ARC_API bool arc_image_save_jpeg(const char *path, const uint8_t *rgba, int w, int h, int quality);    // baseline 4:2:0; quality 1..100 (0 = 90)
+ARC_API uint8_t *arc_image_encode_jpeg(const uint8_t *rgba, int w, int h, int quality, size_t *size);    // 0.10.88 the same in memory, for arc_save; arc_image_decode reads it. free() it
 ARC_API void arc_texture_size(arc_texture t, int *w, int *h);
 ```
 
@@ -2034,6 +2035,14 @@ ARC_API void arc_target_begin(arc_texture target, bool clear, uint32_t argb);
 ARC_API void arc_target_end(void);
 ARC_API int arc_target_width(void);    // size of what is being drawn into now (the screen outside any target)
 ARC_API int arc_target_height(void);
+```
+
+0.10.88 what a target held when the last frame was finished: width x height x 4 bytes, RGBA, top row first. Drawn into in this frame: ask in the next
+   one. It waits for the graphics card (a millisecond or so): for a photograph or a map to keep, not for every frame. false: not a target, nothing drawn
+   (headless without --render-all).
+
+```c
+ARC_API bool arc_target_read(arc_texture target, uint8_t *rgba);
 ```
 
 ---- 0.10.2 split-screen: several views of one world in one window ----
