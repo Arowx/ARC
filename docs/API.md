@@ -4132,7 +4132,8 @@ The editor. F2 stops the game and lets you fly through it (right mouse + WASD QE
 
 ```c
 typedef struct { const char *kind; uint32_t rgb; const char *model; const arc_editor_field *fields; int field_count; } arc_scene_kind;
-typedef struct { arc_scene *scene; const char *path; const char *models; arc_terrain terrain; float (*ground)(float x, float z, void *user); const arc_scene_kind *kinds; int kind_count; const arc_editor_field *settings; int setting_count; void (*changed)(void *user); void *user; bool any_build; } arc_scene_edit_desc;
+typedef struct { const char *name; float radius; arc_v3 (*where)(void *user); void (*put)(arc_v3 middle, void *user); } arc_scene_live;
+typedef struct { arc_scene *scene; const char *path; const char *models; arc_terrain terrain; float (*ground)(float x, float z, void *user); const arc_scene_kind *kinds; int kind_count; const arc_editor_field *settings; int setting_count; void (*changed)(void *user); void *user; bool any_build; const arc_scene_live *live; int live_count; } arc_scene_edit_desc;
 ARC_API void arc_scene_edit(const arc_scene_edit_desc *d);    // --editor opens it at the start. With an arc_editor in the same game: SHIFT+F2
 ARC_API void arc_scene_edit_open(bool on);
 ARC_API bool arc_scene_editing(void);    // open now

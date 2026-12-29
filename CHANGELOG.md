@@ -2,6 +2,15 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.93 — 29 Dec 2026: the scene editor can move the game's own things
+
+- **Fix** (Allan: "the ball is not in the scene list so when I got it stuck under the ramp I could not remove it or reposition it"): the ball belongs to the running game,
+  so the editor did not know it. `arc_scene_edit_desc.live` hands the editor such things: they stand at the top of the list as "in the game", their mark shows through
+  walls, and they can be dragged onto whatever is under the pointer, moved with the arrows, dropped, or fetched with **Bring here**. CTRL+Z puts one back. They are never
+  saved with the scene, and cannot be deleted.
+- The `scene` sample has its ball there, and **R** puts it back at the start. Snapshot Isle has you and the boat there.
+- Agents: `scene select|set|drop|focus ball`; `dump` has `scene.live`.
+
 ## 0.10.92 — 29 Dec 2026: how the scene editor feels in the hand
 
 - **What a click would take lights up**, in the view and in the list. Click again in the same place for what is behind it. Drag over the ground for a box round several

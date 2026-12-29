@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.92"
-#define ARC_VERSION_NUM 1092  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.93"
+#define ARC_VERSION_NUM 1093  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -151,6 +151,7 @@ extern "C" {
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
 #define ARC_HAS_FAUNA_SCENE   1091  /* arc_fauna_desc.scene: the animals placed in a scene come alive; arc_fauna_stale */
 #define ARC_HAS_SCENE_FEEL    1092  /* the scene editor: box select, orbit, two-way handles, own axes, snap steps, tilt, a brush for plants */
+#define ARC_HAS_SCENE_LIVE    1093  /* arc_scene_edit_desc.live: move the running game's own things (a ball, the player) in the editor */
 #define ARC_HAS_FIELD_COLOR   1090  /* ARC_FIELD_COLOR: a field with a colour picker in the scene editor */
 #define ARC_HAS_SCENE_EDITOR  1089  /* arc_scene: things placed by hand, in a file; arc_scene_edit: placing them in the running game */
 #define ARC_HAS_TARGET_READ    1088  /* arc_target_read, arc_image_encode_jpeg: keep a picture the game took */
@@ -4207,6 +4208,13 @@ typedef struct {
     const char *model;                     /* or this model, drawn only while editing; NULL = a mark with its name */
     const arc_editor_field *fields; int field_count;
 } arc_scene_kind;
+typedef struct {                           /* 0.10.93: a thing of the running game, not of the scene: the player, a ball that got stuck. In the editor's list and in the view it can be found
+                                              and moved like the others, at once and in the game itself; it is never saved, copied or deleted */
+    const char *name;                      /* "ball" */
+    float radius;                          /* half its size; it is put down with its middle this far above the ground */
+    arc_v3 (*where)(void *user);           /* its middle now */
+    void (*put)(arc_v3 middle, void *user);   /* put it there, at rest */
+} arc_scene_live;
 typedef struct {
     arc_scene *scene;
     const char *path;                      /* where Save writes; NULL = the scene's own file */
@@ -4218,6 +4226,7 @@ typedef struct {
     void (*changed)(void *user);           /* after each change, also undo and a reload: rebuild physics, move the sun */
     void *user;
     bool any_build;                        /* F2 works without dev keys (a game that ships its editor) */
+    const arc_scene_live *live; int live_count;              /* 0.10.93: what the game moves itself (at most 16; copied) */
 } arc_scene_edit_desc;
 ARC_API void arc_scene_edit(const arc_scene_edit_desc *d);   /* --editor opens it at the start. With an arc_editor in the same game: SHIFT+F2 */
 ARC_API void arc_scene_edit_open(bool on);

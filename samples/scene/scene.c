@@ -1,5 +1,5 @@
 /* ARC sample (0.10.89): scenes and the scene editor. A ball to roll (WASD or the arrows, SPACE jumps) through things placed by hand: collect the coins, then reach the gate.
-   F2 stops the game: put ramps, trees, lamps, coins where you like, F2 again plays on in it. CTRL+S keeps it (assets/scenes/hill.arcscene, a small text file).
+   F2 stops the game: put ramps, trees, lamps, coins where you like, F2 again plays on in it. The ball is the game's own: the editor lists it too, to move it when it is stuck; R puts it back at the start. CTRL+S keeps it (assets/scenes/hill.arcscene, a small text file).
    Commands: `scene ...` (`scene` alone lists them), `tp X Z`, `roll X Z SECONDS`, `restart`. */
 #include "../../include/arc.h"
 #include <stdio.h>
@@ -22,6 +22,9 @@ static void build(void *user) {   /* the physics from the scene as it is now; th
 }
 static void restart(void) { memset(taken, 0, sizeof taken); got = falls = 0; won = false; arc_physics_destroy(world); world.id = 0; build(NULL); was = look_at = look_was = ball_pos(); }
 
+static arc_v3 ball_where(void *user) { (void)user; return ball_pos(); }
+static void ball_put(arc_v3 p, void *user) { (void)user; arc_physics_set_pos(world, ball, p, (arc_quat){ 0, 0, 0, 1 }); arc_physics_set_vel(world, ball, arc_v3_make(0, 0, 0), arc_v3_make(0, 0, 0)); was = look_at = look_was = p; push_t = 0; }
+
 static void init(void) {
     static const char *const AT[3] = { "assets/scenes/hill.arcscene", "samples/scene/assets/scenes/hill.arcscene", "../samples/scene/assets/scenes/hill.arcscene" };   /* its own folder, ARC's, ARC's build folder */
     const char *path = AT[0]; for (int i = 0; i < 3 && !scene; i++) if (arc_file_exists(AT[i])) { path = AT[i]; scene = arc_scene_load(path); if (!scene) printf("ARC error %s\n", arc_scene_error()); }
@@ -32,7 +35,8 @@ static void init(void) {
     ball_mesh = arc_mesh_sphere(0xE8E4D8, 24); coin_mesh = arc_mesh_cylinder(0xFFC830, 20);
     static const arc_editor_field coin[] = { { .name = "worth", .type = ARC_FIELD_INT, .min = 1, .max = 5 } }, settings[] = { { .name = "hour", .type = ARC_FIELD_NUM, .min = 0, .max = 24, .step = 0.25f, .def = "9.5" } };
     static const arc_scene_kind kinds[] = { { .kind = "start", .rgb = 0x60FF80 }, { .kind = "coin", .rgb = 0xFFC830, .fields = coin, .field_count = 1 }, { .kind = "goal", .rgb = 0x60C0FF } };
-    arc_scene_edit(&(arc_scene_edit_desc){ .scene = scene, .path = path, .models = path == AT[0] ? "assets" : path == AT[1] ? "samples/scene/assets" : "../samples/scene/assets", .terrain = land, .kinds = kinds, .kind_count = 3, .settings = settings, .setting_count = 1, .changed = build });
+    static const arc_scene_live live[] = { { "ball", 0.45f, ball_where, ball_put } };
+    arc_scene_edit(&(arc_scene_edit_desc){ .scene = scene, .path = path, .models = path == AT[0] ? "assets" : path == AT[1] ? "samples/scene/assets" : "../samples/scene/assets", .terrain = land, .kinds = kinds, .kind_count = 3, .settings = settings, .setting_count = 1, .changed = build, .live = live, .live_count = 1 });
     build(NULL); restart();
 }
 static void tick(void) {
@@ -43,7 +47,7 @@ static void tick(void) {
     if (x != 0 || z != 0) arc_physics_impulse(world, ball, arc_v3_scale(f, dt * (v.x * f.x + v.z * f.z > 9 * 95 ? 0.1f : 1)), p);
     if (arc_key_pressed(ARC_KEY_SPACE)) { if (arc_physics_raycast(world, arc_v3_make(p.x, p.y - 0.46f, p.z), arc_v3_make(0, -1, 0), 0.2f, 0, NULL)) arc_physics_impulse(world, ball, arc_v3_make(0, 44, 0), p); }
     was = p; arc_physics_step(world, dt); p = ball_pos(); look_was = look_at; look_at = arc_v3_lerp(look_at, p, arc_minf(1, dt * 7)); spin += dt * 2.4f; arc_fauna_scare(herds, p, -0.6f); arc_fauna_tick(herds, NULL);
-    if (p.y < -20) { falls++; arc_physics_set_pos(world, ball, start_at(), (arc_quat){ 0, 0, 0, 1 }); arc_physics_set_vel(world, ball, arc_v3_make(0, 0, 0), arc_v3_make(0, 0, 0)); }
+    if (p.y < -20 || arc_key_pressed(ARC_KEY_R)) { falls++; ball_put(start_at(), NULL); }
     for (int i = -1, k = 0; (i = arc_scene_next(scene, "coin", i + 1)) >= 0 && k < COINS; k++) if (!taken[k] && arc_v3_dist(arc_v3_add(arc_scene_at(scene, i)->pos, arc_v3_make(0, 0.6f, 0)), p) < 1.1f) { taken[k] = true; got += (int)arc_scene_field_num(scene, i, "worth", 1); }
     int g = arc_scene_next(scene, "goal", 0), left = 0; for (int k = 0; k < coins && k < COINS; k++) left += !taken[k]; if (g >= 0 && !left && arc_v3_dist(arc_scene_at(scene, g)->pos, p) < 2) won = true;
 }
@@ -54,12 +58,12 @@ static void draw(float alpha) {
     arc_terrain_draw(land, 0xFFFFFF); arc_flora_draw(grass); arc_scene_draw(scene); arc_fauna_draw(herds, alpha);
     arc_m4 m = arc_physics_matrix(world, ball); m.m[12] = p.x; m.m[13] = p.y; m.m[14] = p.z; arc_draw_mesh(ball_mesh, arc_m4_mul(m, arc_m4_scale(arc_v3_make(0.9f, 0.9f, 0.9f))), 0xFFFFFF);
     for (int i = -1, k = 0; (i = arc_scene_next(scene, "coin", i + 1)) >= 0 && k < COINS; k++) if (!taken[k]) arc_draw_mesh_ex(coin_mesh, arc_m4_chain(4, arc_m4_translate(arc_v3_add(arc_scene_at(scene, i)->pos, arc_v3_make(0, 0.7f, 0))), arc_m4_rotate_y(spin + (float)i), arc_m4_rotate_x(ARC_PI / 2), arc_m4_scale(arc_v3_make(0.8f, 0.1f, 0.8f))), 0xFFFFFF, 0.25f);
-    char t[96]; float k = arc_dpi_scale(); snprintf(t, sizeof t, "COINS %d", got); arc_draw_text(20 * k, 20 * k, 3 * k, 0xFFFFFF, t); arc_draw_text(20 * k, (float)arc_height() - 36 * k, 2 * k, 0xD0E0F0, "WASD roll   SPACE jump   F2 edit the scene");
+    char t[96]; float k = arc_dpi_scale(); snprintf(t, sizeof t, "COINS %d", got); arc_draw_text(20 * k, 20 * k, 3 * k, 0xFFFFFF, t); arc_draw_text(20 * k, (float)arc_height() - 36 * k, 2 * k, 0xD0E0F0, "WASD roll   SPACE jump   R back to the start   F2 edit the scene");
     if (won) arc_draw_text((float)arc_width() * 0.5f - 190 * k, 120 * k, 5 * k, 0xFFD040, "YOU MADE IT");
 }
 static bool command(const char *name, int argc, const char **argv) {   /* argv: the words after the name */
     float a[3] = { 0, 0, 0 }; for (int i = 0; i < argc && i < 3; i++) a[i] = (float)atof(argv[i]);
-    if (!strcmp(name, "tp") && argc > 1) { arc_v3 p = { a[0], 0, a[1] }; arc_hit h; p.y = arc_terrain_height(land, p.x, p.z); if (arc_scene_ray(scene, arc_v3_make(p.x, 200, p.z), arc_v3_make(0, -1, 0), 400, &h) >= 0) p.y = arc_maxf(p.y, h.point.y); p.y += 0.6f; arc_physics_set_pos(world, ball, p, (arc_quat){ 0, 0, 0, 1 }); arc_physics_set_vel(world, ball, arc_v3_make(0, 0, 0), arc_v3_make(0, 0, 0)); was = look_at = look_was = p; return true; }
+    if (!strcmp(name, "tp") && argc > 1) { arc_v3 p = { a[0], 0, a[1] }; arc_hit h; p.y = arc_terrain_height(land, p.x, p.z); if (arc_scene_ray(scene, arc_v3_make(p.x, 200, p.z), arc_v3_make(0, -1, 0), 400, &h) >= 0) p.y = arc_maxf(p.y, h.point.y); p.y += 0.6f; ball_put(p, NULL); return true; }
     if (!strcmp(name, "roll") && argc > 2) { push_x = a[0]; push_z = a[1]; push_t = a[2]; return true; }
     if (!strcmp(name, "restart")) { restart(); return true; }
     return false;

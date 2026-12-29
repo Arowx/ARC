@@ -258,3 +258,36 @@ expect scene.item.pitch != 0
 do scene tilt off; ui_click Tilt; step 2
 expect scene.tilt == true
 ```
+
+## The game's own things (0.10.93): the ball stuck under the ramp
+
+```arc-check
+game samples/scene/scene.c
+# in the list, not in the scene: bring it out by hand, drop it, change your mind
+do step 5; tp -8 3; step 60; tap F2; step 2; ui_click ball; step 2
+expect scene.live.name == "ball"
+expect scene.live.x < -7
+expect scene.items == 23
+expect scene.selected == 0
+do scene camera 0 24 0 0 -89.9; step 2; ui_click Bring here; step 2
+expect scene.live.x > -0.5
+expect scene.live.x < 1.5
+expect scene.live.y > 4
+do press CTRL; tap Z; step 2; release CTRL; step 1
+expect scene.live.x < -7
+expect scene.undo == 0
+do scene set ball at 0,9,0; tap B; step 2
+expect scene.live.y < 5
+# dragged by the pointer onto the deck, and it plays on from there
+do scene camera 0 24 10 0 -89.9; scene set ball at 0,15,10; step 1; mouse 640 360; step 1; press MOUSE_LEFT; step 1; mouse 640 330; step 1; mouse 640 200; step 2
+expect scene.tell contains " m"
+do release MOUSE_LEFT; step 1; scene select deck; step 1
+expect scene.live missing
+do scene select ball; tap DELETE; step 1
+expect scene.items == 23
+do scene close; step 20
+expect game.z > 11
+expect scene.dirty == false
+do tap R; step 3
+expect game.z < 2
+```
