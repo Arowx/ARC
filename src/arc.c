@@ -107,6 +107,7 @@ static void sp_put_bit(op_ec *e, int val, unsigned logp) { (void)e; (void)val; (
 #include "arc_plant.c"     /* 0.10.78 */
 #include "arc_land.c"      /* 0.10.79 */
 #include "arc_river.c"     /* 0.10.82 */
+#include "arc_wake.c"      /* 0.10.94 */
 #include "arc_fauna.c"     /* 0.10.83 */
 #include "arc_rts.c"     /* 0.10.36 */
 #include "arc_scenefile.c" /* 0.10.89 */
