@@ -2518,7 +2518,18 @@ static void v102_check(void) {
 }
 /* ---- 0.10.80 two levels of detail sharing the pixels: with the same tree as both, the picture is the tree's. A pixel dropped too early in the
    shader gave its neighbours the wrong texture detail: leaves cut themselves away ---- */
+static arc_texture v1088_rt; static int v1088_read;   /* 0.10.88: a target read back in the frame after it was drawn */
+static void v1088_keep(int look) {
+    if (look == L_FDREF && !v1088_rt.id) {
+        v1088_rt = arc_target_create(32, 16, false); arc_target_begin(v1088_rt, true, 0xFF204060); arc_draw_rect(0, 0, 8, 4, 0xFFFF8000); arc_target_end();
+    } else if (v1088_rt.id && !v1088_read) {
+        uint8_t p[32 * 16 * 4]; v1088_read = 1; memset(p, 0, sizeof p); CHECK(arc_target_read(v1088_rt, p));
+        CHECK(p[0] == 0xFF && p[1] == 0x80 && p[2] == 0); const uint8_t *q = p + (15 * 32 + 31) * 4; CHECK(q[0] == 0x20 && q[1] == 0x40 && q[2] == 0x60);
+        q = p + (3 * 32 + 7) * 4; CHECK(q[0] == 0xFF); q = p + (4 * 32 + 7) * 4; CHECK(q[0] == 0x20);
+    }
+}
 static void v1080_draw(int look) {
+    v1088_keep(look);
     static arc_mesh a, b; if (!a.id) { a = arc_plant_make(&(arc_plant_desc){ .kind = ARC_PLANT_BROADLEAF, .seed = 1 }); b = arc_plant_make(&(arc_plant_desc){ .kind = ARC_PLANT_BROADLEAF, .seed = 1 }); arc_mesh none = { 0 }; for (int l = 1; l < 3; l++) { arc_mesh_set_lod(a, l, none, 0.1f); arc_mesh_set_lod(b, l, none, 0.1f); } arc_mesh_set_cutout(a, -1); arc_mesh_set_cutout(b, -1); }
     static arc_mesh ct; if (!ct.id) ct = arc_plant_make(&(arc_plant_desc){ .kind = ARC_PLANT_BROADLEAF, .seed = 1 });
     arc_set_lod_force(look == L_CTREF ? 0 : look == L_CTCUT ? 3 : -1);
@@ -2528,6 +2539,7 @@ static void v1080_draw(int look) {
     char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path);
 }
 static void v1080_check(void) {
+    CHECK(v1088_read);
     int leaf = 0, off = 0; for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { const uint8_t *p = px(L_FDREF, x, y), *q = px(L_FDHALF, x, y); leaf += p[1] > p[2] + 12; off += abs(p[0] - q[0]) + abs(p[1] - q[1]) + abs(p[2] - q[2]) > 30; }
     printf("ARC note a tree between two levels: %d of its %d leaf pixels differ\n", off, leaf); CHECK(leaf > 1500 && off * 50 < leaf);
     int np = 0, nq = 0, far_ = 0; double lp[2] = { 0, 0 }, lq[2] = { 0, 0 }; int cp[2] = { 0, 0 }, cq[2] = { 0, 0 };   /* 0.10.81: as big, and each half as bright, as the tree itself */

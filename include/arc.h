@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.87"
-#define ARC_VERSION_NUM 1087  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.88"
+#define ARC_VERSION_NUM 1088  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_TARGET_READ    1088  /* arc_target_read, arc_image_encode_jpeg: keep a picture the game took */
 #define ARC_HAS_NET_VOICE      1087  /* arc_net_voice_*: live voice between the players of an online room */
 #define ARC_HAS_MIC            1086  /* arc_mic_*: the player's microphone; arc_speech_*: speech packed small and back */
 #define ARC_HAS_FAUNA_CREEP    1085  /* arc_fauna_scare with a negative radius: times what each kind allows */
@@ -924,6 +925,7 @@ ARC_API uint8_t    *arc_image_load(const char *path, int *w, int *h);
 ARC_API uint8_t    *arc_image_decode(const uint8_t *data, size_t size, int *w, int *h);   /* PNG, QOI or baseline JPEG bytes (or .arct: its first level) */
 ARC_API bool        arc_image_save_png(const char *path, const uint8_t *rgba, int w, int h);   /* RGBA if any pixel has alpha < 255, else RGB */
 ARC_API bool        arc_image_save_jpeg(const char *path, const uint8_t *rgba, int w, int h, int quality);   /* baseline 4:2:0; quality 1..100 (0 = 90) */
+ARC_API uint8_t    *arc_image_encode_jpeg(const uint8_t *rgba, int w, int h, int quality, size_t *size);   /* 0.10.88 the same in memory, for arc_save; arc_image_decode reads it. free() it */
 ARC_API void        arc_texture_size(arc_texture t, int *w, int *h);
 /* Grime overlays (0.8.4): turn a dirt photo into a see-through overlay whose alpha says where the dirt is, in ragged
    islands that fade out at the edges, for arc_draw_stamps (or arc_material.detail). Per pixel of the output:
@@ -2086,6 +2088,10 @@ ARC_API void        arc_target_begin(arc_texture target, bool clear, uint32_t ar
 ARC_API void        arc_target_end(void);
 ARC_API int         arc_target_width(void);      /* size of what is being drawn into now (the screen outside any target) */
 ARC_API int         arc_target_height(void);
+/* 0.10.88 what a target held when the last frame was finished: width x height x 4 bytes, RGBA, top row first. Drawn into in this frame: ask in the next
+   one. It waits for the graphics card (a millisecond or so): for a photograph or a map to keep, not for every frame. false: not a target, nothing drawn
+   (headless without --render-all). */
+ARC_API bool        arc_target_read(arc_texture target, uint8_t *rgba);
 
 /* ---- 0.10.2 split-screen: several views of one world in one window ----
    Between arc_viewport_begin and arc_viewport_end everything is drawn into that rectangle of the window (pixels,

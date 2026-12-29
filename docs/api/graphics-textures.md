@@ -50,6 +50,7 @@ ARC_API uint8_t *arc_image_load(const char *path, int *w, int *h);
 ARC_API uint8_t *arc_image_decode(const uint8_t *data, size_t size, int *w, int *h);    // PNG, QOI or baseline JPEG bytes (or .arct: its first level)
 ARC_API bool arc_image_save_png(const char *path, const uint8_t *rgba, int w, int h);    // RGBA if any pixel has alpha < 255, else RGB
 ARC_API bool arc_image_save_jpeg(const char *path, const uint8_t *rgba, int w, int h, int quality);    // baseline 4:2:0; quality 1..100 (0 = 90)
+ARC_API uint8_t *arc_image_encode_jpeg(const uint8_t *rgba, int w, int h, int quality, size_t *size);    // 0.10.88 the same in memory, for arc_save; arc_image_decode reads it. free() it
 ARC_API void arc_texture_size(arc_texture t, int *w, int *h);
 ```
 

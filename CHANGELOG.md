@@ -2,6 +2,15 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.88 — 29 Dec 2026: Snapshot Isle: swimming, and an album that is kept
+
+- Template `outdoors`: walk into deep water and you swim, carried by the waves, slower and without the camera. E boards the boat from the water, and out at sea
+  it puts you over the side. The album, its pictures too, is still there the next time you play; Restart empties it. Animals get out of a slow boat's way.
+- `arc_target_read`: what a render target holds, as pixels. `arc_image_encode_jpeg`: a picture as JPEG in memory. Together with `arc_save` a game keeps
+  photographs, thumbnails for saved games or maps, on the web too.
+- Fix: on the web, templates started without a name of their own no longer share their saves: they use the page's name.
+- Fix: a replay no longer removes the player's own saves (`arc_save_remove`).
+
 ## 0.10.87 — 29 Dec 2026: live voice between players (voice chat, part 2 of 2)
 
 - **`arc_net_voice_*`** (#87): the players of an online room talk, up to 16, Windows, Linux and web mixed, in the lobby and in a match. The game says each tick who

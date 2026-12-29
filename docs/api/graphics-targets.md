@@ -21,6 +21,14 @@ ARC_API int arc_target_width(void);    // size of what is being drawn into now (
 ARC_API int arc_target_height(void);
 ```
 
+0.10.88 what a target held when the last frame was finished: width x height x 4 bytes, RGBA, top row first. Drawn into in this frame: ask in the next
+   one. It waits for the graphics card (a millisecond or so): for a photograph or a map to keep, not for every frame. false: not a target, nothing drawn
+   (headless without --render-all).
+
+```c
+ARC_API bool arc_target_read(arc_texture target, uint8_t *rgba);
+```
+
 ---- 0.10.2 split-screen: several views of one world in one window ----
    Between arc_viewport_begin and arc_viewport_end everything is drawn into that rectangle of the window (pixels,
    top-left origin; clipped to the window) as if it were the whole screen: set its camera with arc_set_camera, draw

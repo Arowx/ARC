@@ -14,7 +14,7 @@ expect game.boat_depth > 0.8
 expect frame.texts[*].text contains "ALBUM 0 / 10"
 ```
 
-## Walking, creeping, and water too deep to wade
+## Walking, creeping, and swimming
 
 ```arc-check
 game .
@@ -23,13 +23,19 @@ expect game.x > -11.5
 do restart; look 60 0; press CTRL; press W; step 60; release W; release CTRL
 expect game.x < -13
 expect game.x > -14
-# due south is the beach, then the sea: you stop where it reaches your waist
-do look 180 0; press W; step 1200; release W
-expect game.ground < -0.8
-expect game.ground > -1.11
+# due south is the beach, then the sea: where it gets deep you swim, and no picture is taken there
+do look 180 0; press W; step 1800
+expect game.swim == true
+expect game.ground < -1.3
+expect game.y > -1.9
+do release W; press C; step 30; tap ENTER; step 2; release C
+expect game.pictures == 0
+do look 0 0; press W; step 2100; release W
+expect game.swim == false
+expect game.ground > 0
 ```
 
-## The boat: in, out to sea, out only where it is shallow
+## The boat: in, out to sea, and over the side
 
 ```arc-check
 game .
@@ -39,8 +45,10 @@ do press W; step 240; release W
 expect game.boat_speed > 6
 expect game.boat_z < -190
 do step 5; tap E; step 5
+expect game.aboard == false
+expect game.swim == true
+do tap E; step 5
 expect game.aboard == true
-expect frame.texts[*].text contains "Too deep"
 # it does not run up the beach
 do boat_at -27 -190 0; press W; step 900; release W; step 60
 expect game.boat_depth > 0.3
@@ -115,4 +123,21 @@ game .
 do near deer 9; press W; step 100; release W; near duck 6; step 60; state_check
 do rewind 90; state_check
 expect game.kinds == 10
+```
+
+## The album is still there next time
+
+```arc-check
+game .
+args --album
+do restart; near deer 6; lens 1 2; step 6; snap; step 2
+expect game.found == 1
+do again; step 2
+expect game.found == 1
+expect game.pictures == 1
+expect game.album_stars.DEER >= 2
+expect frame.texts[*].text contains "Welcome back: 1 of 10"
+do restart; again; step 2
+expect game.found == 0
+expect game.pictures == 0
 ```

@@ -880,6 +880,12 @@ rewinds and replays stay exact. `samples/action/action.c` shows all four togethe
 - **Checking it:** `frame.viewports[*]` lists each view's `rect`, camera and meshes; `arc_screen_ray(arc_mouse())` in
   tick picks through the view under the mouse.
 
+## Keeping a picture the game took (0.10.88)
+
+`arc_target_read(target, rgba)` in the frame after the target was drawn, `arc_image_encode_jpeg(rgba, w, h, 88, &n)`, `arc_save(key, jpg, n)`; later `arc_load`,
+`arc_image_decode`, `arc_texture_create`. For photographs and pictures of saved games; not each frame. False in headless (nothing is drawn), so rules must not
+depend on it. templates/outdoors does all of it (`render_pictures`, `album_load`).
+
 ## Microphone and speech (0.10.86)
 
 `arc_mic_open` (from a key or click), `arc_mic_status`, `arc_mic_level`, `arc_mic_read` give the player's microphone as mono 48 kHz; `arc_speech_encode` /
