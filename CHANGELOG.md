@@ -2,6 +2,14 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.91 — 29 Dec 2026: animals placed in the scene editor live in the game
+
+- **Fix** (Allan: "sheep and animals are not saved when you place them save and play"): they were in the file, but only the editor showed them. The `scene` sample and
+  Snapshot Isle now bring them to life, where they were put and facing the way they were turned; on the island they can go in the album.
+- `arc_fauna_desc.scene`: one line gives a game its placed animals (up to 256 groups in all); `arc_fauna_stale` says when to make them again after an edit.
+  A game without an `arc_fauna` shows them standing.
+- An animal put down is now one animal; set `count` for a herd, `range` for how far it wanders.
+
 ## 0.10.90 — 29 Dec 2026: the scene editor gets a proper face
 
 - **New panels** (Allan: "needs better ui/ux"; after what Unity, Unreal and Blender do): its own readable font, icons and colours, whatever the game's UI looks like;

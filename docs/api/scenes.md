@@ -22,7 +22,7 @@ A scene is a list of things: models, plants, lights, simple shapes, herds of ani
        plant at=3,0.2,8 size=1.2 type=birch seed=4                             grass flowers reeds fern bush broadleaf birch conifer palm deadwood
        light at=0,2.4,0 color=ffd090 range=9 power=2                           angle=60: a spot that shines down unless turned; shadow=1
        shape at=5,0,5 size=4,0.5,4 type=box tint=808890                        box ball cylinder cone, one metre each before size
-       animals at=40,0,60 type=sheep count=12 range=30                         arc_scene_herds gives them to arc_fauna_create
+       animals at=40,0,60 type=sheep count=12 range=30                         alive with arc_fauna_create(.scene = scene); else arc_scene_draw shows them standing
        spawn at=0,0,0 team=1                                                   your own: ARC does not draw it, only the editor marks it
    Lines that start with # are comments (Save in the editor writes the file afresh, without them).
    at: metres. turn: degrees round the vertical, or pitch,yaw,roll. size: a factor, or x,y,z.
@@ -64,7 +64,7 @@ ARC_API bool arc_scene_bounds(const arc_scene *s, int i, arc_v3 *lo, arc_v3 *hi)
 ARC_API int arc_scene_ray(const arc_scene *s, arc_v3 o, arc_v3 d, float max_t, arc_hit *h);    // the first thing with a mesh that a ray meets, -1. Straight down: a floor to stand on
 ARC_API void arc_scene_draw(const arc_scene *s);    // models, plants, shapes, lights
 ARC_API int arc_scene_solids(const arc_scene *s, arc_physics w);    // static bodies: boxes as boxes, models by their triangles, trees by their trunk; how many
-ARC_API int arc_scene_herds(const arc_scene *s, arc_fauna_group *out, int max);    // for arc_fauna_desc.group
+ARC_API int arc_scene_herds(const arc_scene *s, arc_fauna_group *out, int max);    // the same as groups, to do it yourself
 ```
 
 The editor. F2 stops the game and lets you fly through it (right mouse + WASD QE, wheel). Pick a thing on the left (or find it by name) and

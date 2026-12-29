@@ -26,7 +26,7 @@ typedef struct {
     uint32_t rgb; float power, range, angle; bool shadow;
 } sc_item;
 typedef struct { char *key; arc_mesh mesh; bool plant; } sc_mesh;
-struct arc_scene { lv_kvs set; int n, cap, next_id; sc_item *a; int nm, cm; sc_mesh *ms; char path[260]; bool reloaded; int hot; };
+struct arc_scene { lv_kvs set; int n, cap, next_id; sc_item *a; int nm, cm; sc_mesh *ms; char path[260]; bool reloaded, herds_used; int hot; };   /* herds_used: an arc_fauna or the game looks after its animals */
 
 static char g_sc_err[320];
 const char *arc_scene_error(void) { return g_sc_err; }
@@ -73,7 +73,10 @@ static sc_item *sc_ready(const arc_scene *cs, int i) {
     if (t->type == SC_MODEL) { const char *f = sc_field(t, "file", ""); if (*f) t->mesh = sc_mesh_of(s, f, SC_MODEL, 0, t); }
     else if (t->type == SC_PLANT) { t->sub = sc_name_in(type, sc_plant_names, ARC_PLANT_COUNT, ARC_PLANT_BROADLEAF); snprintf(key, sizeof key, "plant:%d:%d", t->sub, (int)sc_num(sc_field(t, "seed", NULL), 1)); t->mesh = sc_mesh_of(s, key, SC_PLANT, t->sub, t); }
     else if (t->type == SC_SHAPE) { t->sub = sc_name_in(type, sc_shape_names, SC_SHAPES, 0); snprintf(key, sizeof key, "shape:%d", t->sub); t->mesh = sc_mesh_of(s, key, SC_SHAPE, t->sub, t); up = arc_m4_translate(arc_v3_make(0, 0.5f, 0)); }
-    else if (t->type == SC_ANIMALS) t->sub = sc_name_in(type, sc_animal_names, ARC_ANIMAL_COUNT, 0);
+    else if (t->type == SC_ANIMALS) {
+        static const float LEN[ARC_ANIMAL_COUNT] = { 1.9f, 1.3f, 2.4f, 2.4f, 1.5f, 0.6f, 0.7f, 0.6f, 0.6f, 0.6f }; t->sub = sc_name_in(type, sc_animal_names, ARC_ANIMAL_COUNT, 0);
+        float l = LEN[t->sub]; t->lo = arc_v3_make(-0.25f * l, 0, -0.55f * l); t->hi = arc_v3_make(0.25f * l, 0.8f * l, 0.55f * l);
+    }
     else if (t->type == SC_LIGHT) {
         t->rgb = sc_rgb(sc_field(t, "color", NULL), 0xFFE0B0); t->power = sc_num(sc_field(t, "power", NULL), 1.5f); t->range = arc_maxf(0.1f, sc_num(sc_field(t, "range", NULL), 8));
         t->angle = arc_clampf(sc_num(sc_field(t, "angle", NULL), 0), 0, 170); t->shadow = sc_num(sc_field(t, "shadow", NULL), 0) != 0; t->lo = arc_v3_make(-0.2f, -0.2f, -0.2f); t->hi = arc_v3_make(0.2f, 0.2f, 0.2f);
@@ -150,6 +153,10 @@ void arc_scene_draw(const arc_scene *s) {
     for (int i = 0; s && i < s->n; i++) {
         sc_item *t = sc_ready(s, i); if (arc__scene_edit_hides(s, t->it.id)) continue;
         if (t->mesh.id) arc_draw_mesh(t->mesh, t->m, t->it.tint);
+        else if (t->type == SC_ANIMALS && !s->herds_used) {   /* nobody brings them to life: they stand there */
+            int n = arc_clampi((int)sc_num(sc_field(t, "count", NULL), 1), 1, 64);
+            for (int k = 0; k < n; k++) { float a = (float)k * 2.4f, d = 1.7f * arc_sqrtf((float)k); arc_draw_animal((arc_animal_kind)t->sub, k, arc_m4_mul(arc_m4_mul(arc_m4_translate(arc_v3_make(arc_sinf(a) * d, 0, arc_cosf(a) * d)), t->m), arc_m4_rotate_y((float)k * 0.9f)), arc_animal_pose(0, 0, 0)); }
+        }
         else if (t->type == SC_LIGHT && t->power > 0) {
             int fl = t->shadow ? ARC_LIGHT_SHADOW : 0;
             if (t->angle <= 0) arc_light_point_ex(t->it.pos, t->rgb, t->power, t->range, fl);
@@ -173,14 +180,25 @@ int arc_scene_solids(const arc_scene *s, arc_physics w) {
     }
     return n;
 }
-int arc_scene_herds(const arc_scene *s, arc_fauna_group *out, int max) {
-    int n = 0;
+int arc__scene_herds(const arc_scene *cs, arc_fauna_group *out, float *yaw, int max) {
+    arc_scene *s = (arc_scene *)(uintptr_t)cs; int n = 0; if (s) s->herds_used = true;
     for (int i = 0; s && out && i < s->n && n < max; i++) {
         sc_item *t = sc_ready(s, i); if (t->type != SC_ANIMALS) continue;
-        out[n++] = (arc_fauna_group){ (arc_animal_kind)t->sub, (int)sc_num(sc_field(t, "count", NULL), 0), t->it.pos, sc_num(sc_field(t, "range", NULL), 0) };
+        if (yaw) yaw[n] = t->it.turn.y;
+        out[n++] = (arc_fauna_group){ (arc_animal_kind)t->sub, (int)sc_num(sc_field(t, "count", NULL), 1), t->it.pos, sc_num(sc_field(t, "range", NULL), 15) };
     }
     return n;
 }
+uint32_t arc__scene_herds_hash(const arc_scene *s) {
+    uint32_t h = 2166136261u;
+    for (int i = 0; s && i < s->n; i++) {
+        const sc_item *t = sc_ready(s, i); if (t->type != SC_ANIMALS) continue;
+        float v[6] = { (float)t->sub, t->it.pos.x, t->it.pos.z, t->it.turn.y, sc_num(sc_field(t, "count", NULL), 1), sc_num(sc_field(t, "range", NULL), 15) };
+        const uint8_t *b = (const uint8_t *)v; for (size_t k = 0; k < sizeof v; k++) { h ^= b[k]; h *= 16777619u; }
+    }
+    return h;
+}
+int arc_scene_herds(const arc_scene *s, arc_fauna_group *out, int max) { return arc__scene_herds(s, out, NULL, max); }
 
 /* ---- text ---- */
 static void sc_nums(lv_buf *w, const char *key, arc_v3 v, int dec, bool one) {

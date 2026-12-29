@@ -14,6 +14,12 @@ static void v1089_tick(int f) {
     arc_scene_item it = *arc_scene_at(s, b); int id = it.id; it.pos.x = 1.23456f; it.turn.y = 725; it.size.x = -1; arc_scene_set_item(s, b, &it); it = *arc_scene_at(s, b); CHECK(it.pos.x == 1.235f && it.turn.y == 5 && it.size.x == 0.001f && it.id == id);
     arc_scene_set_field(s, b, "team", "2"); arc_scene_set_field(s, b, "at", "9"); arc_scene_remove(s, 0); CHECK(arc_scene_count(s) == 4 && arc_scene_at(s, 3)->id == id && arc_scene_field_num(s, 3, "team", 0) == 2 && arc_scene_field_count(s, 3) == 1);
     arc_fauna_group g[4]; CHECK(arc_scene_herds(s, g, 4) == 1 && g[0].kind == ARC_ANIMAL_WOLF && g[0].count == 3 && g[0].home.z == 60);
+    {   /* 0.10.91: and they live, where they were put; one that cannot live there is left out */
+        arc_terrain ter = arc_terrain_create(&(arc_terrain_desc){ .samples_x = 33, .samples_z = 33, .size_x = 128, .size_z = 128, .origin = { -64, 0, -64 } }); arc_scene *z = p89_parse("arcscene 1\nanimals at=10,0,12 turn=90 type=cow\nanimals at=-20,0,8 type=rabbit count=5 range=6\nanimals at=0,0,0 type=fish\n");
+        arc_fauna fa = arc_fauna_create(&(arc_fauna_desc){ .terrain = ter, .scene = z }); arc_animal one = { 0 }; CHECK(ter.id && fa.id && arc_fauna_count(fa) == 6 && arc_fauna_animal(fa, 0, &one));
+        CHECK(one.kind == ARC_ANIMAL_COW && one.pos.x == 10 && one.pos.z == 12 && fabsf(one.yaw - ARC_PI / 2) < 0.001f && !arc_fauna_stale(fa)); arc_scene_set_field(z, 1, "count", "2"); CHECK(arc_fauna_stale(fa)); arc_fauna_destroy(fa);
+        fa = arc_fauna_create(&(arc_fauna_desc){ .terrain = ter, .scene = z, .group = { { ARC_ANIMAL_DEER, 3 } }, .group_count = 1 }); CHECK(arc_fauna_count(fa) == 6 && !arc_fauna_stale(fa)); arc_fauna_destroy(fa); arc_scene_free(z); arc_terrain_destroy(ter);
+    }
     CHECK(arc_scene_add(s, "two words", arc_v3_make(0, 0, 0)) == -1); arc_scene_free(s);
     /* mistakes: the line and why, and nothing half loaded */
     CHECK(p89_bad("", "first line")); CHECK(p89_bad("arcscene 2\n", "newer")); CHECK(p89_bad("arcscene 1\nshape at=1,2\n", "t.arcscene:2: at= needs")); CHECK(p89_bad("arcscene 1\n\n# x\nshape at=0,0,0 type\n", "t.arcscene:4: fields are"));

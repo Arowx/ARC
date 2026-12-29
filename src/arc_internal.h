@@ -1061,6 +1061,8 @@ void arc__editor_command(int argc, const char **argv);
 void arc__editor_dump_json(arc_json *j);
 /* 0.10.89 scenes (arc_scenefile.c) and their editor (arc_sceneedit.c) */
 #define ARC__SCENE_EDIT_MAGIC 0x31454353u       /* "SCE1": in a saved state while it was open */
+int arc__scene_herds(const arc_scene *s, arc_fauna_group *out, float *yaw, int max);   /* marks them as looked after: arc_scene_draw leaves them out */
+uint32_t arc__scene_herds_hash(const arc_scene *s);
 bool arc__scene_hot_reload(uint32_t id, const char *path);
 bool arc__scene_edit_tick(void);                /* true = the game's tick is held */
 void arc__scene_edit_draw_begin(void); void arc__scene_edit_draw_end(void);

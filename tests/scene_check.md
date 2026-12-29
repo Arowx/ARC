@@ -165,3 +165,29 @@ expect scene.item.x == 6
 do ui_click Play; step 3
 expect scene.open == false
 ```
+
+## Animals put down with the editor live in the game (0.10.91)
+
+```arc-check
+game samples/scene/scene.c
+do step 5
+expect game.animals == 0
+do tap F2; step 2; scene place sheep; scene camera 14 24 4 0 -89.9; mouse 606 365; step 2; click; step 2
+expect scene.item.kind == "animals"
+expect game.animals == 1
+expect game.animal_kind == 1
+do tap ESCAPE; step 1; scene set 23 at 14,4,4; step 1
+expect game.animal_x == 14
+# held while the editor is open, alive when the game goes on
+do step 200
+expect game.animal_x == 14
+do scene set 23 count 6; scene set 23 range 12; step 1
+expect game.animals == 6
+do tap F2; step 900
+expect scene.open == false
+expect game.animals == 6
+expect game.animal_x != 14
+expect game.animal_x > -20
+do scene undo; scene undo; scene undo; scene undo; step 1
+expect game.animals == 0
+```

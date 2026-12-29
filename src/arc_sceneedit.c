@@ -350,7 +350,7 @@ void arc__scene_edit_draw(const arc_scene *s) {   /* in the game's draw(), after
     if (!arc_scene_editing() || s != SCN()) return;
     for (int i = 0; i < arc_scene_count(s); i++) {
         sc_item *t = sc_ready(s, i); bool sel = se_is_sel(t->it.id);
-        if (t->type == SC_ANIMALS) { arc_draw_animal((arc_animal_kind)t->sub, 1, t->m, arc_animal_pose(0, 0, 0)); if (sel) { float r = sc_num(sc_field(t, "range", NULL), 0); se_circle(arc_v3_add(t->it.pos, arc_v3_make(0, 0.3f, 0)), r > 0 ? r : 45, 0xFFE060); } }
+        if (t->type == SC_ANIMALS) { if (s->herds_used && sel && SE.drag != SE_NONE && SE.moved) arc_draw_animal((arc_animal_kind)t->sub, 1, t->m, arc_animal_pose(0, 0, 0)); if (sel) { float r = sc_num(sc_field(t, "range", NULL), 0); se_circle(arc_v3_add(t->it.pos, arc_v3_make(0, 0.3f, 0)), r > 0 ? r : 15, 0xFFE060); } }
         else if (t->type == SC_LIGHT && sel) { se_circle(t->it.pos, t->range, t->rgb); if (t->angle > 0) { arc_v3 dir = arc_v3_norm(arc_m4_mul_dir(t->m, arc_v3_make(0, -1, 0))); arc_draw_line(t->it.pos, arc_v3_add(t->it.pos, arc_v3_scale(dir, t->range)), t->rgb); } }
         else if (t->type == SC_OWN) { const arc_scene_kind *k = se_kind(t->it.kind); if (k && k->model) { arc_mesh ms = sc_mesh_of(SCN(), k->model, SC_MODEL, 0, t); if (ms.id) arc_draw_mesh(ms, t->m, 0xFFFFFF); } }
     }
@@ -367,9 +367,9 @@ void arc__scene_edit_render(void) {
     SE.part = 1 - arc__frame_alpha;
     arc_blend bl = arc_get_blend(); arc_set_blend(ARC_BLEND_ALPHA); float k = se_ds(); arc_v2 p; static const uint32_t C[4] = { 0xFF5050, 0x60E060, 0x5090FF, 0xFFE060 };
     for (int i = 0; i < arc_scene_count(SCN()); i++) {   /* things without a body get a mark and their name */
-        sc_item *t = sc_ready(SCN(), i); if (t->mesh.id || t->type == SC_ANIMALS || !se_to_screen(t->it.pos, &p)) continue;
+        sc_item *t = sc_ready(SCN(), i); if (t->mesh.id || !se_to_screen(t->it.pos, &p)) continue;
         const arc_scene_kind *own = se_kind(t->it.kind); if (own && own->model) continue;
-        uint32_t c = t->type == SC_LIGHT ? t->rgb : own && own->rgb ? own->rgb : 0xFF60FF; float r = 11 * k; bool sel = se_is_sel(t->it.id); if (arc__scene_edit_hides(SCN(), t->it.id)) continue;
+        uint32_t c = t->type == SC_ANIMALS ? 0xF0D8A0 : t->type == SC_LIGHT ? t->rgb : own && own->rgb ? own->rgb : 0xFF60FF; float r = 11 * k; bool sel = se_is_sel(t->it.id); if (arc__scene_edit_hides(SCN(), t->it.id)) continue;
         char nm[64]; se_name_of(i, nm, sizeof nm, false); bool word = t->type != SC_LIGHT || *t->it.name; float w = word ? arc_font_width(SI.font, 12 * k / ARC__EDFONT_SIZE, 0, nm) + 6 * k : 0;
         arc_draw_rect(p.x - r, p.y - r, 2 * r + w, 2 * r, sel ? 0xE02F5FBFu : 0xC01E2126u); se_icon_now(se_icon_of(t->type, t->angle > 0 && t->type == SC_LIGHT), p.x, p.y, 14, 1.5f, 0xFF000000u | c); if (word) se_text_now(p.x + r, p.y - 6 * k, 12, 0xFFE4E7ECu, nm);
     }
