@@ -28,7 +28,7 @@ One port speaks both:
 - **WebSocket** (RFC 6455, binary frames): the web build's transport, and the desktop builds' default (`ws://`).
 - **ARC's raw TCP protocol**: the same messages as a LAN session, for desktop builds given a `tcp://` address.
   (`--no-raw` turns it off.)
-- A plain `GET` (no upgrade) answers one line of status: `ARC relay (protocol 2): 3 rooms, 7 connections` (health checks; protocol 2 = ARC 0.10.31 and later, up to 16 players a room).
+- A plain `GET` (no upgrade) answers one line of status: `ARC relay (protocol 2): 3 rooms, 7 connections, ARC 0.10.92, voice on` (health checks; protocol 2 = ARC 0.10.31 and later, up to 16 players a room; the version and voice are named from 0.10.92 on).
 
 Logs go to stdout, one line per event (`relay   12.345 room K7QF created by Ann from 203.0.113.9: chariot 1.2 (ARC 0.8.4), up to 4 players`,
 joins, drops, the start, desyncs, refusals, rooms closing). `--verbose` adds every command.
@@ -103,6 +103,21 @@ desktop build --ws://relay.example.com:47880 (or tcp://...)---------------------
 3. Open ports 443 (TLS, the web) and 47880 (desktop builds; TCP, and UDP for real-time matches) in the firewall
    (`ufw allow 443/tcp; ufw allow 47880`).
 
+**Updating it.** The relay builds from two files, so the server needs no ARC checkout. On the server `mkdir -p ~/arc/tools/arc_relay ~/arc/src`; from the ARC folder
+on your PC:
+
+```sh
+scp tools/arc_relay/arc_relay.c root@SERVER:arc/tools/arc_relay/
+scp src/arc_net_core.h root@SERVER:arc/src/
+```
+
+then on the server (it stops at the first thing that fails, and the old relay stays):
+
+```sh
+cd ~/arc && cc -std=c11 -O2 tools/arc_relay/arc_relay.c -o arc_relay && sudo cp arc_relay /opt/arc/arc_relay.new \
+  && sudo mv /opt/arc/arc_relay.new /opt/arc/arc_relay && sudo systemctl restart arc-relay
+```
+
 ### Caddy (simplest: it gets and renews the certificate by itself)
 
 `/etc/caddy/Caddyfile`:
@@ -169,7 +184,7 @@ WantedBy=multi-user.target
 ```sh
 sudo systemctl daemon-reload && sudo systemctl enable --now arc-relay
 journalctl -u arc-relay -f          # the log
-curl -s https://relay.example.com/  # "ARC relay (protocol 2): 0 rooms, 1 connections"
+curl -s https://relay.example.com/  # "ARC relay (protocol 2): 0 rooms, 1 connections, ARC 0.10.92, voice on"
 ```
 
 `systemctl restart arc-relay` is safe mid-match: the players reconnect and the rooms are restored (above).

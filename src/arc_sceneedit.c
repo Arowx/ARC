@@ -20,13 +20,16 @@ EM_JS(void, web_scene_download, (const char *path, const char *text), {   /* a p
 #define SE_SEL 1024
 #define SE_PALETTE 512
 enum { SE_MOVE, SE_TURN, SE_SIZE, SE_TOOLS };
-enum { SE_NONE, SE_AXIS, SE_RING, SE_GROW, SE_FREE, SE_PAINT, SE_LOOK, SE_PAN, SE_TILE };
+enum { SE_NONE, SE_AXIS, SE_PLANE, SE_RING, SE_GROW, SE_FREE, SE_PAINT, SE_LOOK, SE_PAN, SE_TILE, SE_ORBIT, SE_BAND };   /* AXIS .. FREE move what is selected */
+static const float SE_METRES[6] = { 0.1f, 0.25f, 0.5f, 1, 2, 5 }, SE_DEGREES[5] = { 5, 15, 30, 45, 90 };
 enum { SE_G_MODELS, SE_G_PLANTS, SE_G_SHAPES, SE_G_LIGHTS, SE_G_ANIMALS, SE_G_OWN, SE_GROUPS };
 static const char *const se_groups[SE_GROUPS] = { "Models", "Plants", "Shapes", "Lights", "Animals", "Game" };
 static const char *const se_tools[SE_TOOLS] = { "move", "turn", "size" };
 typedef struct { int group; char label[48], kind[24], file[200]; int sub; } se_entry;
 static struct {
-    bool begun, open, snap, vary, panels_off;
+    bool begun, open, snap, vary, panels_off, local, tilt, copying, again, erased;   /* local: handles turn with the thing; tilt: things lean with the slope; copying: the drag takes a copy along; again: the click was on what was selected already */
+    int metres, degrees, hover; float brush, many;      /* steps for snapping; the id under the pointer; the brush: metres across the middle (0 = off), things on 10 x 10 m */
+    arc_v3 basis[3], normal, pivot, arm, ghost_turn; arc_v2 clicked; char tell[48];
     arc_scene_edit_desc d; arc_scene_kind kinds[64]; arc_editor_field settings[32]; char path[260];
     se_entry pal[SE_PALETTE]; int npal, group, placing;                    /* placing: palette entry + 1 */
     int sel[SE_SEL], nsel, tool;
@@ -124,7 +127,7 @@ void arc_scene_edit(const arc_scene_edit_desc *d) {
     SE.begun = true; SE.d = *d; SE.d.kind_count = d->kinds ? arc_clampi(d->kind_count, 0, 64) : 0; SE.d.setting_count = d->settings ? arc_clampi(d->setting_count, 0, 32) : 0;
     for (int i = 0; i < SE.d.kind_count; i++) SE.kinds[i] = d->kinds[i];
     for (int i = 0; i < SE.d.setting_count; i++) SE.settings[i] = d->settings[i];
-    snprintf(SE.path, sizeof SE.path, "%s", d->path ? d->path : arc_scene_path(d->scene)); SE.speed = 10; SE.rng = 7; SE.vary = true; SE.saved = se_now();
+    snprintf(SE.path, sizeof SE.path, "%s", d->path ? d->path : arc_scene_path(d->scene)); SE.speed = 10; SE.rng = 7; SE.vary = true; SE.metres = 2; SE.degrees = 1; SE.many = 12; SE.saved = se_now();
     if (arc_arg_flag("editor") && !E.begun) { SE.d.any_build = true; arc_scene_edit_open(true); }
 }
 void arc__scene_edit_gone(const arc_scene *s) { if (SE.begun && SE.d.scene == s) arc_scene_edit_end(); }
@@ -158,6 +161,14 @@ static arc_camera se_cam(void) { arc_camera c = SE.base; c.eye = arc_v3_lerp(SE.
 static void se_ray(arc_v2 m, arc_v3 *o, arc_v3 *d) { arc_camera c = se_cam(); arc_camera_ray(&c, (float)arc_width(), (float)arc_height(), m, o, d); *d = arc_v3_norm(*d); }
 static bool se_to_screen(arc_v3 p, arc_v2 *out) { arc_camera c = se_cam(); return arc_camera_to_screen(&c, (float)arc_width(), (float)arc_height(), p, out); }
 static float se_ground(float x, float z) { return SE.d.ground ? SE.d.ground(x, z, SE.d.user) : SE.d.terrain.id ? arc_terrain_height(SE.d.terrain, x, z) : 0; }
+static arc_v3 se_ground_up(float x, float z) { const float e = 0.4f; return arc_v3_norm(arc_v3_make(se_ground(x - e, z) - se_ground(x + e, z), 2 * e, se_ground(x, z - e) - se_ground(x, z + e))); }
+/* pitch, yaw, roll of a turn: R = Ry Rx Rz, as sc_ready builds it */
+static arc_v3 se_angles(arc_m4 r) {
+    float s = arc_clampf(-r.m[9], -1, 1); const float d = 180.0f / ARC_PI; if (fabsf(s) > 0.9999f) return arc_v3_make(s > 0 ? 90.0f : -90.0f, atan2f(-r.m[2], r.m[0]) * d, 0);
+    return arc_v3_make(asinf(s) * d, atan2f(r.m[8], r.m[10]) * d, atan2f(r.m[1], r.m[5]) * d);
+}
+static arc_m4 se_turning(arc_v3 t) { const float d = ARC_PI / 180.0f; return arc_m4_chain(3, arc_m4_rotate_y(t.y * d), arc_m4_rotate_x(t.x * d), arc_m4_rotate_z(t.z * d)); }
+static arc_v3 se_leaning(arc_v3 up, float yaw) { return up.y > 0.9999f ? arc_v3_make(0, yaw, 0) : se_angles(arc_m4_mul(arc_m4_from_quat(arc_quat_from_to(arc_v3_make(0, 1, 0), up)), arc_m4_rotate_y(yaw * ARC_PI / 180.0f))); }
 static bool se_surface(arc_v3 o, arc_v3 d, bool skip_sel, arc_v3 *at) {   /* where a ray meets the ground or a thing */
     int n = arc_scene_count(SCN()); uint8_t *skip = NULL; if (skip_sel && n) { skip = (uint8_t *)arc_arena_alloc(arc_frame(), (size_t)n, 8); for (int i = 0; i < n; i++) skip[i] = se_is_sel(SCN()->a[i].it.id); }
     const float reach = 2000; arc_hit h; bool ok = sc_ray(SCN(), o, d, reach, false, skip, &h) >= 0; float best = ok ? h.t : reach, t = 0, step = 0.25f, above = o.y - se_ground(o.x, o.z);
@@ -168,7 +179,7 @@ static bool se_surface(arc_v3 o, arc_v3 d, bool skip_sel, arc_v3 *at) {   /* whe
         if (u >= best) break;
         t = u; above = a; step = arc_clampf(a * 0.5f, 0.1f, 8.0f);
     }
-    if (ok) *at = arc_v3_add(o, arc_v3_scale(d, best));
+    if (ok) { *at = arc_v3_add(o, arc_v3_scale(d, best)); SE.normal = h.hit && best >= h.t ? arc_v3_norm(h.normal) : SE.d.ground || SE.d.terrain.id ? se_ground_up(at->x, at->z) : arc_v3_make(0, 1, 0); }   /* (and which way is up there) */
     return ok;
 }
 static float se_floor(arc_v3 p, float from) { arc_v3 at; return se_surface(arc_v3_make(p.x, p.y + from, p.z), arc_v3_make(0, -1, 0), true, &at) ? at.y : se_ground(p.x, p.z); }
@@ -192,14 +203,14 @@ static bool se_set_key(int i, const char *k, const char *v) {   /* a thing's own
     return arc_scene_set_item(SCN(), i, &it);
 }
 static void se_defaults(int i, const arc_editor_field *f, int n) { char b[64]; for (int k = 0; k < n; k++) if (!f[k].optional) { const char *v = ed_field_default(&f[k], b, sizeof b); if (v && *v) arc_scene_set_field(SCN(), i, f[k].name, v); } }
-static int se_put(const se_entry *e, arc_v3 at, float yaw) {   /* a thing of the palette on the ground at `at` */
+static int se_put(const se_entry *e, arc_v3 at, arc_v3 turn) {   /* a thing of the palette on the ground at `at` */
     int i = arc_scene_add(SCN(), e->kind, at); if (i < 0) return -1;
     if (e->group == SE_G_MODELS) arc_scene_set_field(SCN(), i, "file", e->file);
     else if (e->group == SE_G_LIGHTS) { if (e->sub) { arc_scene_set_field(SCN(), i, "angle", "60"); arc_scene_set_field(SCN(), i, "range", "12"); } }
     else if (e->group == SE_G_OWN) se_defaults(i, SE.kinds[e->sub].fields, SE.kinds[e->sub].field_count);
     else arc_scene_set_field(SCN(), i, "type", e->label);
-    arc_scene_item it = *arc_scene_at(SCN(), i); it.turn.y = yaw;
-    if (e->group == SE_G_PLANTS && SE.vary) { char b[16]; float z = 0.82f + 0.36f * se_rnd(); it.size = arc_v3_make(z, z, z); it.turn.y = floorf(se_rnd() * 360); snprintf(b, sizeof b, "%d", 1 + (int)(se_rnd() * 3)); arc_scene_set_field(SCN(), i, "seed", b); }
+    arc_scene_item it = *arc_scene_at(SCN(), i); it.turn = turn;
+    if (e->group == SE_G_PLANTS && SE.vary) { char b[16]; float z = 0.82f + 0.36f * se_rnd(); it.size = arc_v3_make(z, z, z); it.turn.y = floorf(se_rnd() * 360); if (SE.tilt) it.turn = se_leaning(SE.normal, it.turn.y); snprintf(b, sizeof b, "%d", 1 + (int)(se_rnd() * 3)); arc_scene_set_field(SCN(), i, "seed", b); }
     arc_scene_set_item(SCN(), i, &it); it.pos.y += se_lift(i); arc_scene_set_item(SCN(), i, &it); return i;
 }
 static void se_delete(void) { if (!SE.nsel) return; se_mark(0); for (int i = arc_scene_count(SCN()) - 1; i >= 0; i--) if (se_is_sel(SCN()->a[i].it.id)) arc_scene_remove(SCN(), i); SE.nsel = 0; se_changed(); }
@@ -213,7 +224,7 @@ static void se_duplicate(arc_v3 by) {
     int old[SE_SEL], n = SE.nsel; memcpy(old, SE.sel, sizeof(int) * (size_t)n); SE.nsel = 0;
     for (int k = 0; k < n; k++) { int c = se_copy_of(sc_of_id(SCN(), old[k]), by); if (c >= 0) SE.sel[SE.nsel++] = SCN()->a[c].it.id; }
 }
-static void se_drop_down(void) { if (!SE.nsel) return; se_mark(0); for (int k = 0; k < SE.nsel; k++) { int i = sc_of_id(SCN(), SE.sel[k]); arc_v3 p = SCN()->a[i].it.pos; p.y = se_floor(p, 1.0f) + se_lift(i); se_set_pos(i, p); } se_changed(); }
+static void se_drop_down(void) { if (!SE.nsel) return; se_mark(0); for (int k = 0; k < SE.nsel; k++) { int i = sc_of_id(SCN(), SE.sel[k]); arc_v3 p = SCN()->a[i].it.pos; p.y = se_floor(p, 1.0f) + se_lift(i); se_set_pos(i, p); if (SE.tilt) { arc_scene_item it = SCN()->a[i].it; it.turn = se_leaning(SE.normal, it.turn.y); arc_scene_set_item(SCN(), i, &it); } } se_changed(); }
 static void se_focus(void) {
     int i = se_main(); arc_v3 lo, hi; if (i < 0 || !arc_scene_bounds(SCN(), i, &lo, &hi)) return;
     arc_v3 mid = arc_v3_scale(arc_v3_add(lo, hi), 0.5f); float r = arc_maxf(1, arc_v3_dist(lo, hi) * 0.5f); if (SE.pitch > -0.2f) SE.pitch = -0.35f; SE.eye = arc_v3_sub(mid, arc_v3_scale(se_fwd(), r * 2.6f));
@@ -221,54 +232,111 @@ static void se_focus(void) {
 
 #include "arc_sceneui.c"
 
-/* ---- the handles: arrows, rings or boxes at the last thing selected ---- */
+/* ---- the handles: arrows and squares, rings or boxes at the last thing selected. 0..2 an axis, 3 the middle, 4..6 the square across axis 0..2 ---- */
 static arc_v3 se_unit(int k) { return arc_v3_make(k == 0 ? 1.0f : 0.0f, k == 1 ? 1.0f : 0.0f, k == 2 ? 1.0f : 0.0f); }
-static arc_v3 se_axis_dir(int k) { arc_v3 a = se_unit(k); if (SE.tool == SE_SIZE) { sc_item *t = sc_ready(SCN(), se_main()); a = arc_v3_norm(arc_m4_mul_dir(t->m, a)); } return a; }
-static float se_reach(arc_v3 c) { return arc_maxf(0.05f, arc_v3_dot(arc_v3_sub(c, SE.eye), se_fwd())) * tanf(SE.base.fov_y * 0.5f) * 0.26f; }
-static arc_v3 se_ring(arc_v3 c, int k, float r, int s) { float a = (float)s * ARC_PI / 24.0f, u = cosf(a) * r, v = sinf(a) * r; return arc_v3_add(c, k == 0 ? arc_v3_make(0, u, v) : k == 1 ? arc_v3_make(u, 0, v) : arc_v3_make(u, v, 0)); }
+static bool se_dragging(void) { return SE.drag >= SE_AXIS && SE.drag <= SE_FREE; }
+static arc_v3 se_axis_dir(int k) {   /* the world's, or the thing's own; held still while dragging */
+    if (se_dragging()) return SE.basis[k];
+    int i = se_main(); return i < 0 || !(SE.local || SE.tool == SE_SIZE) ? se_unit(k) : arc_v3_norm(arc_m4_mul_dir(se_turning(SCN()->a[i].it.turn), se_unit(k)));
+}
+static float se_reach(arc_v3 c) { arc_camera m = se_cam(); return arc_maxf(0.05f, arc_v3_dot(arc_v3_sub(c, m.eye), se_fwd())) * tanf(SE.base.fov_y * 0.5f) * 0.26f; }
+static arc_v3 se_ring(arc_v3 c, int k, float r, int s) { float a = (float)s * ARC_PI / 24.0f; return arc_v3_add(c, arc_v3_add(arc_v3_scale(se_axis_dir((k + 1) % 3), cosf(a) * r), arc_v3_scale(se_axis_dir((k + 2) % 3), sinf(a) * r))); }
+static bool se_behind(arc_v3 c, arc_v3 p, float r) { return arc_v3_dot(arc_v3_sub(p, c), arc_v3_norm(arc_v3_sub(c, SE.eye))) > 0.12f * r; }   /* the far side of a ring */
+static float se_edge_on(arc_v3 c, int k) { return fabsf(arc_v3_dot(se_axis_dir(k), arc_v3_norm(arc_v3_sub(c, SE.eye)))); }   /* 1: the axis points at the eye */
+static arc_v3 se_square(arc_v3 c, int k, float r, int corner) { float u = corner == 0 || corner == 3 ? 0.2f : 0.42f, v = corner < 2 ? 0.2f : 0.42f; return arc_v3_add(c, arc_v3_add(arc_v3_scale(se_axis_dir((k + 1) % 3), u * r), arc_v3_scale(se_axis_dir((k + 2) % 3), v * r))); }
 static float se_seg_dist(arc_v2 p, arc_v2 a, arc_v2 b) { float dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy, t = l > 0 ? arc_clampf(((p.x - a.x) * dx + (p.y - a.y) * dy) / l, 0, 1) : 0, ex = p.x - a.x - dx * t, ey = p.y - a.y - dy * t; return sqrtf(ex * ex + ey * ey); }
-static int se_handle(arc_v2 m) {   /* -1 none, 0..2 an axis, 3 the middle (size) */
+static int se_handle(arc_v2 m) {   /* the one under the pointer, -1 */
     int i = se_main(); if (i < 0) return -1;
     arc_v3 c = SCN()->a[i].it.pos; float r = se_reach(c), best = 9 * se_ds(), k = se_ds(); int hit = -1; arc_v2 a, b; if (!se_to_screen(c, &a)) return -1;
     if (SE.tool == SE_SIZE && fabsf(m.x - a.x) < 9 * k && fabsf(m.y - a.y) < 9 * k) return 3;
     for (int x = 0; x < 3; x++) {
-        if (SE.tool == SE_TURN) { for (int s = 0; s < 48; s++) if (se_to_screen(se_ring(c, x, r, s), &a) && se_to_screen(se_ring(c, x, r, s + 1), &b)) { float d = se_seg_dist(m, a, b); if (d < best) { best = d; hit = x; } } }
-        else if (se_to_screen(arc_v3_add(c, arc_v3_scale(se_axis_dir(x), r * 0.15f)), &a) && se_to_screen(arc_v3_add(c, arc_v3_scale(se_axis_dir(x), r)), &b)) { float d = se_seg_dist(m, a, b); if (d < best) { best = d; hit = x; } }
+        if (SE.tool == SE_TURN) { for (int s = 0; s < 48; s++) { arc_v3 p = se_ring(c, x, r, s); if (!se_behind(c, p, r) && se_to_screen(p, &a) && se_to_screen(se_ring(c, x, r, s + 1), &b)) { float d = se_seg_dist(m, a, b); if (d < best) { best = d; hit = x; } } } continue; }
+        if (se_edge_on(c, x) < 0.985f && se_to_screen(arc_v3_add(c, arc_v3_scale(se_axis_dir(x), r * 0.15f)), &a) && se_to_screen(arc_v3_add(c, arc_v3_scale(se_axis_dir(x), r)), &b)) { float d = se_seg_dist(m, a, b); if (d < best) { best = d; hit = x; } }
+        if (SE.tool != SE_MOVE || se_edge_on(c, x) < 0.15f) continue;
+        arc_v2 q[4]; bool in = true, side = false; for (int n = 0; n < 4; n++) in = in && se_to_screen(se_square(c, x, r, n), &q[n]);
+        for (int n = 0; n < 4 && in; n++) { arc_v2 p = q[n], z = q[(n + 1) & 3]; bool sd = (z.x - p.x) * (m.y - p.y) - (z.y - p.y) * (m.x - p.x) > 0; if (!n) side = sd; else if (sd != side) in = false; }
+        if (in) { best = 0; hit = 4 + x; }
     }
     return hit;
 }
 static float se_along(arc_v3 c, arc_v3 a, arc_v3 o, arc_v3 d) { arc_v3 w = arc_v3_sub(o, c); float b = arc_v3_dot(a, d), e = 1 - b * b; return e < 1e-4f ? 0 : (arc_v3_dot(a, w) - b * arc_v3_dot(d, w)) / e; }   /* how far along the axis the pointer is */
-static float se_angle(arc_v3 c, int k, arc_v3 o, arc_v3 d) { arc_v3 n = se_unit(k); float q = arc_v3_dot(d, n); if (fabsf(q) < 0.02f) return SE.a0; arc_v3 p = arc_v3_sub(arc_v3_add(o, arc_v3_scale(d, arc_v3_dot(arc_v3_sub(c, o), n) / q)), c); return k == 0 ? atan2f(p.z, p.y) : k == 1 ? atan2f(p.x, p.z) : atan2f(p.y, p.x); }
-static void se_drag_begin(int kind, int axis, arc_v2 m, arc_v3 o, arc_v3 d) {
+static bool se_across(arc_v3 c, arc_v3 n, arc_v3 o, arc_v3 d, arc_v3 *p) { float q = arc_v3_dot(d, n), t = fabsf(q) < 0.02f ? -1 : arc_v3_dot(arc_v3_sub(c, o), n) / q; if (t <= 0 || t > 2000) return false; *p = arc_v3_add(o, arc_v3_scale(d, t)); return true; }
+static float se_angle(arc_v3 c, int k, arc_v3 o, arc_v3 d, float otherwise) { arc_v3 p; if (!se_across(c, se_axis_dir(k), o, d, &p)) return otherwise; p = arc_v3_sub(p, c); return atan2f(arc_v3_dot(p, se_axis_dir((k + 2) % 3)), arc_v3_dot(p, se_axis_dir((k + 1) % 3))); }
+static void se_drag_begin(int handle, bool body, arc_v2 m, arc_v3 o, arc_v3 d) {
     int i = se_main(); if (i < 0) return;
-    SE.drag = kind; SE.axis = axis; SE.moved = false; SE.from = m; SE.centre = SCN()->a[i].it.pos; free(SE.start); SE.nstart = SE.nsel; SE.start = (arc_scene_item *)arc__xalloc(sizeof(arc_scene_item) * (size_t)SE.nsel);
+    for (int k = 0; k < 3; k++) SE.basis[k] = se_axis_dir(k);
+    SE.drag = body ? SE_FREE : handle >= 4 ? SE_PLANE : SE.tool == SE_MOVE ? SE_AXIS : SE.tool == SE_TURN ? SE_RING : SE_GROW; SE.axis = handle >= 4 ? handle - 4 : handle; SE.moved = false; SE.from = m; SE.tell[0] = 0; SE.copying = !body && arc_key_down(ARC_KEY_ALT);
+    SE.centre = SCN()->a[i].it.pos; free(SE.start); SE.nstart = SE.nsel; SE.start = (arc_scene_item *)arc__xalloc(sizeof(arc_scene_item) * (size_t)SE.nsel);
     for (int k = 0; k < SE.nsel; k++) SE.start[k] = SCN()->a[sc_of_id(SCN(), SE.sel[k])].it;
-    SE.a0 = 0; if (kind == SE_AXIS || (kind == SE_GROW && axis < 3)) SE.a0 = se_along(SE.centre, se_axis_dir(axis), o, d); else if (kind == SE_RING) SE.a0 = se_angle(SE.centre, axis, o, d);
-    SE.grab = SE.centre; if (kind == SE_FREE && fabsf(d.y) > 1e-3f && (SE.centre.y - o.y) / d.y > 0) SE.grab = arc_v3_add(o, arc_v3_scale(d, (SE.centre.y - o.y) / d.y));
+    SE.a0 = 0; SE.grab = SE.centre; arc_v3 p;
+    if (SE.drag == SE_AXIS || (SE.drag == SE_GROW && SE.axis < 3)) SE.a0 = se_along(SE.centre, SE.basis[SE.axis], o, d); else if (SE.drag == SE_RING) SE.a0 = se_angle(SE.centre, SE.axis, o, d, 0);
+    else if ((SE.drag == SE_FREE || SE.drag == SE_PLANE) && se_across(SE.centre, SE.drag == SE_FREE ? se_unit(1) : SE.basis[SE.axis], o, d, &p)) SE.grab = p;
+}
+static void se_drag_drop(void) {   /* ESC or the other button: as it was */
+    if (SE.moved && SE.nundo > 0) { char *t = SE.undo[--SE.nundo]; sc_replace(SCN(), t, strlen(t), "undo"); free(t); SE.nsel = 0; for (int k = 0; k < SE.nstart; k++) SE.sel[SE.nsel++] = SE.start[k].id; se_prune(); se_changed(); }
+    SE.drag = SE_NONE; SE.tell[0] = 0;
 }
 static float se_snapped(float v, float to) { return to > 0 ? floorf(v / to + 0.5f) * to : v; }
 static void se_drag_on(arc_v2 m, arc_v3 o, arc_v3 d) {
-    float dx = m.x - SE.from.x, dy = m.y - SE.from.y; if (!SE.moved) { if (dx * dx + dy * dy < 16) return; if (SE.drag == SE_FREE && (arc_key_down(ARC_KEY_ALT))) { se_mark(0); se_duplicate(arc_v3_make(0, 0, 0)); } else se_mark(0); SE.moved = true; }
-    bool snap = SE.snap != arc_key_down(ARC_KEY_CTRL); arc_v3 by = { 0, 0, 0 }; float turn = 0, grow = 1;
-    if (SE.drag == SE_AXIS) { arc_v3 a = se_axis_dir(SE.axis); float t = se_along(SE.centre, a, o, d) - SE.a0; if (snap) { float at = SE.axis == 0 ? SE.centre.x : SE.axis == 1 ? SE.centre.y : SE.centre.z; t = se_snapped(at + t, 0.5f) - at; } by = arc_v3_scale(a, arc_clampf(t, -500, 500)); }
-    else if (SE.drag == SE_FREE) {
-        if (d.y > -0.02f && SE.eye.y > SE.centre.y) return;   /* over the horizon */
-        float q = fabsf(d.y) > 1e-3f ? (SE.centre.y - o.y) / d.y : -1; if (q <= 0) return;
-        by = arc_v3_sub(arc_v3_add(o, arc_v3_scale(d, arc_minf(q, 600))), SE.grab); by.y = 0; if (snap) { by.x = se_snapped(SE.centre.x + by.x, 0.5f) - SE.centre.x; by.z = se_snapped(SE.centre.z + by.z, 0.5f) - SE.centre.z; }
-    } else if (SE.drag == SE_RING) { turn = (se_angle(SE.centre, SE.axis, o, d) - SE.a0) * 180.0f / ARC_PI; if (snap) turn = se_snapped(turn, 15); }
-    else if (SE.drag == SE_GROW) { float r = se_reach(SE.centre); grow = SE.axis == 3 ? powf(2, (dx - dy) / (110 * se_ds())) : arc_maxf(0.02f, 1 + (se_along(SE.centre, se_axis_dir(SE.axis), o, d) - SE.a0) / r); if (snap) grow = arc_maxf(0.1f, se_snapped(grow, 0.1f)); }
+    float dx = m.x - SE.from.x, dy = m.y - SE.from.y; if (!SE.moved) { if (dx * dx + dy * dy < 16) return; se_mark(0); if (SE.copying) se_duplicate(arc_v3_make(0, 0, 0)); SE.moved = true; }
+    bool snap = SE.snap != arc_key_down(ARC_KEY_CTRL); arc_v3 by = { 0, 0, 0 }, p; float turn = 0, grow = 1, step = snap ? SE_METRES[SE.metres] : 0; const char *W = "xyz";
+    if (SE.drag == SE_AXIS) {
+        arc_v3 a = SE.basis[SE.axis]; float t = se_along(SE.centre, a, o, d) - SE.a0; if (snap) { float at = SE.local ? 0 : SE.axis == 0 ? SE.centre.x : SE.axis == 1 ? SE.centre.y : SE.centre.z; t = se_snapped(at + t, step) - at; }
+        t = arc_clampf(t, -500, 500); by = arc_v3_scale(a, t); snprintf(SE.tell, sizeof SE.tell, "%c %+.2f m", W[SE.axis], (double)t);
+    } else if (SE.drag == SE_PLANE || SE.drag == SE_FREE) {
+        bool body = SE.drag == SE_FREE; if (!se_across(SE.centre, body ? se_unit(1) : SE.basis[SE.axis], o, d, &p) || arc_v3_dist(o, p) > 900) return;   /* over the horizon */
+        by = arc_v3_sub(p, SE.grab); if (body) by.y = 0;
+        if (snap && (body || !SE.local)) { arc_v3 to = arc_v3_add(SE.centre, by); if (body || SE.axis != 0) by.x = se_snapped(to.x, step) - SE.centre.x; if (!body && SE.axis != 1) by.y = se_snapped(to.y, step) - SE.centre.y; if (body || SE.axis != 2) by.z = se_snapped(to.z, step) - SE.centre.z; }
+        else if (snap) { arc_v3 u = SE.basis[(SE.axis + 1) % 3], v = SE.basis[(SE.axis + 2) % 3]; by = arc_v3_add(arc_v3_scale(u, se_snapped(arc_v3_dot(by, u), step)), arc_v3_scale(v, se_snapped(arc_v3_dot(by, v), step))); }
+        snprintf(SE.tell, sizeof SE.tell, "%.2f m", (double)arc_v3_len(by));
+    } else if (SE.drag == SE_RING) { turn = arc_wrap_angle(se_angle(SE.centre, SE.axis, o, d, SE.a0) - SE.a0) * 180.0f / ARC_PI; if (snap) turn = se_snapped(turn, SE_DEGREES[SE.degrees]); snprintf(SE.tell, sizeof SE.tell, "%+.1f\xC2\xB0", (double)turn); }
+    else { grow = SE.axis == 3 ? powf(2, (dx - dy) / (110 * se_ds())) : arc_maxf(0.02f, 1 + (se_along(SE.centre, SE.basis[SE.axis], o, d) - SE.a0) / se_reach(SE.centre)); if (snap) grow = arc_maxf(0.1f, se_snapped(grow, 0.1f)); snprintf(SE.tell, sizeof SE.tell, "x %.2f", (double)grow); }
+    arc_m4 q = arc_m4_rotate(SE.basis[SE.axis % 3], turn * ARC_PI / 180.0f);
     for (int k = 0; k < SE.nstart && k < SE.nsel; k++) {
         int i = sc_of_id(SCN(), SE.sel[k]); arc_scene_item s = SE.start[k], it = *arc_scene_at(SCN(), i); it.pos = s.pos; it.turn = s.turn; it.size = s.size; arc_v3 off = arc_v3_sub(s.pos, SE.centre);
-        if (SE.drag == SE_FREE) { float h = s.pos.y - se_floor(s.pos, 1.0f); it.pos = arc_v3_add(s.pos, by); it.pos.y = se_floor(arc_v3_make(it.pos.x, arc_maxf(s.pos.y, se_ground(it.pos.x, it.pos.z)), it.pos.z), 1.0f) + h; }
-        else if (SE.drag == SE_AXIS) it.pos = arc_v3_add(s.pos, by);
-        else if (SE.drag == SE_RING) {
-            float a = turn * ARC_PI / 180.0f; if (SE.axis == 1) { it.turn.y += turn; it.pos = arc_v3_add(SE.centre, arc_m4_mul_dir(arc_m4_rotate_y(a), off)); } else if (SE.axis == 0) it.turn.x += turn; else it.turn.z += turn;
-        } else if (SE.drag == SE_GROW) { if (SE.axis == 3) { it.size = arc_v3_scale(s.size, grow); if (k < SE.nstart - 1) it.pos = arc_v3_add(SE.centre, arc_v3_scale(off, grow)); } else if (SE.axis == 0) it.size.x *= grow; else if (SE.axis == 1) it.size.y *= grow; else it.size.z *= grow; }
+        if (SE.drag == SE_FREE) {   /* over the ground, as high above it as it was */
+            float h = s.pos.y - se_floor(s.pos, 1.0f); it.pos = arc_v3_add(s.pos, by); it.pos.y = se_floor(arc_v3_make(it.pos.x, arc_maxf(s.pos.y, se_ground(it.pos.x, it.pos.z)), it.pos.z), 1.0f) + h; if (SE.tilt) it.turn = se_leaning(SE.normal, s.turn.y);
+        } else if (SE.drag == SE_AXIS || SE.drag == SE_PLANE) it.pos = arc_v3_add(s.pos, by);
+        else if (SE.drag == SE_RING) { if (SE.axis == 1 && !SE.local) it.turn.y += turn; else it.turn = se_angles(arc_m4_mul(q, se_turning(s.turn))); it.pos = arc_v3_add(SE.centre, arc_m4_mul_dir(q, off)); }
+        else if (SE.axis == 3) { it.size = arc_v3_scale(s.size, grow); if (k < SE.nstart - 1) it.pos = arc_v3_add(SE.centre, arc_v3_scale(off, grow)); } else if (SE.axis == 0) it.size.x *= grow; else if (SE.axis == 1) it.size.y *= grow; else it.size.z *= grow;
         arc_scene_set_item(SCN(), i, &it);
     }
 }
-static void se_place(arc_v3 at) { int i = se_put(&SE.pal[SE.placing - 1], at, SE.ghost_yaw); if (i >= 0) { SE.nsel = 0; se_select(SCN()->a[i].it.id, false); SE.last = at; } }
+
+/* ---- what the pointer is on ---- */
+static int se_pick(arc_v3 o, arc_v3 d) {   /* things without a body too, but not through a hill or a wall */
+    int i = sc_ray(SCN(), o, d, 2000, true, NULL, NULL); arc_v3 g; if (i < 0) return -1;
+    if (se_surface(o, d, false, &g)) { arc_v3 lo, hi; arc_hit h; arc_scene_bounds(SCN(), i, &lo, &hi); if (arc_ray_box(o, d, lo, hi, 2000, &h) && arc_v3_dist(o, g) + 0.05f < h.t) return -1; }
+    return i;
+}
+static void se_next_behind(arc_v3 o, arc_v3 d) {   /* clicked again: what is behind it, then round to the front */
+    int n = arc_scene_count(SCN()), first = -1, now = se_main(); bool passed = false; uint8_t *skip = (uint8_t *)arc_arena_alloc(arc_frame(), (size_t)n + 1, 8); if (!skip) return;
+    for (int k = 0; k < 32; k++) { int i = sc_ray(SCN(), o, d, 2000, true, skip, NULL); if (i < 0) break; if (first < 0) first = i; if (passed) { se_select(SCN()->a[i].it.id, false); return; } passed = i == now; skip[i] = 1; }
+    if (first >= 0 && first != now) se_select(SCN()->a[first].it.id, false);
+}
+static void se_band(arc_v2 a, arc_v2 b, bool add) {   /* everything whose middle is in the box drawn */
+    if (!add) SE.nsel = 0;
+    float x0 = arc_minf(a.x, b.x), x1 = arc_maxf(a.x, b.x), y0 = arc_minf(a.y, b.y), y1 = arc_maxf(a.y, b.y); arc_v3 lo, hi; arc_v2 p;
+    for (int i = 0; i < arc_scene_count(SCN()); i++) { int id = SCN()->a[i].it.id; if (se_is_sel(id) || arc__scene_edit_hides(SCN(), id) || !arc_scene_bounds(SCN(), i, &lo, &hi)) continue; if (se_to_screen(arc_v3_scale(arc_v3_add(lo, hi), 0.5f), &p) && p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) se_select(id, true); }
+}
+
+/* ---- putting things down: one, a row of them, or with a brush ---- */
+static void se_place(arc_v3 at) { int i = se_put(&SE.pal[SE.placing - 1], at, SE.ghost_turn); if (i >= 0) { SE.nsel = 0; se_select(SCN()->a[i].it.id, false); SE.last = at; } }
 static float se_spacing(void) { int i = se_main(); arc_v3 lo, hi; if (i < 0 || !arc_scene_bounds(SCN(), i, &lo, &hi)) return 1; return arc_maxf(0.4f, arc_maxf(hi.x - lo.x, hi.z - lo.z) * 0.9f); }
+static bool se_same(int i, const se_entry *e) { const sc_item *t = sc_ready(SCN(), i); return !strcmp(t->it.kind, e->kind) && (e->group == SE_G_MODELS ? !strcmp(sc_field(t, "file", ""), e->file) : e->group == SE_G_OWN || e->group == SE_G_LIGHTS || t->sub == e->sub); }
+static void se_brush(arc_v3 mid, bool wipe) {
+    const se_entry *e = &SE.pal[SE.placing - 1]; float r = SE.brush;
+    if (wipe) { for (int i = arc_scene_count(SCN()) - 1; i >= 0; i--) { arc_v3 p = SCN()->a[i].it.pos; float x = p.x - mid.x, z = p.z - mid.z; if (x * x + z * z < r * r && se_same(i, e)) arc_scene_remove(SCN(), i); } SE.nsel = 0; return; }
+    float gap = 8.0f / sqrtf(SE.many); int tries = arc_clampi((int)(ARC_PI * r * r * SE.many * 0.002f) + 1, 1, 16);
+    for (int t = 0; t < tries; t++) {
+        float a = se_rnd() * ARC_TAU, q = r * sqrtf(se_rnd()); arc_v3 p = { mid.x + cosf(a) * q, 0, mid.z + sinf(a) * q }; bool room = true;
+        for (int i = 0; i < arc_scene_count(SCN()) && room; i++) { arc_v3 b = SCN()->a[i].it.pos; float x = b.x - p.x, z = b.z - p.z; room = x * x + z * z >= gap * gap || !se_same(i, e); }
+        if (!room) continue;
+        p.y = se_ground(p.x, p.z); SE.normal = SE.d.ground || SE.d.terrain.id ? se_ground_up(p.x, p.z) : arc_v3_make(0, 1, 0); if (SE.normal.y < 0.7f && !SE.tilt) continue;   /* no trees on cliffs */
+        float yaw = floorf(se_rnd() * 360); se_put(e, p, SE.tilt ? se_leaning(SE.normal, yaw) : arc_v3_make(0, yaw, 0));
+    }
+    SE.nsel = 0;
+}
 
 bool arc__scene_edit_tick(void) {
     if (!SE.begun) return false;
@@ -288,11 +356,17 @@ bool arc__scene_edit_tick(void) {
     if (SE.drag == SE_LOOK) {
         if (!arc_key_down(ARC_MOUSE_RIGHT)) SE.drag = SE_NONE; else { SE.yaw -= md.x * 0.0035f; SE.pitch = arc_clampf(SE.pitch - md.y * 0.0035f, -1.54f, 1.54f); }
         float wh = arc_mouse_wheel(); if (wh != 0) SE.speed = arc_clampf(SE.speed * (wh > 0 ? 1.25f : 0.8f), 0.5f, 200);
+    } else if (SE.drag == SE_ORBIT) {
+        if (!arc_key_down(ARC_MOUSE_LEFT)) SE.drag = SE_NONE;
+        else {
+            SE.yaw -= md.x * 0.006f; SE.pitch = arc_clampf(SE.pitch - md.y * 0.006f, -1.5f, 1.5f); arc_v3 f = arc_v3_make(sinf(SE.yaw) * cosf(SE.pitch), sinf(SE.pitch), cosf(SE.yaw) * cosf(SE.pitch)), rt = arc_v3_make(-cosf(SE.yaw), 0, sinf(SE.yaw)), up = arc_v3_cross(rt, f);
+            SE.eye = arc_v3_sub(SE.pivot, arc_v3_add(arc_v3_scale(rt, SE.arm.x), arc_v3_add(arc_v3_scale(up, SE.arm.y), arc_v3_scale(f, SE.arm.z))));   /* the pivot stays where it is in the picture */
+        }
     } else if (SE.drag == SE_PAN) {
         if (!arc_key_down(ARC_MOUSE_MIDDLE)) SE.drag = SE_NONE; else { float r = arc_clampf(SE.eye.y - se_ground(SE.eye.x, SE.eye.z), 3, 80) * 0.0016f; arc_v3 rt = arc_v3_make(-cosf(SE.yaw), 0, sinf(SE.yaw)), up = arc_v3_norm(arc_v3_cross(rt, se_fwd())); SE.eye = arc_v3_add(SE.eye, arc_v3_add(arc_v3_scale(rt, -md.x * r), arc_v3_scale(up, md.y * r))); }
     } else if (!over && !SE.placing) { float wh = arc_mouse_wheel(); if (wh != 0) { arc_v3 o, d, at; se_ray(m, &o, &d); float far_ = se_surface(o, d, false, &at) ? arc_v3_dist(o, at) : 20; SE.eye = arc_v3_add(SE.eye, arc_v3_scale(d, arc_clampf(far_ * 0.18f, 0.2f, 40) * wh)); } }
 #ifndef __EMSCRIPTEN__
-    arc_mouse_capture(SE.drag == SE_LOOK);   /* the pointer stays where it is while you look round */
+    arc_mouse_capture(SE.drag == SE_LOOK || SE.drag == SE_ORBIT || SE.drag == SE_PAN);   /* the pointer stays where it is while you look round */
 #endif
     if (!typing && (SE.drag == SE_LOOK || !ctrl)) {
         bool lk = SE.drag == SE_LOOK; float f = (float)((lk && arc_key_down(ARC_KEY_W)) || arc_key_down(ARC_KEY_UP)) - (float)((lk && arc_key_down(ARC_KEY_S)) || arc_key_down(ARC_KEY_DOWN));
@@ -301,6 +375,7 @@ bool arc__scene_edit_tick(void) {
     }
     /* keys */
     if (typing) { }
+    else if (se_dragging()) { if (arc_key_pressed(ARC_KEY_ESCAPE) || arc_key_pressed(ARC_MOUSE_RIGHT)) se_drag_drop(); }
     else if (ctrl && SE.drag == SE_NONE) {
         if (arc_key_pressed(ARC_KEY_Z)) { if (shift) se_step(SE.redo, &SE.nredo, SE.undo, &SE.nundo); else se_step(SE.undo, &SE.nundo, SE.redo, &SE.nredo); }
         if (arc_key_pressed(ARC_KEY_Y)) se_step(SE.redo, &SE.nredo, SE.undo, &SE.nundo);
@@ -312,56 +387,92 @@ bool arc__scene_edit_tick(void) {
         if (arc_key_pressed(ARC_KEY_E)) SE.tool = SE_TURN;
         if (arc_key_pressed(ARC_KEY_R)) SE.tool = SE_SIZE;
         if (arc_key_pressed(ARC_KEY_G)) SE.snap = !SE.snap;
+        if (arc_key_pressed(ARC_KEY_L)) SE.local = !SE.local;
+        if (arc_key_pressed(ARC_KEY_T)) SE.tilt = !SE.tilt;
         if (arc_key_pressed(ARC_KEY_F)) se_focus();
         if (arc_key_pressed(ARC_KEY_B)) se_drop_down();
         if (arc_key_pressed(ARC_KEY_H)) SE.panels_off = !SE.panels_off;
         if (arc_key_pressed(ARC_KEY_DELETE) || arc_key_pressed(ARC_KEY_BACKSPACE)) se_delete();
         float turn = (float)arc_key_pressed(ARC_KEY_RBRACKET) - (float)arc_key_pressed(ARC_KEY_LBRACKET);
-        if (turn != 0) { if (SE.placing) SE.ghost_yaw += turn * 15; else if (SE.nsel) { se_mark(0); for (int q = 0; q < SE.nsel; q++) { int i = sc_of_id(SCN(), SE.sel[q]); arc_scene_item it = SCN()->a[i].it; it.turn.y += turn * 15; arc_scene_set_item(SCN(), i, &it); } se_changed(); } }
+        float by = turn * SE_DEGREES[SE.degrees];
+        if (turn != 0) { if (SE.placing && SE.brush > 0) SE.brush = arc_clampf(SE.brush * (turn > 0 ? 1.25f : 0.8f), 0.5f, 30); else if (SE.placing) SE.ghost_yaw += by; else if (SE.nsel) { se_mark(0); for (int q = 0; q < SE.nsel; q++) { int i = sc_of_id(SCN(), SE.sel[q]); arc_scene_item it = SCN()->a[i].it; it.turn.y += by; arc_scene_set_item(SCN(), i, &it); } se_changed(); } }
         if (arc_key_pressed(ARC_KEY_ESCAPE)) { if (SE.placing) SE.placing = 0; else SE.nsel = 0; }
     }
     /* the pointer */
-    arc_v3 o, d; se_ray(m, &o, &d); arc_v3 at; SE.ghost_on = false;
-    if (SE.placing && SE.drag != SE_LOOK && SE.drag != SE_PAN && !over && se_surface(o, d, SE.drag == SE_PAINT, &at)) {
-        if (SE.snap != ctrl) { at.x = se_snapped(at.x, 0.5f); at.z = se_snapped(at.z, 0.5f); }
-        SE.ghost = at; SE.ghost_on = true; float wh = arc_mouse_wheel(); if (wh != 0) SE.ghost_yaw += wh * 15;
-        if (arc_key_pressed(ARC_MOUSE_LEFT) && SE.drag != SE_TILE) { se_mark(0); se_place(at); SE.drag = SE_PAINT; }
-        else if (SE.drag == SE_PAINT && arc_key_down(ARC_MOUSE_LEFT)) { float gx = at.x - SE.last.x, gz = at.z - SE.last.z, sp = se_spacing(); if (gx * gx + gz * gz > sp * sp) se_place(at); }
+    arc_v3 o, d; se_ray(m, &o, &d); arc_v3 at; SE.ghost_on = false; bool alt = arc_key_down(ARC_KEY_ALT), flying = SE.drag == SE_LOOK || SE.drag == SE_PAN || SE.drag == SE_ORBIT;
+    if (alt && arc_key_pressed(ARC_MOUSE_LEFT) && !over && !typing && SE.drag == SE_NONE && (SE.placing || se_handle(m) < 0)) {   /* round what is selected, or what the pointer is on */
+        arc_v3 lo, hi, f = se_fwd(), rt = arc_v3_make(-cosf(SE.yaw), 0, sinf(SE.yaw)), up = arc_v3_cross(rt, f); int i = se_main(); if (i >= 0 && arc_scene_bounds(SCN(), i, &lo, &hi)) SE.pivot = arc_v3_scale(arc_v3_add(lo, hi), 0.5f); else if (!se_surface(o, d, false, &SE.pivot)) SE.pivot = arc_v3_add(SE.eye, arc_v3_scale(f, 15));
+        arc_v3 w = arc_v3_sub(SE.pivot, SE.eye); SE.arm = arc_v3_make(arc_v3_dot(w, rt), arc_v3_dot(w, up), arc_v3_dot(w, f)); SE.drag = SE_ORBIT; flying = true;
+    }
+    if (SE.placing && !flying && !over && se_surface(o, d, SE.drag == SE_PAINT && SE.brush <= 0, &at)) {
+        bool brush = SE.brush > 0 && SE.drag != SE_TILE; if (SE.snap != ctrl && !brush) { at.x = se_snapped(at.x, SE_METRES[SE.metres]); at.z = se_snapped(at.z, SE_METRES[SE.metres]); }
+        SE.ghost = at; SE.ghost_on = true; float wh = arc_mouse_wheel(); if (wh != 0) { if (brush) SE.brush = arc_clampf(SE.brush * (wh > 0 ? 1.15f : 0.87f), 0.5f, 30); else SE.ghost_yaw += wh * SE_DEGREES[SE.degrees]; }
+        SE.ghost_turn = SE.tilt ? se_leaning(SE.normal, SE.ghost_yaw) : arc_v3_make(0, SE.ghost_yaw, 0);
+        if (arc_key_pressed(ARC_MOUSE_LEFT) && SE.drag != SE_TILE) { se_mark(0); if (!brush) se_place(at); SE.drag = SE_PAINT; }
+        else if (SE.drag == SE_PAINT && !brush && arc_key_down(ARC_MOUSE_LEFT)) { float gx = at.x - SE.last.x, gz = at.z - SE.last.z, sp = se_spacing(); if (gx * gx + gz * gz > sp * sp) se_place(at); }
+        if (brush && SE.drag == SE_PAINT && arc_key_down(ARC_MOUSE_LEFT)) se_brush(at, shift);
     }
     if (SE.drag == SE_TILE && !arc_key_down(ARC_MOUSE_LEFT)) {   /* pulled from the panel and let go */
         SE.drag = SE_NONE; if (SE.ghost_on) { se_mark(0); se_place(SE.ghost); se_changed(); } SE.placing = 0; SE.ghost_on = false;
     }
     if (SE.drag == SE_PAINT && !arc_key_down(ARC_MOUSE_LEFT)) { SE.drag = SE_NONE; se_changed(); }
-    if (!SE.placing && SE.drag == SE_NONE && arc_key_pressed(ARC_MOUSE_LEFT) && !over && !typing) {
-        int h = se_handle(m); if (h >= 0) se_drag_begin(SE.tool == SE_MOVE ? SE_AXIS : SE.tool == SE_TURN ? SE_RING : SE_GROW, h, m, o, d);
-        else {
-            int i = sc_ray(SCN(), o, d, 2000, true, NULL, NULL); arc_v3 g; if (i >= 0 && se_surface(o, d, false, &g)) { arc_v3 lo, hi; arc_hit hh; arc_scene_bounds(SCN(), i, &lo, &hi); if (arc_ray_box(o, d, lo, hi, 2000, &hh) && arc_v3_dist(o, g) + 0.05f < hh.t) i = -1; }   /* behind a hill */
-            if (i < 0) { if (!shift) SE.nsel = 0; } else { int id = SCN()->a[i].it.id; if (shift) se_select(id, true); else if (!se_is_sel(id)) se_select(id, false); else { se_select(id, true); se_select(id, true); } if (se_is_sel(id)) se_drag_begin(SE_FREE, 0, m, o, d); }
+    if (!over || SE.drag != SE_NONE) SE.hover = 0;   /* (over the panels: what the list says) */
+    if (!SE.placing && SE.drag == SE_NONE && !over && !typing) {
+        int h = se_handle(m), i = h < 0 ? se_pick(o, d) : -1; SE.hover = i >= 0 ? SCN()->a[i].it.id : 0;
+        if (arc_key_pressed(ARC_MOUSE_LEFT)) {
+            float cx = m.x - SE.clicked.x, cy = m.y - SE.clicked.y; bool there = cx * cx + cy * cy < 25; SE.clicked = m; SE.again = false;
+            if (h >= 0) se_drag_begin(h, false, m, o, d);
+            else if (i < 0) { SE.drag = SE_BAND; SE.from = m; SE.moved = false; }
+            else { int id = SCN()->a[i].it.id; if (shift) se_select(id, true); else if (se_is_sel(id)) { SE.again = there && SE.nsel == 1; se_select(id, true); se_select(id, true); } else if (there && SE.nsel == 1) { SE.again = true; } else se_select(id, false); if (se_is_sel(id) || SE.again) se_drag_begin(0, true, m, o, d); }
         }
-    } else if (SE.drag >= SE_AXIS && SE.drag <= SE_FREE) { if (arc_key_down(ARC_MOUSE_LEFT)) se_drag_on(m, o, d); else { if (SE.moved) se_changed(); SE.drag = SE_NONE; } }
+    } else if (se_dragging()) {
+        if (arc_key_down(ARC_MOUSE_LEFT)) se_drag_on(m, o, d); else { bool moved = SE.moved; SE.drag = SE_NONE; SE.tell[0] = 0; if (moved) se_changed(); else if (SE.again) se_next_behind(o, d); }
+    } else if (SE.drag == SE_BAND) {
+        float bx = m.x - SE.from.x, by = m.y - SE.from.y; if (bx * bx + by * by > 25) SE.moved = true;
+        if (arc_key_pressed(ARC_KEY_ESCAPE)) SE.drag = SE_NONE; else if (!arc_key_down(ARC_MOUSE_LEFT)) { SE.drag = SE_NONE; if (SE.moved) se_band(SE.from, m, shift); else if (!shift) SE.nsel = 0; }
+    }
     (void)k; return true;
 }
 
 /* ---- drawing ---- */
 void arc__scene_edit_draw_begin(void) { if (!arc_scene_editing()) return; se_make_thumb(); SE.part = 1 - arc__frame_alpha; SE.camo_was = CAMO.on; SE.hud_was = arc_hud_hidden(); if (!CAMO.on) { arc_camera c = se_cam(); arc_set_camera_override(&c); } arc_set_hud_hidden(true); }
 void arc__scene_edit_draw_end(void) { if (!arc_scene_editing()) return; SE.part = 0; if (!SE.camo_was) arc_set_camera_override(NULL); arc_set_hud_hidden(SE.hud_was); }
-static void se_circle(arc_v3 c, float r, uint32_t rgb) { for (int s = 0; s < 48; s++) arc_draw_line(se_ring(c, 1, r, s), se_ring(c, 1, r, s + 1), rgb); }
+static void se_circle(arc_v3 c, float r, uint32_t rgb, bool on_ground) {
+    arc_v3 was = { 0, 0, 0 }; for (int s = 0; s <= 64; s++) { float a = (float)s * ARC_PI / 32; arc_v3 p = { c.x + cosf(a) * r, c.y, c.z + sinf(a) * r }; if (on_ground) p.y = se_ground(p.x, p.z) + 0.08f; if (s) arc_draw_line(was, p, rgb); was = p; }
+}
+static void se_grid(arc_v3 at) {   /* where things snap to, on the ground round here */
+    float st = SE_METRES[SE.metres]; while (st < 0.45f) st *= 2;
+    float x0 = se_snapped(at.x, st) - 6 * st, z0 = se_snapped(at.z, st) - 6 * st;
+    for (int a = 0; a <= 12; a++) for (int b = 0; b < 12; b++) {
+        float u = (float)a * st, v = (float)b * st; arc_v3 p = { x0 + u, 0, z0 + v }, q = { x0 + u, 0, z0 + v + st }, e = { x0 + v, 0, z0 + u }, f = { x0 + v + st, 0, z0 + u };
+        p.y = se_ground(p.x, p.z) + 0.05f; q.y = se_ground(q.x, q.z) + 0.05f; e.y = se_ground(e.x, e.z) + 0.05f; f.y = se_ground(f.x, f.z) + 0.05f; arc_draw_line(p, q, 0x9FC0FF); arc_draw_line(e, f, 0x9FC0FF);
+    }
+}
 void arc__scene_edit_draw(const arc_scene *s) {   /* in the game's draw(), after the scene's own things: what only the editor shows */
     if (!arc_scene_editing() || s != SCN()) return;
     for (int i = 0; i < arc_scene_count(s); i++) {
         sc_item *t = sc_ready(s, i); bool sel = se_is_sel(t->it.id);
-        if (t->type == SC_ANIMALS) { if (s->herds_used && sel && SE.drag != SE_NONE && SE.moved) arc_draw_animal((arc_animal_kind)t->sub, 1, t->m, arc_animal_pose(0, 0, 0)); if (sel) { float r = sc_num(sc_field(t, "range", NULL), 0); se_circle(arc_v3_add(t->it.pos, arc_v3_make(0, 0.3f, 0)), r > 0 ? r : 15, 0xFFE060); } }
-        else if (t->type == SC_LIGHT && sel) { se_circle(t->it.pos, t->range, t->rgb); if (t->angle > 0) { arc_v3 dir = arc_v3_norm(arc_m4_mul_dir(t->m, arc_v3_make(0, -1, 0))); arc_draw_line(t->it.pos, arc_v3_add(t->it.pos, arc_v3_scale(dir, t->range)), t->rgb); } }
+        if (t->type == SC_ANIMALS) { if (s->herds_used && sel && SE.drag != SE_NONE && SE.moved) arc_draw_animal((arc_animal_kind)t->sub, 1, t->m, arc_animal_pose(0, 0, 0)); if (sel) { float r = sc_num(sc_field(t, "range", NULL), 0); se_circle(arc_v3_add(t->it.pos, arc_v3_make(0, 0.3f, 0)), r > 0 ? r : 15, 0xFFE060, true); } }
+        else if (t->type == SC_LIGHT && sel) { se_circle(t->it.pos, t->range, t->rgb, false); if (t->angle > 0) { arc_v3 dir = arc_v3_norm(arc_m4_mul_dir(t->m, arc_v3_make(0, -1, 0))); arc_draw_line(t->it.pos, arc_v3_add(t->it.pos, arc_v3_scale(dir, t->range)), t->rgb); } }
         else if (t->type == SC_OWN) { const arc_scene_kind *k = se_kind(t->it.kind); if (k && k->model) { arc_mesh ms = sc_mesh_of(SCN(), k->model, SC_MODEL, 0, t); if (ms.id) arc_draw_mesh(ms, t->m, 0xFFFFFF); } }
     }
+    bool snap = SE.snap != arc_key_down(ARC_KEY_CTRL), brush = SE.brush > 0 && SE.drag != SE_TILE; int now = se_main();
+    if (SE.ghost_on && SE.placing && brush) { se_circle(SE.ghost, SE.brush, arc_key_down(ARC_KEY_SHIFT) ? 0xFF6050 : 0xFFFFFF, true); return; }
+    if (snap && SE.ghost_on && SE.placing) se_grid(SE.ghost); else if (snap && now >= 0 && SE.moved && (SE.drag == SE_FREE || SE.drag == SE_AXIS || SE.drag == SE_PLANE)) se_grid(SCN()->a[now].it.pos);
     if (SE.ghost_on && SE.placing && SE.drag != SE_PAINT) {
-        const se_entry *e = &SE.pal[SE.placing - 1]; arc_m4 at = arc_m4_mul(arc_m4_translate(SE.ghost), arc_m4_rotate_y(SE.ghost_yaw * ARC_PI / 180.0f)); arc_mesh ms = se_entry_mesh(e, &at);
+        const se_entry *e = &SE.pal[SE.placing - 1]; arc_m4 at = arc_m4_mul(arc_m4_translate(SE.ghost), se_turning(SE.ghost_turn)); arc_mesh ms = se_entry_mesh(e, &at);
         if (e->group == SE_G_ANIMALS) arc_draw_animal((arc_animal_kind)e->sub, 1, at, arc_animal_pose(0, 0, 0));
         if (ms.id) arc_draw_mesh(ms, at, 0xFFFFFF);
     }
 }
 static void se_line(arc_v3 a, arc_v3 b, float w, uint32_t rgb) { arc_v2 p, q; if (se_to_screen(a, &p) && se_to_screen(b, &q)) arc_draw_line2d(p.x, p.y, q.x, q.y, w * se_ds(), rgb); }
 static void se_box(const sc_item *t, uint32_t rgb, float w) { arc_v3 c[8]; sc_corners(t, c); for (int a = 0; a < 8; a++) for (int b = 1; b < 8; b <<= 1) if (!(a & b)) se_line(c[a], c[a | b], w, rgb); }
+static void se_fill2(const arc_v3 *c, int n, uint32_t argb) {   /* a flat shape of 3 or 4 corners, over everything */
+    arc_vertex2d v[6]; arc_v2 p[4]; for (int i = 0; i < n; i++) if (!se_to_screen(c[i], &p[i])) return;
+    static const int IX[6] = { 0, 1, 2, 0, 2, 3 }; for (int i = 0; i < (n - 2) * 3; i++) v[i] = (arc_vertex2d){ p[IX[i]].x, p[IX[i]].y, 0, 0, argb };
+    arc_draw_triangles2d((arc_texture){ 0 }, v, (n - 2) * 3);
+}
+static void se_pill(float x, float y, const char *s) { float k = se_ds(), w = arc_font_width(SI.font, 13 * k / ARC__EDFONT_SIZE, 0, s); arc_draw_rect(x, y, w + 14 * k, 22 * k, 0xE81E2126u); se_text_now(x + 7 * k, y + 4 * k, 13, 0xFFFFFFFFu, s); }
 void arc__scene_edit_render(void) {
     if (!arc_scene_editing()) return;
     SE.part = 1 - arc__frame_alpha;
@@ -373,18 +484,26 @@ void arc__scene_edit_render(void) {
         char nm[64]; se_name_of(i, nm, sizeof nm, false); bool word = t->type != SC_LIGHT || *t->it.name; float w = word ? arc_font_width(SI.font, 12 * k / ARC__EDFONT_SIZE, 0, nm) + 6 * k : 0;
         arc_draw_rect(p.x - r, p.y - r, 2 * r + w, 2 * r, sel ? 0xE02F5FBFu : 0xC01E2126u); se_icon_now(se_icon_of(t->type, t->angle > 0 && t->type == SC_LIGHT), p.x, p.y, 14, 1.5f, 0xFF000000u | c); if (word) se_text_now(p.x + r, p.y - 6 * k, 12, 0xFFE4E7ECu, nm);
     }
+    if (SE.hover && !se_is_sel(SE.hover)) { sc_item *t = sc_ready(SCN(), sc_of_id(SCN(), SE.hover)); if (t && !arc__scene_edit_hides(SCN(), t->it.id)) se_box(t, 0xC0FFFFFFu, 1.5f); }
     for (int q = 0; q < SE.nsel; q++) { sc_item *t = sc_ready(SCN(), sc_of_id(SCN(), SE.sel[q])); if (t && !arc__scene_edit_hides(SCN(), t->it.id)) se_box(t, q == SE.nsel - 1 ? 0xFFE060 : 0xC09030, q == SE.nsel - 1 ? 2.0f : 1.0f); }
-    int i = se_main(); if (i >= 0 && !SE.placing && SE.drag != SE_FREE) {
-        arc_v3 c = SCN()->a[i].it.pos; float r = se_reach(c); int hot = SE.drag >= SE_AXIS && SE.drag <= SE_GROW ? SE.axis : SE.drag == SE_NONE ? se_handle(arc_mouse()) : -1;
+    int i = se_main(); if (i >= 0 && !SE.placing && SE.drag != SE_FREE && !arc__scene_edit_hides(SCN(), SCN()->a[i].it.id)) {
+        arc_v3 c = SCN()->a[i].it.pos; float r = se_reach(c); bool held = se_dragging(); int hot = held ? SE.drag == SE_PLANE ? 4 + SE.axis : SE.axis : SE.drag == SE_NONE ? se_handle(arc_mouse()) : -1;
+        if (held && SE.drag == SE_RING) { arc_v3 q[2]; for (int z = 0; z < 2; z++) { arc_v3 o, d; se_ray(z ? arc_mouse() : SE.from, &o, &d); float a = z ? se_angle(SE.centre, SE.axis, o, d, SE.a0) : SE.a0; q[z] = arc_v3_add(c, arc_v3_add(arc_v3_scale(se_axis_dir((SE.axis + 1) % 3), cosf(a) * r), arc_v3_scale(se_axis_dir((SE.axis + 2) % 3), sinf(a) * r))); se_line(c, q[z], 2, z ? 0xFFFFFF : 0x909090); } }
         for (int x = 0; x < 3; x++) {
-            uint32_t rgb = hot == x ? 0xFFFFFF : C[x]; float w = hot == x ? 5.0f : 3.5f;
-            if (SE.tool == SE_TURN) { for (int s = 0; s < 48; s++) se_line(se_ring(c, x, r, s), se_ring(c, x, r, s + 1), w, rgb); continue; }
-            arc_v3 a = se_axis_dir(x), e = arc_v3_add(c, arc_v3_scale(a, r)); se_line(c, e, w, rgb);
-            if (SE.tool == SE_SIZE) { if (se_to_screen(e, &p)) arc_draw_rect(p.x - 6 * k, p.y - 6 * k, 12 * k, 12 * k, 0xFF000000u | rgb); }
-            else { arc_v3 s1 = arc_v3_norm(arc_v3_cross(a, se_fwd())); for (int s = -1; s <= 1; s += 2) se_line(e, arc_v3_add(arc_v3_add(c, arc_v3_scale(a, r * 0.84f)), arc_v3_scale(s1, (float)s * r * 0.07f)), w, rgb); }
+            if (held && hot != x && hot != 3 && !(hot >= 4 && x != hot - 4)) continue;   /* only what is being pulled */
+            uint32_t rgb = hot == x ? 0xFFFFFF : C[x]; float w = hot == x ? 4.5f : 3.0f;
+            if (SE.tool == SE_TURN) { for (int s = 0; s < 48; s++) { arc_v3 q = se_ring(c, x, r, s); bool far_ = se_behind(c, q, r); se_line(q, se_ring(c, x, r, s + 1), far_ ? 1.5f : w, far_ ? 0x60000000u | C[x] : rgb); } continue; }
+            if (se_edge_on(c, x) > 0.985f && !held) continue;   /* it points at the eye: a dot nobody can pull */
+            arc_v3 a = se_axis_dir(x), e = arc_v3_add(c, arc_v3_scale(a, r * 0.86f)); se_line(arc_v3_add(c, arc_v3_scale(a, r * 0.1f)), e, w, rgb);
+            if (SE.tool == SE_SIZE) { if (se_to_screen(arc_v3_add(c, arc_v3_scale(a, r)), &p)) arc_draw_rect(p.x - 6 * k, p.y - 6 * k, 12 * k, 12 * k, 0xFF000000u | rgb); }
+            else { arc_v3 s1 = arc_v3_scale(arc_v3_norm(arc_v3_cross(a, arc_v3_sub(c, SE.eye))), r * 0.062f), tip[3] = { arc_v3_add(c, arc_v3_scale(a, r * 1.04f)), arc_v3_add(e, s1), arc_v3_sub(e, s1) }; se_fill2(tip, 3, 0xFF000000u | rgb); }
         }
-        if (SE.tool == SE_SIZE && se_to_screen(c, &p)) arc_draw_rect(p.x - 8 * k, p.y - 8 * k, 16 * k, 16 * k, 0xFF000000u | (hot == 3 ? 0xFFFFFF : C[3]));
+        if (SE.tool == SE_MOVE) for (int x = 0; x < 3; x++) if (held ? hot == 4 + x : se_edge_on(c, x) >= 0.15f) { arc_v3 q[4]; for (int n = 0; n < 4; n++) q[n] = se_square(c, x, r, n); se_fill2(q, 4, hot == 4 + x ? 0xE0FFFFFFu : 0x90000000u | C[x]); for (int n = 0; n < 4; n++) se_line(q[n], q[(n + 1) & 3], 1.5f, hot == 4 + x ? 0xFFFFFF : C[x]); }
+        if (SE.tool == SE_SIZE && (!held || hot == 3) && se_to_screen(c, &p)) arc_draw_rect(p.x - 8 * k, p.y - 8 * k, 16 * k, 16 * k, 0xFF000000u | (hot == 3 ? 0xFFFFFF : C[3]));
     }
+    arc_v2 m = arc_mouse(); if (SI.font.id && se_dragging() && *SE.tell) se_pill(m.x + 18 * k, m.y + 14 * k, SE.tell);
+    if (SE.drag == SE_BAND && SE.moved) { float x = arc_minf(SE.from.x, m.x), y = arc_minf(SE.from.y, m.y), w = fabsf(SE.from.x - m.x), h = fabsf(SE.from.y - m.y); arc_draw_rect(x, y, w, h, 0x303D7EFFu); arc_draw_rect_lines(x, y, w, h, 0xFF7FAAFFu); }
+    if (SI.font.id && SE.placing && SE.ghost_on && SE.brush > 0 && SE.drag != SE_TILE) { char b[64]; snprintf(b, sizeof b, "%s %.1f m", arc_key_down(ARC_KEY_SHIFT) ? "wipe" : "brush", (double)SE.brush); se_pill(m.x + 18 * k, m.y + 14 * k, b); }
     if (SE.say_t > 0 && SI.font.id) { float w = arc_font_width(SI.font, 13 * k / ARC__EDFONT_SIZE, 0, SE.say), x = ((SI.lx + SI.rx) - w) * 0.5f, y = SI.bottom - 44 * k; arc_draw_rect(x - 14 * k, y, w + 28 * k, 30 * k, 0xF01E2126u); arc_draw_rect(x - 14 * k, y, 3 * k, 30 * k, SE_ACCENT); se_text_now(x, y + 8 * k, 13, 0xFFE4E7ECu, SE.say); }
     arc_set_blend(bl); SE.part = 0;
 }
@@ -402,7 +521,7 @@ bool arc__scene_edit_begun(void) { return SE.begun; }
 void arc__scene_edit_dump_json(arc_json *j) {
     if (!SE.begun) return;
     arc_json_obj_k(j, "scene"); arc_json_bool_k(j, "open", SE.open); arc_json_str_k(j, "file", SE.path); arc_json_int_k(j, "items", arc_scene_count(SCN())); arc_json_bool_k(j, "dirty", se_dirty());
-    arc_json_int_k(j, "undo", SE.nundo); arc_json_int_k(j, "redo", SE.nredo); arc_json_str_k(j, "tool", se_tools[SE.tool]); arc_json_bool_k(j, "snap", SE.snap); arc_json_str_k(j, "placing", SE.placing ? SE.pal[SE.placing - 1].label : ""); arc_json_int_k(j, "models", 0 + (SE.npal ? arc__scene_edit_models() : 0));
+    arc_json_int_k(j, "undo", SE.nundo); arc_json_int_k(j, "redo", SE.nredo); arc_json_str_k(j, "tool", se_tools[SE.tool]); arc_json_bool_k(j, "snap", SE.snap); arc_json_num_k(j, "metres", SE_METRES[SE.metres]); arc_json_num_k(j, "degrees", SE_DEGREES[SE.degrees]); arc_json_bool_k(j, "local", SE.local); arc_json_bool_k(j, "tilt", SE.tilt); arc_json_num_k(j, "brush", SE.brush); arc_json_int_k(j, "hover", SE.hover ? sc_of_id(SCN(), SE.hover) : -1); arc_json_str_k(j, "tell", SE.tell); arc_json_str_k(j, "placing", SE.placing ? SE.pal[SE.placing - 1].label : ""); arc_json_int_k(j, "models", 0 + (SE.npal ? arc__scene_edit_models() : 0));
     arc_json_num_k(j, "eye_x", SE.eye.x); arc_json_num_k(j, "eye_y", SE.eye.y); arc_json_num_k(j, "eye_z", SE.eye.z); arc_json_int_k(j, "selected", SE.nsel);
     int i = se_main(); if (i >= 0) {
         const arc_scene_item *t = arc_scene_at(SCN(), i); arc_json_obj_k(j, "item"); arc_json_int_k(j, "i", i); arc_json_str_k(j, "kind", t->kind); arc_json_str_k(j, "name", t->name);
@@ -444,8 +563,14 @@ void arc__scene_edit_command(int argc, const char **argv) {
     if (!strcmp(sub, "save")) { if (argc > 2) snprintf(SE.path, sizeof SE.path, "%s", argv[2]); arc_scene_edit_save(); return; }
     if (!strcmp(sub, "load")) { bool r = arc_scene_reload(SCN()); SE_OUT(r ? "ARC ok scene load\n" : "ARC error scene load %s\n", arc_scene_error()); }
     if (!strcmp(sub, "tool") && argc > 2) { int t = sc_name_in(argv[2], se_tools, SE_TOOLS, -1); if (t >= 0) SE.tool = t; SE_OUT(t >= 0 ? "ARC ok scene tool\n" : "ARC error scene tool: move, turn or size\n"); }
+    if ((!strcmp(sub, "snap") || !strcmp(sub, "local") || !strcmp(sub, "tilt")) && argc > 2) {
+        bool on = !strcmp(argv[2], "on") || !strcmp(argv[2], "1"); *(sub[0] == 's' ? &SE.snap : sub[0] == 'l' ? &SE.local : &SE.tilt) = on;
+        if (sub[0] == 's') { for (int k = 0; argc > 3 && k < 6; k++) if (fabsf(SE_METRES[k] - (float)atof(argv[3])) < 0.001f) SE.metres = k; for (int k = 0; argc > 4 && k < 5; k++) if (SE_DEGREES[k] == (float)atof(argv[4])) SE.degrees = k; }
+        SE_OUT("ARC ok scene %s\n", sub);
+    }
+    if (!strcmp(sub, "brush") && argc > 2) { SE.brush = arc_clampf((float)atof(argv[2]), 0, 30); if (argc > 3) SE.many = arc_clampf((float)atof(argv[3]), 1, 200); SE_OUT("ARC ok scene brush\n"); }
     if (!strcmp(sub, "place") && argc > 2) { SE.placing = 0; for (int i = 0; i < SE.npal && !SE.placing; i++) if (!strcmp(SE.pal[i].label, argv[2])) { SE.placing = i + 1; SE.group = SE.pal[i].group; SE.nsel = 0; } SE_OUT(SE.placing || !strcmp(argv[2], "off") ? "ARC ok scene place %s\n" : "ARC error scene place: nothing called %s (is the editor open?)\n", argv[2]); }
     if (!strcmp(sub, "camera") && argc >= 7) { SE.eye = arc_v3_make((float)atof(argv[2]), (float)atof(argv[3]), (float)atof(argv[4])); SE.yaw = (float)atof(argv[5]) * ARC_PI / 180.0f; SE.pitch = arc_clampf((float)atof(argv[6]) * ARC_PI / 180.0f, -1.54f, 1.54f); SE.cam_set = true; SE_OUT("ARC ok scene camera\n"); }
-    SE_OUT("ARC error scene: open | close | list | add KIND X Y|ground Z [name=value ...] | set N NAME VALUE | set scene NAME VALUE | select N ... | remove [N] | copy [N] | drop [N] | focus [N] | undo | redo | save [FILE] | load | tool move|turn|size | place LABEL|off | camera X Y Z YAW PITCH (N: a number or a name)\n");
+    SE_OUT("ARC error scene: open | close | list | add KIND X Y|ground Z [name=value ...] | set N NAME VALUE | set scene NAME VALUE | select N ... | remove [N] | copy [N] | drop [N] | focus [N] | undo | redo | save [FILE] | load | tool move|turn|size | snap on|off [METRES] [DEGREES] | local on|off | tilt on|off | brush METRES [MANY] | place LABEL|off | camera X Y Z YAW PITCH (N: a number or a name)\n");
 #undef SE_OUT
 }

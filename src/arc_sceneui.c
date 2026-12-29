@@ -15,19 +15,19 @@
 #define SE_THUMB  128
 static const uint32_t SE_AXES[3] = { 0xFFE0524Fu, 0xFF6DB33Fu, 0xFF3F86E8u };
 /* icons: strokes on a 16 x 16 grid, a = 0 .. q = 16, two letters a point */
-enum { SI_MOVE, SI_TURN, SI_SIZE, SI_SNAP, SI_UNDO, SI_REDO, SI_SAVE, SI_PLAY, SI_FIND, SI_EYE, SI_EYEOFF, SI_MODEL, SI_TREE, SI_SHAPE, SI_LIGHT, SI_ANIMAL, SI_FLAG, SI_CLOCK, SI_LINK, SI_BIN, SI_COPY, SI_DROP, SI_RIGHT, SI_DOWN, SI_PANELS, SI_X, SI_SPOT };
+enum { SI_MOVE, SI_TURN, SI_SIZE, SI_SNAP, SI_UNDO, SI_REDO, SI_SAVE, SI_PLAY, SI_FIND, SI_EYE, SI_EYEOFF, SI_MODEL, SI_TREE, SI_SHAPE, SI_LIGHT, SI_ANIMAL, SI_FLAG, SI_CLOCK, SI_LINK, SI_BIN, SI_COPY, SI_DROP, SI_RIGHT, SI_DOWN, SI_PANELS, SI_X, SI_SPOT, SI_TILT, SI_BRUSH };
 static const char *const se_icons[] = {
     "ibip bipi gdibkd gnipkn dgbidk ngpink", "ogokmnioenckcgedic gaicge", "ciiiiococi hjoc jcocoh", "cccienipmnoiockckiilgigccc cfgf kfof", "gdchgl chkhnjnmlo", "kdohkl ohghdjdmfo",
     "cccooooflccc fofjljlo fcffkfkc", "ecenoiec", "hdkelhkkhlekdheehd kkoo", "biefiemfpimlimelbi igkiikgiig", "biefiemfpimlimelbi cooc", "iboeolipclceib ceihoe ihip",
     "ipik ibmeniildieeib", "chjhjococh mbpemhjemb", "ibmdngkkkmgmgkdgedib gpkp", "iimmkogoemii dgei gdhf kdjf ngmi", "epecnfej", "icmeoimmioemcieeic ifiilk", "gfdfbidlgl kfnfpinlkl fili",
-    "dene gegckcke eefolome", "cckckkckcc mgogoogogm", "ibik egikmg cooo", "gekigm", "egikmg", "cccooooccc fcfo", "eemm meem", "gbkbkegegb gecoooke" };
+    "dene gegckcke eefolome", "cckckkckcc mgogoogogm", "ibik egikmg cooo", "gekigm", "egikmg", "cccooooccc fcfo", "eemm meem", "gbkbkegegb gecoooke", "bopg ikfd dhfdif", "ncjhkingnc gjjmgocogj" };
 static struct {
     arc_font font; float k;                  /* k: pixels a unit */
     struct { char key[216]; arc_texture t; bool done; } th[384]; int nth, want;   /* pictures of what can be added */
     int recent[9], nrecent; char find[48], look[48]; float list_scroll; int follow, seen_main, click_id; float click_t;
     uint32_t typing, next; char next_val[256]; uint32_t num; float num_from, num_x; bool num_moved; bool fresh, seen_typing, shut[6], sizes_apart; int tab_from, tab_at, tab_go;   /* tab: number fields in the order they are drawn */
-    char choice[96], color[96]; float h, s, v, drawn_h; arc_texture sv, hue; char hint[256]; float rx, lx, top, bottom;   /* the view between the panels */
-    int hidden[SE_SEL], nhidden; bool tile_drag; ui_skin skin[ARC_UI_SKIN_COUNT]; arc_ui_theme th0; bool set, rich; arc_font gfont; float gscale, uscale;
+    char choice[96], color[96]; int lit; float h, s, v, drawn_h; arc_texture sv, hue; char hint[256]; float rx, lx, top, bottom;   /* the view between the panels */
+    int hidden[SE_SEL], nhidden, steps; bool dirty; bool tile_drag; ui_skin skin[ARC_UI_SKIN_COUNT]; arc_ui_theme th0; bool set, rich; arc_font gfont; float gscale, uscale;
 } SI;
 
 /* ---- drawing ---- */
@@ -288,7 +288,14 @@ static void se_left(float H) {
     for (int g = 0; g < SE_GROUPS; g++) if (any[g]) { if (se_iconb(se_groups[g], IC[g], tx, y, tw, 28 * k, SE.group == g && !*SI.find, true, NULL, se_groups[g])) { SE.group = g; SI.find[0] = 0; SE.scroll = 0; } tx += tw; }
     y += 34 * k; se_txt(x, y, 20 * k, 13, SE_DIM, *SI.find ? "Found" : SE.group == SE_GROUPS ? "Used last" : se_groups[SE.group], w, 0);
     if (SE.group == SE_G_PLANTS && !*SI.find) { float bw = 112 * k, bx = x + w - bw; wstate s = se_hit("each different", "toggle", bx, y, bw, 20 * k, SE.vary ? 1.0f : 0.0f, NULL); if (s.released_on) SE.vary = !SE.vary; rect(bx + bw - 26 * k, y + 3 * k, 26 * k, 14 * k, SE.vary ? SE_ACCENT : SE_WELL); rect(bx + bw - (SE.vary ? 12 : 24) * k, y + 5 * k, 10 * k, 10 * k, SE.vary ? 0xFFFFFFFFu : SE_DIM); se_txt(bx, y, 20 * k, 12, SE_DIM, "vary them", bw - 32 * k, 2); se_tell(&s, "Each plant put down gets its own size, turn and shape"); }
-    y += 22 * k; float ph = SI.bottom - y; se_scrolled("add things", 0, y, SI.lx - k, ph, &SE.scroll); float cell = (w - 12 * k) / 3, rx, ry, rw; int col = 0, list[SE_PALETTE], nl = 0;
+    y += 22 * k;
+    if (SE.placing || SE.group == SE_G_PLANTS) {   /* the brush */
+        float n = 0; se_txt(x, y, 24 * k, 13, SE_DIM, "brush", 44 * k, 0); if (se_number("Brush size", x + 44 * k, y, 62 * k, SE.brush, 0.1f, 0.5f, 0, 20, 0, false, &n)) SE.brush = n < 0.25f ? 0 : n;
+        se_txt(x + 112 * k, y, 24 * k, 13, SE_DIM, "many", 40 * k, 0); if (se_number("Brush many", x + 150 * k, y, w - 150 * k, SE.many, 1, 1, 1, 100, 0, false, &n)) SE.many = arc_maxf(1, n);
+        if (mouse_in(x, y, 106 * k, 24 * k)) snprintf(SI.hint, sizeof SI.hint, "A brush paints many at once: how far it reaches, in metres. 0: one at a time"); else if (mouse_in(x + 112 * k, y, w - 112 * k, 24 * k)) snprintf(SI.hint, sizeof SI.hint, "How many the brush puts on 10 x 10 metres");
+        y += 30 * k;
+    }
+    float ph = SI.bottom - y; se_scrolled("add things", 0, y, SI.lx - k, ph, &SE.scroll); float cell = (w - 12 * k) / 3, rx, ry, rw; int col = 0, list[SE_PALETTE], nl = 0;
     if (*SI.find) { for (int i = 0; i < SE.npal; i++) if (se_has(SE.pal[i].label, SI.find) || se_has(SE.pal[i].file, SI.find)) list[nl++] = i; } else if (SE.group == SE_GROUPS) { for (int i = 0; i < SI.nrecent; i++) list[nl++] = SI.recent[i]; } else for (int i = 0; i < SE.npal; i++) if (SE.pal[i].group == SE.group) list[nl++] = i;
     for (int i = 0; i < nl; i += 3) { se_row((cell + 18 * k) / k, &rx, &ry, &rw); if (ry > US.vis_bot || ry + cell + 18 * k < US.vis_top) continue; for (col = 0; col < 3 && i + col < nl; col++) { se_tile(list[i + col], x + (float)col * (cell + 6 * k), ry, cell); found++; } }
     if (!nl) { se_row(40, &rx, &ry, &rw); se_txt(x, ry, 20 * k, 12, SE_DIM, *SI.find ? "Nothing by that name" : SE.group == SE_GROUPS ? "Nothing used yet" : "No models in the assets folder", w, 0); }
@@ -308,7 +315,8 @@ static void se_list(float x, float y, float w, float h) {
     for (int q = from; q < to; q++) {
         int i = shown[q]; if (i >= arc_scene_count(SCN())) break; const sc_item *t = sc_ready(SCN(), i); int id = t->it.id; float yy = ry + (float)q * rh; bool on = se_is_sel(id), off = se_hidden(id); se_name_of(i, b, sizeof b, false); se_name_of(i, d, sizeof d, true);
         char lab[128]; snprintf(lab, sizeof lab, "%s##e%d", off ? "show" : "hide", id); wstate e = interact(lab, x + w - 28 * k, yy, 24 * k, rh, false); snprintf(lab, sizeof lab, "%s##r%d", b, id); wstate s = interact(lab, x, yy, w - 28 * k, rh, false); record_info(lab, "row", x, yy, w - 28 * k, rh, on ? 1.0f : 0.0f, false, d);
-        if (on) rect(x, yy, w, rh, i == m ? 0xFF2F5FBFu : 0xFF29487Fu); else if (s.hover || e.hover) rect(x, yy, w, rh, SE_BTN);
+        if (on) rect(x, yy, w, rh, i == m ? 0xFF2F5FBFu : 0xFF29487Fu); else if (s.hover || e.hover || id == SI.lit) rect(x, yy, w, rh, SE_BTN);
+        if (s.hover) SE.hover = id;
         uint32_t c = off ? 0xFF656C77u : SE_TEXT; se_icon(se_icon_of(t->type, t->type == SC_LIGHT && t->angle > 0), x + 16 * k, yy + rh * 0.5f, 13, off ? c : on ? 0xFFFFFFFFu : SE_DIM); float nw = arc_minf(se_fw(b, 13), w - 70 * k); se_txt(x + 28 * k, yy, rh, 13, c, b, w - 62 * k, 0); if (*d && w - 80 * k - nw > 20 * k) se_txt(x + 36 * k + nw, yy, rh, 12, SE_DIM, d, w - 74 * k - nw, 0);
         if (off || s.hover || e.hover) se_icon(off ? SI_EYEOFF : SI_EYE, x + w - 16 * k, yy + rh * 0.5f, 13, e.hover ? 0xFFFFFFFFu : SE_DIM);
         if (e.hover) snprintf(SI.hint, sizeof SI.hint, "%s", off ? "Show it again" : "Hide it while you edit (the game still has it)"); else if (s.hover) snprintf(SI.hint, sizeof SI.hint, "Click selects, SHIFT a row of them, CTRL one more; twice goes there");
@@ -343,7 +351,7 @@ static void se_details(float x, float y, float w, float h) {
     y += 26 * k; h -= 26 * k;
     if (i >= 0) {
         U.panel_id = hash_str(2166136261u, "do"); float bw = w / 3; if (se_iconb("Drop", SI_DROP, x, y, bw, 28 * k, false, true, "Drop", "Onto the ground or what is below it  (B)")) se_drop_down();
-        if (se_iconb("Copy", SI_COPY, x + bw, y, bw, 28 * k, false, true, "Copy", "A copy beside it  (CTRL+D, or ALT and drag)")) { se_mark(0); se_duplicate(arc_v3_make(1, 0, 0)); se_changed(); }
+        if (se_iconb("Copy", SI_COPY, x + bw, y, bw, 28 * k, false, true, "Copy", "A copy beside it  (CTRL+D, or ALT and pull an arrow)")) { se_mark(0); se_duplicate(arc_v3_make(1, 0, 0)); se_changed(); }
         if (se_iconb("Delete", SI_BIN, x + 2 * bw, y, bw, 28 * k, false, true, "Delete", "Remove it  (DELETE)")) { se_delete(); return; }
         y += 30 * k; h -= 30 * k; i = se_main(); if (i < 0) return;
     }
@@ -370,24 +378,31 @@ static void se_details(float x, float y, float w, float h) {
 }
 
 /* ---- top and bottom ---- */
+static bool se_wordb(const char *label, const char *text, float *x, float y, float w, float h, bool on, const char *hint) {
+    wstate s = se_hit(label, "button", *x, y, w, h, on ? 1.0f : 0.0f, text); if (on || s.hover) rect(*x, y, w, h, se_fill(&s, on)); se_txt(*x, y, h, 13, on ? 0xFFFFFFFFu : SE_TEXT, text, w, 1); se_tell(&s, hint); *x += w + 2 * SI.k; return s.released_on;
+}
 static bool se_bar(float W) {   /* false: the game goes on */
     float k = SI.k, x = 6 * k, y = 4 * k, h = 28 * k; se_area(0, 0, W, SI.top, SE_BG); rect(0, SI.top - k, W, k, SE_LINE); U.panel_id = hash_str(2166136261u, "bar"); bool play = false;
     static const char *const T[SE_TOOLS] = { "Move", "Turn", "Size" }, *const TH[SE_TOOLS] = { "Move with arrows  (W)", "Turn with rings  (E)", "Make bigger or smaller  (R)" }; static const int TI[SE_TOOLS] = { SI_MOVE, SI_TURN, SI_SIZE };
     for (int t = 0; t < SE_TOOLS; t++) { if (se_iconb(T[t], TI[t], x, y, 34 * k, h, SE.tool == t, true, NULL, TH[t])) SE.tool = t; x += 36 * k; }
-    x += 8 * k; rect(x - 4 * k, y + 4 * k, k, h - 8 * k, SE_BTN); if (se_iconb("Snap", SI_SNAP, x, y, 34 * k, h, SE.snap, true, NULL, "Snap to half metres, 15 degrees and tenths  (G; CTRL turns it over while held)")) SE.snap = !SE.snap;
+    if (se_wordb("Axes", SE.local ? "Local" : "World", &x, y, 48 * k, h, false, "The handles follow the world, or the thing's own turn  (L)")) SE.local = !SE.local;
+    x += 6 * k; rect(x - 4 * k, y + 4 * k, k, h - 8 * k, SE_BTN); if (se_iconb("Snap", SI_SNAP, x, y, 34 * k, h, SE.snap, true, NULL, "Snap to steps  (G; CTRL turns it over while held)")) SE.snap = !SE.snap;
+    x += 36 * k; char b[160]; int back = arc_key_down(ARC_KEY_SHIFT) ? -1 : 1; snprintf(b, sizeof b, "%g m", (double)SE_METRES[SE.metres]); if (se_wordb("Step", b, &x, y, 48 * k, h, false, "How far a step is. Click: the next (SHIFT: the one before)")) SE.metres = (SE.metres + 6 + back) % 6;
+    snprintf(b, sizeof b, "%g\xC2\xB0", (double)SE_DEGREES[SE.degrees]); if (se_wordb("Step turn", b, &x, y, 38 * k, h, false, "How far a turn is. Click: the next (SHIFT: the one before)")) SE.degrees = (SE.degrees + 5 + back) % 5;
+    if (se_iconb("Tilt", SI_TILT, x, y, 34 * k, h, SE.tilt, true, NULL, "Lean things with the slope they are put on  (T)")) SE.tilt = !SE.tilt;
     x += 42 * k; rect(x - 4 * k, y + 4 * k, k, h - 8 * k, SE_BTN); if (se_iconb("Undo", SI_UNDO, x, y, 34 * k, h, false, SE.nundo > 0, NULL, "Undo  (CTRL+Z)")) se_step(SE.undo, &SE.nundo, SE.redo, &SE.nredo);
     x += 36 * k; if (se_iconb("Redo", SI_REDO, x, y, 34 * k, h, false, SE.nredo > 0, NULL, "Redo  (CTRL+Y)")) se_step(SE.redo, &SE.nredo, SE.undo, &SE.nundo);
-    x += 36 * k; bool dirty = se_dirty(); if (se_iconb("Save", SI_SAVE, x, y, 34 * k, h, false, true, NULL, "Save  (CTRL+S)")) arc_scene_edit_save();
-    x += 44 * k; const char *f = strrchr(SE.path, '/'); char b[160]; snprintf(b, sizeof b, "%.100s%s", f ? f + 1 : *SE.path ? SE.path : "no file", dirty ? "  -  not saved" : ""); float px = W - 100 * k; se_txt(x, y, h, 13, dirty ? 0xFFF2C46Cu : SE_DIM, b, px - x - 50 * k, 0);
+    x += 36 * k; if (arc_tick_count() % 12 == 0 || SE.nundo + SE.nredo != SI.steps) { SI.dirty = se_dirty(); SI.steps = SE.nundo + SE.nredo; } bool dirty = SI.dirty; if (se_iconb("Save", SI_SAVE, x, y, 34 * k, h, false, true, NULL, "Save  (CTRL+S)")) arc_scene_edit_save();
+    x += 44 * k; const char *f = strrchr(SE.path, '/'); snprintf(b, sizeof b, "%.100s%s", f ? f + 1 : *SE.path ? SE.path : "no file", dirty ? "  -  not saved" : ""); float px = W - 100 * k; se_txt(x, y, h, 13, dirty ? 0xFFF2C46Cu : SE_DIM, b, px - x - 50 * k, 0);
     if (se_iconb("Panels", SI_PANELS, px - 40 * k, y, 34 * k, h, !SE.panels_off, true, NULL, "Show or hide the panels  (H)")) SE.panels_off = !SE.panels_off;
     wstate s = se_hit("Play", "button", px, y, 94 * k, h, 0, NULL); rect(px, y, 94 * k, h, s.hover ? 0xFF46A35Cu : 0xFF35854Au); se_icon(SI_PLAY, px + 20 * k, y + h * 0.5f, 13, 0xFFFFFFFFu); se_txt(px + 32 * k, y, h, 13, 0xFFFFFFFFu, "Play  F2", 60 * k, 0); se_tell(&s, "Play on with the scene as it is"); if (s.released_on) play = true;
     return !play;
 }
 static void se_foot(float W, float H) {   /* what the keys and the mouse do now, or what the pointer is on */
-    static const char *const LOOK[] = { "WASD", "fly", "Q E", "down, up", "SHIFT", "fast", "Wheel", "speed", NULL }, *const PLACE[] = { "Click", "put it there", "Drag", "a row of them", "[ ] or wheel", "turn it", "CTRL", "snap", "ESC", "done", NULL }, *const DRAG[] = { "CTRL", "snap", NULL }, *const TYPE[] = { "ENTER", "keep", "TAB", "next", "ESC", "leave it", NULL },
-        *const SEL[] = { "Drag", "move it", "ALT+drag", "a copy", "W E R", "move, turn, size", "F", "go to it", "B", "drop", "[ ]", "turn", "DEL", "remove", "Right mouse", "fly", NULL }, *const NONE[] = { "Click", "select", "SHIFT", "more", "Right mouse + WASD", "fly", "Wheel", "closer", "CTRL+A", "all", "H", "hide panels", NULL };
+    static const char *const LOOK[] = { "WASD", "fly", "Q E", "down, up", "SHIFT", "fast", "Wheel", "speed", NULL }, *const PLACE[] = { "Click", "put it there", "Drag", "a row of them", "[ ] or wheel", "turn it", "CTRL", "snap", "T", "lean with the slope", "ESC", "done", NULL }, *const BRUSH[] = { "Drag", "paint", "SHIFT+drag", "wipe", "[ ] or wheel", "size", "ESC", "done", NULL }, *const DRAG[] = { "CTRL", "snap", "ESC", "put it back", NULL }, *const ROUND[] = { "Drag", "look round it", NULL }, *const TYPE[] = { "ENTER", "keep", "TAB", "next", "ESC", "leave it", NULL },
+        *const SEL[] = { "Drag", "move it", "ALT+arrow", "a copy", "ALT+drag", "look round it", "Click again", "what is behind", "W E R", "move, turn, size", "F", "go to it", "B", "drop", "DEL", "remove", "Right mouse", "fly", NULL }, *const NONE[] = { "Click", "select", "Drag", "a box round them", "SHIFT", "more", "ALT+drag", "look round", "Right mouse + WASD", "fly", "Wheel", "closer", "CTRL+A", "all", "H", "hide panels", NULL };
     float k = SI.k, y = SI.bottom, h = H - SI.bottom, x = 10 * k; se_area(0, y, W, h, SE_BG); rect(0, y, W, k, SE_LINE); if (*SI.hint) { se_txt(x, y, h, 12, SE_TEXT, SI.hint, W - 20 * k, 0); return; }
-    const char *const *p = SE.edit_on ? TYPE : SE.drag == SE_LOOK ? LOOK : SE.placing ? PLACE : SE.drag >= SE_AXIS && SE.drag <= SE_FREE ? DRAG : SE.nsel ? SEL : NONE;
+    const char *const *p = SE.edit_on ? TYPE : SE.drag == SE_LOOK ? LOOK : SE.drag == SE_ORBIT ? ROUND : SE.placing ? (SE.brush > 0 ? BRUSH : PLACE) : SE.drag >= SE_AXIS && SE.drag <= SE_FREE ? DRAG : SE.nsel ? SEL : NONE;
     for (; *p; p += 2) { float a = se_fw(p[0], 12) + 10 * k, c = se_fw(p[1], 12); if (x + a + c > W - 10 * k) break; rect(x, y + 5 * k, a, h - 9 * k, SE_BTN); se_txt(x + 5 * k, y, h, 12, SE_TEXT, p[0], a, 0); se_txt(x + a + 6 * k, y, h, 12, SE_DIM, p[1], c + 4 * k, 0); x += a + c + 22 * k; }
 }
 
@@ -397,7 +412,7 @@ static bool se_panels(void) {
     if (!SI.font.id) { size_t n = 0; uint8_t *d = arc__inflate(arc__edfont, sizeof arc__edfont, ARC__EDFONT_SIZE_BYTES, &n); if (d) { SI.font = arc_font_from_memory(d, n); free(d); } SI.tab_go = -1; }
     arc_ui_theme th0 = U.th; bool set = U.th_set, rich = U.rich; arc_font font = U.font; float fs = U.font_scale, us = U.scale; memcpy(SI.skin, U.skin, sizeof SI.skin);
     memset(U.skin, 0, sizeof U.skin); U.rich = false; U.scale = SI.k / arc_dpi_scale(); U.font = SI.font; U.font_scale = 13 * arc_dpi_scale() / ARC__EDFONT_SIZE; U.th = UI_DEFAULT; U.th.padding = 8; U.th.spacing = 4; U.th.anim = 0; U.th.accent = SE_HOVER; U.th_set = true; U.rfont = SI.font;
-    SI.seen_typing = false; SI.hint[0] = 0; SI.top = 36 * k; SI.bottom = H - 26 * k; SI.lx = SE.panels_off ? 0 : 232 * k; SI.rx = SE.panels_off ? W : W - 300 * k;
+    SI.seen_typing = false; SI.hint[0] = 0; SI.lit = SE.hover; SE.hover = 0; SI.top = 36 * k; SI.bottom = H - 26 * k; SI.lx = SE.panels_off ? 0 : 232 * k; SI.rx = SE.panels_off ? W : W - 300 * k;
     on = se_bar(W); if (!SE.panels_off) { float h = SI.bottom - SI.top, top = floorf(h * 0.42f); se_left(h); se_area(SI.rx, SI.top, W - SI.rx, h, SE_BG); rect(SI.rx, SI.top, k, h, SE_LINE); se_list(SI.rx + k, SI.top, W - SI.rx - k, top); se_details(SI.rx + k, SI.top + top, W - SI.rx - k, h - top); }
     se_foot(W, H);
     if (SI.next) { SI.typing = SI.next; SI.next = 0; SE.edit_on = SI.fresh = true; snprintf(SE.edit, sizeof SE.edit, "%s", SI.next_val); SI.seen_typing = true; }

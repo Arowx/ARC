@@ -191,3 +191,70 @@ expect game.animal_x > -20
 do scene undo; scene undo; scene undo; scene undo; step 1
 expect game.animals == 0
 ```
+
+## The feel of it (0.10.92): under the pointer, a box, what is behind, round and round
+
+```arc-check
+game samples/scene/scene.c
+do step 5; tap F2; step 2; scene camera 5 24 6 0 -89.9; mouse 606 365; step 2
+expect scene.hover == 5
+expect scene.selected == 0
+# a box round both crates, from open ground to open ground
+do mouse 450 200; step 1; press MOUSE_LEFT; step 1; mouse 600 300; step 1; mouse 720 460; step 1; release MOUSE_LEFT; step 2
+expect scene.selected == 2
+do mouse 450 200; step 1; click; step 2
+expect scene.selected == 0
+# straight down on a coin that lies on the deck: first one, then the other, then the first again
+do scene camera 0 24 16.5 0 -89.9; mouse 640 360; step 1; click; step 3
+expect scene.selected == 1
+expect scene.item.kind == "coin"
+do click; step 3
+expect scene.item.name == "deck"
+do click; step 3
+expect scene.item.kind == "coin"
+# ALT and drag looks round it: as far away as before
+do scene camera 0 9 7 0 0; scene select deck; step 1; press ALT; mouse 300 600; step 1; press MOUSE_LEFT; step 1; mouse 400 600; step 1; mouse 500 600; step 1; release MOUSE_LEFT; release ALT; step 2
+expect scene.eye_x > 4
+expect scene.selected == 1
+expect scene.undo == 0
+```
+
+```arc-check
+game samples/scene/scene.c
+# the green square moves over the ground plane; ESC puts it back; ALT and an arrow takes a copy
+do step 5; tap F2; step 2; scene set ramp z -30; scene camera 5 14 5.7 0 -89.9; scene select 5; step 1; mouse 610 330; step 1; press MOUSE_LEFT; step 1; mouse 560 280; step 1; mouse 540 260; step 1
+expect scene.tell contains " m"
+expect scene.item.x > 5.5
+expect scene.item.y == 4.251
+expect scene.item.z > 6.5
+do tap ESCAPE; step 2; release MOUSE_LEFT; step 1
+expect scene.item.x == 5
+expect scene.item.z == 6
+expect scene.selected == 1
+do scene snap on 1 45; mouse 560 360; step 1; press ALT; press MOUSE_LEFT; step 1; mouse 500 360; step 1; mouse 420 360; step 1; release MOUSE_LEFT; release ALT; step 2
+expect scene.items == 24
+expect scene.item.i == 23
+expect scene.item.x >= 7
+expect scene.item.z == 6
+do scene snap off; scene local on; scene set 23 turn 0,90,0; tap E; step 1
+expect scene.local == true
+expect scene.item.yaw == 90
+```
+
+```arc-check
+game samples/scene/scene.c
+# the brush: many at once, with room between them; SHIFT wipes them, and only them; one step back for a stroke
+do step 5; tap F2; step 2; scene camera -20 40 -20 0 -89.9; scene place bush; scene brush 5 20; mouse 640 360; step 2; press MOUSE_LEFT; step 60; release MOUSE_LEFT; step 2
+expect scene.items > 30
+expect scene.items < 60
+do press CTRL; tap Z; step 2; release CTRL; step 1
+expect scene.items == 23
+do press MOUSE_LEFT; step 60; release MOUSE_LEFT; step 2; press SHIFT; press MOUSE_LEFT; step 5; release MOUSE_LEFT; release SHIFT; step 2
+expect scene.items == 23
+# leaning with the slope
+do scene brush 0; scene tilt on; scene place crate; scene camera -30 40 20 0 -89.9; step 2; click; step 2
+expect scene.item.fields.file == "assets/meshes/crate.arcm"
+expect scene.item.pitch != 0
+do scene tilt off; ui_click Tilt; step 2
+expect scene.tilt == true
+```

@@ -887,6 +887,7 @@ A `.arcscene` file has one thing a line: `model "gate" at=12,0,-3.5 turn=90 size
 game's own with its own fields; `key = value` lines are settings. The format and API are described at `arc_scene` in include/arc.h; samples/scene uses all of it.
 Write the file yourself, or place things in the game (needs `arc_scene_edit` in init): `scene add KIND X ground Z name=value ...` puts it on the ground there,
 `scene` lists, `scene set N NAME VALUE` (x y z yaw size tint name or a field; N a number or a name), `scene select|remove|copy|drop N`, `scene undo`, `scene save`.
+How the pointer behaves (0.10.92): `scene snap on|off [METRES] [DEGREES]`, `scene local on|off`, `scene tilt on|off`, `scene brush METRES [MANY]` (0 = off; with `scene place PLANT`).
 Look: `scene open; scene camera X Y Z YAW PITCH; shot`. `dump` has `scene` with the selected thing as `scene.item`.
 The scene is the level, not the game's state: copy out what moves or is taken. Placed `animals` live only through an `arc_fauna` made with `.scene = scene` (needs a terrain).
 Rebuild what you made from it in `.changed` and after `arc_scene_reloaded`.
