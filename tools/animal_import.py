@@ -15,7 +15,7 @@ For Ludo: create3DModelImage "exact side profile view of a ... facing left, head
   --length M       metres from nose to tail (a bird: between the wing tips) instead of the usual
   --turn DEG       extra turn about y, if it guessed the front wrong (180: back to front)
   --bright F       lighten the texture (default: by itself; 1 = as it is)
-  --far N          triangles of the far version (700; 0 = none)      --texture N   its texture's size (512)
+  --far N          triangles of the far version (700, more if it falls apart; 0 = none)      --texture N   its texture's size (512)
 Needs numpy, Pillow and meshoptimizer (pip)."""
 import argparse, io, json, os, struct, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -109,7 +109,16 @@ def main():
         import meshoptimizer as mo
         # joined over the texture's seams: a corner's colour is the same on both sides
         key, first, inv = np.unique(np.round(P, 5), axis=0, return_index=True, return_inverse=True); W = P[first].astype('f4'); K = inv.reshape(-1)[I].astype('u4').reshape(-1); o = np.zeros_like(K)
-        n = mo.simplify(o, K, W, target_index_count=a.far * 3, target_error=1.0); J = first[o[:n]].reshape(-1, 3); put(J, os.path.splitext(a.out)[0] + '_far.arcm', a.texture, ['--bake-colors'])   # coloured corners, no texture
+        def area(T): T = T.reshape(-1, 3); return np.linalg.norm(np.cross(W[T[:, 1]] - W[T[:, 0]], W[T[:, 2]] - W[T[:, 0]]), axis=1).sum()
+        def lost(T):   # how far the furthest parts (a leg, an ear) are from what is left, as a share of its length
+            T = T.reshape(-1, 3); r = np.random.default_rng(1); w = r.dirichlet((1, 1, 1), (len(T), 24)).astype('f4'); S = np.einsum('tsk,tkc->tsc', w, W[T]).reshape(-1, 3); return np.quantile([((S - p) ** 2).sum(1).min() for p in W[::5]], 0.99) ** 0.5 / np.ptp(W[:, 2])
+        want = a.far
+        while True:   # a tangled mesh (three faces on one edge) uses the triangles up before its body is kept: give it more
+            n = mo.simplify(o, K, W, target_index_count=want * 3, target_error=1.0); left = area(o[:n]) / area(K); gone = lost(o[:n])
+            if (left > 0.94 and gone < 0.03) or want * 3 > len(K) * 0.7: break
+            want = int(want * 1.2)
+        print('far version: %d triangles, %.0f%% of its surface%s' % (n // 3, left * 100, '' if want == a.far else ' (%d were too few)' % a.far))
+        J = first[o[:n]].reshape(-1, 3); put(J, os.path.splitext(a.out)[0] + '_far.arcm', a.texture, ['--bake-colors'])   # coloured corners, no texture
 
 
 if __name__ == '__main__': main()

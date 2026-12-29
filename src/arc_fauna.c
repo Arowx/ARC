@@ -203,13 +203,16 @@ static bool fa_fit(arc_animal_kind kind, arc_mesh m, const fa_shape *S, arc_shad
     arc__mesh_rec *M = &arc__meshes[m.id]; bool tex = M->texture != 0; arc_vertex *v = (arc_vertex *)arc__xalloc(sizeof(arc_vertex) * (size_t)M->vcount); memcpy(v, M->v, sizeof(arc_vertex) * (size_t)M->vcount); for (int i = 0; i < M->vcount; i++) fa_mark(kind, S, &v[i], tex);
     arc_mesh_update(m, v, M->vcount); free(v); *sh = fa_shader(kind, &S->g, tex); if (tex) arc_shader_set_texture(*sh, "skin", (arc_texture){ M->texture }); arc_mesh_set_shader(m, *sh); return sh->id != 0;
 }
+static float fa_area(const arc__mesh_rec *M) { float s = 0; for (int i = 0; i + 2 < M->icount; i += 3) { const arc_vertex *a = &M->v[M->idx[i]], *b = &M->v[M->idx[i + 1]], *c = &M->v[M->idx[i + 2]]; s += arc_v3_len(arc_v3_cross(arc_v3_make(b->px - a->px, b->py - a->py, b->pz - a->pz), arc_v3_make(c->px - a->px, c->py - a->py, c->pz - a->pz))); } return s; }
 bool arc_animal_model(arc_animal_kind kind, int look, arc_mesh m, arc_mesh far_) {
     if ((int)kind < 0 || kind >= ARC_ANIMAL_COUNT || look < 0 || look >= FA_LOOKS) return false;
     if (g_fa_model[kind][look].m.id) { arc_shader_destroy(g_fa_model[kind][look].s); arc_shader_destroy(g_fa_model[kind][look].fs); if (g_fa_model[kind][look].own) { arc_mesh_destroy(g_fa_model[kind][look].m); arc_mesh_destroy(g_fa_model[kind][look].far_); } memset(&g_fa_model[kind][look], 0, sizeof g_fa_model[kind][look]); }
     if (!m.id) return true;   /* back to ARC's own */
     fa_shape S; if (m.id >= ARC__MAX_MESHES || !arc__meshes[m.id].used || arc__meshes[m.id].part_next || !fa_look_at(kind, &arc__meshes[m.id], &S)) { arc_log("arc_animal_model: %s: needs one mesh with one texture, standing on y = 0 on straight legs, facing +z (tools/animal_import.py)", FA_KIND[kind].name); return false; }
     if (!fa_fit(kind, m, &S, &g_fa_model[kind][look].s)) return false;
-    g_fa_model[kind][look].m = m; if (far_.id && arc__meshes[far_.id].used && fa_fit(kind, far_, &S, &g_fa_model[kind][look].fs)) g_fa_model[kind][look].far_ = far_;
+    g_fa_model[kind][look].m = m; float left = far_.id && far_.id < ARC__MAX_MESHES && arc__meshes[far_.id].used ? fa_area(&arc__meshes[far_.id]) / arc_maxf(fa_area(&arc__meshes[m.id]), 1e-9f) : 0;
+    if (far_.id && left < 0.75f) arc_log("arc_animal_model: %s: the far version has lost %d%% of its body: not used (tools/animal_import.py makes them)", FA_KIND[kind].name, (int)((1 - left) * 100));   /* legs and body gone in the making */
+    else if (far_.id && fa_fit(kind, far_, &S, &g_fa_model[kind][look].fs)) g_fa_model[kind][look].far_ = far_;
     return true;
 }
 int arc_animal_models(const char *folder) {
@@ -229,7 +232,7 @@ void arc_draw_animal(arc_animal_kind kind, int look, arc_m4 model, uint32_t pose
     if ((int)kind < 0 || kind >= ARC_ANIMAL_COUNT) return;
     look = ((look % FA_LOOKS) + FA_LOOKS) % FA_LOOKS; int w = fa_which(kind, look); static arc_mesh own[ARC_ANIMAL_COUNT][FA_LOOKS];
     if (w < 0) { arc_mesh *m = &own[kind][look]; if (!m->id || !arc__meshes[m->id].used) *m = arc_animal_make(kind, (uint32_t)look); arc_draw_mesh(*m, model, pose); return; }
-    arc_v3 at = { model.m[12], model.m[13], model.m[14] }; bool away = g_fa_model[kind][w].far_.id && arc_v3_dist(at, R.eye) / g_lod_bias > 6 + 17 * FA_KIND[kind].size; arc_mesh_style st; memset(&st, 0, sizeof st); st.tint = pose ? pose : 0x010000; memcpy(st.shader_args, COAT[kind][look], sizeof(float) * 3);
+    arc_v3 at = { model.m[12], model.m[13], model.m[14] }; /* (as seen: a long lens brings it near) */ bool away = g_fa_model[kind][w].far_.id && arc_v3_dist(at, R.eye) / (g_lod_bias * arc_maxf(1, R.proj.m[5] / 1.57f)) > 6 + 17 * FA_KIND[kind].size; arc_mesh_style st; memset(&st, 0, sizeof st); st.tint = pose ? pose : 0x010000; memcpy(st.shader_args, COAT[kind][look], sizeof(float) * 3);
     arc_draw_mesh_styled(away ? g_fa_model[kind][w].far_ : g_fa_model[kind][w].m, model, &st);
 }
 uint32_t arc_animal_pose(float step, float move, float pose) { step -= floorf(step); return (uint32_t)(arc_mini((int)(step * 256), 255)) << 16 | (uint32_t)(arc_clampf(move, 0, 1) * 255 + 0.5f) << 8 | (uint32_t)(arc_clampf(pose, 0, 1) * 255 + 0.5f); }
