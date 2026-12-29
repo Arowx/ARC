@@ -915,6 +915,8 @@ uint32_t arc__frame_target(void);   /* 0.10.7: the render target 2D and markers 
 void arc__frame_target_name(uint32_t id, char *out, size_t n);   /* its name, or "#id" */   /* 0.10.6: the ARC_PART_* a joint name paints as */
 uint8_t *arc__replay_widen(const uint8_t *d, size_t size, size_t *out);   /* 0.10.5 replay format 2 (0.10.11: or 3) -> current (tests) */
 void arc__input_touch_mode(bool on);
+bool arc__touch_pad_finger(long long finger, int phase, float x, float y);   /* 0.10.96: the on-screen gamepad had it: nothing else is to see it */
+void arc__touch_pad_frame(void); void arc__touch_pad_clear(void); void arc__touch_pad_render(void);
 void arc__input_touch(long long finger, int phase, float x, float y);   /* 0.10.11 platforms: phase 0 down, 1 move, 2 up / cancel; finger = the platform's id */
 
 void arc__input_mouse(float x, float y);

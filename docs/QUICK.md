@@ -36,7 +36,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Random numbers (deterministic, PCG32)](api/random-numbers.md) - 13 names
 - [Memory](api/memory.md) - 28 names
 - [App, time and the main loop](api/app-time-and-the-main-loop.md) - 40 names
-- [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 41 names
+- [Input (sampled once per tick; deterministic and recordable)](api/input.md) - 45 names
 - [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md) - 4 names
 - [JSON writer (for dump() and tools)](api/json-writer.md) - 14 names
 - [Colours, meshes and materials](api/graphics-meshes.md) - 58 names
@@ -267,6 +267,9 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_touch_count` - fingers listed this tick (down, or lifted this tick)
 - `arc_touch_get` - NULL past the end; ordered by when they went down
 - `arc_touch_find` - NULL: no such finger this tick
+- `arc_set_touch_pad`
+- `arc_touch_pad_shown`
+- `arc_touch_pad_label` - what it says instead of its letter: arc_touch_pad_label(ARC_PAD_RT, "FIRE"); NULL: this o…
 
 ## [Tunable variables (agents can list/set them: `vars`, `set name value`)](api/tunable-variables.md)
 

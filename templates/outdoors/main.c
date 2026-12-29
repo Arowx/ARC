@@ -355,8 +355,8 @@ static void draw_hud(void) {
         if (!G.aboard && arc_v3_dist(G.pos, G.boat.pos) > 12) mark(arc_atan2f(G.boat.pos.x - G.pos.x, G.boat.pos.z - G.pos.z), cx, 36 * U, 0x80D0FF, "BOAT");
         hud(24 * U, 18 * U, 30, 0xFFFFFF, L, arc_fmt("ALBUM %d / %d", G.found, KIND_N)); hud(W - 24 * U, 18 * U, 24, 0xFFFFFF, R_, arc_fmt("%02d:%02d", (int)G.hour, (int)((G.hour - floorf(G.hour)) * 6) * 10));
         if (G.aboard) { arc_v3 at; if (landing(&at)) hud(cx, H - 90 * U, 26, 0xFFFFFF, C, "E  STEP ASHORE"); else if (fabsf(G.boat.speed) < 1) hud(cx, H - 90 * U, 26, 0xC0D0E0, C, "E  SWIM"); } else if (boat_near()) hud(cx, H - 90 * U, 26, 0xFFFFFF, C, "E  TAKE THE BOAT");
-        if (G.seconds < 25 && !G.found) hud(cx, H - 50 * U, 20, 0xD8E0E8, C, "RIGHT BUTTON  CAMERA     CTRL  CREEP     TAB  ALBUM     V  VIEW");
-        if (!G.captured && !arc_headless() && arc_pad_in_use() < 0) hud(cx, H * 0.6f, 28, 0xFFFFFF, C, "CLICK TO PLAY");
+        if (!arc_touch_pad_shown() && G.seconds < 25 && !G.found) hud(cx, H - 50 * U, 20, 0xD8E0E8, C, "RIGHT BUTTON  CAMERA     CTRL  CREEP     TAB  ALBUM     V  VIEW");
+        if (!G.captured && !arc_headless() && arc_pad_in_use() < 0 && !arc_touch_pad_shown()) hud(cx, H * 0.6f, 28, 0xFFFFFF, C, "CLICK TO PLAY");
     }
     if (G.note_t > 0) hud(cx, H * 0.16f, 32, arc_rgba(G.note_rgb, arc_minf(G.note_t, 1)), C, G.note);
     if (G.done_t > 0) { int s = 0; for (int i = 0; i < KIND_N; i++) s += G.stars[i]; hud(cx, H * 0.24f, 72, 0xFFC840, C, "ALBUM FULL"); hud(cx, H * 0.24f + 84 * U, 26, 0xFFFFFF, C, arc_fmt("%d OF %d STARS    %d PICTURES    %d:%02d", s, KIND_N * 3, G.pictures, (int)G.seconds / 60, (int)G.seconds % 60)); }
@@ -368,7 +368,7 @@ static void draw_hud(void) {
             hud(x + 4 * U, y + h + 6 * U, 24, G.stars[i] ? 0x202428 : 0xE0E6EC, 0, KINDS[i].name); if (G.stars[i]) stars(x + w - 66 * U, y + h + 8 * U, 20 * U, G.stars[i]);
             if (font.id) arc_font_draw_wrapped(font, x + 4 * U, y + h + 38 * U, w - 8 * U, 15 * U / (float)arc_font_size(font), G.stars[i] ? 0x606468 : 0x98A4B0, 0, KINDS[i].hint);
         }
-        hud(cx, H - 40 * U, 20, 0xC0C8D0, C, "TAB  CLOSE");
+        hud(cx, H - 40 * U, 20, 0xC0C8D0, C, arc_touch_pad_shown() ? "ALBUM  CLOSE" : "TAB  CLOSE");
     }
     if (G.flash > 0) arc_draw_rect(0, 0, W, H, arc_rgba(0xFFFFFF, G.flash * G.flash * 0.9f));
     if (G.menu_t > 0) arc_draw_rect(0, 0, W, H, arc_rgba(0x101418, 0.6f * G.menu_t));
@@ -385,6 +385,7 @@ static void you_put(arc_v3 p, void *u) { (void)u; G.aboard = G.swim = false; G.p
 static arc_v3 boat_where(void *u) { (void)u; return arc_v3_make(G.boat.pos.x, 0.6f, G.boat.pos.z); }
 static void boat_put(arc_v3 p, void *u) { (void)u; G.boat.pos.x = p.x; G.boat.pos.z = p.z; G.boat.was = G.boat.pos; G.boat.speed = 0; }   /* it floats: only where, not how high */
 static void init(void) {
+    arc_touch_pad_label(ARC_PAD_A, "JUMP"); arc_touch_pad_label(ARC_PAD_B, "CREEP"); arc_touch_pad_label(ARC_PAD_X, "BOAT"); arc_touch_pad_label(ARC_PAD_Y, "ALBUM"); arc_touch_pad_label(ARC_PAD_RT, "PHOTO"); arc_touch_pad_label(ARC_PAD_LT, "CAMERA"); arc_touch_pad_label(ARC_PAD_RSTICK, "VIEW"); arc_touch_pad_label(ARC_PAD_LSTICK, "RUN"); arc_touch_pad_label(ARC_PAD_LB, "ZOOM-"); arc_touch_pad_label(ARC_PAD_RB, "ZOOM+");   /* on a phone */
     SPEED = arc_var("speed", &v_speed, 4.2f); SENS = arc_var("sensitivity", &v_sens, 1.0f); FOV = arc_var("fov", &v_fov, 65.0f); DAY = arc_var("day_minutes", &v_day, 18.0f); DIST = arc_var("distance", &v_dist, 1.0f);
     arc_set_linear_light(true); arc_set_shadow_softness(1.2f); options_load();
     font = arc_font_load("assets/fonts/chakra_sdf48.arcf"); m_boat = arc_mesh_load("assets/meshes/boat.arcm"); m_tent = arc_mesh_load("assets/meshes/tent.arcm"); m_you = arc_mesh_load("assets/meshes/person.arcm"); a_you = arc_anim_load("assets/meshes/person.arca");

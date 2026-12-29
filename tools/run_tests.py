@@ -10,7 +10,7 @@ The engine is compiled once and linked into every test program; checks that don'
 failure does not stop the rest: all of them are listed at the end. Each job's whole output goes to the log, a failed
 one's end also to the screen. On Windows run it through build.bat, which sets up the compiler.
 """
-import argparse, os, re, shutil, subprocess, sys, threading, time
+import glob, argparse, os, re, shutil, subprocess, sys, threading, time
 
 ARC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WIN = os.name == 'nt'
@@ -208,6 +208,10 @@ def plan(workers):
             for s in ('test_core', 'test_post'): j.run([mingw, '-std=c11', '-O0', '-Wall', '-Wextra', '-Wno-misleading-indentation', '-Werror', '-Iinclude', '-DARC_HEADLESS_ONLY', '-c', f'tests/{s}.c', '-o', f'{B}/{s}_win.o'])
             j.run([mingw, '-std=c11', '-O0', '-w', '-Iinclude', '-c', 'src/arc.c', '-o', f'{B}/arc_win.o'])   # and the engine with its window and Direct3D (0.10.89)
         job('compile for Windows', windows, cost=60)
+    ndk = sorted(glob.glob(os.path.join(os.environ.get('ANDROID_HOME') or os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Android', 'Sdk'), 'ndk', '*', 'toolchains', 'llvm', 'prebuilt', '*', 'bin', 'clang' + X)))
+    if ndk:   # 0.10.96: where Android's compiler is, the engine still has to suit it
+        def android(j): j.run([ndk[-1], '--target=aarch64-linux-android26', '-std=c11', '-O0', '-w', '-fPIC', '-D_GNU_SOURCE', '-Iinclude', '-I' + os.path.join(ndk[-1].split('toolchains')[0], 'sources', 'android', 'native_app_glue'), '-c', 'src/arc.c', '-o', f'{B}/arc_android.o'])
+        job('compile for Android', android, cost=40)
     job('lean engine', compile_c('src/arc.c', lean, *['-DARC_NO_' + p for p in ('AGENT', 'NET', 'EDITOR', 'OPUS', 'MP3')]), cost=600)
     job('compile lean_hello', compile_c('samples/hello/hello.c', os.path.join(OBJ, 'lean_hello' + O)))
     def lean_link(j):

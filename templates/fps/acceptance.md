@@ -378,3 +378,29 @@ expect pads[0].rumble_low > 0.3
 do set rumble 0; step 1
 expect pads[0].rumble_low == 0
 ```
+
+## On a phone: the on-screen gamepad
+
+```arc-check
+game .
+args --size 1600x720
+do step 3
+expect input.touch_pad == false
+do touch_pad on; clear; freeze; god; step 3
+expect input.touch_pad == true
+# the left thumb walks, the right one looks, FIRE shoots, all at once
+do look 0 0; touch down 1 200 520; touch move 1 200 420; touch down 2 1000 300; touch move 2 1090 300; touch down 3 1168 608; step 20
+expect pads[0].ly < -0.9
+expect game.yaw_deg < -30
+expect pads[0].down contains "RT"
+expect game.mag < 12
+expect input.touches == 0
+do touch up 1; touch up 2; touch up 3; step 2
+expect pads[0].ly == 0
+expect pads[0].down == ""
+# a tap on nothing of the pad's is a click as before
+do touch down 4 800 40; step 1
+expect input.touches == 1
+do touch up 4; touch_pad off; step 2
+expect input.touch_pad == false
+```
