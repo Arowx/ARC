@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.90"
-#define ARC_VERSION_NUM 1090  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.91"
+#define ARC_VERSION_NUM 1091  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_FAUNA_SCENE   1091  /* arc_fauna_desc.scene: the animals placed in a scene come alive; arc_fauna_stale */
 #define ARC_HAS_FIELD_COLOR   1090  /* ARC_FIELD_COLOR: a field with a colour picker in the scene editor */
 #define ARC_HAS_SCENE_EDITOR  1089  /* arc_scene: things placed by hand, in a file; arc_scene_edit: placing them in the running game */
 #define ARC_HAS_TARGET_READ    1088  /* arc_target_read, arc_image_encode_jpeg: keep a picture the game took */
@@ -3657,11 +3658,13 @@ typedef struct {
     float amount;                          /* without counts: 2 = twice as many; 0 = 1 */
     float distance;                        /* how far they are drawn: 0 = 1; 2 = twice as far (a deer 290 m, a rabbit 130 m, fish 60 m) */
     arc_fauna_group group[16]; int group_count;
+    const struct arc_scene *scene;         /* 0.10.91: and those placed in this scene (its `animals`), where they were put. Without groups of your own, only those */
 } arc_fauna_desc;
 typedef struct { uint32_t id; } arc_fauna;
 typedef struct { arc_animal_kind kind; int group; arc_v3 pos, vel; float yaw, radius, height; bool scared, flying; arc_mesh mesh; uint32_t look; int coat; } arc_animal;   /* pos: its feet. Draw it yourself: arc_draw_animal(a.kind, a.coat, matrix, a.look) */
 ARC_API arc_fauna arc_fauna_create(const arc_fauna_desc *d);
 ARC_API void   arc_fauna_destroy(arc_fauna f);
+ARC_API bool   arc_fauna_stale(arc_fauna f);                                        /* 0.10.91: its scene's animals are no longer those it was made with (someone edited them): make it again. For arc_scene_edit_desc.changed */
 ARC_API void   arc_fauna_tick(arc_fauna f, const arc_water *water);              /* water: ducks ride its waves; NULL = still water at water_y */
 ARC_API void   arc_fauna_scare(arc_fauna f, arc_v3 at, float radius);            /* those within radius run or fly from `at`, and take their neighbours along. 0 = as near as each kind lets
                                                                                     someone come (a deer 20 m, a sheep 9): call it every tick with the player's place; a shot: 60.
@@ -4143,7 +4146,7 @@ ARC_API const char *arc_editor_launch_file(void);         /* --editor FILE's fil
        plant at=3,0.2,8 size=1.2 type=birch seed=4                             grass flowers reeds fern bush broadleaf birch conifer palm deadwood
        light at=0,2.4,0 color=ffd090 range=9 power=2                           angle=60: a spot that shines down unless turned; shadow=1
        shape at=5,0,5 size=4,0.5,4 type=box tint=808890                        box ball cylinder cone, one metre each before size
-       animals at=40,0,60 type=sheep count=12 range=30                         arc_scene_herds gives them to arc_fauna_create
+       animals at=40,0,60 type=sheep count=12 range=30                         alive with arc_fauna_create(.scene = scene); else arc_scene_draw shows them standing
        spawn at=0,0,0 team=1                                                   your own: ARC does not draw it, only the editor marks it
    Lines that start with # are comments (Save in the editor writes the file afresh, without them).
    at: metres. turn: degrees round the vertical, or pitch,yaw,roll. size: a factor, or x,y,z.
@@ -4188,7 +4191,7 @@ ARC_API bool        arc_scene_bounds(const arc_scene *s, int i, arc_v3 *lo, arc_
 ARC_API int         arc_scene_ray(const arc_scene *s, arc_v3 o, arc_v3 d, float max_t, arc_hit *h);   /* the first thing with a mesh that a ray meets, -1. Straight down: a floor to stand on */
 ARC_API void        arc_scene_draw(const arc_scene *s);              /* models, plants, shapes, lights */
 ARC_API int         arc_scene_solids(const arc_scene *s, arc_physics w);   /* static bodies: boxes as boxes, models by their triangles, trees by their trunk; how many */
-ARC_API int         arc_scene_herds(const arc_scene *s, arc_fauna_group *out, int max);   /* for arc_fauna_desc.group */
+ARC_API int         arc_scene_herds(const arc_scene *s, arc_fauna_group *out, int max);   /* the same as groups, to do it yourself */
 
 /* The editor. F2 stops the game and lets you fly through it (right mouse + WASD QE, wheel). Pick a thing on the left (or find it by name) and
    click where it goes, or drag its picture there; click one, in the view or in the list on the right, to move, turn or size it (W E R). Its values are on the

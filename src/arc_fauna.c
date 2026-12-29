@@ -4,7 +4,7 @@
  * single batch. The rules use only + - * / and arc_ maths, with a random stream of their own: the same on every machine. Included after arc_river.c. */
 enum { FA_LAND, FA_BIRD, FA_FISH };
 #define FA_MAX 4
-#define FA_GROUPS 16
+#define FA_GROUPS 256   /* 16 in the description, the rest from its scene */
 #define FA_LOOKS 3
 /* size: metres (back or wing height; a fish's length); leg: hip; stride: metres a full step at a walk; far_: how far away it is still drawn, x size */
 static const struct { const char *name; int how; float size, leg, stride, walk, run, gap, shy, radius; int usual; } FA_KIND[ARC_ANIMAL_COUNT] = {
@@ -238,7 +238,7 @@ uint32_t arc_animal_pose(float step, float move, float pose) { step -= floorf(st
 enum { FS_GRAZE, FS_WALK, FS_RUN, FS_FLY, FS_LAND_, FS_SIT };
 typedef struct { arc_v3 p, was, v, goal, from; float yaw, was_yaw, bank, step, move, pose, timer, fear; int state, look; bool gone; } fa_one;
 typedef struct { arc_fauna_group g; int first, n; arc_v3 mid, to; float timer; arc_mesh mesh[FA_LOOKS]; bool ok; } fa_herd;
-typedef struct { bool used; arc_fauna_desc d; fa_herd h[FA_GROUPS]; int nh, n; fa_one *a; uint32_t rng; float lo[2], hi[2]; int gw; int *gstart, *gitem; arc_flora_trunk *trunk; int trunks; } fa_rec;
+typedef struct { bool used; uint32_t scene_hash; arc_fauna_desc d; fa_herd h[FA_GROUPS]; int nh, n; fa_one *a; uint32_t rng; float lo[2], hi[2]; int gw; int *gstart, *gitem; arc_flora_trunk *trunk; int trunks; } fa_rec;
 static fa_rec g_fa[FA_MAX];
 static fa_rec *fa_get(arc_fauna f) { return f.id && f.id <= FA_MAX && g_fa[f.id - 1].used ? &g_fa[f.id - 1] : NULL; }
 static float fa_r(fa_rec *F) { uint32_t x = F->rng; x ^= x << 13; x ^= x >> 17; x ^= x << 5; F->rng = x; return (float)(x >> 8) / 16777216.0f; }
@@ -280,19 +280,24 @@ arc_fauna arc_fauna_create(const arc_fauna_desc *desc) {
     int slot = 0; while (slot < FA_MAX && g_fa[slot].used) slot++;
     if (slot == FA_MAX) { arc_log("arc_fauna_create: at most %d", FA_MAX); return none; }
     fa_rec *F = &g_fa[slot]; memset(F, 0, sizeof *F); F->used = true; F->d = *desc; F->rng = (desc->seed + 1) * 2654435761u | 1; F->lo[0] = T->org.x; F->lo[1] = T->org.z; F->hi[0] = T->org.x + T->size_x; F->hi[1] = T->org.z + T->size_z; fa_trees(F);
-    arc_fauna_group g[FA_GROUPS]; int n = arc_clampi(desc->group_count, 0, FA_GROUPS); memcpy(g, desc->group, sizeof(arc_fauna_group) * (size_t)n);
-    if (!n) {   /* what suits the country */
+    arc_fauna_group g[FA_GROUPS]; float yaw[FA_GROUPS]; int n = arc_clampi(desc->group_count, 0, 16), own; memcpy(g, desc->group, sizeof(arc_fauna_group) * (size_t)n);
+    own = n; if (desc->scene) { n += arc__scene_herds(desc->scene, g + n, yaw + n, FA_GROUPS - n); F->scene_hash = arc__scene_herds_hash(desc->scene); }
+    if (!n && !desc->scene) {   /* what suits the country */
         static const signed char ON[ARC_FLORA_COUNT][5] = { { ARC_ANIMAL_SHEEP, ARC_ANIMAL_COW, ARC_ANIMAL_HORSE, ARC_ANIMAL_RABBIT, ARC_ANIMAL_CROW }, { ARC_ANIMAL_DEER, ARC_ANIMAL_DEER, ARC_ANIMAL_RABBIT, ARC_ANIMAL_CROW, -1 }, { ARC_ANIMAL_DEER, ARC_ANIMAL_WOLF, ARC_ANIMAL_RABBIT, ARC_ANIMAL_CROW, -1 }, { ARC_ANIMAL_GULL, ARC_ANIMAL_DEER, ARC_ANIMAL_CROW, -1, -1 }, { ARC_ANIMAL_HORSE, ARC_ANIMAL_COW, ARC_ANIMAL_RABBIT, ARC_ANIMAL_CROW, -1 } };
-        int s = arc_clampi((int)desc->suits, 0, ARC_FLORA_COUNT - 1); memset(g, 0, sizeof g); for (int i = 0; i < 5; i++) if (ON[s][i] >= 0) g[n++].kind = (arc_animal_kind)ON[s][i];
+        int s = arc_clampi((int)desc->suits, 0, ARC_FLORA_COUNT - 1); own = FA_GROUPS; memset(g, 0, sizeof g); for (int i = 0; i < 5; i++) if (ON[s][i] >= 0) g[n++].kind = (arc_animal_kind)ON[s][i];
         if (desc->water) { g[n++].kind = ARC_ANIMAL_DUCK; g[n++].kind = ARC_ANIMAL_FISH; g[n++].kind = ARC_ANIMAL_FISH; if (s != ARC_FLORA_TROPICAL) g[n++].kind = ARC_ANIMAL_GULL; }
     }
     float amount = desc->amount > 0 ? desc->amount : 1; int total = 0; for (int i = 0; i < n; i++) { if ((int)g[i].kind < 0 || g[i].kind >= ARC_ANIMAL_COUNT) g[i].kind = ARC_ANIMAL_DEER; if (g[i].count <= 0) g[i].count = arc_maxi((int)((float)FA_KIND[g[i].kind].usual * amount + 0.5f), 1); g[i].count = arc_mini(g[i].count, 256); total += g[i].count; }
     F->a = (fa_one *)arc__xalloc(sizeof(fa_one) * (size_t)arc_maxi(total, 1)); arc_v3 centre = { (F->lo[0] + F->hi[0]) * 0.5f, 0, (F->lo[1] + F->hi[1]) * 0.5f }; float reach = (F->hi[0] - F->lo[0]) * 0.42f;
     for (int i = 0; i < n; i++) {
-        fa_herd *H = &F->h[F->nh]; memset(H, 0, sizeof *H); H->g = g[i]; if (!(H->g.range > 0)) H->g.range = arc_minf(reach, FA_KIND[g[i].kind].how == FA_FISH ? 18.0f : 45.0f); arc_v3 home; bool any = g[i].home.x == 0 && g[i].home.z == 0;
+        fa_herd *H = &F->h[F->nh]; memset(H, 0, sizeof *H); H->g = g[i]; if (!(H->g.range > 0)) H->g.range = arc_minf(reach, FA_KIND[g[i].kind].how == FA_FISH ? 18.0f : 45.0f); arc_v3 home; bool put = i >= own, any = !put && g[i].home.x == 0 && g[i].home.z == 0;
+        if (put && fa_ok(F, g[i].kind, g[i].home.x, g[i].home.z)) home = arc_v3_make(g[i].home.x, 0, g[i].home.z);   /* placed by hand: there, not near there */
+        else if (put && !fa_find(F, g[i].kind, g[i].home, 15, &home)) { arc_log("scene: a %s cannot live at %.0f, %.0f", FA_KIND[g[i].kind].name, (double)g[i].home.x, (double)g[i].home.z); continue; }
+        else if (put) { }
+        else
         if (!fa_find(F, g[i].kind, any ? centre : g[i].home, any ? reach : arc_minf(H->g.range, 15), &home) && !fa_find(F, g[i].kind, any ? centre : g[i].home, reach, &home)) continue;   /* nowhere for it here */
         H->g.home = any ? home : g[i].home; H->mid = H->to = home; H->timer = fa_rr(F, 10, 40); H->first = F->n; float spread = FA_KIND[g[i].kind].gap * arc_sqrtf((float)g[i].count) * 0.9f;
-        for (int k = 0; k < g[i].count; k++) { arc_v3 p; if (!fa_find(F, g[i].kind, home, spread + 1, &p)) p = home; fa_place(F, H, &F->a[F->n++], p); }
+        for (int k = 0; k < g[i].count; k++) { arc_v3 p; if ((put && !k) || !fa_find(F, g[i].kind, home, spread + 1, &p)) p = home; fa_place(F, H, &F->a[F->n], p); if (put && !k) F->a[F->n].yaw = F->a[F->n].was_yaw = yaw[i] * ARC_PI / 180.0f; F->n++; }
         H->n = g[i].count; for (int l = 0; l < FA_LOOKS; l++) { for (int e = 0; e < F->nh; e++) if (F->h[e].g.kind == g[i].kind) H->mesh[l] = F->h[e].mesh[l]; if (!H->mesh[l].id && fa_which(g[i].kind, l) < 0) H->mesh[l] = arc_animal_make(g[i].kind, (uint32_t)l); } H->ok = true; F->nh++;
     }
     return (arc_fauna){ (uint32_t)slot + 1 };
@@ -302,6 +307,7 @@ void arc_fauna_destroy(arc_fauna f) {
     for (int i = 0; i < F->nh; i++) { bool shared = false; for (int e = 0; e < i; e++) shared = shared || F->h[e].g.kind == F->h[i].g.kind; if (!shared) for (int l = 0; l < FA_LOOKS; l++) arc_mesh_destroy(F->h[i].mesh[l]); }
     free(F->a); free(F->trunk); free(F->gstart); free(F->gitem); memset(F, 0, sizeof *F);
 }
+bool arc_fauna_stale(arc_fauna f) { fa_rec *F = fa_get(f); return F && F->d.scene && arc__scene_herds_hash(F->d.scene) != F->scene_hash; }
 static float fa_turn(float yaw, float to, float most) { return arc_wrap_angle(yaw + arc_clampf(arc_wrap_angle(to - yaw), -most, most)); }
 static void fa_frighten(fa_rec *F, fa_herd *H, fa_one *A, arc_v3 at) { if (A->gone) return; if (A->fear <= 0) A->timer = fa_rr(F, 0.0f, 0.35f); A->fear = fa_rr(F, 3, 5.5f); A->from = at; (void)H; }
 void arc_fauna_scare(arc_fauna f, arc_v3 at, float radius) {

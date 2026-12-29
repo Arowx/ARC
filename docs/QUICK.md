@@ -60,7 +60,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md) - 10 names
 - [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md) - 29 names
 - [Action (0.10.0): AI brains, senses, shots, camera rigs](api/action.md) - 81 names
-- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 91 names
+- [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 92 names
 - [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md) - 23 names
 - [RTS screens (0.10.36): box selection, bars over units, the minimap](api/rts-screens.md) - 10 names
 - [Profiling](api/profiling.md) - 3 names
@@ -1286,6 +1286,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_animal` _(type)_ - pos: its feet.
 - `arc_fauna_create`
 - `arc_fauna_destroy`
+- `arc_fauna_stale` - 0.10.91: its scene's animals are no longer those it was made with (someone edited them):…
 - `arc_fauna_tick` - water: ducks ride its waves; NULL = still water at water_y
 - `arc_fauna_scare`
 - `come`
@@ -1502,7 +1503,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_scene_ray` - the first thing with a mesh that a ray meets, -1.
 - `arc_scene_draw` - models, plants, shapes, lights
 - `arc_scene_solids` - static bodies: boxes as boxes, models by their triangles, trees by their trunk; how many
-- `arc_scene_herds` - for arc_fauna_desc.group
+- `arc_scene_herds` - the same as groups, to do it yourself
 - `arc_scene_kind` _(type)_ - The editor.
 - `arc_scene_edit_desc` _(type)_
 - `arc_scene_edit` - --editor opens it at the start.

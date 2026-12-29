@@ -888,7 +888,8 @@ game's own with its own fields; `key = value` lines are settings. The format and
 Write the file yourself, or place things in the game (needs `arc_scene_edit` in init): `scene add KIND X ground Z name=value ...` puts it on the ground there,
 `scene` lists, `scene set N NAME VALUE` (x y z yaw size tint name or a field; N a number or a name), `scene select|remove|copy|drop N`, `scene undo`, `scene save`.
 Look: `scene open; scene camera X Y Z YAW PITCH; shot`. `dump` has `scene` with the selected thing as `scene.item`.
-The scene is the level, not the game's state: copy out what moves or is taken. Rebuild what you made from it in `.changed` and after `arc_scene_reloaded`.
+The scene is the level, not the game's state: copy out what moves or is taken. Placed `animals` live only through an `arc_fauna` made with `.scene = scene` (needs a terrain).
+Rebuild what you made from it in `.changed` and after `arc_scene_reloaded`.
 A person who wants to arrange things themselves: tell them F2 (with `--dev`), and don't overwrite their file: read it again before you edit it.
 
 ## Keeping a picture the game took (0.10.88)

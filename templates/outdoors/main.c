@@ -94,10 +94,11 @@ static void make_world(void) {
 }
 static void make_animals(void) {
     arc_fauna_destroy(animals);
-    animals = arc_fauna_create(&(arc_fauna_desc){ .terrain = land, .flora = wood, .rivers = rivers, .water = true, .seed = SEED, .distance = *DIST, .group_count = 13,
+    animals = arc_fauna_create(&(arc_fauna_desc){ .terrain = land, .flora = wood, .rivers = rivers, .water = true, .seed = SEED, .distance = *DIST, .scene = placed, .group_count = 13,
         .group = { { ARC_ANIMAL_DEER }, { ARC_ANIMAL_DEER, 6 }, { ARC_ANIMAL_SHEEP, 9, { ISLET_X, 0, ISLET_Z }, 18 }, { ARC_ANIMAL_COW, 5 }, { ARC_ANIMAL_HORSE, 5 }, { ARC_ANIMAL_WOLF, 3 }, { ARC_ANIMAL_RABBIT, 7 }, { ARC_ANIMAL_RABBIT, 6 },
                    { ARC_ANIMAL_GULL, 9, { G.camp.x, 0, G.camp.z - 10 }, 30 }, { ARC_ANIMAL_CROW, 9 }, { ARC_ANIMAL_DUCK, 7 }, { ARC_ANIMAL_FISH, 24, { G.camp.x + 25, 0, G.camp.z - 25 }, 25 }, { ARC_ANIMAL_FISH, 24 } } });
 }
+static void placed_changed(void *user) { (void)user; if (arc_fauna_stale(animals)) make_animals(); }   /* animals put down with F2 join the others */
 static void reset(void) {
     arc_v3 camp = G.camp; memset(&G, 0, sizeof G); G.camp = camp; G.zoom = G.was_zoom = 2; G.last = G.in_view = -1; G.hour = 8; G.weather_t = 90; G.call_t = 4; G.eye = G.was_eye = EYE;
     G.pos = arc_v3_make(camp.x + 5, 0, camp.z + 7); G.pos.y = ground(G.pos.x, G.pos.z); G.was = G.pos; G.ground = true; G.yaw = -2.6f; G.pitch = -0.08f;   /* the camp, the boat and the sea */
@@ -351,7 +352,7 @@ static void init(void) {
     { static uint8_t px[64 * 64 * 4]; for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) { float ex = ((float)x - 31.5f) / 31, ey = ((float)y - 33.5f) / 31, r = arc_sqrtf(ex * ex + ey * ey), a = fmodf(arc_atan2f(ex, -ey) + ARC_TAU, ARC_TAU / 5), q = fabsf(a - ARC_TAU / 10), edge = 0.42f * 0.951f / arc_maxf(arc_cosf(q) * 0.0f + arc_sinf(ARC_TAU / 10 - q) * (1 - 0.42f * 0.809f) + 0.42f * 0.588f * arc_cosf(ARC_TAU / 10 - q), 0.01f) * 0.62f; uint8_t *o = px + (y * 64 + x) * 4; o[0] = o[1] = o[2] = 255; o[3] = (uint8_t)(arc_clampf((edge - r) * 16 + 0.5f, 0, 1) * 255); } star = arc_texture_create(64, 64, px, true); }
     music = arc_music_load("assets/music/music.opus"); arc_music_set_volume(music, 0.35f); arc_music_play(music, true);
     make_world(); placed = arc_scene_load("assets/isle.arcscene"); if (!placed) { printf("ARC error %s\n", arc_scene_error()); placed = arc_scene_new(); }
-    arc_scene_edit(&(arc_scene_edit_desc){ .scene = placed, .path = "assets/isle.arcscene", .models = "assets/meshes", .terrain = land });
+    arc_scene_edit(&(arc_scene_edit_desc){ .scene = placed, .path = "assets/isle.arcscene", .models = "assets/meshes", .terrain = land, .changed = placed_changed });
     reset(); album_load();
 }
 

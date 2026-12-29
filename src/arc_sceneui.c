@@ -196,7 +196,7 @@ static const arc_editor_field se_f_plant[] = { { .name = "type", .type = ARC_FIE
 static const arc_editor_field se_f_light[] = { { .name = "color", .type = ARC_FIELD_COLOR, .def = "ffe0b0" }, { .name = "power", .type = ARC_FIELD_NUM, .min = 0, .max = 10, .step = 0.1f, .def = "1.5" }, { .name = "range", .type = ARC_FIELD_NUM, .min = 1, .max = 60, .step = 0.5f, .def = "8" },
     { .name = "angle", .type = ARC_FIELD_NUM, .min = 0, .max = 170, .step = 5, .def = "0" }, { .name = "shadow", .type = ARC_FIELD_BOOL } };
 static const arc_editor_field se_f_shape[] = { { .name = "type", .type = ARC_FIELD_CHOICE, .choices = "box|ball|cylinder|cone" }, { .name = "solid", .type = ARC_FIELD_CHOICE, .choices = "auto|no|box|mesh" } };
-static const arc_editor_field se_f_animals[] = { { .name = "type", .type = ARC_FIELD_CHOICE, .choices = "deer|sheep|cow|horse|wolf|rabbit|gull|crow|duck|fish" }, { .name = "count", .type = ARC_FIELD_INT, .min = 0, .max = 60 }, { .name = "range", .type = ARC_FIELD_NUM, .min = 0, .max = 200, .step = 1 } };
+static const arc_editor_field se_f_animals[] = { { .name = "type", .type = ARC_FIELD_CHOICE, .choices = "deer|sheep|cow|horse|wolf|rabbit|gull|crow|duck|fish" }, { .name = "count", .type = ARC_FIELD_INT, .min = 1, .max = 60, .def = "1" }, { .name = "range", .type = ARC_FIELD_NUM, .min = 1, .max = 200, .step = 1, .def = "15" } };
 static const arc_editor_field *se_fields(const char *kind, int *n) {
     static const struct { const arc_editor_field *f; int n; } B[SC_OWN] = { { se_f_model, 2 }, { se_f_plant, 2 }, { se_f_light, 5 }, { se_f_shape, 2 }, { se_f_animals, 3 } };
     int t = sc_name_in(kind, sc_kind_names, SC_OWN, SC_OWN); if (t < SC_OWN) { *n = B[t].n; return B[t].f; }

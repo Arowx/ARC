@@ -213,11 +213,12 @@ ARC_API int arc_flora_count(arc_flora f);    // all its plants (drawn or not)
 ```c
 typedef enum { ARC_ANIMAL_DEER, ARC_ANIMAL_SHEEP, ARC_ANIMAL_COW, ARC_ANIMAL_HORSE, ARC_ANIMAL_WOLF, ARC_ANIMAL_RABBIT, ARC_ANIMAL_GULL, ARC_ANIMAL_CROW, ARC_ANIMAL_DUCK, ARC_ANIMAL_FISH, ARC_ANIMAL_COUNT } arc_animal_kind;
 typedef struct { arc_animal_kind kind; int count; arc_v3 home; float range; } arc_fauna_group;
-typedef struct { arc_terrain terrain; arc_flora flora; arc_river rivers; bool water; float water_y; uint32_t seed; arc_flora_kind suits; float amount; float distance; arc_fauna_group group[16]; int group_count; } arc_fauna_desc;
+typedef struct { arc_terrain terrain; arc_flora flora; arc_river rivers; bool water; float water_y; uint32_t seed; arc_flora_kind suits; float amount; float distance; arc_fauna_group group[16]; int group_count; const struct arc_scene *scene; } arc_fauna_desc;
 typedef struct { uint32_t id; } arc_fauna;
 typedef struct { arc_animal_kind kind; int group; arc_v3 pos, vel; float yaw, radius, height; bool scared, flying; arc_mesh mesh; uint32_t look; int coat; } arc_animal;    // pos: its feet. Draw it yourself: arc_draw_animal(a.kind, a.coat, matrix, a.look)
 ARC_API arc_fauna arc_fauna_create(const arc_fauna_desc *d);
 ARC_API void arc_fauna_destroy(arc_fauna f);
+ARC_API bool arc_fauna_stale(arc_fauna f);    // 0.10.91: its scene's animals are no longer those it was made with (someone edited them): make it again. For arc_scene_edit_desc.changed
 ARC_API void arc_fauna_tick(arc_fauna f, const arc_water *water);    // water: ducks ride its waves; NULL = still water at water_y
 ARC_API void arc_fauna_scare(arc_fauna f, arc_v3 at, float radius); /* those within radius run or fly from `at`, and take their neighbours along. 0 = as near as each kind lets
 someone come (a deer 20 m, a sheep 9): call it every tick with the player's place; a shot: 60.
