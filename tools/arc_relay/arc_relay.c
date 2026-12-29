@@ -65,8 +65,8 @@ typedef int rsock;
 #define RELAY_STR(x) RELAY_STR2(x)   /* (0.10.31: the protocol number in messages) */
 static struct {
     int port; char bind[64]; int max_rooms, max_conns, max_conns_ip, creates_min, bad_min, rate_msgs, rate_bytes, max_log, code_len, max_log_mb;
-    double room_idle, room_quiet, restore_wait; bool raw, verbose; uint64_t seed; bool no_ws_dgrams;
-} CFG = { NCORE_RELAY_PORT, "0.0.0.0", 1000, 1000, 32, 20, 30, 200, 512 * 1024, 1000000, 4, 16, 900, 21600, 2.0, true, false, 0, false };
+    double room_idle, room_quiet, restore_wait; bool raw, verbose; uint64_t seed; bool no_ws_dgrams, no_voice;
+} CFG = { NCORE_RELAY_PORT, "0.0.0.0", 1000, 1000, 32, 20, 30, 200, 512 * 1024, 1000000, 4, 16, 900, 21600, 2.0, true, false, 0, false, false };
 #define RELAY_HASH_RING 256                             /* hashes come back right after each command: a short ring per room */
 static volatile int g_stop;
 static double now_s(void) {
@@ -127,7 +127,10 @@ typedef struct {
     ncore_hello hello;                                 /* kept while held for a restore */
     double tok_msgs, tok_bytes, tok_at;                /* rate limits (token buckets) */
     net_buf dg[NCORE_MAXP]; int dg_n; bool dg_link;    /* 0.10.43 the newest rollback datagram from each player, waiting for `out` to empty */
+    struct { double at; int n; uint8_t from, d[NCORE_VOICE_MAX]; } *vq; int vq_n;   /* 0.10.87 voice for this link: behind everything else, never old */
 } rconn;
+#define VQ_MAX 16
+#define VOICE_LATE 0.3
 typedef struct { uint32_t off, len; int8_t from; uint8_t flags, kind; } rentry;
 typedef struct {
     bool used; char code[8]; char game[48], ver[32], arcv[32], name[48]; int maxp; uint64_t session;
@@ -138,13 +141,14 @@ typedef struct {
     int restoring; double restore_until; int restore_conn;   /* 1 = collecting returning players, 2 = one of them sends the log */
     struct { bool known; uint32_t ip; uint16_t port; double last; } ua[NCORE_MAXP];   /* 0.10.4 each slot's UDP address (network order) */
     double udp_tok, udp_at;                                  /* forwarded datagrams per second (a token bucket) */
+    struct { double tok, at; } vt[NCORE_MAXP]; double vc_tok, vc_at;   /* 0.10.87 voice packets a second, by talker; copies a second, in all */
     ncore_privlog plog[NCORE_MAXP];                          /* 0.10.32 each slot's private messages (rejoins get them again) */
     char held[NCORE_MAXP][NCORE_CARD_MAX + 1];               /* 0.10.33 the current deal (card commands are checked; never logged) */
 } rroom;
 static rconn *C; static int NC;
 static rroom *RM; static int NR;
 static rsock g_listen = RBAD, g_udp = RBAD;
-static struct { int conns_now; long long accepted, refused, commands, udp_fwd, udp_bad, ws_fwd, ws_replaced; } STAT;
+static struct { int conns_now; long long accepted, refused, commands, udp_fwd, udp_bad, ws_fwd, ws_replaced, voice, voice_late; } STAT;
 
 /* per address: connections now, room creations and wrong codes this minute */
 #define IPT 2048
@@ -278,6 +282,7 @@ static void c_free(int ci, const char *why, double now) {
     int s = ip_slot(c->ip); if (IPS[s].conns > 0) IPS[s].conns--;
     nb_free(&c->in); nb_free(&c->msg); nb_free(&c->out);
     for (int p = 0; p < NCORE_MAXP; p++) nb_free(&c->dg[p]);
+    free(c->vq);
     memset(c, 0, sizeof *c); c->fd = RBAD; c->room = c->slot = -1;
     STAT.conns_now--;
 }
@@ -306,7 +311,7 @@ static void room_admit(int ci, int ri, double now) {
     if (!rejoin) ncore_unique_name(&r->AV, h->name, nm, sizeof nm); else snprintf(nm, sizeof nm, "%s", r->AV.p[slot].name);
     r->conn[slot] = ci; c->room = ri; c->slot = slot; c->state = CS_LIVE; c->next_ping = now;
     m_begin(M_WELCOME); m_u16(NET_PROTO); m_u8((unsigned)slot); m_u8((unsigned)r->maxp); m_u64(r->session); m_str(r->name); m_str(r->code);
-    m_u8(NCORE_CAP_PRIVATE | NCORE_CAP_CARDS | (CFG.no_ws_dgrams ? 0u : NCORE_CAP_DGRAM)); c_send(c);   /* (0.10.32 caps; 0.10.33 cards) */
+    m_u8(NCORE_CAP_PRIVATE | NCORE_CAP_CARDS | (CFG.no_ws_dgrams ? 0u : NCORE_CAP_DGRAM) | (CFG.no_voice ? 0u : NCORE_CAP_VOICE)); c_send(c);   /* (0.10.32 caps; 0.10.33 cards) */
     for (uint32_t i = from; i < (uint32_t)r->log_n; i++) send_seq_r(c, r, (int)i);
     m_begin(M_CAUGHT_UP); m_u32((uint32_t)r->log_n); c_send(c);
     if (!rejoin) ncore_priv_free(&r->plog[slot]);      /* 0.10.32: a new player starts with nothing; a returning one gets theirs */
@@ -414,6 +419,47 @@ static void ws_datagram(rroom *r, int from, net_rd *rd) {   /* M_DGRAM: the send
     dgram_to(r, from, (int)to, rd->p + rd->i, rd->n - rd->i);
 }
 
+/* ======================================================================== */
+/* 0.10.87 voice: sealed by the players; copied to the masked ones, never    */
+/* kept or logged                                                           */
+/* ======================================================================== */
+/* a talker sends 25 packets a second; a room may hear about eight at once */
+static bool voice_spend(rroom *r, int from, int copies, double now) {
+    double *t = &r->vt[from].tok; *t += (now - r->vt[from].at) * 40.0; r->vt[from].at = now; if (*t > 60.0) *t = 60.0;
+    r->vc_tok += (now - r->vc_at) * 200.0 * r->maxp; r->vc_at = now; if (r->vc_tok > 200.0 * r->maxp) r->vc_tok = 200.0 * r->maxp;
+    if (*t < 1.0 || r->vc_tok < copies) return false;
+    *t -= 1.0; r->vc_tok -= copies; return true;
+}
+static void voice_to(rroom *r, int from, unsigned mask, const uint8_t *pl, size_t n, double now) {
+    if (n < 1 || n > NCORE_VOICE_MAX) return;
+    for (int to = 0; to < NCORE_MAXP; to++) {
+        if (!(mask >> to & 1) || to == from || r->conn[to] < 0) continue;
+        rconn *c = &C[r->conn[to]]; if (c->state != CS_LIVE) continue;
+        STAT.voice++;
+        if (g_udp != RBAD && r->ua[to].known && now - r->ua[to].last < 3.0) {   /* (it registers every second while a match runs) */
+            uint8_t b[NCORE_UDP_HDR + 1 + NCORE_VOICE_MAX]; udp_head(b, NCORE_UDP_VFROM, r->session); b[NCORE_UDP_HDR] = (uint8_t)from; memcpy(b + NCORE_UDP_HDR + 1, pl, n);
+            udp_to(r->ua[to].ip, r->ua[to].port, b, NCORE_UDP_HDR + 1 + n); continue;
+        }
+        if (!c->vq && !(c->vq = calloc(VQ_MAX, sizeof *c->vq))) continue;
+        if (!c->dg_link) { int sz = 32768; setsockopt(c->fd, SOL_SOCKET, SO_SNDBUF, (const char *)&sz, (socklen_t)sizeof sz); c->dg_link = true; }
+        if (c->vq_n == VQ_MAX) { memmove(c->vq, c->vq + 1, sizeof *c->vq * (VQ_MAX - 1)); c->vq_n--; STAT.voice_late++; }
+        c->vq[c->vq_n].at = now; c->vq[c->vq_n].n = (int)n; c->vq[c->vq_n].from = (uint8_t)from; memcpy(c->vq[c->vq_n].d, pl, n); c->vq_n++;
+    }
+}
+static void voice_release(rconn *c, double now) {
+    for (int i = 0; i < c->vq_n; i++) {
+        if (c->state != CS_LIVE || now - c->vq[i].at > VOICE_LATE) { STAT.voice_late++; continue; }
+        m_begin(M_VOICE); m_u8(c->vq[i].from); m_bytes(c->vq[i].d, (size_t)c->vq[i].n); c_send(c);
+    }
+    c->vq_n = 0;
+}
+static int bits16(unsigned m) { int n = 0; for (m &= 0xFFFFu; m; m &= m - 1) n++; return n; }
+static bool voice_in(rroom *r, int from, net_rd *rd, double now) {   /* false: past its allowance */
+    unsigned mask = r_u16(rd); if (rd->bad) return true;
+    if (!voice_spend(r, from, bits16(mask), now)) return false;
+    voice_to(r, from, mask, rd->p + rd->i, rd->n - rd->i, now); return true;
+}
+
 static void on_live(int ci, int type, net_rd *rd, double now) {
     rconn *c = &C[ci]; rroom *r = &RM[c->room]; int p = c->slot;
     switch (type) {
@@ -447,6 +493,11 @@ static void on_live(int ci, int type, net_rd *rd, double now) {
     case M_SYNC: { uint32_t id = r_u32(rd); m_begin(M_SYNCED); m_u32(id); m_u32((uint32_t)r->log_n); c_send(c); break; }
     case M_BYE: room_drop(ci, "left", now); c_close_after(c, now); break;
     case M_DGRAM: ws_datagram(r, p, rd); break;        /* 0.10.43 */
+    case M_VKEY: {                                     /* 0.10.87 a voice key on its way to some players: passed on, not looked at */
+        unsigned mask = r_u16(rd); size_t n = rd->n - rd->i; if (rd->bad || CFG.no_voice || n < 1 || n > 128) return;
+        uint8_t b[128]; memcpy(b, rd->p + rd->i, n);
+        for (int q = 0; q < NCORE_MAXP; q++) if ((mask >> q & 1) && q != p && r->conn[q] >= 0 && C[r->conn[q]].state == CS_LIVE) { m_begin(M_VKEY); m_u8((unsigned)p); m_bytes(b, n); c_send(&C[r->conn[q]]); }
+        break; }
     case M_WHISPER: {                                  /* 0.10.32: to the masked players only (and kept for their rejoins) */
         unsigned mask = r_u16(rd); uint32_t s = r_u32(rd); char text[NCORE_WHISPER_MAX + 1]; r_str(rd, text, sizeof text);
         if (rd->bad) return;
@@ -575,6 +626,7 @@ static void on_bytes(int ci, double now) {
         if (k < 0) { c_free(ci, "garbled data", now); return; }
         /* rate limit: messages per second per link (the log a restoring player sends is exempt) */
         bool dgram = type == M_DGRAM && c->state == CS_LIVE && !CFG.no_ws_dgrams && dgram_spend(&RM[c->room], now);   /* 0.10.43: their own allowance; past it, this one */
+        if (type == M_VOICE && c->state == CS_LIVE && !CFG.no_voice && voice_in(&RM[c->room], c->slot, &rd, now)) { nb_drop_front(s, total); continue; }   /* 0.10.87: likewise */
         if (c->state != CS_RESTORING && !dgram) {
             c->tok_msgs += (now - c->tok_at) * CFG.rate_msgs; c->tok_bytes += (now - c->tok_at) * CFG.rate_bytes; c->tok_at = now;
             if (c->tok_msgs > CFG.rate_msgs * 10.0) c->tok_msgs = CFG.rate_msgs * 10.0;
@@ -582,7 +634,8 @@ static void on_bytes(int ci, double now) {
             c->tok_msgs -= 1.0; c->tok_bytes -= (double)total;
             if (c->tok_msgs < 0 || c->tok_bytes < 0) { rlog("conn %s: rate limit exceeded", c->ip); room_drop(ci, "rate limit", now); c_bye(c, "rate limit exceeded: too many messages", false, now); return; }
         }
-        if (type != M_DGRAM || dgram) on_message(ci, type, &rd, now); else STAT.udp_bad++;
+        if (type == M_VOICE) { }
+        else if (type != M_DGRAM || dgram) on_message(ci, type, &rd, now); else STAT.udp_bad++;
         if (c->state == CS_FREE) return;
         nb_drop_front(s, total);
     }
@@ -703,6 +756,11 @@ static void udp_datagram(const uint8_t *d, int n, uint32_t ip, uint16_t port, do
         dgram_to(r, from, to, q + 2, (size_t)n - NCORE_UDP_HDR - 2);
         return;
     }
+    if (type == NCORE_UDP_VOICE && n >= NCORE_UDP_HDR + 4 && !CFG.no_voice) {   /* 0.10.87 */
+        int from = q[0]; net_rd rd = { q + 1, (size_t)n - NCORE_UDP_HDR - 1, 0, false };
+        if (from >= NCORE_MAXP || r->conn[from] < 0 || !r->ua[from].known || r->ua[from].ip != ip || r->ua[from].port != port) { STAT.udp_bad++; return; }
+        r->ua[from].last = now; voice_in(r, from, &rd, now); return;
+    }
     STAT.udp_bad++;
 }
 static void udp_read(double now) {
@@ -763,7 +821,7 @@ static void usage(void) {
            "  --room-idle S (900: empty rooms are kept that long) --room-quiet S (21600: rooms with no command that long close)\n"
            "  --creates-per-min N (20) --bad-codes-per-min N (30) --rate-msgs N (200/s) --rate-bytes N (524288/s)\n"
            "  --max-log N (1000000 entries a room) --max-log-mb N (16 MB of command text a room) --restore-wait S (2)\n"
-           "  --code-len N (4..6) --no-ws-datagrams (as before 0.10.43: no real-time matches for browsers) --no-raw --verbose --seed N\n");
+           "  --code-len N (4..6) --no-ws-datagrams (as before 0.10.43: no real-time matches for browsers) --no-voice (as before 0.10.87) --no-raw --verbose --seed N\n");
 }
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
@@ -786,6 +844,7 @@ int main(int argc, char **argv) {
         else if (OPT("--code-len")) CFG.code_len = atoi(v);
         else if (OPT("--seed")) CFG.seed = strtoull(v, NULL, 10);
         else if (!strcmp(a, "--no-ws-datagrams")) CFG.no_ws_dgrams = true;
+        else if (!strcmp(a, "--no-voice")) CFG.no_voice = true;
         else if (!strcmp(a, "--no-raw")) CFG.raw = false;
         else if (!strcmp(a, "--verbose")) CFG.verbose = true;
         else { usage(); return !strcmp(a, "--help") || !strcmp(a, "-h") ? 0 : 2; }
@@ -842,6 +901,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < NC; i++) if (C[i].state != CS_FREE) {
             if (C[i].out.n) flush_out(&C[i]);
             if (C[i].dg_n && !C[i].out.n) { dgram_release(&C[i]); flush_out(&C[i]); }   /* 0.10.43: only on a link that has kept up */
+            if (C[i].vq_n && !C[i].out.n) { voice_release(&C[i], now); flush_out(&C[i]); }        /* 0.10.87: and voice last */
         }
         if (now >= next_house) { housekeeping(now); next_house = now + 0.05; }
     }
@@ -849,7 +909,7 @@ int main(int argc, char **argv) {
     double now = now_s();
     int told = 0;
     for (int i = 0; i < NC; i++) if (C[i].state == CS_LIVE || C[i].state == CS_HOLD || C[i].state == CS_RESTORING) { C[i].room = -1; c_bye(&C[i], "the relay is shutting down (it may be restarting)", true, now); told++; }
-    rlog("shutting down: %d rooms, %d players told, %lld commands relayed, %lld datagrams forwarded (%lld refused; %lld over WebSocket, %lld replaced by a newer one)", room_count(), told, STAT.commands, STAT.udp_fwd, STAT.udp_bad, STAT.ws_fwd, STAT.ws_replaced);
+    rlog("shutting down: %d rooms, %d players told, %lld commands relayed, %lld datagrams forwarded (%lld refused; %lld over WebSocket, %lld replaced by a newer one), %lld voice packets (%lld too late)", room_count(), told, STAT.commands, STAT.udp_fwd, STAT.udp_bad, STAT.ws_fwd, STAT.ws_replaced, STAT.voice, STAT.voice_late);
     for (double until = now_s() + 1.0; now_s() < until; ) {
         bool any = false;
         for (int i = 0; i < NC; i++) if (C[i].state != CS_FREE && C[i].out.n) { flush_out(&C[i]); any = any || C[i].out.n; }
@@ -860,7 +920,7 @@ int main(int argc, char **argv) {
         struct timespec ts = { 0, 10000000 }; nanosleep(&ts, NULL);
 #endif
     }
-    for (int i = 0; i < NC; i++) if (C[i].state != CS_FREE) { if (C[i].fd != RBAD) rclose(C[i].fd); nb_free(&C[i].in); nb_free(&C[i].msg); nb_free(&C[i].out); for (int p = 0; p < NCORE_MAXP; p++) nb_free(&C[i].dg[p]); }
+    for (int i = 0; i < NC; i++) if (C[i].state != CS_FREE) { if (C[i].fd != RBAD) rclose(C[i].fd); nb_free(&C[i].in); nb_free(&C[i].msg); nb_free(&C[i].out); free(C[i].vq); for (int p = 0; p < NCORE_MAXP; p++) nb_free(&C[i].dg[p]); }
     for (int ri = 0; ri < NR; ri++) if (RM[ri].used) { free(RM[ri].log); nb_free(&RM[ri].text); free(RM[ri].hring); }
     free(C); free(RM);
     if (g_listen != RBAD) rclose(g_listen);

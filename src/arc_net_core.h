@@ -44,7 +44,8 @@
    The relay bridges the two, player by player. Only the newest payload from each sender waits for a link that is behind
    (each one repeats everything not yet acknowledged, so an older one is worth nothing). */
 #define NCORE_UDP_VER 1
-enum { NCORE_UDP_REG = 1, NCORE_UDP_FWD, NCORE_UDP_FROM, NCORE_UDP_PEERS, NCORE_UDP_PUNCH, NCORE_UDP_PUNCH_ACK };
+enum { NCORE_UDP_REG = 1, NCORE_UDP_FWD, NCORE_UDP_FROM, NCORE_UDP_PEERS, NCORE_UDP_PUNCH, NCORE_UDP_PUNCH_ACK,
+       NCORE_UDP_VOICE, NCORE_UDP_VFROM };   /* 0.10.87 VOICE client -> relay: u8 from, u16 to_mask, payload; VFROM relay -> client: u8 from, payload */
 #define NCORE_UDP_HDR 13                    /* "ARU" ver type session */
 #define NCORE_UDP_MAX 1472                  /* largest datagram either side sends or takes */
 #define NET_TEXT_MAX 4095
@@ -71,8 +72,10 @@ enum { M_HELLO = 1, M_WELCOME, M_REFUSE, M_CMD, M_SEQ, M_REFUSED, M_HASH, M_DESY
        M_RESTORE_FROM, M_RESTORED,         /* 0.8.5: a relay that restarted asks a returning player for the room's log */
        M_WHISPER, M_PRIV, M_DEAL,
        M_CMD_CARD,                         /* 0.10.33 a command sent as a card: u8 flags, str card, str text (client -> host) */
-       M_DGRAM };                          /* 0.10.43 a rollback datagram on the room's link: client -> relay u8 to, payload;
+       M_DGRAM,                          /* 0.10.43 a rollback datagram on the room's link: client -> relay u8 to, payload;
                                               relay -> client u8 from, payload */
+       M_VOICE,                            /* 0.10.87 client -> relay u16 to_mask, payload; relay -> client u8 from, payload */
+       M_VKEY };                           /* 0.10.87 the same, for the keys voice is sealed with (reliable, not a voice packet) */
                                            /* 0.10.32 private messages and secret dealing (outside the sequence):
                                               WHISPER client -> host: u16 to_mask, u32 after_seq, str text;
                                               PRIV host -> one player: u32 id, u8 kind (NCORE_PRIV_*), u8 from, u32 seq, str text;
@@ -82,6 +85,8 @@ enum { NCORE_PRIV_WHISPER, NCORE_PRIV_CARD, NCORE_PRIV_FELLOWS };   /* M_PRIV ki
                                               FELLOWS: text = "CARD P Q ...", the other players dealt the same card) */
 #define NCORE_CAP_PRIVATE 1                 /* 0.10.32 M_WELCOME's trailing u8 caps: whispers and dealing understood */
 #define NCORE_CAP_CARDS 2                   /* 0.10.33 fellow holders, and commands sent as a card */
+#define NCORE_CAP_VOICE 8                   /* 0.10.87 the relay carries voice (M_VOICE, M_VKEY, NCORE_UDP_VOICE): it can't read it and keeps none */
+#define NCORE_VOICE_MAX 700                 /* largest payload of a voice packet */
 #define NCORE_CAP_DGRAM 4                   /* 0.10.43 the relay carries rollback datagrams on the room's link (M_DGRAM) */
 #define NCORE_DGRAM_MAX (NCORE_UDP_MAX - NCORE_UDP_HDR - 2)   /* largest payload of an M_DGRAM or a FWD */
 #define NCORE_FROM_CARD (-3)                /* = ARC_NET_FROM_CARD: the sender of an NK_CARD entry (no player) */

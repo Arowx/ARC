@@ -965,6 +965,7 @@ typedef struct {
 void arc__mic_push(const float *mono, int frames, int rate);   /* from any one thread */
 void arc__mic_tick(float dt); void arc__mic_dump(arc_json *j); void arc__mic_shutdown(void); void arc__mic_test_open(void);
 int  arc__plat_mic(int want);
+void arc__talk_push(int lane, const float *x, int n); float arc__talk_queued(int lane); void arc__talk_clear(int lane); void arc__talk_gain(int lane, float volume, float pan);   /* 0.10.87 arc_audio.c */
 /* 0.10.26 physical keys: on Windows and Linux, letters, digits and punctuation from the key's position (a PC set-1
    scan code, the same numbers as Linux evdev key codes for this block of the keyboard) instead of the layout */
 extern bool arc__fs_want;                       /* 0.10.49: Alt+Enter or F11 went down: arc__frame switches full screen */

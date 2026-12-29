@@ -51,7 +51,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Text: built-in font, baked fonts, rich text](api/graphics-text.md) - 36 names
 - [Render targets, screenshots and frame timing](api/graphics-targets.md) - 27 names
 - [Scene speed-ups: cells, portals, LOD, static batches](api/graphics-scene.md) - 38 names
-- [Audio: synth effects, sound files, streamed music, 32-voice mixer](api/audio.md) - 89 names
+- [Audio: synth effects, sound files, streamed music, 32-voice mixer](api/audio.md) - 90 names
 - [Turns and grids (time-unit scheduler, tile grid, line of sight, paths)](api/turns-and-grids.md) - 39 names
 - [UI: immediate-mode widgets (menus, settings, debug panels)](api/ui.md) - 46 names
 - [UX: easing, screen transitions, captions, colour blindness, localisation](api/ux.md) - 42 names
@@ -67,7 +67,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Files](api/files.md) - 5 names
 - [Loading in the background (0.7.1)](api/loading-in-the-background.md) - 21 names
 - [Developer tools (0.7.2): tile level editor, replay timeline](api/developer-tools.md) - 99 names
-- [Multiplayer (0.8): deterministic maths, turn-based LAN sessions](api/multiplayer.md) - 108 names
+- [Multiplayer (0.8): deterministic maths, turn-based LAN sessions](api/multiplayer.md) - 119 names
 
 ## [Math (header-only, inlined)](api/math.md)
 
@@ -809,6 +809,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_mic_close` - lets go of the device
 - `arc_mic_status`
 - `arc_mic_level` - 0..1, for a meter: speech is about 0.5 to 0.9
+- `arc_mic_set_gain` - 1 as it comes; up to 16 for a quiet one, from the options (0.10.87)
 - `arc_mic_read` - what it heard since the last read (at most the last second); returns samples
 - `arc_speech` _(type)_ - Speech packed small (0.10.86): 20 ms (960 samples, mono, 48 kHz) at a time into kbps * 2.…
 - `ARC_SPEECH_FRAME` _(macro)_
@@ -1569,6 +1570,17 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_net_key_pressed` - down this tick, not the tick before
 - `arc_net_axis` - -1..1 (0..1 triggers), in 1/127 steps
 - `arc_net_resimulating` - re-running ticks after a correction: no side effects outside the state
+- `arc_voice_state` _(type)_ - UNSUPPORTED: also an older relay, or a session on the LAN
+- `arc_net_voice_open` - this machine's microphone; false: see arc_net_voice_state
+- `arc_net_voice_close` - lets go of the device
+- `arc_net_voice_state`
+- `arc_net_voice_level` - 0..1, for a meter in the options (arc_mic_set_gain for a quiet microphone)
+- `arc_net_voice_talk` - each tick: who hears me now; 0 = nobody.
+- `arc_net_voice_talking` - this machine's voice is going out now
+- `arc_net_voice_heard` - theirs is playing here now: for a "talking" mark
+- `arc_net_voice_set` - defaults 1, 0 in every new room: volume 0..4, pan -1..1; any time, glides
+- `arc_net_voice_mute` - on this machine only, until the room is left
+- `arc_net_voice_muted`
 - `arc_net_set_input_delay` - 0..10, this machine, at any time (also `net delay N`)
 - `arc_net_input_delay`
 - `arc_net_waiting_for` - the player the match waits for (-1 = running)

@@ -869,11 +869,49 @@ void arc_bus_duck(arc_bus bus, unsigned trigger_buses, float db, float attack, f
     g_duck_mask[bus] = trigger_buses & ~(1u << bus); g_duck_att[bus] = arc_maxf(attack, 0); g_duck_rel[bus] = arc_maxf(release, 0); g_duck_db[bus] = arc_clampf(db, 0, 96);
 }
 float arc_bus_ducked(arc_bus bus) { return ((int)bus >= 0 && bus < ARC_BUS_COUNT) ? g_duck_now[bus] : 0; }
+/* 0.10.87 voice chat: a lane for each player (48 kHz, mono), apart from the game's streams; the game fills it, the mixer empties it */
+#define TALK_CAP 24000
+static struct { int16_t *buf; volatile unsigned w, r; volatile int clear; volatile float gl, gr; float cl, cr, s0, s1; double t; bool primed; double fake_at; } g_talk[16];
+void arc__talk_push(int i, const float *x, int n) {
+    if (!g_talk[i].buf) { g_talk[i].buf = (int16_t *)arc__xalloc(sizeof(int16_t) * TALK_CAP); if (g_talk[i].gl == 0 && g_talk[i].gr == 0) arc__talk_gain(i, 1, 0); ARC__BARRIER(); }
+    unsigned w = g_talk[i].w, room = TALK_CAP - (w - g_talk[i].r); if ((unsigned)n > room) n = (int)room;
+    for (int k = 0; k < n; k++) g_talk[i].buf[(w + (unsigned)k) % TALK_CAP] = (int16_t)(arc_clampf(x[k], -1, 1) * 32767);
+    ARC__BARRIER(); g_talk[i].w = w + (unsigned)n;
+}
+float arc__talk_queued(int i) {   /* seconds. Without a mixer (headless) the clock empties it */
+    if (no_mixer()) {
+        double now = arc__plat_time(), gone = (now - g_talk[i].fake_at) * 48000; unsigned left = g_talk[i].w - g_talk[i].r;
+        if (gone >= 1) { g_talk[i].r += gone < left ? (unsigned)gone : left; g_talk[i].fake_at = now; }
+    }
+    return (float)(g_talk[i].w - g_talk[i].r) / 48000;
+}
+void arc__talk_clear(int i) { if (no_mixer()) g_talk[i].r = g_talk[i].w; else g_talk[i].clear = 1; }
+void arc__talk_gain(int i, float volume, float pan) { float l, r; pan_gains(volume, pan, &l, &r); g_talk[i].gl = l; g_talk[i].gr = r; }
+static void talk_mix(float *out, int frames) {
+    const float *dg = g_duck_on[ARC_BUS_VOICE] ? g_dg[ARC_BUS_VOICE] : NULL; double step = 48000.0 / g_rate; float glide = 30.0f / (float)g_rate;
+    for (int i = 0; i < 16; i++) {
+        if (!g_talk[i].buf) continue;
+        if (g_talk[i].clear) { g_talk[i].r = g_talk[i].w; g_talk[i].primed = false; g_talk[i].clear = 0; }
+        for (int k = 0; k < frames; k++) {
+            if (!g_talk[i].primed) { if (g_talk[i].r == g_talk[i].w) break; g_talk[i].primed = true; g_talk[i].t = 1; g_talk[i].s1 = 0; g_talk[i].cl = g_talk[i].gl; g_talk[i].cr = g_talk[i].gr; }
+            while (g_talk[i].t >= 1) {
+                g_talk[i].s0 = g_talk[i].s1; g_talk[i].t -= 1;
+                if (g_talk[i].r == g_talk[i].w) { g_talk[i].primed = false; break; }   /* dry */
+                g_talk[i].s1 = (float)g_talk[i].buf[g_talk[i].r % TALK_CAP] / 32768.0f; ARC__BARRIER(); g_talk[i].r = g_talk[i].r + 1;
+            }
+            if (!g_talk[i].primed) break;
+            g_talk[i].cl += (g_talk[i].gl - g_talk[i].cl) * glide; g_talk[i].cr += (g_talk[i].gr - g_talk[i].cr) * glide;
+            float v = (g_talk[i].s0 + (g_talk[i].s1 - g_talk[i].s0) * (float)g_talk[i].t) * g_bus_vol[ARC_BUS_VOICE]; if (dg) v *= dg[k];
+            out[k * 2] += v * g_talk[i].cl; out[k * 2 + 1] += v * g_talk[i].cr; g_talk[i].t += step;
+        }
+    }
+}
 static void duck_chunk(int frames) {
     unsigned playing = 0;   /* buses with something audible on them */
     for (int i = 0; i < MAX_VOICES; i++) if (g_voices[i].sound && !g_voices[i].delay) playing |= 1u << g_voices[i].bus;
     for (int i = 0; i < MAX_STREAMS; i++) { stream_rec *st = &g_streams[i]; if (st->used && st->buf && (st->w != st->r || st->primed)) playing |= 1u << arc_clampi(st->bus, 0, ARC_BUS_COUNT - 1); }
     for (int i = 1; i < MAX_MUSIC; i++) if (music_live(&g_music[i]) && !g_music[i].delay) playing |= 1u << ARC_BUS_MUSIC;
+    for (int i = 0; i < 16; i++) if (g_talk[i].primed) playing |= 1u << ARC_BUS_VOICE;
     for (int b = 0; b < ARC_BUS_COUNT; b++) {
         float db = g_duck_db[b], cur = g_duck_cur[b];
         g_duck_on[b] = db > 0 || cur > 0;
@@ -995,6 +1033,7 @@ static void mix_chunk(float *out, int frames) {
             if (!st->primed) break;
         }
     }
+    talk_mix(out, frames);   /* 0.10.87 */
     if (rev_mix > 0) {
         float fb = 0.70f + 0.28f * g_rev_room, gain = 0.12f * rev_mix;
         for (int i = 0; i < frames; i++) {

@@ -885,6 +885,10 @@ rewinds and replays stay exact. `samples/action/action.c` shows all four togethe
 `arc_mic_open` (from a key or click), `arc_mic_status`, `arc_mic_level`, `arc_mic_read` give the player's microphone as mono 48 kHz; `arc_speech_encode` /
 `arc_speech_decode` pack 960 samples into `kbps * 2.5` bytes and back, a lost frame as NULL. samples/mic uses all of it. Test with a pretend microphone:
 `--voice-mic tone:440` or `--voice-mic FILE.wav` (headless too; add `--audio-sim` to have the sound mixed); `dump` then has `mic.state` and `mic.level`.
+Between the players of an online room (0.10.87): `arc_net_voice_open` from a key or click, then each tick `arc_net_voice_talk(mask)` (bits 1 << player, 0 = nobody),
+outside the rules and not while `arc_net_resimulating()`; `arc_net_voice_heard(p)` for a mark, `_set(p, volume, pan)`, `_mute`. samples/netarena: hold V. Agent:
+`net voice open | close | MASK | mute P 0|1 | set P VOLUME PAN`, and `net.voice` in dumps. `--real-time` runs a headless game by the clock (needed when others
+are involved); `--audio-out FILE.wav` keeps what `--audio-sim` mixes. `python3 tests/voice_test.py` plays whole rooms through a local relay.
 Nothing the microphone hears may reach the game's state: replays, rollback and hashes would differ. A web page in a frame gets the microphone only if the
 frame says `allow="microphone"`, and only over https or on localhost.
 

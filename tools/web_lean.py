@@ -18,8 +18,8 @@ PARTS = ('agent', 'soft', 'net', 'editor', 'opus', 'mp3', 'mic')
 SKIP = {'build', 'dist', 'arc', '.git', 'tests', 'node_modules', 'sessions', 'arc_saves'}
 MEMORY = r'\barc_(?:sound|music)_from_memory\b'
 CODE = {'agent': r'\barc_timeline_\w+', 'net': r'\barc_net_\w+', 'editor': r'\barc_editor_\w+',
-        'opus': r'[\w./%-]*\.(?:opus|ogg)\b|\barc_speech_\w+|' + MEMORY, 'mp3': r'[\w./%-]*\.mp3\b|' + MEMORY,
-        'mic': r'\barc_(?:mic|speech)_\w+'}
+        'opus': r'[\w./%-]*\.(?:opus|ogg)\b|\barc_speech_\w+|\barc_net_voice_\w+|' + MEMORY, 'mp3': r'[\w./%-]*\.mp3\b|' + MEMORY,
+        'mic': r'\barc_(?:mic|speech|net_voice)_\w+'}
 FILES = {'.opus': 'opus', '.ogg': 'opus', '.mp3': 'mp3'}
 
 

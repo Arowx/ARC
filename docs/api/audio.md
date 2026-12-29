@@ -91,6 +91,7 @@ ARC_API bool arc_mic_open(void);    // false: not now, see arc_mic_status
 ARC_API void arc_mic_close(void);    // lets go of the device
 ARC_API arc_mic_state arc_mic_status(void);
 ARC_API float arc_mic_level(void);    // 0..1, for a meter: speech is about 0.5 to 0.9
+ARC_API void arc_mic_set_gain(float gain);    // 1 as it comes; up to 16 for a quiet one, from the options (0.10.87)
 ARC_API int arc_mic_read(int16_t *pcm, int max);    // what it heard since the last read (at most the last second); returns samples
 ```
 
