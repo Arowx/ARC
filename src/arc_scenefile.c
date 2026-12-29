@@ -135,7 +135,7 @@ bool arc_scene_bounds(const arc_scene *s, int i, arc_v3 *lo, arc_v3 *hi) {
 static int sc_ray(const arc_scene *s, arc_v3 o, arc_v3 d, float max_t, bool own, const uint8_t *skip, arc_hit *h) {
     int best = -1; arc_hit bh; memset(&bh, 0, sizeof bh); bh.t = max_t;
     for (int i = 0; s && i < s->n; i++) {
-        arc_v3 lo, hi; arc_hit k; sc_item *t = sc_ready(s, i); if ((skip && skip[i]) || (!t->mesh.id && !own)) continue;
+        arc_v3 lo, hi; arc_hit k; sc_item *t = sc_ready(s, i); if ((skip && skip[i]) || arc__scene_edit_hides(s, t->it.id) || (!t->mesh.id && !own)) continue;
         arc_scene_bounds(s, i, &lo, &hi); if (!arc_ray_box(o, d, lo, hi, bh.t, &k)) continue;
         if (t->mesh.id && !arc_ray_mesh(t->mesh, t->m, o, d, bh.t, &k)) continue;
         if (k.t < bh.t) { bh = k; best = i; }
@@ -148,7 +148,7 @@ int arc_scene_ray(const arc_scene *s, arc_v3 o, arc_v3 d, float max_t, arc_hit *
 /* ---- using it ---- */
 void arc_scene_draw(const arc_scene *s) {
     for (int i = 0; s && i < s->n; i++) {
-        sc_item *t = sc_ready(s, i);
+        sc_item *t = sc_ready(s, i); if (arc__scene_edit_hides(s, t->it.id)) continue;
         if (t->mesh.id) arc_draw_mesh(t->mesh, t->m, t->it.tint);
         else if (t->type == SC_LIGHT && t->power > 0) {
             int fl = t->shadow ? ARC_LIGHT_SHADOW : 0;

@@ -9,8 +9,8 @@
 #define UI_MAX_WIDGETS 512
 #define UI_MAX_PANELS  32
 
-enum { UC_RECT, UC_LINES, UC_TEXT, UC_NINE, UC_RICH, UC_CLIP };   /* UC_CLIP: w, h > 0 clips what follows to x, y, w, h; 0 ends it */
-typedef struct { uint8_t kind; float x, y, w, h; uint32_t color; int text; } ui_cmd;   /* text: w = scale (0 = the theme's); UC_NINE: text = skin part */
+enum { UC_RECT, UC_LINES, UC_TEXT, UC_NINE, UC_RICH, UC_CLIP, UC_IMAGE, UC_LINE };   /* UC_CLIP: w, h > 0 clips what follows to x, y, w, h; 0 ends it */
+typedef struct { uint8_t kind; float x, y, w, h; uint32_t color; int text; } ui_cmd;   /* text: w = scale (0 = the theme's); UC_NINE: text = skin part; 0.10.90 UC_IMAGE: a texture; UC_LINE: from x, y to w, h, text / 16 thick */
 typedef struct { arc_texture t; float src, dst; } ui_skin;
 typedef struct { char label[64]; const char *kind; float x, y, w, h; float value; bool focused, clipped; char text[64]; } ui_widget_info;
 typedef struct { uint32_t id; float dx, dy; bool used; } ui_panel_rec;
@@ -25,7 +25,7 @@ typedef struct { char text[192]; float seconds, age; uint32_t rgb; } ui_caption;
 
 static struct {
     arc_ui_theme th; bool th_set;
-    arc_font font; float font_scale;
+    arc_font font, rfont; float font_scale;   /* rfont: drawn with this one instead (the scene editor: set each tick) */
     ui_cmd cmds[UI_MAX_CMDS]; int ncmd;
     char text[UI_TEXT_POOL]; int ntext;
     /* this tick's layout */
@@ -181,7 +181,7 @@ void arc__ui_tick_begin(void) {
         memcpy(U.prev_cmds, U.cmds, sizeof(ui_cmd) * (size_t)U.ncmd); U.nprev = U.ncmd;
         memcpy(U.prev_text, U.text, (size_t)U.ntext);
     }
-    U.serial++; U.ticking = true;
+    U.serial++; U.ticking = true; U.rfont = (arc_font){ 0 };
     if (UL.ref_w > 0 && UL.ref_h > 0) {   /* 0.10.1 arc_ui_scale_auto: follows the window */
         float s = arc_minf((float)arc_width() / UL.ref_w, (float)arc_height() / UL.ref_h);
         s = arc_clampf(s, UL.smin, UL.smax);
@@ -218,7 +218,7 @@ uint64_t arc__ui_test_cmd_hash(void) {          /* self-test: what the UI will d
         const ui_cmd *c = &U.cmds[i]; float f[4] = { c->x, c->y, c->w, c->h };
         const uint8_t *b = (const uint8_t *)f; for (size_t k = 0; k < sizeof f; k++) { h ^= b[k]; h *= 1099511628211ull; }
         h ^= c->kind; h *= 1099511628211ull; h ^= c->color; h *= 1099511628211ull;
-        if (c->text >= 0 && c->kind != UC_NINE) for (const char *t = U.text + c->text; *t; t++) { h ^= (uint8_t)*t; h *= 1099511628211ull; }
+        if (c->text >= 0 && c->kind != UC_NINE && c->kind != UC_IMAGE && c->kind != UC_LINE) for (const char *t = U.text + c->text; *t; t++) { h ^= (uint8_t)*t; h *= 1099511628211ull; }
     }
     return h ^ (uint64_t)U.ncmd;
 }
@@ -236,9 +236,12 @@ void arc__ui_render(void) {
         else if (c->kind == UC_RECT) arc_draw_rect(x, y, c->w, c->h, c->color);
         else if (c->kind == UC_LINES) arc_draw_rect_lines(x, y, c->w, c->h, c->color);
         else if (c->kind == UC_NINE) { const ui_skin *s = &U.skin[c->text]; arc_draw_nine(s->t, x, y, c->w, c->h, s->src, s->dst * ds(), c->color); }
+        else if (c->kind == UC_IMAGE) { arc_texture t = { (uint32_t)c->text }; if (arc__textures[t.id].used) arc_draw_texture_ex(t, 0, 0, (float)arc__textures[t.id].w, (float)arc__textures[t.id].h, x, y, c->w, c->h, 0, 0, 0, c->color); }
+        else if (c->kind == UC_LINE) arc_draw_line2d(x, y, c->w - ox, c->h - oy, (float)c->text / 16.0f, c->color);
         else if (c->text >= 0 && c->kind == UC_RICH) arc_rich_draw(U.font, x, y, c->w > 0 ? c->w : base_scale(), c->color, 0, U.text + c->text);
         else if (c->text >= 0) {
-            if (U.font.id) arc_font_draw_ex(U.font, x, y, c->w > 0 ? c->w : U.font_scale * uis(), 0, c->color, U.text + c->text);
+            arc_font f = U.rfont.id ? U.rfont : U.font;
+            if (f.id) arc_font_draw_ex(f, x, y, c->w > 0 ? c->w : U.font_scale * uis(), 0, c->color, U.text + c->text);
             else arc_draw_text(x, y, c->w > 0 ? c->w : th()->scale * ds(), c->color, U.text + c->text);
         }
     }
@@ -364,8 +367,7 @@ void arc_ui_end(void) {
     }
 }
 /* 0.10.17 (MOLTEN BREACH) a panel with a height limit: clipped, scrolled by drag and wheel */
-void arc_ui_begin_scroll(const char *title, float x, float y, float w, float max_h, float *scroll) {
-    arc_ui_begin(title, x, y, w);
+static void ui_scroll_from(float max_h, float *scroll) {   /* the panel just begun scrolls from here on */
     float *sp = scroll ? scroll : U.pslot >= 0 ? &US.sv.own[U.pslot] : NULL;
     if (max_h <= 0 || !sp) return;
     float p = pad(), maxpx = max_h * ds(), top = U.cy - p, bot = U.py + maxpx;
@@ -396,6 +398,7 @@ void arc_ui_begin_scroll(const char *title, float x, float y, float w, float max
     US.on = true; US.scroll = sp; US.vis_top = top; US.vis_bot = bot; US.max_px = maxpx;
     rec(UC_CLIP, U.px, top, U.pw, bot - top, 0, NULL);
 }
+void arc_ui_begin_scroll(const char *title, float x, float y, float w, float max_h, float *scroll) { arc_ui_begin(title, x, y, w); ui_scroll_from(max_h, scroll); }
 float arc_ui_content_height(void) { return US.sv.content_h; }
 void arc_ui_columns(int n) {
     if (U.col) { U.cy = U.col_y0 + U.col_maxh + th()->spacing * ds(); U.col = 0; }

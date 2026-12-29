@@ -1066,6 +1066,7 @@ bool arc__scene_edit_tick(void);                /* true = the game's tick is hel
 void arc__scene_edit_draw_begin(void); void arc__scene_edit_draw_end(void);
 void arc__scene_edit_draw(const arc_scene *s);
 void arc__scene_edit_render(void);
+bool arc__scene_edit_hides(const arc_scene *s, int id);
 size_t arc__scene_edit_state(arc_writer *w); bool arc__scene_edit_state_read(arc_reader *r, bool commit);
 bool arc__scene_edit_begun(void);
 int  arc__scene_edit_models(void);

@@ -135,7 +135,7 @@ static void ed_line_at(const char *line, int x, int y, char *out, size_t cap) {
 }
 static const char *ed_field_default(const arc_editor_field *f, char *buf, size_t n) {
     if (f->def) return f->def;
-    if (f->type == ARC_FIELD_TEXT) return NULL;
+    if (f->type == ARC_FIELD_TEXT || f->type == ARC_FIELD_COLOR) return NULL;
     if (f->type == ARC_FIELD_CHOICE) { const char *c = f->choices ? f->choices : ""; size_t k = strcspn(c, "|"); if (k >= n) k = n - 1; memcpy(buf, c, k); buf[k] = 0; return buf; }
     if (f->type == ARC_FIELD_INT || f->type == ARC_FIELD_NUM) { snprintf(buf, n, "%g", (double)f->min); return buf; }
     return "0";
@@ -870,7 +870,7 @@ bool arc__editor_tick(void) {
                 if (b->part != 1) ed_row_step(E.s.tab, b->index, b->part == 0 ? -1 : 1, shift, ed_new_group());
                 else if (rp && f->optional) ed_row_set(E.s.tab, b->index, NULL, ed_new_group());
                 else if (rp) ed_row_step(E.s.tab, b->index, -1, shift, ed_new_group());
-                else if (f->type == ARC_FIELD_TEXT || f->type == ARC_FIELD_INT || f->type == ARC_FIELD_NUM) ed_edit_begin(E.s.tab, b->index);
+                else if (f->type == ARC_FIELD_TEXT || f->type == ARC_FIELD_COLOR || f->type == ARC_FIELD_INT || f->type == ARC_FIELD_NUM) ed_edit_begin(E.s.tab, b->index);
                 else ed_row_step(E.s.tab, b->index, 1, shift, ed_new_group());
                 break;
             }
