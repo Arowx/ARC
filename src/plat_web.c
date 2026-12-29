@@ -361,12 +361,47 @@ static bool web_save_remove(const char *key) {
 }
 static void web_present(void) {}
 static void web_shutdown(void) {}
+/* ---- 0.10.86 the microphone: getUserMedia, in an audio context of its own (Firefox mixes no rates in one). Asked for when the game opens it ---- */
+#if defined(ARC_NO_MIC)
+#define web_mic NULL
+#else
+EMSCRIPTEN_KEEPALIVE void arc_web_mic(float *x, int frames, int rate) { arc__mic_push(x, frames, rate); }
+EM_JS(int, web_mic_js, (int want), {   /* numbers: arc_mic_state */
+    var m = Module.arcMic;
+    if (want >= 0 && m) {
+        m.gone = true; if (m.stream) m.stream.getTracks().forEach(function(t) { t.stop(); });
+        if (m.node) { m.node.onaudioprocess = null; m.node.disconnect(); } if (m.ctx) m.ctx.close(); if (m.ptr) Module['_free'](m.ptr);
+        Module.arcMic = m = null;
+    }
+    if (want == 1) {
+        var AC = window.AudioContext || window.webkitAudioContext, md = navigator.mediaDevices;
+        if (!AC || !md || !md.getUserMedia) return 5;   /* an old browser, or a page that is neither https nor localhost */
+        m = Module.arcMic = { state: 1 };
+        try { m.ctx = new AC(); m.ctx.resume(); } catch (e) { return m.state = 5; }
+        (function(m) {
+            md.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).then(function(s) {
+                if (m.gone) { s.getTracks().forEach(function(t) { t.stop(); }); return; }
+                m.stream = s; m.ptr = Module['_malloc'](1024 * 4); m.src = m.ctx.createMediaStreamSource(s); m.node = m.ctx.createScriptProcessor(1024, 1, 1);
+                m.node.onaudioprocess = function(e) { HEAPF32.set(e.inputBuffer.getChannelData(0), m.ptr >> 2); Module['_arc_web_mic'](m.ptr, 1024, m.ctx.sampleRate); };
+                m.src.connect(m.node); m.node.connect(m.ctx.destination); m.state = 2;
+                s.getTracks().forEach(function(t) { t.onended = function() { m.state = 4; }; });
+            }, function(e) {
+                m.state = e && (e.name == 'NotAllowedError' || e.name == 'SecurityError' || e.name == 'NotReadableError') ? 3 : e && (e.name == 'NotSupportedError' || e.name == 'TypeError') ? 5 : 4;
+                console.log('ARC log the microphone does not open: ' + (e && e.name) + (window.top !== window ? ' (this page is in a frame: the page around it must allow the microphone)' : ""));
+            });
+        })(m);
+    }
+    if (m && m.state == 2 && m.ctx.state == 'suspended') m.ctx.resume();
+    return m ? m.state : 0;
+});
+static int web_mic(int want) { return web_mic_js(want); }
+#endif
 static double web_time(void) { return emscripten_get_now() / 1000.0; }
 static void web_sleep(double s) { (void)s; }
 static const arc__platform plat_web = { "web", web_init, web_poll, web_present, web_shutdown, web_time, web_sleep,
                                         NULL, web_toggle_fullscreen, web_fullscreen, web_save, web_load, web_save_remove,
                                         web_mouse_capture, web_mouse_captured, NULL,   /* no threads: the loader slices on the main thread */
-                                        web_key_label, web_mouse_raw, NULL, NULL, NULL, NULL, NULL, web_pad_rumble, web_open_url };
+                                        web_key_label, web_mouse_raw, NULL, NULL, NULL, NULL, NULL, web_pad_rumble, web_open_url, web_mic };
 
 static void web_frame(void) {
     if (!arc__frame()) { arc__shutdown(); emscripten_cancel_main_loop(); }

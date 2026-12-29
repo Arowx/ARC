@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.85"
-#define ARC_VERSION_NUM 1085  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.86"
+#define ARC_VERSION_NUM 1086  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -149,6 +149,7 @@ extern "C" {
 #define ARC_HAS_CUTAWAY_CAP    1027  /* arc_set_cutaway_cap, frame.cutaway */
 #define ARC_HAS_GAME_LAYOUT    1027  /* tools: arc_game.json (arc_brief, arc_report, arc_mcp); ARC_VARS_MAX 1024 */
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
+#define ARC_HAS_MIC            1086  /* arc_mic_*: the player's microphone; arc_speech_*: speech packed small and back */
 #define ARC_HAS_FAUNA_CREEP    1085  /* arc_fauna_scare with a negative radius: times what each kind allows */
 #define ARC_HAS_ANIMAL_MODELS  1084  /* arc_animal_models, arc_animal_model, arc_draw_animal: your own animal models, moved by ARC */
 #define ARC_HAS_FAUNA          1083  /* arc_fauna_*, arc_animal_make: herds, flocks and shoals */
@@ -2330,6 +2331,26 @@ ARC_API float     arc_stream_queued(arc_stream s);                     /* second
 ARC_API void      arc_stream_set_volume(arc_stream s, float volume);
 ARC_API void      arc_stream_clear(arc_stream s);                      /* drop what is queued (stop at once) */
 ARC_API void      arc_stream_destroy(arc_stream s);
+/* The player's microphone (0.10.86), on Windows, Linux and the web: mono, 48,000 samples a second. Open it from a key or a click (a browser asks the
+   player then: ARC_MIC_ASKING until they answer), and only when they want it: systems show that a microphone is on. Never opened while a recording
+   plays back; headless runs have none, unless `--voice-mic tone:440` or `--voice-mic FILE.wav` stands in for it. What it hears is not part of the
+   simulation: keep it out of the game's state. On a web page the browser takes out echo and noise; elsewhere use headphones or push to talk. */
+typedef enum { ARC_MIC_OFF = 0, ARC_MIC_ASKING, ARC_MIC_READY, ARC_MIC_DENIED, ARC_MIC_NONE, ARC_MIC_UNSUPPORTED } arc_mic_state;   /* DENIED: refused by the player, the system or the page around the game; NONE: no microphone */
+ARC_API bool          arc_mic_open(void);                          /* false: not now, see arc_mic_status */
+ARC_API void          arc_mic_close(void);                         /* lets go of the device */
+ARC_API arc_mic_state arc_mic_status(void);
+ARC_API float         arc_mic_level(void);                         /* 0..1, for a meter: speech is about 0.5 to 0.9 */
+ARC_API int           arc_mic_read(int16_t *pcm, int max);         /* what it heard since the last read (at most the last second); returns samples */
+/* Speech packed small (0.10.86): 20 ms (960 samples, mono, 48 kHz) at a time into kbps * 2.5 bytes, always as many: 32 kbit/s is 80 bytes, clear speech;
+   16 is still easy to follow. The frames are Opus (CELT, up to 12 kHz). One arc_speech for each talker and each direction; frames go in order, a lost
+   one as NULL: the voice goes on for a moment, then fades. arc_speech_reset at the start of a new sentence, on both sides. */
+typedef struct { uint32_t id; } arc_speech;
+#define ARC_SPEECH_FRAME 960
+ARC_API arc_speech arc_speech_create(int kbps);                    /* 12..128; 64 at once */
+ARC_API int        arc_speech_encode(arc_speech s, const int16_t *pcm, uint8_t *out, int cap);    /* ARC_SPEECH_FRAME samples; returns bytes, 0: cap too small */
+ARC_API bool       arc_speech_decode(arc_speech s, const uint8_t *data, int bytes, int16_t *pcm); /* writes ARC_SPEECH_FRAME samples; false: filled in */
+ARC_API void       arc_speech_reset(arc_speech s);
+ARC_API void       arc_speech_destroy(arc_speech s);
 /* Volume groups ("buses") for a sound-settings menu: every sound plays on one. Sounds default to SFX (set once with
    arc_sound_set_bus, or per play with arc_play_bus); music is on MUSIC; streams default to MUSIC. Bus volumes
    multiply in the mixer at once, even for voices already playing. arc_ui_sound_settings() draws the sliders;

@@ -2,6 +2,16 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.86 — 29 Dec 2026: the microphone and speech (voice chat, part 1 of 2)
+
+- **`arc_mic_*`**: the player's microphone on Windows (waveIn), Linux (ALSA) and the web (getUserMedia, with the browser's echo and noise removal), as mono
+  48 kHz sound with a level for a meter. Off until the game opens it; says when it was refused, is missing or can't be had. No new libraries.
+- **`arc_speech_*`**: speech packed into 32 kbit/s or whatever you choose from 12 to 128, 20 ms at a time, with ARC's own encoder. The frames are standard Opus
+  (CELT); packets are always the same size. A lost packet is filled in from the voice before it.
+- `--voice-mic tone:440` or `--voice-mic FILE.wav`: a pretend microphone for tests, headless too. `mic` in dumps.
+- Sample `mic`: hold SPACE, talk, let go and hear yourself as others would, with the size and the losses you choose.
+- Next (#87): sending it between players of an online match.
+
 ## 0.10.85 — 28 Dec 2026: the outdoors template, Snapshot Isle
 
 - **`--template outdoors`** (`build.bat outdoors` to try it): an island to explore on foot and by boat, photographing all ten kinds of animal. Animals notice

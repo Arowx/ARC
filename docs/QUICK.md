@@ -51,7 +51,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Text: built-in font, baked fonts, rich text](api/graphics-text.md) - 36 names
 - [Render targets, screenshots and frame timing](api/graphics-targets.md) - 27 names
 - [Scene speed-ups: cells, portals, LOD, static batches](api/graphics-scene.md) - 38 names
-- [Audio: synth effects, sound files, streamed music, 32-voice mixer](api/audio.md) - 76 names
+- [Audio: synth effects, sound files, streamed music, 32-voice mixer](api/audio.md) - 89 names
 - [Turns and grids (time-unit scheduler, tile grid, line of sight, paths)](api/turns-and-grids.md) - 39 names
 - [UI: immediate-mode widgets (menus, settings, debug panels)](api/ui.md) - 46 names
 - [UX: easing, screen transitions, captions, colour blindness, localisation](api/ux.md) - 42 names
@@ -804,6 +804,19 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_stream_set_volume`
 - `arc_stream_clear` - drop what is queued (stop at once)
 - `arc_stream_destroy`
+- `arc_mic_state` _(type)_ - DENIED: refused by the player, the system or the page around the game; NONE: no microphone
+- `arc_mic_open` - false: not now, see arc_mic_status
+- `arc_mic_close` - lets go of the device
+- `arc_mic_status`
+- `arc_mic_level` - 0..1, for a meter: speech is about 0.5 to 0.9
+- `arc_mic_read` - what it heard since the last read (at most the last second); returns samples
+- `arc_speech` _(type)_ - Speech packed small (0.10.86): 20 ms (960 samples, mono, 48 kHz) at a time into kbps * 2.…
+- `ARC_SPEECH_FRAME` _(macro)_
+- `arc_speech_create` - 12..128; 64 at once
+- `arc_speech_encode` - ARC_SPEECH_FRAME samples; returns bytes, 0: cap too small
+- `arc_speech_decode` - writes ARC_SPEECH_FRAME samples; false: filled in
+- `arc_speech_reset`
+- `arc_speech_destroy`
 - `arc_bus` _(type)_ - Volume groups ("buses") for a sound-settings menu: every sound plays on one.
 - `arc_set_bus_volume` - 0..1 (up to 2)
 - `arc_bus_volume`

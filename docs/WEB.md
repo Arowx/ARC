@@ -187,6 +187,7 @@ use. `tools/web_lean.py` reads the game's sources and `assets/`, says what it le
 | `net`: networking, rollback | `ARC_NO_NET` | the code calls `arc_net_*` | 33 |
 | `editor`: the level editor (`arc_level` stays) | `ARC_NO_EDITOR` | the code calls `arc_editor_*` | 22 |
 | `opus`, `mp3`: that sound format | `ARC_NO_OPUS`, `ARC_NO_MP3` | a file or a name in the code ends so, or sounds come from memory | 23, 11 |
+| `mic`: the microphone and the speech codec | `ARC_NO_MIC` | the code calls `arc_mic_*` or `arc_speech_*` | not measured |
 | all | `ARC_LEAN` | | 158 of 295 |
 
 (Each measured alone on a game that only draws, `.wasm`.) `.wasm` + `.js`, in KB as Brotli sends them:

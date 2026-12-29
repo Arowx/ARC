@@ -4,6 +4,7 @@
  *   ARC_NO_NET     networking and rollback (arc_net_*)
  *   ARC_NO_EDITOR  the level editor (arc_editor_*); arc_level stays
  *   ARC_NO_OPUS, ARC_NO_MP3   that sound format
+ *   ARC_NO_MIC     the microphone and the speech codec (arc_mic_*, arc_speech_*)
  *   ARC_LEAN       all of them. tools/web_lean.py picks the ones a game can do without (build.sh / build.bat web-lean).
  * The module isn't compiled at all; the stand-ins here answer the engine's own calls. A game that calls a part it left out doesn't link: the linker
  * names the function. */
@@ -58,6 +59,11 @@ int  arc__rb_fps_line(char *out, size_t n) { if (n) out[0] = 0; return 0; }
 void arc__rb_startup(void) {}
 int  arc__rb_sound_gate(uint32_t snd, arc_voice *prev) { (void)snd; (void)prev; return -1; }
 void arc__rb_sound_voice(arc_voice v) { (void)v; }
+#endif
+#if defined(ARC_NO_MIC)
+void arc__mic_tick(float dt) { (void)dt; }
+void arc__mic_dump(arc_json *j) { (void)j; }
+void arc__mic_shutdown(void) {}
 #endif
 #if defined(ARC_NO_OPUS)
 size_t  arc__opus_state_size(void) { return 16; }

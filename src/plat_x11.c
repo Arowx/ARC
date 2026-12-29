@@ -474,8 +474,40 @@ static bool x_open_url(const char *url) {
     if (failed) { printf("ARC warn arc_open_url: xdg-open is not installed\n"); fflush(stdout); }
     return !failed;
 }
+/* ---- 0.10.86 the microphone: ALSA again, recording, on its own thread ---- */
+#if defined(ARC_NO_MIC)
+#define x_mic NULL
+#else
+static struct { pthread_t thread; bool on; volatile int run, state; } MI;
+static void *mic_thread(void *arg) {
+    enum { N = 480 }; int16_t buf[N]; float x[N]; snd_pcm_t *pcm = NULL; (void)arg;
+    void *lib = dlopen("libasound.so.2", RTLD_NOW);
+    int (*open_)(snd_pcm_t **, const char *, int, int) = lib ? (int (*)(snd_pcm_t **, const char *, int, int))dlsym(lib, "snd_pcm_open") : NULL;
+    int (*set)(snd_pcm_t *, int, int, unsigned, unsigned, int, unsigned) = lib ? (int (*)(snd_pcm_t *, int, int, unsigned, unsigned, int, unsigned))dlsym(lib, "snd_pcm_set_params") : NULL;
+    long (*readi)(snd_pcm_t *, void *, unsigned long) = lib ? (long (*)(snd_pcm_t *, void *, unsigned long))dlsym(lib, "snd_pcm_readi") : NULL;
+    int (*start)(snd_pcm_t *) = lib ? (int (*)(snd_pcm_t *))dlsym(lib, "snd_pcm_start") : NULL, (*close_)(snd_pcm_t *) = lib ? (int (*)(snd_pcm_t *))dlsym(lib, "snd_pcm_close") : NULL;
+    int (*wait)(snd_pcm_t *, int) = lib ? (int (*)(snd_pcm_t *, int))dlsym(lib, "snd_pcm_wait") : NULL, (*recover)(snd_pcm_t *, int, int) = lib ? (int (*)(snd_pcm_t *, int, int))dlsym(lib, "snd_pcm_recover") : NULL;
+    int r = open_ && set && readi && start && close_ && wait && recover ? open_(&pcm, "default", 1, 0) : -ENOENT;   /* 1: SND_PCM_STREAM_CAPTURE */
+    if (r >= 0 && set(pcm, 2, 3, 1, 48000, 1, 60000) < 0) { close_(pcm); r = -ENODEV; }
+    if (r < 0) { bool shut = r == -EBUSY || r == -EACCES || r == -EPERM; printf("ARC log %s\n", shut ? "the microphone does not open: another program holds it, or this user may not use it" : "no microphone found"); MI.state = shut ? ARC_MIC_DENIED : ARC_MIC_NONE; return NULL; }
+    start(pcm); MI.state = ARC_MIC_READY;
+    for (int bad = 0; MI.run; ) {
+        int w = wait(pcm, 100); if (!w) continue;
+        long n = w < 0 ? w : readi(pcm, buf, N);
+        if (n < 0) { if (++bad > 20 || recover(pcm, (int)n, 1) < 0) { MI.state = ARC_MIC_NONE; break; } start(pcm); continue; }   /* pulled out */
+        bad = 0; for (long k = 0; k < n; k++) x[k] = (float)buf[k] / 32768.0f;
+        arc__mic_push(x, (int)n, 48000);
+    }
+    close_(pcm); return NULL;
+}
+static int x_mic(int want) {
+    if (want >= 0 && MI.on) { MI.run = 0; pthread_join(MI.thread, NULL); MI.on = false; MI.state = ARC_MIC_OFF; }
+    if (want == 1) { MI.run = 1; MI.state = ARC_MIC_ASKING; MI.on = pthread_create(&MI.thread, NULL, mic_thread, NULL) == 0; if (!MI.on) MI.state = ARC_MIC_NONE; }
+    return MI.state;
+}
+#endif
 static const arc__platform plat_x11 = { "x11", x_init, x_poll, x_present, x_shutdown, x_time, x_sleep,
                                         x_set_icon, x_toggle_fullscreen, x_fullscreen, NULL, NULL, NULL, x_mouse_capture, x_mouse_captured, &x_threads, x_key_label, NULL,
-                                        x_set_size, x_display_modes, x_display_current, x_fullscreen_mode, x_set_vsync, x_pad_rumble, x_open_url };   /* (pointer warping: not raw) */
+                                        x_set_size, x_display_modes, x_display_current, x_fullscreen_mode, x_set_vsync, x_pad_rumble, x_open_url, x_mic };   /* (pointer warping: not raw) */
 
 int main(int argc, char **argv) { return arc__run(argc, argv, &plat_x11); }

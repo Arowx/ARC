@@ -21,9 +21,10 @@ with tempfile.TemporaryDirectory() as t:
     check(kept('arc_net_command("x");') == 'net', 'arc_net_'); check(kept('arc_editor_open(1);') == 'editor', 'arc_editor_'); check(kept('arc_timeline_show(true);') == 'agent', 'arc_timeline_')
     check(kept('', [('sfx/a.MP3', b'')]) == 'mp3', 'an .mp3 file'); check(kept('', [('m.arcpak', b'ARCPAK..music/tune.opus..')]) == 'opus', 'a name in a pack')
     check(kept('snprintf(p, n, "sfx/%d.mp3", i); // x') == 'mp3', 'a name in the code'); check(kept('arc_sound_from_memory(d, n);') == 'mp3 opus', 'sounds from memory')
+    check(kept('arc_mic_open(); arc_speech_create(32);') == 'mic opus', 'the speech codec is Opus')
     check(kept('const char *u = "https://a.b/c.opus";') == 'opus', 'a string with // in it')
 r = subprocess.run([sys.executable, os.path.join(ARC, 'tools', 'web_lean.py'), os.path.join(ARC, 'samples', 'hello', 'hello.c'), '--keep', 'net,opus'], capture_output=True, text=True)
-check(r.stdout.split() == ['-DARC_NO_AGENT', '-DARC_NO_SOFT', '-DARC_NO_EDITOR', '-DARC_NO_MP3'] and 'kept net (asked for)' in r.stderr, '--keep: ' + r.stdout + r.stderr)
+check(r.stdout.split() == ['-DARC_NO_AGENT', '-DARC_NO_SOFT', '-DARC_NO_EDITOR', '-DARC_NO_MP3', '-DARC_NO_MIC'] and 'kept net (asked for)' in r.stderr, '--keep: ' + r.stdout + r.stderr)
 check(subprocess.run([sys.executable, os.path.join(ARC, 'tools', 'web_lean.py'), '.', '--keep', 'sound'], capture_output=True).returncode != 0, 'an unknown part is refused')
 if len(sys.argv) > 1:
     r = subprocess.run([sys.argv[1], '--headless', '--frames', '5', '--cmd', 'set nope 1; get nope; dump; vars; editor on; quit'], capture_output=True, text=True, timeout=60); o = r.stdout

@@ -24,8 +24,9 @@
 #define ARC_NO_EDITOR
 #define ARC_NO_OPUS
 #define ARC_NO_MP3
+#define ARC_NO_MIC
 #endif
-#if defined(ARC_NO_AGENT) || defined(ARC_NO_SOFT) || defined(ARC_NO_NET) || defined(ARC_NO_EDITOR) || defined(ARC_NO_OPUS) || defined(ARC_NO_MP3)
+#if defined(ARC_NO_AGENT) || defined(ARC_NO_SOFT) || defined(ARC_NO_NET) || defined(ARC_NO_EDITOR) || defined(ARC_NO_OPUS) || defined(ARC_NO_MP3) || defined(ARC_NO_MIC)
 #define ARC__LEFT_OUT
 #if defined(__GNUC__)
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -84,8 +85,16 @@ static void mp3_init_tables(void) {}
 #endif
 #if !defined(ARC_NO_OPUS)
 #include "arc_opus.c"     /* 0.10.24 */
+#if !defined(ARC_NO_MIC)
+#include "arc_speech.c"   /* 0.10.86 */
+#else
+static void sp_put_bit(op_ec *e, int val, unsigned logp) { (void)e; (void)val; (void)logp; }
+#endif
 #endif
 #include "arc_audio.c"
+#if !defined(ARC_NO_MIC)
+#include "arc_mic.c"      /* 0.10.86 */
+#endif
 #include "arc_load.c"
 #include "arc_webload.c"
 #include "arc_turns.c"

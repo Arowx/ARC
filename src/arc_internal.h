@@ -960,7 +960,11 @@ typedef struct {
     void (*set_vsync)(bool on);   /* 0.10.29 */
     void (*pad_rumble)(int pad, float low, float high);   /* 0.10.55: both motors from now on, 0..1; asked again within half a second while it goes on */
     bool (*open_url)(const char *url);   /* 0.10.73: a checked http(s) or mailto address, to the player's browser */
+    int (*mic)(int want);   /* 0.10.86: 1 open the microphone, 0 let go of it, -1 how is it: an arc_mic_state. What it hears goes to arc__mic_push */
 } arc__platform;
+void arc__mic_push(const float *mono, int frames, int rate);   /* from any one thread */
+void arc__mic_tick(float dt); void arc__mic_dump(arc_json *j); void arc__mic_shutdown(void); void arc__mic_test_open(void);
+int  arc__plat_mic(int want);
 /* 0.10.26 physical keys: on Windows and Linux, letters, digits and punctuation from the key's position (a PC set-1
    scan code, the same numbers as Linux evdev key codes for this block of the keyboard) instead of the layout */
 extern bool arc__fs_want;                       /* 0.10.49: Alt+Enter or F11 went down: arc__frame switches full screen */
