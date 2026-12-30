@@ -2,6 +2,10 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## After 0.11.0 (no new version)
+
+- `build test` failed once you had changed the hill of the `scene` sample in the editor: the test now plays a scene of its own (`--scene-name check`).
+
 ## 0.11.0 — 30 Dec 2026: ARC games on Android, part 2: at home on a phone
 
 - **Gamepads** by Bluetooth or USB, **rumble** (the pad's, or the phone's own with the on-screen pad), the **microphone** and voice (the phone asks the player), online play that takes its place again

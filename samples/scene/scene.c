@@ -26,7 +26,9 @@ static arc_v3 ball_where(void *user) { (void)user; return ball_pos(); }
 static void ball_put(arc_v3 p, void *user) { (void)user; arc_physics_set_pos(world, ball, p, (arc_quat){ 0, 0, 0, 1 }); arc_physics_set_vel(world, ball, arc_v3_make(0, 0, 0), arc_v3_make(0, 0, 0)); was = look_at = look_was = p; push_t = 0; }
 
 static void init(void) {
-    static const char *const AT[3] = { "assets/scenes/hill.arcscene", "samples/scene/assets/scenes/hill.arcscene", "../samples/scene/assets/scenes/hill.arcscene" };   /* its own folder, ARC's, ARC's build folder */
+    static const char *const DIR[3] = { "assets", "samples/scene/assets", "../samples/scene/assets" };   /* its own folder, ARC's, ARC's build folder */
+    const char *name = arc_arg_value("scene-name");   /* another scene there than hill: tests/scene_check.md plays `check`, so that hill is yours to change */
+    static char AT[3][160]; for (int i = 0; i < 3; i++) snprintf(AT[i], sizeof AT[i], "%s/scenes/%s.arcscene", DIR[i], name ? name : "hill");
     const char *path = AT[0]; for (int i = 0; i < 3 && !scene; i++) if (arc_file_exists(AT[i])) { path = AT[i]; scene = arc_scene_load(path); if (!scene) printf("ARC error %s\n", arc_scene_error()); }
     if (!scene) scene = arc_scene_new();
     land = arc_land_create(&(arc_land_desc){ .kind = ARC_LAND_HILLS, .seed = 3, .size = 160, .samples = 65, .height = 9, .flat = { { 0, 9, 1 } }, .flat_count = 1 });
