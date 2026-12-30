@@ -65,6 +65,8 @@ bool arc__touch_pad_finger(long long id, int phase, float x, float y) {   /* fro
     if (phase == 2) TP.f[at].on = false;
     tp_feed(); return true;
 }
+void arc__touch_pad_yield(void) { if (TP.fed) { TP.shown = false; tp_let_go(); } }   /* 0.11.0 a real gamepad has come: slot 0 is its */
+bool arc__touch_pad_feeding(void) { return TP.fed; }
 void arc__touch_pad_frame(void) {   /* once a frame, before the ticks */
     bool on = tp_wanted(); if (on != TP.shown) { TP.shown = on; if (!on) tp_let_go(); }
     if (on && !TP.keys && !TP.fed) tp_feed();

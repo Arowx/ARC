@@ -129,6 +129,14 @@ enum { ARC_ANCHOR_CENTER = 0, ARC_ANCHOR_LEFT = 1, ARC_ANCHOR_RIGHT = 2, ARC_ANC
 enum { ARC_LANDSCAPE = 0, ARC_PORTRAIT = 1 };
 ARC_API float arc_ui_scale_auto(float ref_w, float ref_h, float min_scale, float max_scale);    // returns the scale now
 ARC_API arc_rectf arc_safe_area(void);
+```
+
+0.11.0 On Android the phone's keyboard comes up by itself while an arc_ui_text field is edited; the safe area then ends above it, and a panel whose
+   field would be covered moves up. A game with text input of its own (arc_text_input) asks for the keyboard with this, and puts it away again. No
+   effect elsewhere. --pretend-keyboard PIXELS tries it on a PC.
+
+```c
+ARC_API void arc_show_keyboard(bool on);
 ARC_API void arc_ui_begin_anchored(const char *title, int anchor, float offset_x, float offset_y, float w, float h);
 ARC_API int arc_orientation(void);
 ARC_API bool arc_ui_require_landscape(const char *text);

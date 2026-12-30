@@ -51,7 +51,20 @@ adb exec-out run-as arc.game.fps cat files/a.png > a.png
 
 `adb` is in Android Studio's SDK folder, `platform-tools`.
 
+## What the phone brings (0.11.0)
+
+- **Gamepads**, by Bluetooth or USB, are `arc_pad_*` as on a PC, up to four; the on-screen pad goes away while one is connected. A pad has slot 0 as soon as one of its buttons is used.
+- **Rumble**: `arc_pad_rumble(0, ...)` shakes the pad that is played with, and with the on-screen one the phone.
+- **The keyboard** comes up while an `arc_ui_text` field is edited, and the panel moves above it. Text of your own: `arc_show_keyboard(true)`, then `arc_text_input()` as on a PC. Letters, digits
+  and punctuation arrive; what is on no key (emoji, swiped words on some keyboards) does not.
+- **The camera's notch**: the picture covers the whole screen. `arc_safe_area()` is what is left of it, and above the keyboard while that is up; `arc_ui_begin_anchored` and the on-screen pad keep to it.
+- **Turning round**: a landscape game follows the phone both ways up. `"orientation": "any"` in arc_game.json: every way, and `arc_width()` / `arc_height()` change as when a window is resized.
+- **Online play** as on a PC. While another app is in front the game stands still, so after 15 seconds the others see the player leave; coming back, ARC takes the place in the room again by itself.
+- **The microphone** (`arc_mic_open`, `arc_net_voice_open`): the phone asks the player the first time (`ARC_MIC_ASKING`, then `ARC_MIC_READY` or `ARC_MIC_DENIED`). The app asks for that right only
+  when its source uses one of the two calls (`"microphone": true` or `false` in arc_game.json decides otherwise).
+
+The sample `phone` has all of it on one screen: `build.bat android phone`. Try the first look on a PC: `--size 1600x720 --safe-area 80,0,0,0 --pretend-keyboard 380` and the command `touch_pad on`.
+
 ## Not there yet
 
-Real gamepads, the phone's keyboard for text fields, keeping clear of the camera notch, rumble, the microphone; phone-sized textures by default (`--astc` copies are used where a game has them, others are
-unpacked, which takes more memory); icons in every size, release signing, Google Play's format.
+Phone-sized textures by default (`--astc` copies are used where a game has them, others are unpacked, which takes more memory); settings for slower phones; icons in every size, release signing, Google Play's format.

@@ -2,6 +2,17 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.11.0 — 30 Dec 2026: ARC games on Android, part 2: at home on a phone
+
+- **Gamepads** by Bluetooth or USB, **rumble** (the pad's, or the phone's own with the on-screen pad), the **microphone** and voice (the phone asks the player), online play that takes its place again
+  after another app was in front.
+- **The phone's keyboard** comes up for `arc_ui_text` fields, and the panel moves above it. New: `arc_show_keyboard` for text input of your own, `--pretend-keyboard N` to try it on a PC.
+- **The camera's notch**: the picture goes to every edge and `arc_safe_area()` knows where the notch is; it follows when the phone is turned round.
+- Sample `phone`: all of it on one screen (`build.bat android phone`).
+- Fixed: touching one of ARC's UI panels made the on-screen gamepad go away for good. And what the UI kit reads no longer adds buttons to it.
+- Tried on Android 11 in an emulator, with a made-up gamepad, and an online match with Linux. 0.10.96 has been played on a Pixel; this release not yet.
+- To come (part 3): icons, signing for Google Play, settings for slower phones, a touch template.
+
 ## 0.10.99 — 30 Dec 2026: ./build.sh fuzz
 
 - **`./build.sh fuzz [SECONDS]`** (Linux, clang) feeds every file reader, every network message and the relay with damaged input, under sanitizers, and keeps an input that fails. 20 targets,
