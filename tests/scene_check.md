@@ -6,6 +6,7 @@ Things placed by hand in the running game: samples/scene, driven with the mouse 
 
 ```arc-check
 game samples/scene/scene.c
+args --scene-name check
 do step 20
 expect game.coins == 4
 expect scene.items == 23
@@ -20,6 +21,7 @@ expect game.above > 2
 
 ```arc-check
 game samples/scene/scene.c
+args --scene-name check
 do step 5; tap F2; step 2; scene camera 5 24 6 0 -89.9; mouse 640 360; step 1
 expect scene.open == true
 expect scene.selected == 0
@@ -51,6 +53,7 @@ expect scene.item.z > 8.5
 
 ```arc-check
 game samples/scene/scene.c
+args --scene-name check
 # looking north from the south: x runs to the left
 do step 5; tap F2; step 2; scene camera 5 4.251 -4 0 0; scene select 5; mouse 560 360; step 1; press MOUSE_LEFT; step 1; mouse 500 330; step 1; mouse 440 330; step 1; release MOUSE_LEFT; step 2
 expect scene.item.x > 5.5
@@ -73,6 +76,7 @@ expect scene.item.fields.solid == "no"
 
 ```arc-check
 game samples/scene/scene.c
+args --scene-name check
 do step 5; tap F2; step 2; scene camera 5 24 -10 0 -89.9; scene place coin; mouse 640 360; step 2; click; step 2
 expect scene.items == 24
 expect scene.item.kind == "coin"
@@ -96,6 +100,7 @@ expect game.coins == 4
 
 ```arc-check
 game samples/scene/scene.c
+args --scene-name check
 do step 5; tap F2; step 2; ui_click hour; step 2; type 12; tap ENTER; step 2
 expect game.hour == 12
 do scene set scene hour 21; step 1
@@ -118,6 +123,7 @@ expect scene.item.x == 7.5
 
 ```arc-check
 game samples/scene/scene.c
+args --scene-name check
 do step 5; tap F2; step 2; scene camera 0 20 0 0 0; mouse 640 360; step 1; press MOUSE_RIGHT; step 1; press W; step 60; release W; release MOUSE_RIGHT; step 2
 expect scene.eye_z > 9
 expect scene.eye_z < 11
@@ -130,6 +136,7 @@ expect scene.items == 23
 
 ```arc-check
 game samples/scene/scene.c
+args --scene-name check
 do step 5; tap F2; step 2; ui_click Find; step 2; type rat; step 2
 expect frame.ui[*].label contains "crate"
 do tap ENTER; ui_click "Find in scene"; step 2; type tow; tap ENTER; step 2; ui_click tower; step 2
@@ -142,6 +149,7 @@ expect scene.item.fields.file == "assets/meshes/crate.arcm"
 
 ```arc-check
 game samples/scene/scene.c
+args --scene-name check
 # the barrel's picture, held and let go over the ground; then a click on it and two on the ground
 do step 5; tap F2; step 2; scene camera 5 24 -10 0 -89.9; mouse 42 180; step 1; press MOUSE_LEFT; step 1; mouse 300 300; step 1; mouse 606 365; step 1; release MOUSE_LEFT; step 2
 expect scene.items == 24
@@ -170,6 +178,7 @@ expect scene.open == false
 
 ```arc-check
 game samples/scene/scene.c
+args --scene-name check
 do step 5
 expect game.animals == 0
 do tap F2; step 2; scene place sheep; scene camera 14 24 4 0 -89.9; mouse 606 365; step 2; click; step 2
@@ -196,6 +205,7 @@ expect game.animals == 0
 
 ```arc-check
 game samples/scene/scene.c
+args --scene-name check
 do step 5; tap F2; step 2; scene camera 5 24 6 0 -89.9; mouse 606 365; step 2
 expect scene.hover == 5
 expect scene.selected == 0
@@ -221,6 +231,7 @@ expect scene.undo == 0
 
 ```arc-check
 game samples/scene/scene.c
+args --scene-name check
 # the green square moves over the ground plane; ESC puts it back; ALT and an arrow takes a copy
 do step 5; tap F2; step 2; scene set ramp z -30; scene camera 5 14 5.7 0 -89.9; scene select 5; step 1; mouse 610 330; step 1; press MOUSE_LEFT; step 1; mouse 560 280; step 1; mouse 540 260; step 1
 expect scene.tell contains " m"
@@ -243,6 +254,7 @@ expect scene.item.yaw == 90
 
 ```arc-check
 game samples/scene/scene.c
+args --scene-name check
 # the brush: many at once, with room between them; SHIFT wipes them, and only them; one step back for a stroke
 do step 5; tap F2; step 2; scene camera -20 40 -20 0 -89.9; scene place bush; scene brush 5 20; mouse 640 360; step 2; press MOUSE_LEFT; step 60; release MOUSE_LEFT; step 2
 expect scene.items > 30
@@ -263,6 +275,7 @@ expect scene.tilt == true
 
 ```arc-check
 game samples/scene/scene.c
+args --scene-name check
 # in the list, not in the scene: bring it out by hand, drop it, change your mind
 do step 5; tp -8 3; step 60; tap F2; step 2; ui_click ball; step 2
 expect scene.live.name == "ball"
