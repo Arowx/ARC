@@ -887,14 +887,17 @@ static arc_vertex *verts_from16(const uint8_t *d, int n, const float lo[3], cons
     }
     return v;
 }
-static bool mesh_parse_rest(const uint8_t *d, size_t n, arc__mesh_data *o, bool defer, size_t at, uint32_t tex_bytes, uint32_t mat_bytes);
+/* do len bytes at `at` lie inside the file? (written so that nothing wraps where size_t has 32 bits, as in web builds) */
+static bool mesh_has(size_t n, size_t at, uint64_t len) { return at <= n && len <= n - at; }
+static bool mesh_parse_rest(const uint8_t *d, size_t n, arc__mesh_data *o, bool defer, size_t at, uint32_t tex_bytes, uint32_t mat_bytes, bool part);
 /* 0.10.23 version 5: the geometry meshopt-encoded */
-static bool mesh_parse_v5(const uint8_t *d, size_t n, const char *name, arc__mesh_data *o, bool defer, uint32_t vc, uint32_t ic, uint32_t flags, uint32_t tex_bytes, uint32_t mat_bytes) {
+static bool mesh_parse_v5(const uint8_t *d, size_t n, const char *name, arc__mesh_data *o, bool defer, uint32_t vc, uint32_t ic, uint32_t flags, uint32_t tex_bytes, uint32_t mat_bytes, bool part) {
     uint32_t vb, sb, ib;
     if (n < 68) { snprintf(o->err, sizeof o->err, "truncated mesh %s", name); return false; }
     memcpy(&vb, d + 56, 4); memcpy(&sb, d + 60, 4); memcpy(&ib, d + 64, 4);
+    if (vb > n || sb > n || ib > n) { snprintf(o->err, sizeof o->err, "truncated mesh %s", name); return false; }
     size_t at = 68, pv = ((size_t)vb + 3) & ~(size_t)3, ps = ((size_t)sb + 3) & ~(size_t)3, pi = ((size_t)ib + 3) & ~(size_t)3;
-    if (at + pv + ps + pi + tex_bytes > n || ic % 3 || (!(flags & 1) && sb)) { snprintf(o->err, sizeof o->err, "truncated mesh %s", name); return false; }
+    if ((uint64_t)at + pv + ps + pi + tex_bytes > n || ic % 3 || (!(flags & 1) && sb)) { snprintf(o->err, sizeof o->err, "truncated mesh %s", name); return false; }
     uint8_t *raw = (uint8_t *)malloc((size_t)vc * 16);
     if (!raw || !arc__mo_vertices(raw, vc, 16, d + at, vb)) { free(raw); snprintf(o->err, sizeof o->err, "damaged mesh %s (vertices)", name); return false; }
     o->flags = flags; o->vc = (int)vc; o->ic = (int)ic;
@@ -913,11 +916,13 @@ static bool mesh_parse_v5(const uint8_t *d, size_t n, const char *name, arc__mes
         if (!ok) { snprintf(o->err, sizeof o->err, "damaged mesh %s (indices)", name); arc__mesh_data_free(o); return false; }
     }
     at += pi;
-    return mesh_parse_rest(d, n, o, defer, at, tex_bytes, mat_bytes);
+    return mesh_parse_rest(d, n, o, defer, at, tex_bytes, mat_bytes, part);
 }
 /* parse an .arcm / .axm into plain data (any thread: no handles, no logging; o->err says what was wrong) */
-bool arc__mesh_parse(const uint8_t *d, size_t n, const char *name, arc__mesh_data *o) { return arc__mesh_parse_ex(d, n, name, o, false); }
-bool arc__mesh_parse_ex(const uint8_t *d, size_t n, const char *name, arc__mesh_data *o, bool defer) {
+static bool mesh_parse_in(const uint8_t *d, size_t n, const char *name, arc__mesh_data *o, bool defer, bool part);
+bool arc__mesh_parse(const uint8_t *d, size_t n, const char *name, arc__mesh_data *o) { return mesh_parse_in(d, n, name, o, false, false); }
+bool arc__mesh_parse_ex(const uint8_t *d, size_t n, const char *name, arc__mesh_data *o, bool defer) { return mesh_parse_in(d, n, name, o, defer, false); }
+static bool mesh_parse_in(const uint8_t *d, size_t n, const char *name, arc__mesh_data *o, bool defer, bool part) {
     memset(o, 0, sizeof *o);
     if (d && n >= 32 && !memcmp(d, "AXM2", 4)) {
         uint32_t tris; memcpy(&tris, d + 4, 4);
@@ -937,9 +942,9 @@ bool arc__mesh_parse_ex(const uint8_t *d, size_t n, const char *name, arc__mesh_
     /* version 4 (0.7.1) is version 3 whose texture and material maps may be .arct (block-compressed) images */
     if (ver < 2 || ver > 5 || n < 32) { snprintf(o->err, sizeof o->err, "mesh %s has an unknown version %u (this ARC reads 1 to 5)", name, ver); return false; }
     uint32_t flags, tex_bytes, mat_bytes; memcpy(&flags, d + 16, 4); memcpy(&tex_bytes, d + 20, 4); memcpy(&mat_bytes, d + 24, 4);
-    if (ver == 5) return mesh_parse_v5(d, n, name, o, defer, vc, ic, flags, tex_bytes, mat_bytes);
+    if (ver == 5) return mesh_parse_v5(d, n, name, o, defer, vc, ic, flags, tex_bytes, mat_bytes, part);
     size_t at = ver >= 3 ? 56 : 32, vbytes = (size_t)vc * (ver >= 3 ? 16 : 36), sbytes = (flags & 1) ? (size_t)vc * 8 : 0, ibytes = (size_t)ic * ((flags & 4) ? 2 : 4);
-    size_t need = at + vbytes + sbytes + ((ibytes + 3) & ~(size_t)3) + tex_bytes;
+    uint64_t need = (uint64_t)at + vbytes + sbytes + ((ibytes + 3) & ~(size_t)3) + tex_bytes;
     if (need > n) { snprintf(o->err, sizeof o->err, "truncated mesh %s", name); return false; }
     o->flags = flags; o->vc = (int)vc; o->ic = (int)ic;
     if (ver >= 3) { float lo[3], hi[3]; memcpy(lo, d + 32, 12); memcpy(hi, d + 44, 12); o->v = verts_from16(d + at, (int)vc, lo, hi); }
@@ -952,44 +957,46 @@ bool arc__mesh_parse_ex(const uint8_t *d, size_t n, const char *name, arc__mesh_
         else memcpy(o->idx, d + at, ibytes);
     }
     at += (ibytes + 3) & ~(size_t)3;
-    return mesh_parse_rest(d, n, o, defer, at, tex_bytes, mat_bytes);
+    return mesh_parse_rest(d, n, o, defer, at, tex_bytes, mat_bytes, part);
 }
 /* texture, material, glow mask, parts: the same after the geometry in every version from 2 */
 static void arc__mesh_data_free_keep_err(arc__mesh_data *o) { char e[sizeof o->err]; memcpy(e, o->err, sizeof e); arc__mesh_data_free(o); memcpy(o->err, e, sizeof e); }
-static bool mesh_parse_rest(const uint8_t *d, size_t n, arc__mesh_data *o, bool defer, size_t at, uint32_t tex_bytes, uint32_t mat_bytes) {
+static bool mesh_parse_rest(const uint8_t *d, size_t n, arc__mesh_data *o, bool defer, size_t at, uint32_t tex_bytes, uint32_t mat_bytes, bool part) {
     if (tex_bytes) { o->has_tex = true; o->tex_bad = !arc__img_decode_or_defer(d + at, tex_bytes, ARC_TEX_MESH, &o->tex, defer); }
     at += tex_bytes;
-    if (mat_bytes >= 52 && at + mat_bytes <= n && !memcmp(d + at, "MATL", 4)) {   /* material: factors and maps */
+    if (mat_bytes >= 52 && mesh_has(n, at, mat_bytes) && !memcmp(d + at, "MATL", 4)) {   /* material: factors and maps */
         const uint8_t *q = d + at; uint32_t mflags, sz[3]; float f[7];
         memcpy(&mflags, q + 8, 4); memcpy(f, q + 12, 28); memcpy(sz, q + 40, 12);
         arc_material *mat = &o->mat; o->has_mat = true;
         mat->pbr = (mflags & 1) != 0; mat->normal_scale = f[0]; mat->metallic = f[1]; mat->roughness = f[2]; mat->occlusion = f[3];
         mat->emissive_rgb[0] = f[4]; mat->emissive_rgb[1] = f[5]; mat->emissive_rgb[2] = f[6];
         if (mflags >> 16) { mat->height_depth = (float)(mflags >> 16) / 100000.0f; mat->height_shadow = (float)(mflags >> 8 & 255) / 255.0f; }   /* 0.10.71 the normal map's alpha is a height */
-        size_t off = 52;
+        uint64_t off = 52;
         for (int i = 0; i < 3; i++) {
             if (!sz[i] || off + sz[i] > mat_bytes) { off += sz[i]; continue; }
-            o->map_bad[i] = !arc__img_decode_or_defer(q + off, sz[i], ARC_TEX_MESH, &o->maps[i], defer);
+            o->map_bad[i] = !arc__img_decode_or_defer(q + (size_t)off, sz[i], ARC_TEX_MESH, &o->maps[i], defer);
             off += sz[i];
         }
     }
+    if (!mesh_has(n, at, mat_bytes)) return true;   /* cut short: nothing follows */
     at += mat_bytes;
     /* 0.10.15 an optional glow mask after everything else (ARC before 0.10.15 never reads this far): "GLOW", its size, the image */
-    if (at + 8 <= n && !memcmp(d + at, "GLOW", 4)) {
+    if (mesh_has(n, at, 8) && !memcmp(d + at, "GLOW", 4)) {
         uint32_t gb; memcpy(&gb, d + at + 4, 4);
-        if (gb && at + 8 + (size_t)gb <= n) { o->has_glow = true; o->glow_bad = !arc__img_decode_or_defer(d + at + 8, gb, ARC_TEX_MESH, &o->glow, defer); }
+        if (!mesh_has(n, at + 8, gb)) return true;
+        if (gb) { o->has_glow = true; o->glow_bad = !arc__img_decode_or_defer(d + at + 8, gb, ARC_TEX_MESH, &o->glow, defer); }
         at += 8 + (size_t)gb;
     }
-    if (at + 8 <= n && !memcmp(d + at, "MRPH", 4)) {   /* 0.10.64 morph targets */
+    if (mesh_has(n, at, 8) && !memcmp(d + at, "MRPH", 4)) {   /* 0.10.64 morph targets */
         uint32_t gb; memcpy(&gb, d + at + 4, 4);
-        if (at + 8 + (size_t)gb <= n) o->morph = arc__morph_parse(d + at + 8, gb, o->vc);
+        if (mesh_has(n, at + 8, gb)) o->morph = arc__morph_parse(d + at + 8, gb, o->vc);
         if (!o->morph) { snprintf(o->err, sizeof o->err, "damaged mesh (morph targets)"); arc__mesh_data_free_keep_err(o); return false; }
         at += 8 + (size_t)gb;
     }
     arc__mesh_data *last = o;   /* 0.10.61 parts */
-    for (int k = 0; k <= ARC__MAX_FILE_PARTS && at + 8 <= n && !memcmp(d + at, "PART", 4); k++) {
+    for (int k = 0; k <= ARC__MAX_FILE_PARTS && mesh_has(n, at, 8) && !memcmp(d + at, "PART", 4); k++) {
         uint32_t pb; memcpy(&pb, d + at + 4, 4);
-        if (pb < 36 || at + 8 + (size_t)pb > n) break;
+        if (pb < 36 || !mesh_has(n, at + 8, pb) || (part && pb > 36)) break;   /* (parts have none of their own: files nested thousands deep would use up the stack) */
         const uint8_t *q = d + at + 8; float op; memcpy(&op, q, 4);
         arc__mesh_data *t = o;
         if (pb > 36) {
@@ -997,8 +1004,7 @@ static bool mesh_parse_rest(const uint8_t *d, size_t n, arc__mesh_data *o, bool 
                 uint32_t v; memcpy(&v, q + 40, 4); if (v < 2) break;
             }
             t = (arc__mesh_data *)arc__xalloc(sizeof *t);
-            if (!arc__mesh_parse_ex(q + 36, pb - 36, "(part)", t, defer)) { snprintf(o->err, sizeof o->err, "damaged mesh part %d", k); free(t); arc__mesh_data_free_keep_err(o); return false; }
-            if (t->next) { arc__mesh_data_free(t->next); free(t->next); t->next = NULL; }   /* parts have none of their own */
+            if (!mesh_parse_in(q + 36, pb - 36, "(part)", t, defer, true)) { snprintf(o->err, sizeof o->err, "damaged mesh part %d", k); free(t); arc__mesh_data_free_keep_err(o); return false; }
             last->next = t; last = t;
         }
         t->see = op >= 0 && op < 1 ? 1.0f - op : 0;
@@ -3346,8 +3352,8 @@ arc_font arc_font_from_memory(const uint8_t *d, size_t n) {
     int slot = 1; while (slot < ARC__MAX_FONTS && g_fonts[slot].used) slot++;
     if (slot >= ARC__MAX_FONTS) { arc_log("too many fonts"); return none; }
     int count = rd16(d + 16), aw = rd16(d + 18), ah = rd16(d + 20), flags = rd16(d + 22);
-    size_t need = 24 + (size_t)count * 18 + (size_t)aw * ah;
-    if (n < need || aw <= 0 || ah <= 0) { arc_log("truncated .arcf font"); return none; }
+    uint64_t need = 24 + (uint64_t)count * 18 + (uint64_t)aw * (uint64_t)ah;
+    if (n < need || aw <= 0 || ah <= 0 || (uint64_t)aw * (uint64_t)ah > (1u << 28)) { arc_log("truncated .arcf font"); return none; }
     arc__font_rec *f = &g_fonts[slot]; memset(f, 0, sizeof *f);
     f->size = rd16(d + 8); f->ascent = rs16(d + 12); f->descent = rs16(d + 14); f->count = count; f->aw = aw; f->ah = ah;
     f->g = (arc__glyph *)arc__xalloc(sizeof(arc__glyph) * (size_t)(count ? count : 1));
@@ -3965,7 +3971,8 @@ static uint8_t *inflate_zlib(const uint8_t *src, size_t n, size_t expect, size_t
 uint8_t *arc__inflate(const uint8_t *src, size_t n, size_t expect, size_t *out_n) { return inflate_zlib(src, n, expect, out_n); }
 static uint8_t *inflate_grow(uint8_t *out, size_t *cap, size_t need) {
     if (need <= *cap) return out;
-    size_t c = *cap ? *cap : 64; while (c < need) c *= 2;
+    size_t c = *cap ? *cap : 64; while (c < need && c <= SIZE_MAX / 2) c *= 2;
+    if (c < need) { free(out); return NULL; }
     uint8_t *o = (uint8_t *)realloc(out, c); if (!o) { free(out); return NULL; }
     *cap = c; return o;
 }
@@ -3988,7 +3995,7 @@ static uint8_t *inflate_zlib(const uint8_t *src, size_t n, size_t expect, size_t
             if (!(out = inflate_grow(out, &cap, len + l))) return NULL;
             memcpy(out + len, r.s + r.pos, l); len += l; r.pos += l; continue;
         }
-        huff lit, dist; uint8_t lens[320];
+        huff lit, dist; uint8_t lens[320] = { 0 };
         if (type == 1) {
             for (int i = 0; i < 288; i++) lens[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
             huff_build(&lit, lens, 288); for (int i = 0; i < 30; i++) lens[i] = 5; huff_build(&dist, lens, 30);
@@ -4039,15 +4046,17 @@ uint8_t *arc__png_read(const uint8_t *d, size_t n, int *w_out, int *h_out, arc_a
     uint8_t *idat = NULL; size_t idat_n = 0; uint8_t pal[256][4]; memset(pal, 255, sizeof pal); int pal_n = 0;
     while (pos + 8 <= n) {
         uint32_t len = be32(d + pos); const uint8_t *type = d + pos + 4, *body = d + pos + 8;
-        if (pos + 12 + len > n) break;
-        if (!memcmp(type, "IHDR", 4)) { w = be32(body); h = be32(body + 4); depth = body[8]; ctype = body[9]; interlace = body[12]; }
+        if (n - pos < 12 || len > n - pos - 12) break;
+        if (!memcmp(type, "IHDR", 4)) { if (len < 13) { free(idat); return NULL; } w = be32(body); h = be32(body + 4); depth = body[8]; ctype = body[9]; interlace = body[12]; }
         else if (!memcmp(type, "PLTE", 4)) { pal_n = (int)(len / 3); for (int i = 0; i < pal_n && i < 256; i++) { pal[i][0] = body[i * 3]; pal[i][1] = body[i * 3 + 1]; pal[i][2] = body[i * 3 + 2]; } }
         else if (!memcmp(type, "tRNS", 4) && ctype == 3) { for (uint32_t i = 0; i < len && i < 256; i++) pal[i][3] = body[i]; }
-        else if (!memcmp(type, "IDAT", 4)) { idat = (uint8_t *)realloc(idat, idat_n + len); memcpy(idat + idat_n, body, len); idat_n += len; }
+        else if (!memcmp(type, "IDAT", 4)) {
+            if (len) { uint8_t *more = (uint8_t *)realloc(idat, idat_n + len); if (!more) { free(idat); return NULL; } idat = more; memcpy(idat + idat_n, body, len); idat_n += len; }
+        }
         else if (!memcmp(type, "IEND", 4)) break;
         pos += 12 + len;
     }
-    if (!w || !h || depth != 8 || interlace || !idat) { free(idat); arc_log("PNG: only 8-bit non-interlaced images are supported"); return NULL; }
+    if (!w || !h || (uint64_t)w * h > (1u << 28) || depth != 8 || interlace || !idat) { free(idat); arc_log("PNG: only 8-bit non-interlaced images are supported"); return NULL; }
     int ch = ctype == 0 ? 1 : ctype == 2 ? 3 : ctype == 3 ? 1 : ctype == 4 ? 2 : ctype == 6 ? 4 : 0;
     if (!ch) { free(idat); return NULL; }
     size_t stride = (size_t)w * ch, raw_n;
@@ -4055,7 +4064,7 @@ uint8_t *arc__png_read(const uint8_t *d, size_t n, int *w_out, int *h_out, arc_a
     if (!raw || raw_n < (stride + 1) * h) { free(raw); return NULL; }
     uint8_t *out = a ? (uint8_t *)arc_arena_alloc(a, (size_t)w * h * 4, 16) : (uint8_t *)arc__xalloc((size_t)w * h * 4);   /* NULL arena: heap */
     uint8_t *prevrow = (uint8_t *)calloc(stride, 1), *cur = (uint8_t *)malloc(stride);
-    if (!out) { free(raw); free(prevrow); free(cur); return NULL; }
+    if (!out || !prevrow || !cur) { free(raw); free(prevrow); free(cur); if (!a) free(out); return NULL; }
     for (uint32_t y = 0; y < h; y++) {
         const uint8_t *in = raw + y * (stride + 1); int f = in[0]; in++;
         for (size_t x = 0; x < stride; x++) {
@@ -4083,7 +4092,7 @@ uint8_t *arc__png_read(const uint8_t *d, size_t n, int *w_out, int *h_out, arc_a
 uint8_t *arc__qoi_read(const uint8_t *d, size_t n, int *w_out, int *h_out, arc_arena *a) {
     if (n < 22) return NULL;
     uint32_t w = be32(d + 4), h = be32(d + 8);
-    if (!w || !h || (uint64_t)w * h > (1u << 28)) return NULL;
+    if (!w || !h || (uint64_t)w * h > (1u << 28) || (uint64_t)w * h > (uint64_t)(n - 14) * 62) return NULL;   /* (one byte makes at most 62 pixels) */
     uint8_t *out = a ? (uint8_t *)arc_arena_alloc(a, (size_t)w * h * 4, 16) : (uint8_t *)arc__xalloc((size_t)w * h * 4); if (!out) return NULL;
     uint8_t idx[64][4]; memset(idx, 0, sizeof idx); uint8_t px[4] = { 0, 0, 0, 255 };
     size_t p = 14, total = (size_t)w * h; int run = 0;
@@ -4091,6 +4100,7 @@ uint8_t *arc__qoi_read(const uint8_t *d, size_t n, int *w_out, int *h_out, arc_a
         if (run > 0) run--;
         else if (p < n) {
             uint8_t b = d[p++];
+            if (n - p < (b == 0xFF ? 4u : b == 0xFE ? 3u : (b & 0xC0) == 0x80 ? 1u : 0u)) { if (!a) free(out); return NULL; }
             if (b == 0xFE) { px[0] = d[p]; px[1] = d[p + 1]; px[2] = d[p + 2]; p += 3; }
             else if (b == 0xFF) { memcpy(px, d + p, 4); p += 4; }
             else if ((b & 0xC0) == 0x00) memcpy(px, idx[b], 4);

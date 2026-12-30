@@ -34,7 +34,7 @@ static bool qoa_header(const uint8_t *d, size_t n, qoa_info *qi) {
     uint32_t total = (uint32_t)d[4] << 24 | (uint32_t)d[5] << 16 | (uint32_t)d[6] << 8 | d[7];
     uint64_t fh = be64(d + 8);
     qi->channels = (int)((fh >> 56) & 0xff); qi->rate = (int)((fh >> 32) & 0xffffff); qi->frames = (int)total;
-    return qi->channels >= 1 && qi->channels <= 8 && qi->rate > 0 && total > 0;
+    return qi->channels >= 1 && qi->channels <= 8 && qi->rate > 0 && total > 0 && (uint64_t)total * (uint32_t)qi->channels <= (1u << 29);   /* (1 GB of samples) */
 }
 /* decode one frame at d (n bytes left) into out (interleaved); returns bytes used, 0 on error */
 static size_t qoa_frame(const uint8_t *d, size_t n, int channels, int16_t *out, int *samples_out) {
@@ -76,9 +76,9 @@ static uint32_t le32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] 
 static const uint8_t *wav_parse(const uint8_t *d, size_t n, int *ch, int *rate, int *frames) {
     if (n < 12 || memcmp(d, "RIFF", 4) || memcmp(d + 8, "WAVE", 4)) return NULL;
     size_t at = 12; int fmt_ok = 0;
-    while (at + 8 <= n) {
+    while (at <= n && n - at >= 8) {
         uint32_t len = le32(d + at + 4); const uint8_t *body = d + at + 8;
-        if (at + 8 + len > n) len = (uint32_t)(n - at - 8);
+        if (len > n - at - 8) len = (uint32_t)(n - at - 8);
         if (!memcmp(d + at, "fmt ", 4) && len >= 16) {
             int format = body[0] | body[1] << 8, bits = body[14] | body[15] << 8;
             *ch = body[2] | body[3] << 8; *rate = (int)le32(body + 4);
@@ -166,6 +166,7 @@ const char *arc__sound_decode(const uint8_t *d, size_t n, int16_t **pcm_out, int
     qoa_info qi; int ch = 0, rate = 0, frames = 0; const uint8_t *pcm;
     *pcm_out = NULL; *frames_out = *channels_out = *rate_out = 0;
     if (qoa_header(d, n, &qi)) {
+        uint64_t most = (uint64_t)n / 8 * QOA_SLICE / (uint32_t)qi.channels + 1; if (most < (uint64_t)qi.frames) qi.frames = (int)most;   /* no more than the file can hold */
         int16_t *out = (int16_t *)arc__xalloc(sizeof(int16_t) * (size_t)qi.frames * qi.channels + QOA_FRAME_LEN * 8 * 2);
         size_t at = 8; int got = 0;
         while (got < qi.frames && at < n) {

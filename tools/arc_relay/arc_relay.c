@@ -54,7 +54,7 @@ typedef int rsock;
 #define RERR() errno
 #define R_WOULDBLOCK(e) ((e) == EAGAIN || (e) == EWOULDBLOCK || (e) == EINTR)
 #endif
-#define RELAY_VERSION "0.10.96"   /* the ARC release it came with (gen_api_docs.py --check, in `build test`, wants it the same as ARC_VERSION); built from this file and arc_net_core.h alone */
+#define RELAY_VERSION "0.10.97"   /* the ARC release it came with (gen_api_docs.py --check, in `build test`, wants it the same as ARC_VERSION); built from this file and arc_net_core.h alone */
 #include "../../src/arc_net_core.h"
 #include <stdarg.h>
 #include <time.h>
@@ -490,7 +490,7 @@ static void on_live(int ci, int type, net_rd *rd, double now) {
         }
         break; }
     case M_PING: { double t = r_f64(rd); m_begin(M_PONG); m_f64(t); c_send(c); break; }
-    case M_PONG: { double t = r_f64(rd); if (!rd->bad) c->ping_ms = (int)((now - t) * 1000.0 + 0.5); break; }
+    case M_PONG: { double t = r_f64(rd); if (!rd->bad) c->ping_ms = ncore_ping_ms(now, t); break; }
     case M_SYNC: { uint32_t id = r_u32(rd); m_begin(M_SYNCED); m_u32(id); m_u32((uint32_t)r->log_n); c_send(c); break; }
     case M_BYE: room_drop(ci, "left", now); c_close_after(c, now); break;
     case M_DGRAM: ws_datagram(r, p, rd); break;        /* 0.10.43 */
