@@ -2,6 +2,15 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.99 — 30 Dec 2026: ./build.sh fuzz
+
+- **`./build.sh fuzz [SECONDS]`** (Linux, clang) feeds every file reader, every network message and the relay with damaged input, under sanitizers, and keeps an input that fails. 20 targets,
+  a minute each unless told; `--only client,relay`, `--run TARGET FILE`. Not part of `build test`.
+- What it found is fixed, with checks in the self-test: damaged JPEG and QOA files, cut-short old replays, online entries from players there cannot be, a match partner with an impossible clock.
+- Good JPEG files give the same pixels as before. One that claims more than 4096 pixels a byte is refused.
+
+Update your games when convenient; the relay gets one more check, no hurry with it.
+
 ## 0.10.98 — 30 Dec 2026: a firmer relay, and coming back to a match
 
 **Update the relay** (docs/RELAY.md, "Updating it"). Games already out keep working with it as before.

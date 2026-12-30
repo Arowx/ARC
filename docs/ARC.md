@@ -329,7 +329,7 @@ are decoded whole when loaded; music stays compressed in memory and is decoded a
 
 ## Limits and roadmap
 
-As of 0.10.98 ARC does not have:
+As of 0.10.99 ARC does not have:
 
 - macOS, iOS, consoles or VR (Windows, Linux, the web and, from 0.10.96, Android: docs/ANDROID.md), and one render backend each: no Vulkan, Metal or D3D12;
 - custom shaders for single sprites, particles, water or terrain (meshes have them, 0.10.52, and the whole screen, 0.10.58);

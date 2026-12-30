@@ -1346,7 +1346,7 @@ uint8_t *arc__replay_widen(const uint8_t *d, size_t size, size_t *out) {
     uint32_t ver = 2; if (size >= 8) memcpy(&ver, d + 4, 4);
     size_t old = ver == 3u ? ARC__SNAP_V3 : ARC__SNAP_V2;
     size_t cap = 20 + (size / (4 + old) + 2) * (4 + sizeof(arc__input_snap)) + 8, o = 20, pos = 20;
-    uint8_t *nb = (uint8_t *)arc__xalloc(cap); memcpy(nb, d, 20);
+    uint8_t *nb = (uint8_t *)arc__xalloc(cap); memset(nb, 0, 20); memcpy(nb, d, size < 20 ? size : 20);
     while (pos + 4 <= size) {
         uint32_t t; memcpy(&t, d + pos, 4);
         if (t == 0xFFFFFFFFu) { size_t k = pos + 8 <= size ? 8 : 4; memcpy(nb + o, d + pos, k); o += k; break; }

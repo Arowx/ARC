@@ -37,6 +37,7 @@ serve_prompt() {
 }
 CFLAGS="-std=c11 -Wall -Wextra -O2 -ffp-contract=off -Iinclude"   # no fused multiply-adds: the same maths everywhere
 [ -n "$DEBUG" ] && CFLAGS="-std=c11 -Wall -Wextra -O0 -g -ffp-contract=off -fsanitize=address,undefined -Iinclude"
+[ "$1" = fuzz ] && { shift; exec python3 tools/fuzz.py "$@"; }   # 0.10.99: look for crashes with damaged files and messages (Linux, clang)
 [ "$1" = android ] && { shift; exec python3 tools/android_build.py "$@"; }   # 0.10.96, docs/ANDROID.md
 case "$target" in
   linux)    ${CC:-cc} $CFLAGS -D_GNU_SOURCE "$game" src/arc.c -o "build/$name" -lX11 -lGL -ldl -lpthread -lm ;;

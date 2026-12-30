@@ -57,8 +57,8 @@ static size_t qoa_frame(const uint8_t *d, size_t n, int channels, int16_t *out, 
             int end = si + QOA_SLICE < samples ? si + QOA_SLICE : samples;
             qoa_lms *L = &lms[c];
             for (int s = si; s < end; s++) {
-                int pred = 0; for (int i = 0; i < 4; i++) pred += L->weights[i] * L->history[i];
-                pred >>= 13;
+                unsigned sum = 0; for (int i = 0; i < 4; i++) sum += (unsigned)L->weights[i] * (unsigned)L->history[i];   /* (damaged data overflows: it wraps) */
+                int pred = (int)sum >> 13;
                 int dq = qoa_dequant[sf][(slice >> 61) & 7]; slice <<= 3;
                 int r = clamp16(pred + dq);
                 out[s * ch + c] = (int16_t)r;

@@ -902,6 +902,11 @@ A person who wants to arrange things themselves: tell them F2 (with `--dev`), an
 `arc_image_decode`, `arc_texture_create`. For photographs and pictures of saved games; not each frame. False in headless (nothing is drawn), so rules must not
 depend on it. templates/outdoors does all of it (`render_pictures`, `album_load`).
 
+## Looking for crashes (0.10.99, for work on ARC itself)
+
+After changing a file reader or a network message: `./build.sh fuzz 60 --only NAME` (Linux, clang; `python3 tools/fuzz.py --list`). An input that fails stays in build/fuzz/found; run it again with
+`python3 tools/fuzz.py --run NAME FILE`, fix it, and keep it as an ordinary check (tests/test_v1099_damaged.c). A new reader needs a line in `T[]` of tests/fuzz/fuzz.c and seeds in tools/fuzz.py.
+
 ## Coming back to an online match (0.10.98)
 
 Nothing to write: ARC keeps each player's key with the saves, and shows the host a small window when someone without it wants a place back. Own window: call `arc_net_ask()` every tick

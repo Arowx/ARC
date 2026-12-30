@@ -17,6 +17,7 @@ uint64_t arc__net_test_hash(void);
 uint32_t arc__net_test_desync_seq(void);
 bool arc__net_test_desync_reported(void);
 void arc__net_test_desync_msg(uint32_t seq, uint32_t upto);
+void arc__net_test_message(int type, const uint8_t *d, size_t n);
 void arc__net_test_drop(void);
 void arc__net_test_report_dir(const char *dir);
 int arc__net_test_status_refused(void);
@@ -266,6 +267,10 @@ static void v080n_sessions(void) {
     v080n_frames(120);
     v080n_on(6); CHECK(arc_net_local_player() == 1 && !memcmp(&v080n_g[6].r, &mid, sizeof mid) && arc_net_seq() > mid_seq && arc_net_turn_owner() == 2);
     v080n_on(5); CHECK(arc_net_players(ps, 8) == 3 && ps[1].connected && !ps[2].connected);
+    {   /* 0.10.99: a command from a player there cannot be: the link is garbled, and nothing is written past the players */
+        v080n_on(6); uint32_t s = (uint32_t)arc_net_log_count() + 1; uint8_t b[10] = { (uint8_t)s, (uint8_t)(s >> 8), 0, 0, 22, 1, 3, 1, 0, 'x' };   /* (3: a rejoin) */
+        CHECK(arc_net_status() == ARC_NET_CONNECTED); arc__net_test_message(5, b, sizeof b); CHECK(arc_net_status() == ARC_NET_LOST && arc_net_log_count() == (int)s - 1);
+    }
     v080n_kill(5); v080n_kill(6);
     /* ---- a desync: one machine changes its state on its own; the next command shows it everywhere ---- */
     v080n_on(ms4[1]); arc__net_test_desync_msg(0x80000000u, 0); arc__net_test_desync_msg(0, 0); arc__net_test_desync_msg(0xFFFFFFFFu, 5);   /* (0.10.97) numbers no real report has */
