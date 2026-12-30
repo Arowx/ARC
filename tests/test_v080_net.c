@@ -16,6 +16,7 @@ int arc__net_test_inflight(void);
 uint64_t arc__net_test_hash(void);
 uint32_t arc__net_test_desync_seq(void);
 bool arc__net_test_desync_reported(void);
+void arc__net_test_desync_msg(uint32_t seq, uint32_t upto);
 void arc__net_test_drop(void);
 void arc__net_test_report_dir(const char *dir);
 int arc__net_test_status_refused(void);
@@ -267,6 +268,8 @@ static void v080n_sessions(void) {
     v080n_on(5); CHECK(arc_net_players(ps, 8) == 3 && ps[1].connected && !ps[2].connected);
     v080n_kill(5); v080n_kill(6);
     /* ---- a desync: one machine changes its state on its own; the next command shows it everywhere ---- */
+    v080n_on(ms4[1]); arc__net_test_desync_msg(0x80000000u, 0); arc__net_test_desync_msg(0, 0); arc__net_test_desync_msg(0xFFFFFFFFu, 5);   /* (0.10.97) numbers no real report has */
+    CHECK(!arc__net_test_desync_reported() && arc__net_test_desync_seq() == 0);
     v080n_g[4].r.score[0] += 1;                             /* (as a game bug or a local cheat would) */
     v080n_turn(ms4, 3, 41);
     v080n_frames(60);

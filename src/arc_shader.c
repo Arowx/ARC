@@ -616,7 +616,7 @@ static void sh_stmt(sh_c *c) {
             if (s->reg == SR_METALLIC || s->reg == SR_ROUGHNESS) c->S->pbr = true;
             if (s->reg == SR_ALPHA) c->S->uses_alpha = true;
         }
-        int n = s->type, comp[4] = { 0, 1, 2, 3 }; const char *lt = s->t; int ty = s->type;
+        int n = sh_width(s->type), comp[4] = { 0, 1, 2, 3 }; const char *lt = s->t; int ty = s->type;
         if (sh_acc(c, '.')) {
             if (!sh_swz(c, s->type, &n, comp)) return;
             for (int i = 0; i < n; i++) for (int j = 0; j < i; j++) if (comp[i] == comp[j]) { sh_err(c, "'.%s' names a part twice", c->id); return; }

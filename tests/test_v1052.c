@@ -61,6 +61,8 @@ static void v1052_init(void) {
     CHECK(sh52_err("void surface() {\n\n  vec2 a = vec3(1);\n}", 3, "'a' is a vec2"));
     CHECK(sh52_err("void surface() { base = vec2(1) + vec3(1); }", 1, "sizes differ"));
     CHECK(sh52_err("void surface() { base = vec3(1, 2); }", 1, "2 numbers"));
+    CHECK(sh52_err("vec2 twice(bool p) { p *= 2; return vec2(1.0, 2.0); }", 1, "not a bool"));   /* 0.10.97 */
+    CHECK(sh52_is("bool b = three > 2; b = !b; bool c = b; r = b || c ? vec3(1, 2, 3) : 4;", 4, 4, 4));
     CHECK(sh52_err("void surface() { base.x = 1 }", 1, "expected ';'"));
     CHECK(sh52_err("void surface() { if (uv.x) base.x = 1; }", 1, "comparison"));
     CHECK(sh52_err("void surface() { while (true) { } }", 1, "no while"));

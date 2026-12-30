@@ -2,6 +2,14 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.97 — 30 Dec 2026: sturdier with damaged files
+
+- Pictures (PNG, QOI), meshes, sounds (QOA, WAV), fonts, animations and panoramas: a damaged or cut-short file is refused, in web builds too. Good files load as before.
+- Online: reports and pings with impossible numbers are ignored. Shaders: `*=` on a bool is an ordinary mistake with a message.
+- tests/damaged_files.c runs the new checks with a sanitizer, by hand.
+
+Update your games when convenient; nothing in them needs to change.
+
 ## 0.10.96 — 29 Dec 2026: ARC games on Android, part 1: they run
 
 - **`build.bat android NAME`** builds a game as an app, puts it on the phone that is plugged in, starts it and shows what it prints. No Gradle and no Java: Google's NDK and four of the

@@ -745,7 +745,7 @@ static void net_write_report(void) {
     net_machine *N = NET;
     N->desync_pending = false; N->desync_done = true;
     uint32_t s = N->desync_seq;
-    uint64_t t = (s >= 1 && (int)s <= N->log_n) ? N->log[s - 1].tick : 0;
+    uint64_t t = (s >= 1 && s <= (uint32_t)N->log_n) ? N->log[s - 1].tick : 0;
     char dir[700]; net_mkdir(g_net_report);
     snprintf(dir, sizeof dir, "%s/seq%u_p%d", g_net_report, s, N->local); net_mkdir(dir);
     printf("ARC error desync seq=%u tick=%llu player=%d report=%s\n", s, (unsigned long long)t, N->local, dir); fflush(stdout);
@@ -948,7 +948,7 @@ static void host_message(int p, int type, net_rd *r) {
         break; }
     case M_HASH: { uint32_t s = r_u32(r); uint64_t h = r_u64(r); if (!r->bad) host_check_hash(s, p, h); break; }
     case M_PING: { double t = r_f64(r); m_begin(M_PONG); m_f64(t); conn_queue(c); break; }
-    case M_PONG: { double t = r_f64(r); c->ping_ms = (int)((net_now() - t) * 1000.0 + 0.5); break; }
+    case M_PONG: { double t = r_f64(r); if (!r->bad) c->ping_ms = ncore_ping_ms(net_now(), t); break; }
     case M_SYNC: { uint32_t id = r_u32(r); m_begin(M_SYNCED); m_u32(id); m_u32((uint32_t)N->log_n); conn_queue(c); break; }
     case M_BYE: host_drop(p, "left"); break;
     case M_WHISPER: {                                  /* 0.10.32: to the masked players only */
@@ -1164,7 +1164,7 @@ static void client_message(int type, net_rd *r) {
         bool new_room = false;
         if (N->online) {
             new_room = strcmp(N->room, room) != 0 || !same;
-            snprintf(N->room, sizeof N->room, "%s", room); N->online_op = NCORE_OP_JOIN;   /* (a reconnection joins it again) */
+            snprintf(N->room, sizeof N->room, "%.7s", room); N->online_op = NCORE_OP_JOIN;   /* (a reconnection joins it again) */
             if (N->local == 0) N->status = ARC_NET_HOSTING;   /* the room's host: it starts the match */
         }
         net_out("ARC net connected player=%d host=%s%s\n", N->local, hn, same ? " (rejoined)" : "");
@@ -1198,7 +1198,7 @@ static void client_message(int type, net_rd *r) {
         break; }
     case M_DESYNC: {
         uint32_t s = r_u32(r), upto = r_u32(r); unsigned n = r_u8(r);
-        if (N->desync_seq) break;
+        if (N->desync_seq || r->bad || !s || s > upto) break;   /* (a real one names a command that has been given) */
         N->desync_seq = s; N->desync_upto = upto; N->desync_pending = true; N->desync_have = 0;
         for (unsigned i = 0; i < n && !r->bad; i++) { unsigned p = r_u8(r); uint64_t h = r_u64(r); if (p < NET_MAXP) { N->desync_have |= (uint16_t)(1u << p); N->desync_hashes[p] = h; } }
         if ((uint32_t)N->napplied >= upto) net_write_report();
@@ -1209,7 +1209,7 @@ static void client_message(int type, net_rd *r) {
         break; }
     case M_DGRAM: { int from = (int)r_u8(r); if (!r->bad) rb_link_dgram(from, r->p + r->i, (int)(r->n - r->i)); break; }   /* 0.10.43 */
     case M_PING: { double t = r_f64(r); m_begin(M_PONG); m_f64(t); conn_queue(c); break; }
-    case M_PONG: { double t = r_f64(r); c->ping_ms = (int)((net_now() - t) * 1000.0 + 0.5); break; }
+    case M_PONG: { double t = r_f64(r); if (!r->bad) c->ping_ms = ncore_ping_ms(net_now(), t); break; }
     case M_VOICE: { int from = (int)r_u8(r); if (!r->bad) vc_receive(from, r->p + r->i, (int)(r->n - r->i)); break; }   /* 0.10.87 */
     case M_VKEY: { int from = (int)r_u8(r); if (!r->bad) vc_key_in(from, r->p + r->i, r->n - r->i); break; }
     case M_PINGS: { unsigned n = r_u8(r); for (unsigned i = 0; i < n && i < NET_MAXP; i++) { unsigned v = r_u16(r); N->ping_table[i] = v == 0xFFFF ? -1 : (int)v; } break; }
@@ -2378,6 +2378,10 @@ void arc__net_test_free(void *m) {
 int arc__net_test_inflight(void) { return NET->inflight; }
 uint64_t arc__net_test_hash(void) { return NET->last_hash; }
 uint32_t arc__net_test_desync_seq(void) { return NET->desync_seq; }
+void arc__net_test_desync_msg(uint32_t seq, uint32_t upto) {   /* as if the host had sent this */
+    uint8_t b[9] = { 0 }; for (int i = 0; i < 4; i++) { b[i] = (uint8_t)(seq >> (8 * i)); b[4 + i] = (uint8_t)(upto >> (8 * i)); }
+    net_rd r = { b, sizeof b, 0, false }; client_message(M_DESYNC, &r);
+}
 bool arc__net_test_desync_reported(void) { return NET->desync_done; }
 void arc__net_test_drop(void) { client_lost("dropped by the test", false); }
 void arc__net_test_report_dir(const char *dir) { snprintf(g_net_report, sizeof g_net_report, "%s", dir ? dir : "net_desync"); }

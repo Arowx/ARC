@@ -157,7 +157,7 @@ float *arc__hdr_read(const uint8_t *d, size_t n, int *w, int *h) {
         if (!strncmp(s, "FORMAT=32-bit_rle_rgbe", 22)) fmt = true;
         if (sscanf(s, "-Y %d +X %d", &H, &W) == 2) break;
     }
-    if (!fmt || W < 1 || H < 1 || W > 16384 || H > 16384 || (size_t)W * (size_t)H > n * 128) return NULL;
+    if (!fmt || W < 1 || H < 1 || W > 16384 || H > 16384 || (uint64_t)W * (uint64_t)H > (uint64_t)n * 128) return NULL;
     float *out = (float *)arc__xalloc((size_t)W * (size_t)H * 3 * sizeof(float)); uint8_t *row = (uint8_t *)arc__xalloc((size_t)W * 4); bool ok = true;
     for (int y = 0; y < H && ok; y++) {
         if (W >= 8 && W < 32768 && i + 4 <= n && d[i] == 2 && d[i + 1] == 2 && ((d[i + 2] << 8) | d[i + 3]) == W) {

@@ -40,11 +40,11 @@ arc_anim arc_anim_from_memory(const uint8_t *d, size_t n) {
     /* walk the clips to check sizes before keeping anything */
     size_t walk = at;
     for (uint32_t c = 0; c < nc; c++) {
-        if (walk + 44 > n) { arc_log("truncated .arca"); return none; }
+        if (n - walk < 44) { arc_log("truncated .arca"); return none; }
         uint32_t frames = rd32(d + walk + 36);
-        size_t bytes = (size_t)frames * nj * 40;
-        if (frames == 0 || frames > (1u << 20) || walk + 44 + bytes > n) { arc_log("truncated .arca clip"); return none; }
-        walk += 44 + bytes;
+        uint64_t bytes = (uint64_t)frames * nj * 40;
+        if (frames == 0 || frames > (1u << 20) || bytes > n - walk - 44) { arc_log("truncated .arca clip"); return none; }
+        walk += 44 + (size_t)bytes;
     }
     int slot = 1; while (slot < ARC__MAX_ANIMS && g_anims[slot].used) slot++;
     if (slot >= ARC__MAX_ANIMS) { arc_log("too many animations (%d)", ARC__MAX_ANIMS - 1); return none; }
