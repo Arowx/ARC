@@ -921,6 +921,8 @@ says what is missing, `--args "--fps"` are the game's flags. A script on the pho
 Phones have no keys: read a gamepad in tick() (`arc_pad_axis`, `arc_pad_pressed`) and the on-screen pad shows just those buttons; name them with `arc_touch_pad_label(ARC_PAD_RT, "FIRE")`.
 Try it anywhere: `touch_pad on; touch down 1 200 520; touch move 1 260 460; step 30`; `input.touch_pad` in the dump. Saves go through `arc_save`, assets through ARC's loaders: no `fopen("assets/...")`.
 
+`build.bat android GAME --release` (0.11.1) makes the signed .aab for Google Play and a signed .apk in build/android/release. The app is `com.Arowx.NAME`; the icon is `icon.png` (512 px, square, the subject in the middle) in the game folder, otherwise one is drawn. The signing key is made once in the user's own folder (`~/.arc/android`): never print it, move it or put it in a repository.
+
 ## Microphone and speech (0.10.86)
 
 `arc_mic_open` (from a key or click), `arc_mic_status`, `arc_mic_level`, `arc_mic_read` give the player's microphone as mono 48 kHz; `arc_speech_encode` /

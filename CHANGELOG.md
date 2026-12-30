@@ -2,6 +2,15 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.11.1 — 30 Dec 2026: Android games for the store
+
+- **`build.bat android NAME --release`**: a signed `.aab` for Google Play and an `.apk` to try or hand out, a version number that counts up by itself, the names for crash reports, and two pictures for the
+  store page. No Gradle and nothing more to install. It makes your release key once, in `.arc\android` of your user folder: **keep a copy**.
+- **Icons**: `icon.png` becomes Android's two-layer icon and its start screen; a game without one gets an arc in its own colour. The FPS and Snapshot Isle have one.
+- Without a `package` of its own a game is now `com.Arowx.NAME` (was `arc.game.NAME`): remove the older test apps from the phone.
+- docs/ANDROID.md: the way into the store, step by step. `tools/arcpng.py`: small pictures in plain Python.
+- Checked with Google's bundletool 1.18.3. Nothing has been uploaded to Google Play yet.
+
 ## After 0.11.0 (no new version)
 
 - `build test` failed once you had changed the hill of the `scene` sample in the editor: the test now plays a scene of its own (`--scene-name check`).

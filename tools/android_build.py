@@ -4,14 +4,19 @@
     build.bat android fps                          build it, install it on the phone that is plugged in, start it, show what it prints (Ctrl+C stops the showing)
     build.bat android samples\\demo\\demo.c --build  only build: build\\android\\demo.apk
     build.bat android fps --args "--fps"           started with the game's own flags
+    build.bat android fps --release                for Google Play: a signed .aab with a version number of its own, an .apk to try or hand out, the store's pictures
     python tools/android_build.py --check          what is installed, what is missing, which phone is there
 
 Needs Android Studio (or its command line tools) with "NDK (Side by side)" ticked in SDK Manager > SDK Tools, and a phone with USB debugging on.
-A game may say more in its arc_game.json:  "android": { "package": "com.arowx.mygame", "title": "My Game", "version": "1.2", "code": 12, "orientation": "portrait" }
-Its picture on the phone: icon.png beside the game or in its assets, square, 192 pixels or more."""
-import argparse, glob, hashlib, json, os, re, shlex, shutil, subprocess, sys, zipfile
+A game may say more in its arc_game.json:  "android": { "package": "com.Arowx.mygame", "title": "My Game", "version": "1.2", "code": 12, "orientation": "portrait" }
+Its picture on the phone: icon.png beside the game or in its assets, square, best 512 pixels or more; without one it gets an arc in a colour of its own."""
+import argparse, datetime, glob, hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, zipfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import arcpng
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); WIN = os.name == 'nt'; EXE = '.exe' if WIN else ''
 MIN_SDK = 26   # Android 8 (2017): AAudio
+PLAY_SDK = 36   # what Google Play wants new apps and updates made for (since 31 August 2026)
+COMPANY = "com.Arowx"   # a game without a "package" of its own is COMPANY.name. For good: Google Play never lets it change
+KEYS = os.path.join(os.path.expanduser('~'), '.arc', 'android')   # the release key and the version numbers used: outside every repository
 
 
 def inside(p): return os.path.normcase(p).startswith(os.path.normcase(ROOT + os.sep))
@@ -63,10 +68,10 @@ def facts(src, name):
     app = t[t.rfind('arc_main('):]; g = lambda k: re.search(r'\.%s\s*=\s*(\d+)' % k, app); w, h = g('width'), g('height'); title = re.search(r'\.title\s*=\s*"((?:[^"\\]|\\.)*)"', app)
     title = a.get('title') or (title[1] if title and title[1] != '{title}' else name[:1].upper() + name[1:]); tall = w and h and int(h[1]) > int(w[1]); slug = re.sub(r'\W+', '_', name.lower()).strip('_') or 'game'
     if slug[0].isdigit(): slug = 'g' + slug
-    f = dict(package=a.get('package', 'arc.game.' + slug), title=title, version=str(a.get('version', '1.0')), code=int(a.get('code', 1)), orientation=a.get('orientation') or ('portrait' if tall else 'landscape'))
+    f = dict(package=a.get('package', COMPANY + '.' + slug), title=title, version=str(a.get('version', '1.0')), code=int(a.get('code', 1)), orientation=a.get('orientation') or ('portrait' if tall else 'landscape'))
     talks = a.get('microphone', bool(re.search(r'\barc_(mic|net_voice)_open\s*\(', ''.join(open(p, encoding='utf-8', errors='replace').read() for p in glob.glob(os.path.join(d, '*.[ch]'))))))   # the phone asks the player
     f['mic'] = '\n  <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n  <uses-feature android:name="android.hardware.microphone" android:required="false"/>' if talks else ''
-    if not re.fullmatch(r'[A-Za-z]\w*(\.[A-Za-z]\w*)+', f['package']): sys.exit('ARC error android: "%s" is not a package name (like com.arowx.mygame)' % f['package'])
+    if not re.fullmatch(r'[A-Za-z]\w*(\.[A-Za-z]\w*)+', f['package']): sys.exit('ARC error android: "%s" is not a package name (like com.Arowx.mygame)' % f['package'])
     return f
 
 
@@ -107,26 +112,118 @@ MANIFEST = '''<?xml version="1.0" encoding="utf-8"?>
 '''
 
 
-def package(T, src, name, f, libs, out, apk):
+def resources(T, src, name, f, st, debug):
+    """res/ and the manifest: the title, the styles, the icon in both of Android's ways"""
     esc = lambda s: s.replace('&', '&amp;').replace('<', '&lt;').replace("'", "\\'").replace('"', '\\"')
-    st = os.path.join(out, 'stage'); shutil.rmtree(st, ignore_errors=True); res = os.path.join(st, 'res')
-    for v, more in (('values', ''), ('values-v27', '<item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>'), ('values-v30', '<item name="android:windowLayoutInDisplayCutoutMode">always</item>')):
-        os.makedirs(os.path.join(res, v)); open(os.path.join(res, v, 'styles.xml'), 'w', encoding='utf-8').write('<resources><style name="Game" parent="@android:style/Theme.NoTitleBar.Fullscreen"><item name="android:windowBackground">@android:color/black</item>%s</style></resources>' % more)
-    open(os.path.join(res, 'values', 'title.xml'), 'w', encoding='utf-8').write('<resources><string name="title">%s</string></resources>' % esc(f['title']))
-    d = os.path.dirname(src); icon = next((p for p in (d + '/icon.png', d + '/assets/icon.png') if os.path.exists(p)), None)
-    if icon: os.makedirs(res + '/mipmap-xxxhdpi'); shutil.copy(icon, res + '/mipmap-xxxhdpi/icon.png')
-    man = os.path.join(st, 'AndroidManifest.xml'); open(man, 'w', encoding='utf-8').write(MANIFEST % dict(f, min=MIN_SDK, target=min(36, number(T.platform)[0]), icon=' android:icon="@mipmap/icon"' if icon else '', debug='true', orient={'landscape': 'sensorLandscape', 'portrait': 'sensorPortrait', 'any': 'fullSensor'}.get(f['orientation'], f['orientation'])))
-    aapt = os.path.join(T.build, 'aapt2' + EXE); flat = os.path.join(st, 'res.zip'); base = os.path.join(st, 'base.apk')
-    run([aapt, 'compile', '--dir', res, '-o', flat], 'aapt2 compile'); run([aapt, 'link', '-I', os.path.join(T.platform, 'android.jar'), '--manifest', man, '-o', base, flat], 'aapt2 link')
-    pack = os.path.join(st, 'assets.arcpak'); top = next((q for q in (d, os.path.dirname(d)) if os.path.isdir(os.path.join(q, 'assets'))), None)
+    res = os.path.join(st, 'res'); d = os.path.dirname(src); own = next((p for p in (d + '/icon.png', d + '/assets/icon.png') if os.path.exists(p)), None)
+    try: im = arcpng.read(own) if own else arcpng.default(name, 432)
+    except (ValueError, KeyError) as e: sys.exit('ARC error android: the icon: %s' % e)
+    if im[0] != im[1]: sys.exit('ARC error android: %s is %d x %d: an icon is square' % (own, im[0], im[1]))
+    rgb, full = arcpng.rim(im); back = '#%02X%02X%02X' % rgb; key = hashlib.sha1((open(own, 'rb').read() if own else name.encode()) + b'1').hexdigest()[:12]; keep = os.path.join(os.path.dirname(st), 'icon_' + key); os.makedirs(keep, exist_ok=True)
+    if not os.path.exists(keep + '/front.png'): arcpng.write(keep + '/icon.png', arcpng.resize(im, 192, 192)); arcpng.write(keep + '/front.png', arcpng.front(im))
+    file = lambda p, t: (os.makedirs(os.path.dirname(os.path.join(res, p)), exist_ok=True), open(os.path.join(res, p), 'w', encoding='utf-8').write(t))
+    cut = '<item name="android:windowLayoutInDisplayCutoutMode">%s</item>'; splash = cut % 'always' + '<item name="android:windowSplashScreenBackground">@color/icon_back</item>'
+    for v, more in (('values', ''), ('values-v27', cut % 'shortEdges'), ('values-v30', cut % 'always'), ('values-v31', splash)):
+        file(v + '/styles.xml', '<resources><style name="Game" parent="@android:style/Theme.NoTitleBar.Fullscreen"><item name="android:windowBackground">@android:color/black</item>%s</style></resources>' % more)
+    file('values/title.xml', '<resources><string name="title">%s</string><color name="icon_back">%s</color></resources>' % (esc(f['title']), back))
+    file('mipmap-anydpi-v26/icon.xml', '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@color/icon_back"/><foreground android:drawable="@mipmap/front"/></adaptive-icon>')
+    os.makedirs(res + '/mipmap-xxxhdpi'); shutil.copy(keep + '/icon.png', res + '/mipmap-xxxhdpi/icon.png'); shutil.copy(keep + '/front.png', res + '/mipmap-xxxhdpi/front.png')
+    man = os.path.join(st, 'AndroidManifest.xml'); open(man, 'w', encoding='utf-8').write(MANIFEST % dict(f, min=MIN_SDK, target=min(PLAY_SDK, number(T.platform)[0]), icon=' android:icon="@mipmap/icon"', debug='true' if debug else 'false', orient={'landscape': 'sensorLandscape', 'portrait': 'sensorPortrait', 'any': 'fullSensor'}.get(f['orientation'], f['orientation'])))
+    flat = os.path.join(st, 'res.zip'); run([os.path.join(T.build, 'aapt2' + EXE), 'compile', '--dir', res, '-o', flat], 'aapt2 compile'); return man, flat, im, own
+
+
+def link(T, man, flat, out, *more): run([os.path.join(T.build, 'aapt2' + EXE), 'link', '-I', os.path.join(T.platform, 'android.jar'), '--manifest', man, '-o', out, *more, flat], 'aapt2 link')
+
+
+def pack_assets(src, st):
+    d = os.path.dirname(src); pack = os.path.join(st, 'assets.arcpak'); top = next((q for q in (d, os.path.dirname(d)) if os.path.isdir(os.path.join(q, 'assets'))), None)
     if top: run([sys.executable, os.path.join(ROOT, 'tools', 'arcpak.py'), pack, 'assets'], 'packing the assets', cwd=top)
-    with zipfile.ZipFile(base, 'a', zipfile.ZIP_STORED) as z:   # stored: the phone maps both straight from the package
-        for abi, lib in libs.items(): z.write(lib, 'lib/%s/libmain.so' % abi)
-        if os.path.exists(pack): z.write(pack, 'assets/assets.arcpak')
-    al = os.path.join(st, 'aligned.apk'); run([os.path.join(T.build, 'zipalign' + EXE), '-f', '-P', '16', '4', base, al], 'zipalign')
+    return pack if top else None
+
+
+def debug_key(T):
     key = os.path.join(os.path.expanduser('~'), '.android', 'debug.keystore')   # the one Android Studio uses for its own test builds
     if not os.path.exists(key): os.makedirs(os.path.dirname(key), exist_ok=True); run([T.keytool, '-genkeypair', '-keystore', key, '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10950', '-dname', 'CN=Android Debug,O=Android,C=US'], 'making the test key')
-    run([T.java, '-jar', os.path.join(T.build, 'lib', 'apksigner.jar'), 'sign', '--ks', key, '--ks-pass', 'pass:android', '--key-pass', 'pass:android', '--ks-key-alias', 'androiddebugkey', '--out', apk, al], 'signing'); shutil.rmtree(st, ignore_errors=True)
+    return key, 'androiddebugkey', 'android'
+
+
+def release_key(T):
+    """the key that says an update comes from the same people: made once, kept in the user's own folder, its password beside it. Neither is ever printed"""
+    key, word = os.path.join(KEYS, 'upload.p12'), os.path.join(KEYS, 'upload-password.txt')
+    if os.path.exists(key) != os.path.exists(word): sys.exit('ARC error android: %s and %s belong together, and one is missing: put it back from your backup' % (key, word))
+    if not os.path.exists(key):
+        os.makedirs(KEYS, exist_ok=True); w = secrets.token_urlsafe(24)
+        fd = os.open(word, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'w') as h: h.write(w + '\n')
+        try: run([T.keytool, '-genkeypair', '-keystore', key, '-storetype', 'PKCS12', '-storepass:env', 'ARC_KEY_WORD', '-alias', 'upload', '-keyalg', 'RSA', '-keysize', '4096', '-validity', '12000', '-dname', 'CN=%s' % COMPANY], 'making the release key', env=dict(os.environ, ARC_KEY_WORD=w))
+        except SystemExit: os.remove(word); raise
+        if not WIN: os.chmod(key, 0o600)
+        print('\nmade your release key: %s\n  KEEP A COPY of that folder somewhere safe (not in a repository, not in a chat). Every update of every game is signed with it.\n' % KEYS, flush=True)
+    return key, 'upload', open(word).read().strip()
+
+
+def sign(T, key, unsigned, out, bundle=False):
+    k, alias, word = key; how = ['--min-sdk-version', str(MIN_SDK), '--v1-signing-enabled', 'true', '--v2-signing-enabled', 'false', '--v3-signing-enabled', 'false', '--v4-signing-enabled', 'false'] if bundle else ['--v4-signing-enabled', 'false']
+    run([T.java, '-jar', os.path.join(T.build, 'lib', 'apksigner.jar'), 'sign', '--ks', k, '--ks-pass', 'env:ARC_KEY_WORD', '--key-pass', 'env:ARC_KEY_WORD', '--ks-key-alias', alias, *how, '--out', out, unsigned], 'signing', env=dict(os.environ, ARC_KEY_WORD=word))
+
+
+def make_apk(T, man, flat, libs, pack, st, key, apk):
+    base = os.path.join(st, 'base.apk'); link(T, man, flat, base)
+    with zipfile.ZipFile(base, 'a', zipfile.ZIP_STORED) as z:   # stored: the phone maps both straight from the package
+        for abi, lib in libs.items(): z.write(lib, 'lib/%s/libmain.so' % abi)
+        if pack: z.write(pack, 'assets/assets.arcpak')
+    al = os.path.join(st, 'aligned.apk'); run([os.path.join(T.build, 'zipalign' + EXE), '-f', '-P', '16', '4', base, al], 'zipalign'); sign(T, key, al, apk)
+
+
+def package(T, src, name, f, libs, out, apk):
+    st = os.path.join(out, 'stage'); shutil.rmtree(st, ignore_errors=True); os.makedirs(st); man, flat, _, _ = resources(T, src, name, f, st, True)
+    make_apk(T, man, flat, libs, pack_assets(src, st), st, debug_key(T), apk); shutil.rmtree(st, ignore_errors=True)
+
+
+# ---- Google Play's format: a zip of the same things, with its lists as protocol buffers (few enough to write by hand; bundletool agrees with them) ----
+def pb(n, v):   # field n: bytes or text, or a whole number
+    def var(x):
+        o = b''
+        while x > 127: o += bytes([x & 127 | 128]); x >>= 7
+        return o + bytes([x])
+    if isinstance(v, int): return var(n << 3) + var(v)
+    v = v.encode() if isinstance(v, str) else v; return var(n << 3 | 2) + var(len(v)) + v
+ABI = {'armeabi-v7a': 2, 'arm64-v8a': 3, 'x86_64': 5}
+
+
+def make_aab(T, man, flat, libs, pack, st, key, aab):
+    proto = os.path.join(st, 'proto.apk'); link(T, man, flat, proto, '--proto-format'); raw = os.path.join(st, 'raw.aab'); objcopy = os.path.join(T.bin, 'llvm-objcopy' + EXE)
+    config = pb(1, pb(2, '1.18.1')) + pb(2, pb(2, pb(1, 1) + pb(2, 2))) + pb(3, pb(1, 'assets/**.arcpak'))   # made for bundletool 1.18.1; libraries stored, on 16 KB pages; the pack stored
+    with zipfile.ZipFile(raw, 'w', zipfile.ZIP_DEFLATED) as z, zipfile.ZipFile(proto) as p:
+        z.writestr('BundleConfig.pb', config)
+        for n in p.namelist(): z.writestr('base/' + ('manifest/' if n == 'AndroidManifest.xml' else '') + n, p.read(n))
+        z.writestr('base/native.pb', b''.join(pb(1, pb(1, 'lib/' + abi) + pb(2, pb(1, pb(1, ABI[abi])))) for abi in libs))
+        for abi, lib in libs.items():
+            z.write(lib, 'base/lib/%s/libmain.so' % abi); sym = os.path.join(st, abi + '.dbg'); run([objcopy, '--only-keep-debug', lib[:-3] + '.full.so', sym], 'keeping the names for crash reports')
+            z.write(sym, 'BUNDLE-METADATA/com.android.tools.build.debugsymbols/%s/libmain.so.dbg' % abi)
+        if pack: z.write(pack, 'base/assets/assets.arcpak'); z.writestr('base/assets.pb', pb(1, pb(1, 'assets') + pb(2, b'')))
+    signed = os.path.join(st, 'signed.aab'); sign(T, key, raw, signed, True)
+    with zipfile.ZipFile(signed) as a, zipfile.ZipFile(aab, 'w', zipfile.ZIP_DEFLATED) as z:   # the signature first, as jarsigner has it
+        for n in sorted(a.namelist(), key=lambda n: (n != 'META-INF/MANIFEST.MF', not n.startswith('META-INF/'))): z.writestr(n, a.read(n), a.getinfo(n).compress_type)
+
+
+def next_code(f):
+    """Google Play takes each version number once: more than any before"""
+    p = os.path.join(KEYS, 'released.json'); r = json.load(open(p)) if os.path.exists(p) else {}; return max(f['code'], r.get(f['package'], {}).get('code', 0) + 1), p, r
+
+
+def release(T, src, name, f, abis, out, extra):
+    if number(T.platform)[0] < PLAY_SDK: sys.exit('ARC error android: Google Play wants apps made for Android %d: SDK Manager > SDK Platforms > tick it > OK' % (PLAY_SDK - 20))
+    f['code'], book, was = next_code(f); key = release_key(T); libs = compile_game(T, src, name, abis, out, extra); st = os.path.join(out, 'stage'); shutil.rmtree(st, ignore_errors=True); os.makedirs(st)
+    man, flat, im, own = resources(T, src, name, f, st, False); pack = pack_assets(src, st); to = os.path.join(out, 'release'); os.makedirs(to, exist_ok=True); aab = os.path.join(to, name + '.aab'); apk = os.path.join(to, name + '.apk')
+    make_aab(T, man, flat, libs, pack, st, key, aab); make_apk(T, man, flat, libs, pack, st, key, apk); shutil.rmtree(st, ignore_errors=True)
+    big = arcpng.resize(im, 512, 512); arcpng.write(os.path.join(to, name + '-icon-512.png'), big); rgb, _ = arcpng.rim(im); arcpng.write(os.path.join(to, name + '-feature-1024x500.png'), arcpng.lay(arcpng.plain(1024, 500, rgb), arcpng.resize(im, 360, 360), 332, 70))
+    was[f['package']] = dict(code=f['code'], version=f['version'], date=str(datetime.date.today())); os.makedirs(KEYS, exist_ok=True); open(book, 'w').write(json.dumps(was, indent=1))
+    mb = lambda p: '%.1f MB' % (os.path.getsize(p) / 1048576)
+    print('released %s %s (version number %d), %s, in %s:\n  %s.aab  %s  for Google Play\n  %s.apk  %s  the same game to try, or to hand out yourself (itch.io)\n  %s-icon-512.png, %s-feature-1024x500.png  for the store page' % (f['title'], f['version'], f['code'], f['package'], os.path.relpath(to) if os.path.splitdrive(to)[0] == os.path.splitdrive(os.getcwd())[0] else to, name, mb(aab), name, mb(apk), name, name), flush=True)
+    if not own: print('ARC warn android: %s has no icon.png beside it: it got a plain one' % name)
+    if os.path.getsize(apk) > 190 << 20: print('ARC warn android: Google Play takes at most 200 MB')
+    return apk
 
 
 def phones(T):
@@ -135,7 +232,7 @@ def phones(T):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument('game', nargs='?', default='samples/demo/demo.c'); ap.add_argument('--build', action='store_true', help='only build')
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument('game', nargs='?', default='samples/demo/demo.c'); ap.add_argument('--build', action='store_true', help='only build'); ap.add_argument('--release', action='store_true', help='for Google Play; with --install also onto the phone'); ap.add_argument('--install', action='store_true')
     ap.add_argument('--args', default='', help="the game's flags"); ap.add_argument('--abi', default='arm64-v8a', help='arm64-v8a (every phone of today), x86_64 (emulators), or both with a comma'); ap.add_argument('--check', action='store_true')
     ap.add_argument('--device', help='which one, when several are plugged in'); ap.add_argument('--no-log', action='store_true'); ap.add_argument('--define', action='append', default=[], metavar='NAME[=X]'); a = ap.parse_args(); T = Tools(); bad = T.missing()
     if a.check:
@@ -145,7 +242,10 @@ def main():
         sys.exit(1 if bad else 0)
     if bad: sys.exit('\n'.join('ARC error android: missing ' + m for m in bad))
     src, name = find_game(a.game); f = facts(src, name); out = os.path.join(ROOT if inside(src) else os.path.dirname(src), 'build', 'android'); os.makedirs(out, exist_ok=True); apk = os.path.join(out, name + '.apk')
-    package(T, src, name, f, compile_game(T, src, name, a.abi.split(','), out, ['-D' + x for x in a.define]), out, apk); print('built %s (%.1f MB): %s, %s' % (os.path.relpath(apk) if os.path.splitdrive(apk)[0] == os.path.splitdrive(os.getcwd())[0] else apk, os.path.getsize(apk) / 1048576, f['title'], f['package']), flush=True)
+    if a.release:
+        apk = release(T, src, name, f, a.abi.split(','), out, ['-D' + x for x in a.define])
+        if not a.install: return
+    else: package(T, src, name, f, compile_game(T, src, name, a.abi.split(','), out, ['-D' + x for x in a.define]), out, apk); print('built %s (%.1f MB): %s, %s' % (os.path.relpath(apk) if os.path.splitdrive(apk)[0] == os.path.splitdrive(os.getcwd())[0] else apk, os.path.getsize(apk) / 1048576, f['title'], f['package']), flush=True)
     if a.build: return
     ph = [p for p in phones(T) if not a.device or p[0] == a.device]; ok = [p for p in ph if p[1] == 'device']
     if not T.adb: sys.exit('ARC error android: adb not found: SDK Manager > SDK Tools > "Android SDK Platform-Tools"')

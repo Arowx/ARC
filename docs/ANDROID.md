@@ -35,10 +35,12 @@ until you remove it. It is signed with this PC's test key, good for your own pho
 More about the app, in `arc_game.json`:
 
 ```json
-{ "android": { "package": "com.arowx.mygame", "title": "My Game", "version": "1.2", "code": 12, "orientation": "portrait" } }
+{ "android": { "package": "com.Arowx.mygame", "title": "My Game", "version": "1.2", "code": 12, "orientation": "portrait" } }
 ```
 
-Its picture on the phone is `icon.png` (square, 192 pixels or more) beside the game or in `assets/`. Without `package` it is `arc.game.NAME`; two games with one package name replace each other.
+Its picture on the phone is `icon.png` (square, best 512 pixels or more) beside the game or in `assets/`; ARC makes from it what Android cuts to a circle or a rounded square, so keep what matters away
+from the corners. A game without one gets an arc in a colour of its own. Without `package` it is `com.Arowx.NAME` (before 0.11.1 `arc.game.NAME`: those are other apps to the phone, remove them); two games
+with one package name replace each other.
 
 ## Seeing what is wrong
 
@@ -46,7 +48,7 @@ Its picture on the phone is `icon.png` (square, 192 pixels or more) beside the g
 
 ```
 build.bat android fps --args "--cmd 'step 120; shot a.png'"
-adb exec-out run-as arc.game.fps cat files/a.png > a.png
+adb exec-out run-as com.Arowx.fps cat files/a.png > a.png
 ```
 
 `adb` is in Android Studio's SDK folder, `platform-tools`.
@@ -65,6 +67,31 @@ adb exec-out run-as arc.game.fps cat files/a.png > a.png
 
 The sample `phone` has all of it on one screen: `build.bat android phone`. Try the first look on a PC: `--size 1600x720 --safe-area 80,0,0,0 --pretend-keyboard 380` and the command `touch_pad on`.
 
+## For Google Play, or to hand out (0.11.1)
+
+```
+build.bat android fps --release                build\android\release\fps.aab (for Google Play), fps.apk (the same game to try or to put on itch.io), and two pictures for the store page
+build.bat android fps --release --install      and onto the phone
+```
+
+- **The key.** The first `--release` makes your release key in the folder `.arc\android` of your user folder (`C:\Users\YOU\.arc\android`): `upload.p12` and, beside it, its password. Everything you release is signed with
+  it, and a phone takes an update only from the same key. **Copy that folder to a safe place now**; never put it in a repository or send it to anyone. Google Play keeps a key of its own for the players' phones, and can
+  let you change yours if it is lost; for an .apk you hand out yourself nobody can.
+- **The name** (`package`) is for good once a game is on Google Play. Decide before the first upload, with its capitals.
+- **Version numbers.** Google Play takes each number once, so every `--release` counts up by itself (`released.json` in the same folder remembers). What players read is `"version"` in arc_game.json.
+- **A test build and a release are signed differently**, so one does not install over the other: remove the app first (its saves go with it).
+- What a release leaves out: `adb ... run-as` (so no pictures of a script back). Crash reports in the Play Console show ARC's and your functions by name: the .aab brings the list.
+- Google Play wants apps made for Android 16 (since 31 August 2026): SDK Manager > SDK Platforms must have it, `--release` says so if not.
+
+### The first game in the store
+
+1. A developer account: https://play.google.com/console (a fee once, and proof of who you are).
+2. Create app > Game. Test and release > Testing > Internal testing > upload the .aab: you and those you name can install it from the store within minutes.
+3. The pages it asks for: a description, `NAME-icon-512.png`, `NAME-feature-1024x500.png`, at least two pictures of the game (`build.bat fps --size 1920x1080 --do "step 300; shot a.png"`), the content
+   questionnaire, and whether the game collects anything (ARC itself does not; a game with online play sends the player's name and moves to the relay, and voice to the other players), with a privacy page's address.
+4. A personal account made after 13 November 2023 first runs a closed test: at least 12 people for 14 days in a row
+   (https://support.google.com/googleplay/android-developer/answer/14151465). Then you can ask for production.
+
 ## Not there yet
 
-Phone-sized textures by default (`--astc` copies are used where a game has them, others are unpacked, which takes more memory); settings for slower phones; icons in every size, release signing, Google Play's format.
+Phone-sized textures by default (`--astc` copies are used where a game has them, others are unpacked, which takes more memory); settings for slower phones.
