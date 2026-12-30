@@ -355,6 +355,8 @@ NCORE_FN bool ncore_hash_put(net_hrow *ring, int ring_n, uint32_t seq, int playe
     return false;
 }
 /* the DESYNC message for a row: everyone writes a report once it has applied up to `upto` */
+/* 0.10.99 can this kind of entry come from there? A card command has no player (-3), everything else has one */
+NCORE_FN bool ncore_entry_ok(unsigned kind, int from) { return kind < NK_COUNT && (kind == NK_CARD ? from == NCORE_FROM_CARD : from >= 0 && from < NCORE_MAXP); }
 /* a ping's round trip in ms; the number came over the network, so it may be anything */
 NCORE_FN int ncore_ping_ms(double now, double sent) { double ms = (now - sent) * 1000.0 + 0.5; return ms >= 0 && ms < 1e6 ? (int)ms : ms >= 1e6 ? 1000000 : 0; }
 NCORE_FN void ncore_desync_msg(const net_hrow *r, uint32_t seq, uint32_t upto) {

@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.98"
-#define ARC_VERSION_NUM 1098  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.11.0"
+#define ARC_VERSION_NUM 1100  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -151,6 +151,7 @@ extern "C" {
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
 #define ARC_HAS_FAUNA_SCENE   1091  /* arc_fauna_desc.scene: the animals placed in a scene come alive; arc_fauna_stale */
 #define ARC_HAS_SCENE_FEEL    1092  /* the scene editor: box select, orbit, two-way handles, own axes, snap steps, tilt, a brush for plants */
+#define ARC_HAS_PHONE_KEYBOARD 1100 /* arc_show_keyboard; Android: gamepads, the notch, rumble, the microphone */
 #define ARC_HAS_NET_ASK       1098  /* arc_net_ask, arc_net_answer: a player who has lost their key asks to come back */
 #define ARC_HAS_ANDROID       1096  /* Android apps (tools/android_build.py, docs/ANDROID.md); arc_set_touch_pad: an on-screen gamepad */
 #define ARC_HAS_WAKE          1094  /* arc_wake_*: what a boat leaves on the water, and its spray; arc_water_splash */
@@ -2655,6 +2656,10 @@ enum { ARC_ANCHOR_CENTER = 0, ARC_ANCHOR_LEFT = 1, ARC_ANCHOR_RIGHT = 2, ARC_ANC
 enum { ARC_LANDSCAPE = 0, ARC_PORTRAIT = 1 };
 ARC_API float     arc_ui_scale_auto(float ref_w, float ref_h, float min_scale, float max_scale);   /* returns the scale now */
 ARC_API arc_rectf arc_safe_area(void);
+/* 0.11.0 On Android the phone's keyboard comes up by itself while an arc_ui_text field is edited; the safe area then ends above it, and a panel whose
+   field would be covered moves up. A game with text input of its own (arc_text_input) asks for the keyboard with this, and puts it away again. No
+   effect elsewhere. --pretend-keyboard PIXELS tries it on a PC. */
+ARC_API void arc_show_keyboard(bool on);
 ARC_API void      arc_ui_begin_anchored(const char *title, int anchor, float offset_x, float offset_y, float w, float h);
 ARC_API int       arc_orientation(void);
 ARC_API bool      arc_ui_require_landscape(const char *text);

@@ -53,7 +53,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Scene speed-ups: cells, portals, LOD, static batches](api/graphics-scene.md) - 38 names
 - [Audio: synth effects, sound files, streamed music, 32-voice mixer](api/audio.md) - 90 names
 - [Turns and grids (time-unit scheduler, tile grid, line of sight, paths)](api/turns-and-grids.md) - 39 names
-- [UI: immediate-mode widgets (menus, settings, debug panels)](api/ui.md) - 46 names
+- [UI: immediate-mode widgets (menus, settings, debug panels)](api/ui.md) - 47 names
 - [UX: easing, screen transitions, captions, colour blindness, localisation](api/ux.md) - 42 names
 - [Collision: ray tests, a static collision world, a character controller](api/collision.md) - 18 names
 - [Physics (0.9.4): deterministic rigid bodies](api/physics.md) - 75 names
@@ -944,6 +944,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_rectf` _(type)_ - 0.10.1 layout that fits any window (MechBattleArc's request).
 - `arc_ui_scale_auto` - returns the scale now
 - `arc_safe_area`
+- `arc_show_keyboard` - 0.11.0 On Android the phone's keyboard comes up by itself while an arc_ui_text field is e…
 - `arc_ui_begin_anchored`
 - `arc_orientation`
 - `arc_ui_require_landscape`

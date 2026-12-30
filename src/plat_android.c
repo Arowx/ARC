@@ -9,6 +9,7 @@
 #include <android/configuration.h>
 #include <android/log.h>
 #include <android/window.h>
+#include <dlfcn.h>
 #include <pthread.h>
 #include <time.h>
 #include <unistd.h>
@@ -21,6 +22,9 @@
 
 static struct {
     struct android_app *app; EGLDisplay dpy; EGLConfig cfg; EGLContext ctx; EGLSurface surf; bool hidpi, resizable, awake, lost; int app_h; float sx, sy;   /* sx, sy: from the window's pixels to the game's */
+    int ui[2]; volatile float cut[4]; volatile int kb_px, win_w, win_h; volatile bool insets_new; bool kb_on, kb_again, pads_seen; double next_look;   /* 0.11.0: jobs for the system's thread, and what it found */
+    struct { int id; bool shakes; } pad[ARC_MAX_PADS];                                                           /* the gamepads, by slot: the device's number + 1 */
+    AAudioStream *mic; int mic_state; double mic_asked; bool mic_lost, focus;
     int first; AAudioStream *au; char args[2048]; const char *argv[64]; int argc; AAsset *pack; volatile int quit;
 } AD = { .first = -1 };
 
@@ -62,6 +66,48 @@ static void full_screen(ANativeActivity *a) {   /* on the system's thread: no st
     }
     (*e)->PopLocalFrame(e, NULL);
 }
+/* 0.11.0 jobs for the system's thread (its views may be touched from there only), one byte each through a pipe its looper watches */
+static jobject decor_view(ANativeActivity *a, JNIEnv *e) {
+    jobject win = (*e)->CallObjectMethod(e, a->clazz, (*e)->GetMethodID(e, (*e)->GetObjectClass(e, a->clazz), "getWindow", "()Landroid/view/Window;")); if (jni_bad(e) || !win) return NULL;
+    jobject v = (*e)->CallObjectMethod(e, win, (*e)->GetMethodID(e, (*e)->GetObjectClass(e, win), "getDecorView", "()Landroid/view/View;")); return jni_bad(e) ? NULL : v;
+}
+static jobject service(ANativeActivity *a, JNIEnv *e, const char *name) {
+    jobject s = (*e)->CallObjectMethod(e, a->clazz, (*e)->GetMethodID(e, (*e)->GetObjectClass(e, a->clazz), "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;"), (*e)->NewStringUTF(e, name)); return jni_bad(e) ? NULL : s;
+}
+static void ui_keyboard(ANativeActivity *a, bool show) {
+    JNIEnv *e = a->env; jobject v = decor_view(a, e), imm = v ? service(a, e, "input_method") : NULL; if (!imm) return;
+    jclass ic = (*e)->GetObjectClass(e, imm), vc = (*e)->GetObjectClass(e, v);
+    if (show) { (*e)->CallBooleanMethod(e, imm, (*e)->GetMethodID(e, ic, "showSoftInput", "(Landroid/view/View;I)Z"), v, 0); jni_bad(e); return; }
+    jobject tok = (*e)->CallObjectMethod(e, v, (*e)->GetMethodID(e, vc, "getWindowToken", "()Landroid/os/IBinder;")); if (jni_bad(e) || !tok) return;
+    (*e)->CallBooleanMethod(e, imm, (*e)->GetMethodID(e, ic, "hideSoftInputFromWindow", "(Landroid/os/IBinder;I)Z"), tok, 0); jni_bad(e); full_screen(a);
+}
+static int call_int(JNIEnv *e, jobject o, const char *m) { jmethodID id = (*e)->GetMethodID(e, (*e)->GetObjectClass(e, o), m, "()I"); if (jni_bad(e) || !id) return 0; int v = (*e)->CallIntMethod(e, o, id); return jni_bad(e) ? 0 : v; }
+static void ui_insets(ANativeActivity *a) {   /* the camera's notch, and how much the keyboard covers */
+    JNIEnv *e = a->env; jobject v = decor_view(a, e), in, cut; if (!v) return;
+    float c[4] = { 0, 0, 0, 0 }; int kb = 0; AD.win_w = call_int(e, v, "getWidth"); AD.win_h = call_int(e, v, "getHeight");
+    in = (*e)->CallObjectMethod(e, v, (*e)->GetMethodID(e, (*e)->GetObjectClass(e, v), "getRootWindowInsets", "()Landroid/view/WindowInsets;")); if (jni_bad(e) || !in) return;
+    if (a->sdkVersion >= 28) {
+        cut = (*e)->CallObjectMethod(e, in, (*e)->GetMethodID(e, (*e)->GetObjectClass(e, in), "getDisplayCutout", "()Landroid/view/DisplayCutout;"));
+        if (!jni_bad(e) && cut) { static const char *const M[4] = { "getSafeInsetLeft", "getSafeInsetTop", "getSafeInsetRight", "getSafeInsetBottom" }; for (int i = 0; i < 4; i++) c[i] = (float)call_int(e, cut, M[i]); }
+    }
+    if (a->sdkVersion >= 30) {   /* WindowInsets.Type.ime() is 8 */
+        jobject r = (*e)->CallObjectMethod(e, in, (*e)->GetMethodID(e, (*e)->GetObjectClass(e, in), "getInsets", "(I)Landroid/graphics/Insets;"), 8);
+        if (!jni_bad(e) && r) { kb = (*e)->GetIntField(e, r, (*e)->GetFieldID(e, (*e)->GetObjectClass(e, r), "bottom", "I")); if (jni_bad(e)) kb = 0; }
+    }
+    if (kb * 4 > AD.win_h * 3) kb = AD.win_h * 55 / 100;   /* (some keyboards count the clear room above their keys) */
+    for (int i = 0; i < 4; i++) AD.cut[i] = c[i];
+    AD.kb_px = kb; AD.insets_new = true;
+}
+static void ui_ask_mic(ANativeActivity *a) {
+    JNIEnv *e = a->env; jobjectArray w = (*e)->NewObjectArray(e, 1, (*e)->FindClass(e, "java/lang/String"), (*e)->NewStringUTF(e, "android.permission.RECORD_AUDIO"));
+    (*e)->CallVoidMethod(e, a->clazz, (*e)->GetMethodID(e, (*e)->GetObjectClass(e, a->clazz), "requestPermissions", "([Ljava/lang/String;I)V"), w, 1); jni_bad(e);
+}
+static int ui_job(int fd, int events, void *arg) {
+    (void)events; ANativeActivity *a = (ANativeActivity *)arg; char b[64]; ssize_t n = read(fd, b, sizeof b);
+    for (ssize_t i = 0; i < n; i++) { JNIEnv *e = a->env; (*e)->PushLocalFrame(e, 32); if (b[i] == 'K' || b[i] == 'k') ui_keyboard(a, b[i] == 'K'); else if (b[i] == 'I') ui_insets(a); else if (b[i] == 'M') ui_ask_mic(a); (*e)->PopLocalFrame(e, NULL); }
+    return 1;
+}
+static void ui_do(char job) { if (AD.ui[1] > 0 && write(AD.ui[1], &job, 1) != 1) { } }
 static void read_args(void) {   /* --es args "..." of `am start`: words, '...' or \"...\" keep spaces */
     JNIEnv *e = jni(); if (!e) return;
     (*e)->PushLocalFrame(e, 16); jobject act = AD.app->activity->clazz; jobject in = (*e)->CallObjectMethod(e, act, (*e)->GetMethodID(e, (*e)->GetObjectClass(e, act), "getIntent", "()Landroid/content/Intent;"));
@@ -104,6 +150,86 @@ static void au_open(bool first) {
 }
 static void au_close(void) { if (AD.au) { AAudioStream_requestStop(AD.au); AAudioStream_close(AD.au); AD.au = NULL; } }
 
+/* ---- 0.11.0 the microphone ---- */
+static aaudio_data_callback_result_t mic_hear(AAudioStream *s, void *u, void *in, int32_t frames) { (void)s; (void)u; arc__mic_push((const float *)in, frames, 48000); return AAUDIO_CALLBACK_RESULT_CONTINUE; }
+static void mic_error(AAudioStream *s, void *u, aaudio_result_t r) { (void)s; (void)u; (void)r; AD.mic_lost = true; }
+static bool mic_allowed(void) {
+    JNIEnv *e = jni(); if (!e) return false;
+    (*e)->PushLocalFrame(e, 8); jobject act = AD.app->activity->clazz;
+    int r = (*e)->CallIntMethod(e, act, (*e)->GetMethodID(e, (*e)->GetObjectClass(e, act), "checkSelfPermission", "(Ljava/lang/String;)I"), (*e)->NewStringUTF(e, "android.permission.RECORD_AUDIO")); bool ok = !jni_bad(e) && r == 0;
+    (*e)->PopLocalFrame(e, NULL); return ok;
+}
+static void mic_close(void) { if (AD.mic) { AAudioStream_requestStop(AD.mic); AAudioStream_close(AD.mic); AD.mic = NULL; } AD.mic_lost = false; }
+static int mic_start(void) {
+    AAudioStreamBuilder *b = NULL; if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return ARC_MIC_NONE;
+    AAudioStreamBuilder_setDirection(b, AAUDIO_DIRECTION_INPUT); AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_FLOAT); AAudioStreamBuilder_setChannelCount(b, 1); AAudioStreamBuilder_setSampleRate(b, 48000);
+    void (*preset)(AAudioStreamBuilder *, int32_t); void *sym = dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setInputPreset"); memcpy(&preset, &sym, sizeof preset); if (sym) preset(b, 7);   /* Android 9 and later: VOICE_COMMUNICATION, with the phone's own echo and noise removal */
+    AAudioStreamBuilder_setDataCallback(b, mic_hear, NULL); AAudioStreamBuilder_setErrorCallback(b, mic_error, NULL); aaudio_result_t r = AAudioStreamBuilder_openStream(b, &AD.mic); AAudioStreamBuilder_delete(b);
+    if (r != AAUDIO_OK) { AD.mic = NULL; arc_log("no microphone: %s", AAudio_convertResultToText(r)); return ARC_MIC_NONE; }
+    AAudioStream_requestStart(AD.mic); return ARC_MIC_READY;
+}
+static double ad_time(void);
+static int ad_mic(int want) {   /* as arc__platform.mic */
+    if (want == 1) {
+        if (mic_allowed()) AD.mic_state = mic_start(); else { AD.mic_state = ARC_MIC_ASKING; AD.mic_asked = ad_time(); ui_do('M'); }
+    } else if (want == 0) { mic_close(); AD.mic_state = ARC_MIC_OFF; }
+    else if (AD.mic_state == ARC_MIC_ASKING && AD.awake && AD.focus && ad_time() - AD.mic_asked > 1) AD.mic_state = mic_allowed() ? mic_start() : ARC_MIC_DENIED;   /* (the question is a window of the system's, in front of us) */
+    else if (AD.mic_lost) { mic_close(); AD.mic_state = mic_start(); }
+    return AD.mic_state;
+}
+
+/* ---- 0.11.0 gamepads ---- */
+static bool pad_there(int id) {   /* and does it still exist? */
+    JNIEnv *e = jni(); if (!e) return true;
+    (*e)->PushLocalFrame(e, 8); jclass dc = (*e)->FindClass(e, "android/view/InputDevice"); jobject d = (*e)->CallStaticObjectMethod(e, dc, (*e)->GetStaticMethodID(e, dc, "getDevice", "(I)Landroid/view/InputDevice;"), id);
+    bool ok = !jni_bad(e) && d != NULL; (*e)->PopLocalFrame(e, NULL); return ok;
+}
+static int pad_slot(int id) {
+    for (int s = 0; s < ARC_MAX_PADS; s++) if (AD.pad[s].id == id + 1) return s;
+    arc__touch_pad_yield();   /* the on-screen one makes room */
+    for (int s = 0; s < ARC_MAX_PADS; s++) if (!AD.pad[s].id) { AD.pad[s].id = id + 1; AD.pad[s].shakes = true; arc__input_pad_slot(s, true); printf("ARC log gamepad %d (device %d)\n", s, id); return s; }
+    return -1;
+}
+static void pads_look(void) { for (int s = 0; s < ARC_MAX_PADS; s++) if (AD.pad[s].id && !pad_there(AD.pad[s].id - 1)) { AD.pad[s].id = 0; arc__input_pad_slot(s, false); printf("ARC log gamepad %d has gone\n", s); } }
+static arc_key pad_button(int32_t k) {
+    switch (k) {
+    case AKEYCODE_BUTTON_A: case AKEYCODE_DPAD_CENTER: return ARC_PAD_A; case AKEYCODE_BUTTON_B: return ARC_PAD_B; case AKEYCODE_BUTTON_X: return ARC_PAD_X; case AKEYCODE_BUTTON_Y: return ARC_PAD_Y;
+    case AKEYCODE_BUTTON_L1: return ARC_PAD_LB; case AKEYCODE_BUTTON_R1: return ARC_PAD_RB; case AKEYCODE_BUTTON_L2: return ARC_PAD_LT; case AKEYCODE_BUTTON_R2: return ARC_PAD_RT;
+    case AKEYCODE_BUTTON_THUMBL: return ARC_PAD_LSTICK; case AKEYCODE_BUTTON_THUMBR: return ARC_PAD_RSTICK; case AKEYCODE_BUTTON_START: return ARC_PAD_START; case AKEYCODE_BUTTON_SELECT: return ARC_PAD_BACK; case AKEYCODE_BUTTON_MODE: return ARC_PAD_GUIDE;
+    case AKEYCODE_DPAD_UP: return ARC_PAD_UP; case AKEYCODE_DPAD_DOWN: return ARC_PAD_DOWN; case AKEYCODE_DPAD_LEFT: return ARC_PAD_LEFT; case AKEYCODE_DPAD_RIGHT: return ARC_PAD_RIGHT;
+    default: return ARC_KEY_NONE;
+    }
+}
+static bool is_pad(int32_t src) { return (src & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD || (src & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK; }
+static void pad_sticks(const AInputEvent *e) {
+    int s = pad_slot(AInputEvent_getDeviceId(e)); if (s < 0) return;
+    static const struct { int32_t from; arc_axis to; } M[4] = { { AMOTION_EVENT_AXIS_X, ARC_AXIS_LX }, { AMOTION_EVENT_AXIS_Y, ARC_AXIS_LY }, { AMOTION_EVENT_AXIS_Z, ARC_AXIS_RX }, { AMOTION_EVENT_AXIS_RZ, ARC_AXIS_RY } };
+    for (int i = 0; i < 4; i++) { float v = AMotionEvent_getAxisValue(e, M[i].from, 0); arc__input_pad_axis(s, M[i].to, fabsf(v) < 0.08f ? 0 : v); }
+    float lt = arc_maxf(AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_LTRIGGER, 0), AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_BRAKE, 0)), rt = arc_maxf(AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_RTRIGGER, 0), AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_GAS, 0));
+    arc__input_pad_axis(s, ARC_AXIS_LT, lt); arc__input_pad_button(s, ARC_PAD_LT, lt > 0.5f); arc__input_pad_axis(s, ARC_AXIS_RT, rt); arc__input_pad_button(s, ARC_PAD_RT, rt > 0.5f);
+    float hx = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_X, 0), hy = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_Y, 0);
+    arc__input_pad_button(s, ARC_PAD_LEFT, hx < -0.5f); arc__input_pad_button(s, ARC_PAD_RIGHT, hx > 0.5f); arc__input_pad_button(s, ARC_PAD_UP, hy < -0.5f); arc__input_pad_button(s, ARC_PAD_DOWN, hy > 0.5f);
+}
+/* the pad's own motor; for the on-screen pad the phone's. Called when the strength changes and every 0.4 s while it lasts */
+static void ad_rumble(int s, float low, float high) {
+    if (s < 0 || s >= ARC_MAX_PADS || (AD.pad[s].id && !AD.pad[s].shakes) || (!AD.pad[s].id && !(s == 0 && arc__touch_pad_feeding()))) return;
+    JNIEnv *e = jni(); if (!e) return;
+    (*e)->PushLocalFrame(e, 16); jobject v = NULL;
+    if (AD.pad[s].id) {
+        jclass dc = (*e)->FindClass(e, "android/view/InputDevice"); jobject d = (*e)->CallStaticObjectMethod(e, dc, (*e)->GetStaticMethodID(e, dc, "getDevice", "(I)Landroid/view/InputDevice;"), AD.pad[s].id - 1);
+        if (!jni_bad(e) && d) { v = (*e)->CallObjectMethod(e, d, (*e)->GetMethodID(e, dc, "getVibrator", "()Landroid/os/Vibrator;")); if (jni_bad(e)) v = NULL; }
+    } else v = service(AD.app->activity, e, "vibrator");
+    jclass vc = v ? (*e)->GetObjectClass(e, v) : NULL; bool ok = v && (*e)->CallBooleanMethod(e, v, (*e)->GetMethodID(e, vc, "hasVibrator", "()Z")); if (jni_bad(e)) ok = false;
+    if (!ok) { if (AD.pad[s].id) AD.pad[s].shakes = false; (*e)->PopLocalFrame(e, NULL); return; }
+    int amp = arc_clampi((int)((low * 0.75f + high * 0.45f) * 255), 0, 255);
+    if (amp < 12) (*e)->CallVoidMethod(e, v, (*e)->GetMethodID(e, vc, "cancel", "()V"));
+    else {
+        jclass fc = (*e)->FindClass(e, "android/os/VibrationEffect"); jobject f = (*e)->CallStaticObjectMethod(e, fc, (*e)->GetStaticMethodID(e, fc, "createOneShot", "(JI)Landroid/os/VibrationEffect;"), (jlong)500, (jint)amp);
+        if (!jni_bad(e) && f) (*e)->CallVoidMethod(e, v, (*e)->GetMethodID(e, vc, "vibrate", "(Landroid/os/VibrationEffect;)V"), f);
+    }
+    jni_bad(e); (*e)->PopLocalFrame(e, NULL);
+}
+
 /* ---- the window ---- */
 /* A game that asks for .hidpi gets every pixel, and arc_dpi_scale() says how many there are to a point; any other game gets as many lines as its own window has (720), as wide
    as this screen's shape makes that, and the screen's hardware scales it up. --lines N: another number of lines */
@@ -126,15 +252,23 @@ static void on_cmd(struct android_app *app, int32_t cmd) {
     case APP_CMD_INIT_WINDOW: if (AD.ctx != EGL_NO_CONTEXT && app->window && !surface_make()) AD.quit = 1; break;
     case APP_CMD_TERM_WINDOW: surface_drop(); break;
     case APP_CMD_WINDOW_RESIZED: case APP_CMD_CONFIG_CHANGED: if (AD.surf != EGL_NO_SURFACE && app->window) { surface_drop(); if (!surface_make()) AD.quit = 1; } break;
-    case APP_CMD_RESUME: AD.awake = true; if (AD.au) AAudioStream_requestStart(AD.au); break;
-    case APP_CMD_PAUSE: AD.awake = false; if (AD.au) AAudioStream_requestPause(AD.au); arc__input_clear(); arc__touch_pad_clear(); AD.first = -1; break;
-    case APP_CMD_GAINED_FOCUS: arc__input_focus(true); break;
-    case APP_CMD_LOST_FOCUS: arc__input_clear(); arc__input_focus(false); arc__touch_pad_clear(); AD.first = -1; break;
+    case APP_CMD_RESUME: AD.awake = true; if (AD.au) AAudioStream_requestStart(AD.au); if (AD.mic) AAudioStream_requestStart(AD.mic); break;
+    case APP_CMD_PAUSE: AD.awake = false; if (AD.au) AAudioStream_requestPause(AD.au); if (AD.mic) AAudioStream_requestStop(AD.mic); arc__input_clear(); arc__touch_pad_clear(); AD.first = -1; break;
+    case APP_CMD_GAINED_FOCUS: AD.focus = true; AD.kb_on = false; AD.next_look = 0; arc__input_focus(true); break;
+    case APP_CMD_LOST_FOCUS: AD.focus = false; arc__input_clear(); arc__input_focus(false); arc__touch_pad_clear(); AD.first = -1; break;
     default: break;
     }
 }
 
 /* ---- fingers and keys ---- */
+/* 0.11.0 what a key types: from the system's own tables. (Android's keyboards send most letters as keys to a window like ours; what is on no key, such as emoji, does not come) */
+static uint32_t key_char(const AInputEvent *ev) {
+    JNIEnv *e = jni(); if (!e) return 0;
+    (*e)->PushLocalFrame(e, 8); jclass kc = (*e)->FindClass(e, "android/view/KeyEvent");
+    jobject k = (*e)->NewObject(e, kc, (*e)->GetMethodID(e, kc, "<init>", "(JJIIIIII)V"), (jlong)0, (jlong)0, 0, AKeyEvent_getKeyCode(ev), 0, AKeyEvent_getMetaState(ev), AInputEvent_getDeviceId(ev), AKeyEvent_getScanCode(ev)); int c = 0;
+    if (!jni_bad(e) && k) { c = (*e)->CallIntMethod(e, k, (*e)->GetMethodID(e, kc, "getUnicodeChar", "(I)I"), AKeyEvent_getMetaState(ev)); if (jni_bad(e)) c = 0; }
+    (*e)->PopLocalFrame(e, NULL); return c > 0 ? (uint32_t)c : 0;   /* (negative: an accent that waits for its letter) */
+}
 static arc_key map_key(int32_t k) {
     if (k >= AKEYCODE_A && k <= AKEYCODE_Z) return (arc_key)('A' + k - AKEYCODE_A);
     if (k >= AKEYCODE_0 && k <= AKEYCODE_9) return (arc_key)('0' + k - AKEYCODE_0);
@@ -148,6 +282,7 @@ static arc_key map_key(int32_t k) {
 }
 static void finger(const AInputEvent *e, size_t i, int phase) {
     int id = AMotionEvent_getPointerId(e, i); float x = AMotionEvent_getX(e, i) * AD.sx, y = AMotionEvent_getY(e, i) * AD.sy; if (arc__touch_pad_finger(id, phase, x, y)) return;
+    if (phase == 2 && AD.kb_on) AD.kb_again = true;   /* (a tap in a field whose keyboard was put away brings it back) */
     arc__input_touch(id, phase, x, y);
     if (phase == 0 && AD.first < 0) { AD.first = id; arc__input_touch_mode(true); arc__input_mouse(x, y); arc__input_key(ARC_MOUSE_LEFT, true); }   /* the first finger is also the mouse */
     else if (id == AD.first) { arc__input_mouse(x, y); if (phase == 2) { arc__input_key(ARC_MOUSE_LEFT, false); AD.first = -1; } }
@@ -155,10 +290,14 @@ static void finger(const AInputEvent *e, size_t i, int phase) {
 static int32_t on_input(struct android_app *app, AInputEvent *e) {
     (void)app;
     if (AInputEvent_getType(e) == AINPUT_EVENT_TYPE_KEY) {
-        arc_key k = map_key(AKeyEvent_getKeyCode(e)); if (!k) return 0;   /* volume and the like stay the phone's */
-        int a = AKeyEvent_getAction(e); if (a == AKEY_EVENT_ACTION_DOWN) arc__input_key(k, true); else if (a == AKEY_EVENT_ACTION_UP) arc__input_key(k, false);
+        int a = AKeyEvent_getAction(e);
+        if (is_pad(AInputEvent_getSource(e))) { arc_key b = pad_button(AKeyEvent_getKeyCode(e)); if (b) { int s = pad_slot(AInputEvent_getDeviceId(e)); if (s >= 0 && a != AKEY_EVENT_ACTION_MULTIPLE) arc__input_pad_button(s, b, a == AKEY_EVENT_ACTION_DOWN); return 1; } }
+        uint32_t c = a == AKEY_EVENT_ACTION_DOWN && !(AKeyEvent_getMetaState(e) & AMETA_CTRL_ON) ? key_char(e) : 0; if (c) arc__input_char(c);
+        arc_key k = map_key(AKeyEvent_getKeyCode(e)); if (!k) return c ? 1 : 0;   /* volume and the like stay the phone's */
+ if (a == AKEY_EVENT_ACTION_DOWN) arc__input_key(k, true); else if (a == AKEY_EVENT_ACTION_UP) arc__input_key(k, false);
         return 1;
     }
+    if (AInputEvent_getType(e) == AINPUT_EVENT_TYPE_MOTION && is_pad(AInputEvent_getSource(e))) { pad_sticks(e); return 1; }
     if (AInputEvent_getType(e) != AINPUT_EVENT_TYPE_MOTION || !(AInputEvent_getSource(e) & AINPUT_SOURCE_CLASS_POINTER)) return 0;
     int32_t a = AMotionEvent_getAction(e); size_t n = AMotionEvent_getPointerCount(e), at = (size_t)((a & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
     switch (a & AMOTION_EVENT_ACTION_MASK) {
@@ -182,6 +321,13 @@ static void ad_poll(void) {
         printf("ARC log away\n"); while ((!AD.awake || AD.surf == EGL_NO_SURFACE) && !AD.quit) pump(-1);
         if (!AD.quit) printf("ARC log back\n");
     }
+    double now = ad_time(); if (now >= AD.next_look) { AD.next_look = now + (AD.kb_on ? 0.2 : 1.0); ui_do('I'); pads_look(); }   /* (turning the phone round moves the notch, and nobody says so) */
+    if (AD.insets_new && !arc_arg_value("safe-area")) {
+        AD.insets_new = false; for (int i = 0; i < 4; i++) arc__safe_insets[i] = AD.cut[i] * (i & 1 ? AD.sy : AD.sx);
+        float kb = AD.kb_on ? AD.kb_px > 0 ? (float)AD.kb_px * AD.sy : AD.app->activity->sdkVersion < 30 ? (float)arc_height() * (arc_width() > arc_height() ? 0.55f : 0.42f) : 0 : 0; arc__ui_keyboard_px = kb;
+    }
+    bool typing = arc__ui_typing(); if (typing != AD.kb_on) { AD.kb_on = typing; ui_do(typing ? 'K' : 'k'); AD.next_look = now + 0.3; if (!typing) arc__ui_keyboard_px = 0; } else if (typing && AD.kb_again) ui_do('K');
+    AD.kb_again = false;
     if (AD.lost) { AD.lost = false; au_close(); au_open(false); }
     if (AD.quit) arc_quit();
 }
@@ -203,20 +349,21 @@ static bool ad_init(const arc_app *app, int w, int h) {
 static void ad_present(void) {
     if (AD.surf != EGL_NO_SURFACE && !eglSwapBuffers(AD.dpy, AD.surf)) { EGLint e = eglGetError(); if (e == EGL_CONTEXT_LOST) { printf("ARC error the graphics driver took the picture away: start the game again\n"); AD.quit = 1; } }
 }
-static void ad_shutdown(void) { au_close(); surface_drop(); if (AD.ctx != EGL_NO_CONTEXT) eglDestroyContext(AD.dpy, AD.ctx); AD.ctx = EGL_NO_CONTEXT; }
+static void ad_shutdown(void) { mic_close(); au_close(); surface_drop(); if (AD.ctx != EGL_NO_CONTEXT) eglDestroyContext(AD.dpy, AD.ctx); AD.ctx = EGL_NO_CONTEXT; }
 static double ad_time(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9; }
 static void ad_sleep(double s) { if (s > 0) usleep((useconds_t)(s * 1e6)); }
 static bool ad_fullscreen(void) { return true; }
 static void ad_set_vsync(bool on) { if (AD.surf != EGL_NO_SURFACE) eglSwapInterval(AD.dpy, on ? 1 : 0); }
 #include "plat_threads.h"
 static const arc__platform plat_android = { "android", ad_init, ad_poll, ad_present, ad_shutdown, ad_time, ad_sleep, NULL, NULL, ad_fullscreen, NULL, NULL, NULL,   /* saves: files, in the app's folder */
-                                            NULL, NULL, &x_threads, NULL, NULL, NULL, NULL, NULL, NULL, ad_set_vsync, NULL, ad_open_url, NULL };
+                                            NULL, NULL, &x_threads, NULL, NULL, NULL, NULL, NULL, NULL, ad_set_vsync, ad_rumble, ad_open_url, ad_mic };
 
 /* ---- starting ---- */
 static void (*glue_focus)(ANativeActivity *, int);
 static void on_focus(ANativeActivity *a, int focus) { if (focus) full_screen(a); if (glue_focus) glue_focus(a, focus); }
 __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActivity *a, void *saved, size_t size) {
     ANativeActivity_setWindowFlags(a, AWINDOW_FLAG_FULLSCREEN | AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
+    if (!pipe(AD.ui)) ALooper_addFd(ALooper_forThread(), AD.ui[0], ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, ui_job, a);
     arc__glue_on_create(a, saved, size); glue_focus = a->callbacks->onWindowFocusChanged; a->callbacks->onWindowFocusChanged = on_focus;
 }
 void android_main(struct android_app *app) {

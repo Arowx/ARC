@@ -1205,6 +1205,10 @@ void arc__shots_json(arc_json *j);
 void arc__rig_json(arc_json *j); void arc__rig_command(int argc, const char **argv, const arc_camera *game_cam);
 const arc_camera *arc__rig_override(const arc_camera *game); void arc__rig_tick(void);
 bool arc__ui_fit_start(int argc, const char **argv); int arc__ui_fit_ticks(void); void arc__ui_fit_before_tick(void); void arc__ui_fit_after_tick(void);   /* 0.10.1 */
+const arc_touch *arc__touch_get(int i); bool arc__key_down(arc_key k); bool arc__key_pressed(arc_key k);
 extern float arc__safe_insets[4];
+extern float arc__ui_keyboard_px;   /* 0.11.0 how much of the picture's bottom the phone's keyboard covers */
+bool arc__ui_typing(void);          /* a text field is being edited, or the game wants the keyboard (arc_show_keyboard) */
+void arc__touch_pad_yield(void); bool arc__touch_pad_feeding(void);
 size_t arc__shots_state(arc_writer *w); bool arc__shots_state_read(arc_reader *r, bool commit);
 #endif

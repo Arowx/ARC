@@ -803,6 +803,7 @@ static void net_apply(net_entry *e) {
     net_machine *N = NET;
     const char *t = entry_text(e);
     N->cur_backlog = e->backlog != 0;
+    if (e->kind != NK_CMD && !ncore_entry_ok(e->kind, e->from)) return;   /* (a damaged log or replay) */
     if (g_net_verbose) net_out("ARC net apply seq=%u tick=%llu from=%d %s %s\n", e->seq, (unsigned long long)G.ticks, e->from, nk_names[e->kind], t);
     if (e->kind == NK_CMD || e->kind == NK_CARD) { net_run_game_command(e); N->cur_card = NULL; }
     else {
@@ -1204,7 +1205,7 @@ static void client_message(int type, net_rd *r) {
         break; }
     case M_SEQ: {
         uint32_t seq = r_u32(r); int from = (int)(int8_t)r_u8(r); unsigned flags = r_u8(r), kind = r_u8(r); char text[NET_TEXT_MAX + 1]; r_str(r, text, sizeof text);
-        if (r->bad || kind >= NK_COUNT) { client_lost("garbled command", false); return; }
+        if (r->bad || !ncore_entry_ok(kind, from)) { client_lost("garbled command", false); return; }
         if (seq <= (uint32_t)N->log_n) break;          /* already have it */
         if (seq != (uint32_t)N->log_n + 1) { client_lost("commands arrived out of order", true); return; }
         net_entry *e = log_append(seq, from, (int)flags, (int)kind, text, NET_NO_TICK);
@@ -2448,6 +2449,7 @@ void arc__net_test_desync_msg(uint32_t seq, uint32_t upto) {   /* as if the host
     uint8_t b[9] = { 0 }; for (int i = 0; i < 4; i++) { b[i] = (uint8_t)(seq >> (8 * i)); b[4 + i] = (uint8_t)(upto >> (8 * i)); }
     net_rd r = { b, sizeof b, 0, false }; client_message(M_DESYNC, &r);
 }
+void arc__net_test_message(int type, const uint8_t *d, size_t n) { net_rd r = { d, n, 0, false }; client_message(type, &r); }   /* 0.10.99: any message, as if from the host */
 bool arc__net_test_desync_reported(void) { return NET->desync_done; }
 void arc__net_test_drop(void) { client_lost("dropped by the test", false); }
 void arc__net_test_report_dir(const char *dir) { snprintf(g_net_report, sizeof g_net_report, "%s", dir ? dir : "net_desync"); }

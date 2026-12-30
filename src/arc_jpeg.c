@@ -18,11 +18,12 @@ typedef struct {
 static const uint8_t jpg_zigzag[64] = { 0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
                                      35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63 };
 
-static void jpg_huff_build(jpg_huff *h) {
+static bool jpg_huff_build(jpg_huff *h) {   /* false: more codes of a length than there can be (the tables would not hold them) */
     int code = 0, k = 0;
     for (int i = 0; i < 512; i++) h->lookup[i] = 0;
     for (int len = 1; len <= 16; len++) {
         h->valptr[len] = k; h->mincode[len] = code;
+        if (code + h->bits[len] > 1 << len) return false;
         for (int i = 0; i < h->bits[len]; i++, k++, code++)
             if (len <= 9) {   /* fast table: 9-bit prefix -> length << 8 | value */
                 int shift = 9 - len;
@@ -31,7 +32,7 @@ static void jpg_huff_build(jpg_huff *h) {
         h->maxcode[len] = h->bits[len] ? code - 1 : -1;
         code <<= 1;
     }
-    h->maxcode[17] = 0x7FFFFFFF;
+    h->maxcode[17] = 0x7FFFFFFF; return true;
 }
 static void jpg_fill_bits(jpg *j) {
     while (j->bitcnt <= 56) {
@@ -69,28 +70,28 @@ static int jpg_extend(int v, int n) { return n && v < (1 << (n - 1)) ? v - (1 <<
 
 /* 0.8.3: the accurate integer IDCT (the "islow" method of the IJG libjpeg, 13-bit constants), with shortcuts for
    columns and rows that hold only their DC term. Within 1 of an exact float IDCT. */
-#define JI_C(x) ((int32_t)((x) * 8192.0 + 0.5))
+#define JI_C(x) ((uint32_t)((x) * 8192.0 + 0.5))   /* (unsigned: damaged data overflows, and wraps the same everywhere) */
 /* clamping by table, as libjpeg's range limit: JCLAMP(v) for v in -384..639 gives 0..255; anything further out
    (only from damaged data) wraps harmlessly */
 static uint8_t jpg_clamp_t[1024];
 #define JCLAMP(v) jpg_clamp_t[(v) & 1023]
-#define JI_DESCALE(x, n) (((x) + ((int32_t)1 << ((n) - 1))) >> (n))
+#define JI_DESCALE(x, n) ((int32_t)((uint32_t)(x) + ((uint32_t)1 << ((n) - 1))) >> (n))
 static void jpg_idct_block(const int *in, uint8_t *out, int stride) {
     int32_t ws[64];
     for (int c = 0; c < 8; c++) {           /* columns, results scaled by 4 (PASS1_BITS 2) */
         const int *p = in + c; int32_t *w = ws + c;
         if (!(p[8] | p[16] | p[24] | p[32] | p[40] | p[48] | p[56])) {
-            int32_t dc = (int32_t)p[0] * 4;
+            int32_t dc = (int32_t)((uint32_t)p[0] * 4u);
             w[0] = w[8] = w[16] = w[24] = w[32] = w[40] = w[48] = w[56] = dc; continue;
         }
-        int32_t z2 = p[16], z3 = p[48], z1 = (z2 + z3) * JI_C(0.541196100);
-        int32_t t2 = z1 + z3 * -JI_C(1.847759065), t3 = z1 + z2 * JI_C(0.765366865);
-        int32_t t0 = ((int32_t)p[0] + p[32]) * 8192, t1 = ((int32_t)p[0] - p[32]) * 8192;
-        int32_t t10 = t0 + t3, t13 = t0 - t3, t11 = t1 + t2, t12 = t1 - t2;
-        int32_t o0 = p[56], o1 = p[40], o2 = p[24], o3 = p[8];
-        int32_t y1 = o0 + o3, y2 = o1 + o2, y3 = o0 + o2, y4 = o1 + o3, y5 = (y3 + y4) * JI_C(1.175875602);
+        uint32_t z2 = (uint32_t)p[16], z3 = (uint32_t)p[48], z1 = (z2 + z3) * JI_C(0.541196100);
+        uint32_t t2 = z1 + z3 * (0u - JI_C(1.847759065)), t3 = z1 + z2 * JI_C(0.765366865);
+        uint32_t t0 = ((uint32_t)p[0] + (uint32_t)p[32]) * 8192u, t1 = ((uint32_t)p[0] - (uint32_t)p[32]) * 8192u;
+        uint32_t t10 = t0 + t3, t13 = t0 - t3, t11 = t1 + t2, t12 = t1 - t2;
+        uint32_t o0 = (uint32_t)p[56], o1 = (uint32_t)p[40], o2 = (uint32_t)p[24], o3 = (uint32_t)p[8];
+        uint32_t y1 = o0 + o3, y2 = o1 + o2, y3 = o0 + o2, y4 = o1 + o3, y5 = (y3 + y4) * JI_C(1.175875602);
         o0 *= JI_C(0.298631336); o1 *= JI_C(2.053119869); o2 *= JI_C(3.072711026); o3 *= JI_C(1.501321110);
-        y1 *= -JI_C(0.899976223); y2 *= -JI_C(2.562915447); y3 *= -JI_C(1.961570560); y4 *= -JI_C(0.390180644);
+        y1 *= (0u - JI_C(0.899976223)); y2 *= (0u - JI_C(2.562915447)); y3 *= (0u - JI_C(1.961570560)); y4 *= (0u - JI_C(0.390180644));
         y3 += y5; y4 += y5;
         o0 += y1 + y3; o1 += y2 + y4; o2 += y2 + y3; o3 += y1 + y4;
         w[0] = JI_DESCALE(t10 + o3, 11); w[56] = JI_DESCALE(t10 - o3, 11);
@@ -104,17 +105,17 @@ static void jpg_idct_block(const int *in, uint8_t *out, int stride) {
             uint8_t b = JCLAMP(JI_DESCALE(w[0], 5) + 128);
             o[0] = o[1] = o[2] = o[3] = o[4] = o[5] = o[6] = o[7] = b; continue;
         }
-        int32_t z2 = w[2], z3 = w[6], z1 = (z2 + z3) * JI_C(0.541196100);
-        int32_t t2 = z1 + z3 * -JI_C(1.847759065), t3 = z1 + z2 * JI_C(0.765366865);
-        int32_t t0 = (w[0] + w[4]) * 8192, t1 = (w[0] - w[4]) * 8192;
-        int32_t t10 = t0 + t3, t13 = t0 - t3, t11 = t1 + t2, t12 = t1 - t2;
-        int32_t o0 = w[7], o1 = w[5], o2 = w[3], o3 = w[1];
-        int32_t y1 = o0 + o3, y2 = o1 + o2, y3 = o0 + o2, y4 = o1 + o3, y5 = (y3 + y4) * JI_C(1.175875602);
+        uint32_t z2 = (uint32_t)w[2], z3 = (uint32_t)w[6], z1 = (z2 + z3) * JI_C(0.541196100);
+        uint32_t t2 = z1 + z3 * (0u - JI_C(1.847759065)), t3 = z1 + z2 * JI_C(0.765366865);
+        uint32_t t0 = ((uint32_t)w[0] + (uint32_t)w[4]) * 8192u, t1 = ((uint32_t)w[0] - (uint32_t)w[4]) * 8192u;
+        uint32_t t10 = t0 + t3, t13 = t0 - t3, t11 = t1 + t2, t12 = t1 - t2;
+        uint32_t o0 = (uint32_t)w[7], o1 = (uint32_t)w[5], o2 = (uint32_t)w[3], o3 = (uint32_t)w[1];
+        uint32_t y1 = o0 + o3, y2 = o1 + o2, y3 = o0 + o2, y4 = o1 + o3, y5 = (y3 + y4) * JI_C(1.175875602);
         o0 *= JI_C(0.298631336); o1 *= JI_C(2.053119869); o2 *= JI_C(3.072711026); o3 *= JI_C(1.501321110);
-        y1 *= -JI_C(0.899976223); y2 *= -JI_C(2.562915447); y3 *= -JI_C(1.961570560); y4 *= -JI_C(0.390180644);
+        y1 *= (0u - JI_C(0.899976223)); y2 *= (0u - JI_C(2.562915447)); y3 *= (0u - JI_C(1.961570560)); y4 *= (0u - JI_C(0.390180644));
         y3 += y5; y4 += y5;
         o0 += y1 + y3; o1 += y2 + y4; o2 += y2 + y3; o3 += y1 + y4;
-        int v[8] = { JI_DESCALE(t10 + o3, 18), JI_DESCALE(t11 + o2, 18), JI_DESCALE(t12 + o1, 18), JI_DESCALE(t13 + o0, 18),
+        int32_t v[8] = { JI_DESCALE(t10 + o3, 18), JI_DESCALE(t11 + o2, 18), JI_DESCALE(t12 + o1, 18), JI_DESCALE(t13 + o0, 18),
                      JI_DESCALE(t13 - o0, 18), JI_DESCALE(t12 - o1, 18), JI_DESCALE(t11 - o2, 18), JI_DESCALE(t10 - o3, 18) };
         for (int k = 0; k < 8; k++) o[k] = JCLAMP(v[k] + 128);
     }
@@ -136,9 +137,9 @@ static bool jpg_decode_block(jpg *j, jpg_comp *c, uint8_t *out, int stride) {
     int *coef = j->coef; bool ac = false; j->nset = 0;
     if (j->bitcnt < 32) jpg_fill_bits(j);
     int t = jpg_decode_huff_nf(j, &j->hdc[c->td]); if (t < 0 || t > 16) return false;
-    int diff = jpg_extend(jpg_get_bits_nf(j, t), t); c->pred += diff;
+    int diff = jpg_extend(jpg_get_bits_nf(j, t), t); c->pred = (int)((unsigned)c->pred + (unsigned)diff);
     const uint16_t *q = j->q[c->tq];
-    coef[0] = c->pred * q[0];
+    coef[0] = (int)((unsigned)c->pred * q[0]);
     for (int k = 1; k < 64;) {
         if (j->bitcnt < 32) jpg_fill_bits(j);
         int rs = jpg_decode_huff_nf(j, &j->hac[c->ta]); if (rs < 0) return false;
@@ -332,7 +333,7 @@ uint8_t *arc__jpeg_read_max(const uint8_t *d, size_t n, int *w_out, int *h_out, 
                 h->bits[0] = 0; for (int i = 1; i <= 16; i++) { h->bits[i] = p[at + i - 1]; total += h->bits[i]; }
                 at += 16; if (total > 256 || at + total > len) goto fail;
                 memcpy(h->vals, p + at, (size_t)total); at += total;
-                jpg_huff_build(h);
+                if (!jpg_huff_build(h)) goto fail;
             }
         } else if (m == 0xDD) { if (len >= 2) j->restart = jpg_be16(p); }
         else if (m == 0xEE) { if (len >= 12 && !memcmp(p, "Adobe", 5)) j->adobe_rgb = p[11] == 0; }
@@ -340,7 +341,7 @@ uint8_t *arc__jpeg_read_max(const uint8_t *d, size_t n, int *w_out, int *h_out, 
             if (len < 6 || p[0] != 8) goto fail;
             j->h = jpg_be16(p + 1); j->w = jpg_be16(p + 3); j->nc = p[5];
             if (j->w <= 0 || j->h <= 0 || (j->nc != 1 && j->nc != 3) || len < 6 + j->nc * 3) goto fail;
-            if ((size_t)j->w * j->h > (size_t)1 << 28) goto fail;
+            if ((size_t)j->w * j->h > (size_t)1 << 28 || (uint64_t)j->w * (uint64_t)j->h > (uint64_t)n * 4096) goto fail;   /* (a byte holds at most 256 pixels; cut-short files still show what they have) */
             if (max_side > 0) {   /* halve while the halved size is still at least max_side (never below it) */
                 int big = j->w > j->h ? j->w : j->h;
                 while (j->sh < 3 && ((big + (1 << (j->sh + 1)) - 1) >> (j->sh + 1)) >= max_side) j->sh++;

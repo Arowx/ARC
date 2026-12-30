@@ -739,8 +739,8 @@ static void rb_send_peer(net_rb *rb, int q, int type) {
     w8(&w, 'A'); w8(&w, 'R'); w8(&w, 'B'); w8(&w, rb->wide ? RB_PROTO_WIDE : RB_PROTO);
     w32(&w, (uint32_t)N->session); w8(&w, (unsigned)rb->local); w8(&w, (unsigned)type);
     w32(&w, (uint32_t)rb->cur); w32(&w, rb_ms()); w32(&w, pe->echo);
-    double hold = pe->echo ? (now - pe->echo_at) * 1000.0 : 0; w16(&w, (unsigned)arc_clampi((int)hold, 0, 65535));
-    int adv = (int)(pe->adv * 100.0f); w16(&w, (unsigned)(uint16_t)(int16_t)arc_clampi(adv, -32000, 32000));
+    double hold = pe->echo ? (now - pe->echo_at) * 1000.0 : 0; w16(&w, (unsigned)arc_clampi((int)(hold < 65535 ? hold : 65535), 0, 65535));
+    w16(&w, (unsigned)(uint16_t)(int16_t)arc_clampf(pe->adv * 100.0f, -32000, 32000));   /* (a peer may say anything about its tick) */
     w8(&w, rb->desync_reported ? 1u : 0u); w32(&w, (uint32_t)(rb->desync_tick < 0 ? 0 : rb->desync_tick));
     int np = rb->wide ? rb->np : RB_NARROW;
     w8(&w, (unsigned)np);

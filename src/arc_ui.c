@@ -38,6 +38,7 @@ static struct {
     arc_v2 last_mouse; bool mouse_over_ui, mouse_over_last;
     /* for agents */
     ui_widget_info info[UI_MAX_WIDGETS]; int ninfo, ninfo_last; ui_widget_info info_last[UI_MAX_WIDGETS];
+    float lift; uint64_t typed_at; bool want_kb;   /* 0.11.0 the phone's keyboard: panels move up by lift; the last tick a field was edited; arc_show_keyboard */
     bool ticking;   /* 0.10.39: between arc__ui_tick_begin and _end (agent commands and frame JSON run outside it) */
     ui_panel_rec panels[UI_MAX_PANELS];
     /* 0.10.12 each panel's rectangle last tick (window pixels, after the drag) and its title, by the slot in panels[] */
@@ -177,6 +178,8 @@ static uint32_t widget_id(const char *label) {
 static void nav_begin(void);
 static void ux_tick_begin(void);
 void arc__ui_tick_begin(void) {
+    { static float px = -1; if (px < 0) { const char *v = arc_arg_value("pretend-keyboard"); px = v ? (float)atof(v) : 0; } if (px > 0) arc__ui_keyboard_px = arc__ui_typing() ? px : 0; }
+    if (arc__ui_keyboard_px <= 0) U.lift = 0;
     if (th()->anim > 0) {   /* keep last tick's drawing: a panel that stops being drawn fades out from it */
         memcpy(U.prev_cmds, U.cmds, sizeof(ui_cmd) * (size_t)U.ncmd); U.nprev = U.ncmd;
         memcpy(U.prev_text, U.text, (size_t)U.ntext);
@@ -192,7 +195,7 @@ void arc__ui_tick_begin(void) {
         U.scale = s;
     }
     memcpy(U.fr_last, U.fr, sizeof U.fr[0] * (size_t)U.nfr); memcpy(U.fr_lr_last, U.fr_lr, (size_t)U.nfr); U.nfr_last = U.nfr; U.nfr = 0;
-    U.back = !U.kb_focus && (arc_key_pressed(ARC_KEY_ESCAPE) || arc_key_pressed(ARC_PAD_B));
+    U.back = !U.kb_focus && (arc__key_pressed(ARC_KEY_ESCAPE) || arc__key_pressed(ARC_PAD_B));
     U.lr = 0;
     ux_tick_begin();
     U.ncmd = 0; U.ntext = 0; U.nseen = 0;
@@ -205,7 +208,7 @@ void arc__ui_tick_begin(void) {
     U.last_mouse = m;
     if (U.nav_on) nav_begin();
     else if (U.focus_count_last > 0) {
-        bool up = arc_key_pressed(ARC_KEY_UP) || arc_key_pressed(ARC_PAD_UP), down = arc_key_pressed(ARC_KEY_DOWN) || arc_key_pressed(ARC_PAD_DOWN) || arc_key_pressed(ARC_KEY_TAB);
+        bool up = arc__key_pressed(ARC_KEY_UP) || arc__key_pressed(ARC_PAD_UP), down = arc__key_pressed(ARC_KEY_DOWN) || arc__key_pressed(ARC_PAD_DOWN) || arc__key_pressed(ARC_KEY_TAB);
         if ((up || down) && !U.kb_focus) {
             if (!U.nav) { U.nav = true; if (U.focus_index >= U.focus_count_last) U.focus_index = 0; }
             else U.focus_index = (U.focus_index + (down ? 1 : U.focus_count_last - 1)) % U.focus_count_last;
@@ -252,6 +255,7 @@ bool arc_ui_wants_mouse(void) { return U.mouse_over_last || U.mouse_over_ui || U
 bool arc_ui_wants_keyboard(void) { return U.kb_focus != 0 || (U.nav && (!U.nav_on || U.focus_count_last > 0)); }
 
 /* ---- layout ---- */
+float arc__ui_keyboard_px;
 static ui_panel_rec *panel_rec(uint32_t id) {
     for (int i = 0; i < UI_MAX_PANELS; i++) if (U.panels[i].used && U.panels[i].id == id) return &U.panels[i];
     for (int i = 0; i < UI_MAX_PANELS; i++) if (!U.panels[i].used) { U.panels[i].used = true; U.panels[i].id = id; U.panels[i].dx = U.panels[i].dy = 0; return &U.panels[i]; }
@@ -269,16 +273,17 @@ void arc_ui_begin(const char *title, float x, float y, float w) { U.dim = false;
     if (pr && title && *title && !UL.anchored) {   /* drag the title bar to move the panel (kept until the program ends) */
         float hh = text_h() + p * 2, pw = w * ds();
         uint32_t tid = U.panel_id ^ 0x7177u;
-        if (arc_key_pressed(ARC_MOUSE_LEFT) && mouse_in(x + pr->dx, y + pr->dy, pw, hh)) { U.drag_panel = tid; arc_v2 m = arc_mouse(); U.drag_off_x = m.x - pr->dx; U.drag_off_y = m.y - pr->dy; }
-        if (U.drag_panel == tid && arc_key_down(ARC_MOUSE_LEFT)) { arc_v2 m = arc_mouse(); pr->dx = m.x - U.drag_off_x; pr->dy = m.y - U.drag_off_y; }
+        if (arc__key_pressed(ARC_MOUSE_LEFT) && mouse_in(x + pr->dx, y + pr->dy, pw, hh)) { U.drag_panel = tid; arc_v2 m = arc_mouse(); U.drag_off_x = m.x - pr->dx; U.drag_off_y = m.y - pr->dy; }
+        if (U.drag_panel == tid && arc__key_down(ARC_MOUSE_LEFT)) { arc_v2 m = arc_mouse(); pr->dx = m.x - U.drag_off_x; pr->dy = m.y - U.drag_off_y; }
         /* 0.10.12: the title bar always stays in the window (inside the safe area), while dragging and after a resize */
         float ax = 0, ay = 0, aw = (float)arc_width(), ah = (float)arc_height();
-        if (!arc__viewport_cur(NULL, NULL, NULL, NULL)) { arc_rectf sa = arc_safe_area(); if (sa.w > 0 && sa.h > 0) { ax = sa.x; ay = sa.y; aw = sa.w; ah = sa.h; } }
+        if (!arc__viewport_cur(NULL, NULL, NULL, NULL)) { arc_rectf sa = arc_safe_area(); if (sa.w > 0 && sa.h > 0) { ax = sa.x; ay = sa.y; aw = sa.w; ah = arc__ui_keyboard_px > 0 ? (float)arc_height() - arc__safe_insets[3] - sa.y : sa.h; } }   /* (the keyboard comes and goes: lift is for that) */
         float keep = arc_minf(48.0f * ds(), pw);   /* this much of the title bar stays on screen across */
         float nx = arc_clampf(x + pr->dx, ax + keep - pw, ax + aw - keep), ny = arc_clampf(y + pr->dy, ay, arc_maxf(ay, ay + ah - hh));
         pr->dx = nx - x; pr->dy = ny - y;
     }
     if (pr) { x += pr->dx; y += pr->dy; }
+    if (!UL.anchored) y -= U.lift;
     U.pslot = pr ? (int)(pr - U.panels) : -1;
     if (U.pslot >= 0) { char vis[64]; visible(title ? title : "", vis, sizeof vis); snprintf(U.prect[U.pslot].title, sizeof U.prect[U.pslot].title, "%s", vis); }
     U.in_panel = true; U.px = x; U.py = y; U.pw = w * ds(); U.cols = 1; U.col = 0; U.col_maxh = 0;
@@ -381,12 +386,12 @@ static void ui_scroll_from(float max_h, float *scroll) {   /* the panel just beg
         U.mouse_over_ui = true;
         float wh = arc_mouse_wheel();
         if (wh != 0) *sp = arc_clampf(*sp - wh * 40.0f * ds(), 0, range);
-        if (arc_key_pressed(ARC_MOUSE_LEFT) && !U.drag_panel) {
+        if (arc__key_pressed(ARC_MOUSE_LEFT) && !U.drag_panel) {
             arc_v2 m = arc_mouse();
             US.sv.drag_panel = U.panel_id; US.sv.sx = m.x; US.sv.sy = m.y; US.sv.s0 = *sp; US.sv.dragging = 0; US.sv.undecided = 1;
         }
     }
-    if (US.sv.drag_panel == U.panel_id && arc_key_down(ARC_MOUSE_LEFT)) {
+    if (US.sv.drag_panel == U.panel_id && arc__key_down(ARC_MOUSE_LEFT)) {
         arc_v2 m = arc_mouse(); float dx = m.x - US.sv.sx, dy = m.y - US.sv.sy, thr = 6.0f * ds();
         if (US.sv.undecided) {   /* up or down past a few pixels: a scroll; sideways first: a slider's, left alone */
             if (fabsf(dy) > thr && fabsf(dy) >= fabsf(dx)) { US.sv.dragging = 1; US.sv.undecided = 0; U.active = 0; }
@@ -433,13 +438,13 @@ static wstate interact(const char *label, float x, float y, float w, float h, bo
     U.dim = U.disabled;
     if (U.disabled) { s.hover = false; if (U.active == s.id) U.active = 0; if (U.kb_focus == s.id) U.kb_focus = 0; return s; }   /* shown, not usable */
     if (s.hover) U.hot = s.id;
-    if (s.hover && arc_key_pressed(ARC_MOUSE_LEFT) && !U.drag_panel) { U.active = s.id; s.pressed = true; if (U.kb_focus && U.kb_focus != s.id) U.kb_focus = 0; }
+    if (s.hover && arc__key_pressed(ARC_MOUSE_LEFT) && !U.drag_panel) { U.active = s.id; s.pressed = true; if (U.kb_focus && U.kb_focus != s.id) U.kb_focus = 0; }
     if (U.active == s.id && arc_key_released(ARC_MOUSE_LEFT) && s.hover) s.released_on = true;
     {   /* 0.10.11 any finger: one that went down and came up on the widget presses it (a thumb steering elsewhere
            doesn't block it); the first finger is the mouse as well, which gives the same press */
         int vx = 0, vy = 0; arc__viewport_cur(&vx, &vy, NULL, NULL);
         for (int i = 0, n = arc_touch_count(); i < n; i++) {
-            const arc_touch *t = arc_touch_get(i);
+            const arc_touch *t = arc__touch_get(i);
             float tx = t->x - (float)vx, ty = t->y - (float)vy, sx = t->start_x - (float)vx, sy = t->start_y - (float)vy;
             bool in_now = tx >= x && ty >= y && tx < x + w && ty < y + h && ty >= vt && ty < vb, in_start = sx >= x && sy >= y && sx < x + w && sy < y + h;
             if (hidden) in_now = false;
@@ -453,7 +458,7 @@ static wstate interact(const char *label, float x, float y, float w, float h, bo
         if (idx < UI_MAX_WIDGETS) { U.fr[idx][0] = x; U.fr[idx][1] = y; U.fr[idx][2] = w; U.fr[idx][3] = h; U.fr_lr[idx] = 0; U.nfr = idx + 1; }
         if (U.nav && idx == U.focus_index) {
             s.focused = true; U.nav_id = s.id;
-            s.activate = arc_key_pressed(ARC_KEY_ENTER) || arc_key_pressed(ARC_KEY_SPACE) || arc_key_pressed(ARC_PAD_A) || arc_key_pressed(ARC_KEY_KP_ENTER);
+            s.activate = arc__key_pressed(ARC_KEY_ENTER) || arc__key_pressed(ARC_KEY_SPACE) || arc__key_pressed(ARC_PAD_A) || arc__key_pressed(ARC_KEY_KP_ENTER);
             if (US.on && s.id != US.sv.focus_id) {   /* 0.10.17: focus moved here: scroll it into view (next tick) */
                 if (y < vt) *US.scroll -= vt - y;
                 else if (y + h > vb) *US.scroll += arc_minf(y + h - vb, y - vt);
@@ -496,7 +501,7 @@ static void frame(float x, float y, float w, float h, const wstate *s, bool on) 
         ui_widget_anim *a = widget_anim(s->id);
         if (a->seen != U.serial) {
             a->hover = approach(a->hover, (U.active == s->id || s->hover) ? 1.0f : 0.0f, arc_dt() / t->anim);
-            a->press = approach(a->press, U.active == s->id && arc_key_down(ARC_MOUSE_LEFT) ? 1.0f : 0.0f, arc_dt() / (t->anim * 0.5f));
+            a->press = approach(a->press, U.active == s->id && arc__key_down(ARC_MOUSE_LEFT) ? 1.0f : 0.0f, arc_dt() / (t->anim * 0.5f));
             a->seen = U.serial;
         }
         if (!on) c = lerp_argb(t->widget, t->hover, arc_ease_out_quad(a->hover));
@@ -584,7 +589,7 @@ static bool slider_core(const char *label, float *v, float lo, float hi, float s
     bool changed = false;
     if (v && hi > lo) {
         float old = *v;
-        if (U.active == s.id && arc_key_down(ARC_MOUSE_LEFT)) {
+        if (U.active == s.id && arc__key_down(ARC_MOUSE_LEFT)) {
             float t = arc_clampf((arc_mouse().x - x) / w, 0, 1);
             *v = lo + (hi - lo) * t;
             if (step > 0) *v = lo + roundf((*v - lo) / step) * step;
@@ -593,8 +598,8 @@ static bool slider_core(const char *label, float *v, float lo, float hi, float s
             float k = step > 0 ? step : (hi - lo) / 20.0f;
             if (U.nav_on) *v += k * (float)U.lr;
             else {
-                if (arc_key_pressed(ARC_KEY_LEFT) || arc_key_pressed(ARC_PAD_LEFT)) *v -= k;
-                if (arc_key_pressed(ARC_KEY_RIGHT) || arc_key_pressed(ARC_PAD_RIGHT)) *v += k;
+                if (arc__key_pressed(ARC_KEY_LEFT) || arc__key_pressed(ARC_PAD_LEFT)) *v -= k;
+                if (arc__key_pressed(ARC_KEY_RIGHT) || arc__key_pressed(ARC_PAD_RIGHT)) *v += k;
             }
         }
         if (s.index >= 0 && s.index < UI_MAX_WIDGETS) U.fr_lr[s.index] = 1;   /* LEFT/RIGHT belong to it */
@@ -636,8 +641,8 @@ bool arc_ui_select(const char *label, int *index, const char *const *items, int 
         if (s.focused) {
             if (U.nav_on) *index += U.lr + (s.activate ? 1 : 0);
             else {
-                if (arc_key_pressed(ARC_KEY_LEFT) || arc_key_pressed(ARC_PAD_LEFT)) (*index)--;
-                if (arc_key_pressed(ARC_KEY_RIGHT) || arc_key_pressed(ARC_PAD_RIGHT) || s.activate) (*index)++;
+                if (arc__key_pressed(ARC_KEY_LEFT) || arc__key_pressed(ARC_PAD_LEFT)) (*index)--;
+                if (arc__key_pressed(ARC_KEY_RIGHT) || arc__key_pressed(ARC_PAD_RIGHT) || s.activate) (*index)++;
             }
         }
         if (s.index >= 0 && s.index < UI_MAX_WIDGETS) U.fr_lr[s.index] = 1;
@@ -673,14 +678,18 @@ bool arc_ui_text(const char *label, char *buf, int cap) {
     wstate s = interact(label, x, y, w, h, true);
     if (s.pressed || s.activate) U.kb_focus = s.id;
     bool editing = U.kb_focus == s.id, done = false;
+    if (editing) {   /* 0.11.0 the field stays above the phone's keyboard */
+        U.typed_at = arc_tick_count() + 1; float clear = (float)arc_height() - arc__ui_keyboard_px - pad(), was = y + U.lift;
+        U.lift = UL.anchored || arc__ui_keyboard_px <= 0 ? 0 : arc_clampf(was + h - clear, 0, arc_maxf(was - pad(), 0));
+    }
     if (editing && buf && cap > 1) {
         const char *in = arc_text_input();
         size_t n = strlen(buf), add = strlen(in);
         if (add && n + add < (size_t)cap) { memcpy(buf + n, in, add + 1); n += add; }
-        if (arc_key_pressed(ARC_KEY_BACKSPACE) && n > 0) { n--; while (n > 0 && ((unsigned char)buf[n] & 0xC0) == 0x80) n--; buf[n] = 0; }
-        if (arc_key_pressed(ARC_KEY_ENTER) || arc_key_pressed(ARC_KEY_KP_ENTER) || arc_key_pressed(ARC_PAD_A)) { done = !s.activate; if (done) U.kb_focus = 0; }
-        if (arc_key_pressed(ARC_KEY_ESCAPE)) U.kb_focus = 0;
-        if (arc_key_pressed(ARC_MOUSE_LEFT) && !s.hover) U.kb_focus = 0;
+        if (arc__key_pressed(ARC_KEY_BACKSPACE) && n > 0) { n--; while (n > 0 && ((unsigned char)buf[n] & 0xC0) == 0x80) n--; buf[n] = 0; }
+        if (arc__key_pressed(ARC_KEY_ENTER) || arc__key_pressed(ARC_KEY_KP_ENTER) || arc__key_pressed(ARC_PAD_A)) { done = !s.activate; if (done) U.kb_focus = 0; }
+        if (arc__key_pressed(ARC_KEY_ESCAPE)) U.kb_focus = 0;
+        if (arc__key_pressed(ARC_MOUSE_LEFT) && !s.hover) U.kb_focus = 0;
     }
     frame(x, y, w, h, &s, editing);
     char vis[128], shown[320]; visible(label, vis, sizeof vis);
@@ -795,7 +804,7 @@ void arc__ui_tick_end(void) {
     U.ticking = false;
     ux_tick_end();
     memcpy(U.focused_done, U.focused_now, sizeof U.focused_done); U.focused_now[0] = 0;
-    if (!arc_key_down(ARC_MOUSE_LEFT)) { U.active = 0; U.drag_panel = 0; US.sv.drag_panel = 0; US.sv.dragging = US.sv.undecided = 0; } if (U.focus_count && U.focus_index >= U.focus_count) U.focus_index = U.focus_count - 1; }
+    if (!arc__key_down(ARC_MOUSE_LEFT)) { U.active = 0; U.drag_panel = 0; US.sv.drag_panel = 0; US.sv.dragging = US.sv.undecided = 0; } if (U.focus_count && U.focus_index >= U.focus_count) U.focus_index = U.focus_count - 1; }
 
 /* state snapshots: what the UI remembers between ticks (focus, pressed widget, panel positions) */
 typedef struct { uint32_t hot, active, kb_focus, drag_panel, nav_id; float drag_off_x, drag_off_y; int32_t focus_index, focus_count; uint8_t nav; arc_v2 last_mouse; ui_panel_rec panels[UI_MAX_PANELS]; } ui_saved;
@@ -916,9 +925,11 @@ float arc_ui_scale_auto(float ref_w, float ref_h, float min_scale, float max_sca
     if (U.font.id && !arc_font_is_sdf(U.font)) { float unit = (float)arc_font_size(U.font) * U.font_scale, px = floorf(unit * s + 0.5f); if (px >= 1) s = arc_clampf(px / unit, UL.smin, UL.smax); }
     U.scale = s; return s;
 }
+bool arc__ui_typing(void) { return U.want_kb || (U.kb_focus && U.typed_at && U.typed_at + 2 >= arc_tick_count()); }   /* (a field that is no longer shown is not edited) */
+void arc_show_keyboard(bool on) { U.want_kb = on; }
 float arc__safe_insets[4];   /* left, top, right, bottom in pixels: the platform (web: env(safe-area-inset-*)) or --safe-area */
 arc_rectf arc_safe_area(void) {
-    float W = (float)arc_width(), H = (float)arc_height(), in[4]; memcpy(in, arc__safe_insets, sizeof in);
+    float W = (float)arc_width(), H = (float)arc_height(), in[4]; memcpy(in, arc__safe_insets, sizeof in); in[3] = arc_maxf(in[3], arc__ui_keyboard_px);
     int vx, vy, vw, vh, ww, wh;
     if (arc__viewport_cur(&vx, &vy, &vw, &vh)) {   /* 0.10.2: the part of the window's insets that covers this viewport */
         arc__window_size(&ww, &wh);
@@ -1059,17 +1070,17 @@ static int nav_nearest(int from, int dir) {
 }
 static void nav_begin(void) {
     int dir = 0;
-    if (arc_key_pressed(ARC_KEY_UP) || arc_key_pressed(ARC_PAD_UP)) dir = 1;
-    else if (arc_key_pressed(ARC_KEY_DOWN) || arc_key_pressed(ARC_PAD_DOWN)) dir = 2;
-    else if (arc_key_pressed(ARC_KEY_LEFT) || arc_key_pressed(ARC_PAD_LEFT)) dir = 3;
-    else if (arc_key_pressed(ARC_KEY_RIGHT) || arc_key_pressed(ARC_PAD_RIGHT)) dir = 4;
-    else if (arc_key_pressed(ARC_KEY_TAB)) dir = arc_key_down(ARC_KEY_SHIFT) ? 5 : 6;   /* layout order back / on */
+    if (arc__key_pressed(ARC_KEY_UP) || arc__key_pressed(ARC_PAD_UP)) dir = 1;
+    else if (arc__key_pressed(ARC_KEY_DOWN) || arc__key_pressed(ARC_PAD_DOWN)) dir = 2;
+    else if (arc__key_pressed(ARC_KEY_LEFT) || arc__key_pressed(ARC_PAD_LEFT)) dir = 3;
+    else if (arc__key_pressed(ARC_KEY_RIGHT) || arc__key_pressed(ARC_PAD_RIGHT)) dir = 4;
+    else if (arc__key_pressed(ARC_KEY_TAB)) dir = arc__key_down(ARC_KEY_SHIFT) ? 5 : 6;   /* layout order back / on */
     float lx = arc_pad_axis(ARC_AXIS_LX), ly = arc_pad_axis(ARC_AXIS_LY);
     int sd = ly < -0.5f ? 1 : ly > 0.5f ? 2 : lx < -0.5f ? 3 : lx > 0.5f ? 4 : 0;
     if (!dir && sd && sd != U.stick_dir) dir = sd;
     U.stick_dir = sd;
-    int held = (arc_key_down(ARC_KEY_UP) || arc_key_down(ARC_PAD_UP)) ? 1 : (arc_key_down(ARC_KEY_DOWN) || arc_key_down(ARC_PAD_DOWN)) ? 2
-             : (arc_key_down(ARC_KEY_LEFT) || arc_key_down(ARC_PAD_LEFT)) ? 3 : (arc_key_down(ARC_KEY_RIGHT) || arc_key_down(ARC_PAD_RIGHT)) ? 4 : sd;
+    int held = (arc__key_down(ARC_KEY_UP) || arc__key_down(ARC_PAD_UP)) ? 1 : (arc__key_down(ARC_KEY_DOWN) || arc__key_down(ARC_PAD_DOWN)) ? 2
+             : (arc__key_down(ARC_KEY_LEFT) || arc__key_down(ARC_PAD_LEFT)) ? 3 : (arc__key_down(ARC_KEY_RIGHT) || arc__key_down(ARC_PAD_RIGHT)) ? 4 : sd;
     if (dir) { U.hold_dir = dir; U.hold_t = 0; }
     else if (held && held == U.hold_dir) {   /* held: repeats after 0.4 s, then 10 a second */
         U.hold_t += arc_dt();

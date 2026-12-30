@@ -64,6 +64,8 @@ def facts(src, name):
     title = a.get('title') or (title[1] if title and title[1] != '{title}' else name[:1].upper() + name[1:]); tall = w and h and int(h[1]) > int(w[1]); slug = re.sub(r'\W+', '_', name.lower()).strip('_') or 'game'
     if slug[0].isdigit(): slug = 'g' + slug
     f = dict(package=a.get('package', 'arc.game.' + slug), title=title, version=str(a.get('version', '1.0')), code=int(a.get('code', 1)), orientation=a.get('orientation') or ('portrait' if tall else 'landscape'))
+    talks = a.get('microphone', bool(re.search(r'\barc_(mic|net_voice)_open\s*\(', ''.join(open(p, encoding='utf-8', errors='replace').read() for p in glob.glob(os.path.join(d, '*.[ch]'))))))   # the phone asks the player
+    f['mic'] = '\n  <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n  <uses-feature android:name="android.hardware.microphone" android:required="false"/>' if talks else ''
     if not re.fullmatch(r'[A-Za-z]\w*(\.[A-Za-z]\w*)+', f['package']): sys.exit('ARC error android: "%s" is not a package name (like com.arowx.mygame)' % f['package'])
     return f
 
@@ -91,9 +93,11 @@ MANIFEST = '''<?xml version="1.0" encoding="utf-8"?>
   <uses-sdk android:minSdkVersion="%(min)d" android:targetSdkVersion="%(target)d"/>
   <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
   <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+  <uses-feature android:name="android.hardware.gamepad" android:required="false"/>
   <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.VIBRATE"/>%(mic)s
   <application android:label="@string/title"%(icon)s android:hasCode="false" android:extractNativeLibs="false" android:appCategory="game" android:allowBackup="true" android:enableOnBackInvokedCallback="false" android:debuggable="%(debug)s" android:theme="@style/Game">
-    <activity android:name="android.app.NativeActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="%(orient)s" android:resizeableActivity="false"
+    <activity android:name="android.app.NativeActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="%(orient)s" android:resizeableActivity="false" android:windowSoftInputMode="stateHidden|adjustNothing"
               android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode|locale|layoutDirection|fontScale|colorMode">
       <meta-data android:name="android.app.lib_name" android:value="main"/>
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
@@ -106,7 +110,7 @@ MANIFEST = '''<?xml version="1.0" encoding="utf-8"?>
 def package(T, src, name, f, libs, out, apk):
     esc = lambda s: s.replace('&', '&amp;').replace('<', '&lt;').replace("'", "\\'").replace('"', '\\"')
     st = os.path.join(out, 'stage'); shutil.rmtree(st, ignore_errors=True); res = os.path.join(st, 'res')
-    for v, more in (('values', ''), ('values-v27', '<item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>')):
+    for v, more in (('values', ''), ('values-v27', '<item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>'), ('values-v30', '<item name="android:windowLayoutInDisplayCutoutMode">always</item>')):
         os.makedirs(os.path.join(res, v)); open(os.path.join(res, v, 'styles.xml'), 'w', encoding='utf-8').write('<resources><style name="Game" parent="@android:style/Theme.NoTitleBar.Fullscreen"><item name="android:windowBackground">@android:color/black</item>%s</style></resources>' % more)
     open(os.path.join(res, 'values', 'title.xml'), 'w', encoding='utf-8').write('<resources><string name="title">%s</string></resources>' % esc(f['title']))
     d = os.path.dirname(src); icon = next((p for p in (d + '/icon.png', d + '/assets/icon.png') if os.path.exists(p)), None)

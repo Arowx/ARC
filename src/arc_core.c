@@ -958,6 +958,7 @@ static void touch_view(void) {
     }
 }
 int arc_touch_count(void) { touch_view(); return g_tvn; }
+const arc_touch *arc__touch_get(int i) { touch_view(); return i >= 0 && i < g_tvn ? &g_tv[i] : NULL; }   /* the engine's own look (the UI kit, camera rigs): it says nothing about the game */
 const arc_touch *arc_touch_get(int i) { if (g_pr.on) g_pr.touch = true; touch_view(); return i >= 0 && i < g_tvn ? &g_tv[i] : NULL; }
 const arc_touch *arc_touch_find(int id) { if (g_pr.on) g_pr.touch = true; touch_view(); for (int i = 0; i < g_tvn; i++) if (g_tv[i].id == id) return &g_tv[i]; return NULL; }
 void arc__input_mouse(float x, float y) { g_raw.mx = x; g_raw.my = y; }
@@ -1058,6 +1059,8 @@ static void pr_key(arc_key k) {
     if (k >= ARC_PAD_A && k <= ARC_PAD_GUIDE) g_pr.btn |= 1u << (k - ARC_PAD_A); else if (k == ARC_KEY_W) g_pr.wasd = true; else if (k == ARC_KEY_UP || k == ARC_KEY_LEFT) g_pr.arrows = true; else if (k == ARC_KEY_SPACE) g_pr.space = true;
 }
 static void pr_axis(arc_axis a) { if (a <= ARC_AXIS_LY) g_pr.stick |= 1; else if (a <= ARC_AXIS_RY) g_pr.stick |= 2; else g_pr.btn |= 1u << ((a == ARC_AXIS_LT ? ARC_PAD_LT : ARC_PAD_RT) - ARC_PAD_A); }
+bool   arc__key_down(arc_key k) { return k > 0 && k < ARC_KEY_COUNT && snap_get(&g_cur, k); }   /* for the UI kit: what it looks at is not what the game is played with (the on-screen gamepad) */
+bool   arc__key_pressed(arc_key k) { return arc__key_down(k) && !snap_get(&g_prev, k); }
 bool   arc_key_down(arc_key k) { if (g_pr.on) pr_key(k); if (k == ARC_KEY_F11) g_f11_game = true; return k > 0 && k < ARC_KEY_COUNT && snap_get(&g_cur, k); }
 bool   arc_key_pressed(arc_key k) { return arc_key_down(k) && !snap_get(&g_prev, k); }
 bool   arc_key_released(arc_key k) { return k > 0 && k < ARC_KEY_COUNT && !snap_get(&g_cur, k) && snap_get(&g_prev, k); }
@@ -1346,7 +1349,7 @@ uint8_t *arc__replay_widen(const uint8_t *d, size_t size, size_t *out) {
     uint32_t ver = 2; if (size >= 8) memcpy(&ver, d + 4, 4);
     size_t old = ver == 3u ? ARC__SNAP_V3 : ARC__SNAP_V2;
     size_t cap = 20 + (size / (4 + old) + 2) * (4 + sizeof(arc__input_snap)) + 8, o = 20, pos = 20;
-    uint8_t *nb = (uint8_t *)arc__xalloc(cap); memcpy(nb, d, 20);
+    uint8_t *nb = (uint8_t *)arc__xalloc(cap); memset(nb, 0, 20); memcpy(nb, d, size < 20 ? size : 20);
     while (pos + 4 <= size) {
         uint32_t t; memcpy(&t, d + pos, 4);
         if (t == 0xFFFFFFFFu) { size_t k = pos + 8 <= size ? 8 : 4; memcpy(nb + o, d + pos, k); o += k; break; }
@@ -2680,6 +2683,7 @@ static void usage(void) {
          "  --set name=value      preset a tunable var (repeatable)\n"
          "  --record FILE         record input for replay;  --replay FILE  play it back\n"
          "  --size WxH            window/render size;  --tick-hz N  simulation rate\n"
+         "  --pretend-keyboard N  a phone's keyboard covers N pixels while a text field is edited\n"
          "  --safe-area L,T,R,B   pretend the screen has notches (pixels): arc_safe_area, anchored UI, ui_fit\n"
          "  --render-all          headless: render every frame (for benchmarking the renderer)\n"
          "  --draw-last N         headless: draw only the last N ticks before the end (--frames) or a --shot-at shot\n"

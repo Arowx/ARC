@@ -55,7 +55,7 @@ typedef int rsock;
 #define RERR() errno
 #define R_WOULDBLOCK(e) ((e) == EAGAIN || (e) == EWOULDBLOCK || (e) == EINTR)
 #endif
-#define RELAY_VERSION "0.10.98"   /* the ARC release it came with (gen_api_docs.py --check, in `build test`, wants it the same as ARC_VERSION); built from this file and arc_net_core.h alone */
+#define RELAY_VERSION "0.11.0"   /* the ARC release it came with (gen_api_docs.py --check, in `build test`, wants it the same as ARC_VERSION); built from this file and arc_net_core.h alone */
 #include "../../src/arc_net_core.h"
 #include <stdarg.h>
 #include <time.h>
@@ -606,7 +606,7 @@ static void on_restoring(int ci, int type, net_rd *rd, double now) {
     rconn *c = &C[ci]; rroom *r = &RM[c->room];
     if (type == M_SEQ) {
         uint32_t seq = r_u32(rd); int from = (int)(int8_t)r_u8(rd); unsigned flags = r_u8(rd), kind = r_u8(rd); char text[NET_TEXT_MAX + 1]; r_str(rd, text, sizeof text);
-        if (rd->bad || kind >= NK_COUNT || seq != (uint32_t)r->log_n + 1 || r->log_n >= CFG.max_log || r->text.n > (size_t)CFG.max_log_mb << 20) { c_refuse(c, R_RELAY, "garbled room log", now); room_drop(ci, "garbled log", now); return; }
+        if (rd->bad || !ncore_entry_ok(kind, from) || seq != (uint32_t)r->log_n + 1 || r->log_n >= CFG.max_log || r->text.n > (size_t)CFG.max_log_mb << 20) { c_refuse(c, R_RELAY, "garbled room log", now); room_drop(ci, "garbled log", now); return; }
         room_append(r, (int)kind, from, (int)flags, text);
     } else if (type == M_RESTORED) {
         uint32_t n = r_u32(rd);
