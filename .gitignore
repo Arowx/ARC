@@ -12,3 +12,4 @@ desktop.ini
 __pycache__/
 *.pyc
 /tests/check_saves/
+arc_saves/
