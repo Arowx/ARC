@@ -56,6 +56,7 @@ void arc__scene_edit_reloaded(arc_scene *s) { (void)s; }
 #if defined(ARC_NO_NET)
 bool arc__net_in_session(void) { return false; }
 void arc__net_frame(void) {}
+void arc__net_ask_ui(void) {}
 void arc__net_tick_begin(void) {}
 bool arc__net_waiting(void) { return false; }
 void arc__net_agent(int argc, const char **argv, const char *line) { (void)argc; (void)argv; (void)line; printf("ARC error net: left out of this build (ARC_NO_NET)\n"); }

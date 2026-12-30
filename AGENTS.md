@@ -902,6 +902,12 @@ A person who wants to arrange things themselves: tell them F2 (with `--dev`), an
 `arc_image_decode`, `arc_texture_create`. For photographs and pictures of saved games; not each frame. False in headless (nothing is drawn), so rules must not
 depend on it. templates/outdoors does all of it (`render_pictures`, `album_load`).
 
+## Coming back to an online match (0.10.98)
+
+Nothing to write: ARC keeps each player's key with the saves, and shows the host a small window when someone without it wants a place back. Own window: call `arc_net_ask()` every tick
+(player or -1), then `arc_net_answer(player, yes)`; event `ARC_NET_EV_ASKS`. Scripts: `net wait asked; net answer yes`. Two games on one PC playing against each other need different names
+(`--net-name`) or `--save-dir`s to keep their own keys.
+
 ## Android and the on-screen gamepad (0.10.96, docs/ANDROID.md)
 
 `python tools/android_build.py GAME` (or `build.bat android GAME`) makes build/android/NAME.apk, installs and starts it on the phone that is plugged in and shows its log; `--build` only builds, `--check`

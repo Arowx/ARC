@@ -125,7 +125,7 @@ ARC_API uint32_t arc_net_seq(void);    // the sequence number of the last comman
 Events (also given to arc_app.net_event): poll until false, e.g. in tick(). The queue holds the last 64.
 
 ```c
-enum { ARC_NET_EV_NONE, ARC_NET_EV_START, ARC_NET_EV_JOINED, ARC_NET_EV_LEFT, ARC_NET_EV_REJOINED, ARC_NET_EV_TURN, ARC_NET_EV_READY, ARC_NET_EV_NAME, ARC_NET_EV_CONNECTED, ARC_NET_EV_DESYNC, ARC_NET_EV_HOST_LOST, ARC_NET_EV_REFUSED, ARC_NET_EV_VERSION, ARC_NET_EV_WAITING, ARC_NET_EV_RESUMED, ARC_NET_EV_DROPPED, ARC_NET_EV_ROOM, ARC_NET_EV_TURN_DONE, ARC_NET_EV_PRIVATE, ARC_NET_EV_DEALT, ARC_NET_EV_DEAL, ARC_NET_EV_REVEALED, ARC_NET_EV_FELLOWS };
+enum { ARC_NET_EV_NONE, ARC_NET_EV_START, ARC_NET_EV_JOINED, ARC_NET_EV_LEFT, ARC_NET_EV_REJOINED, ARC_NET_EV_TURN, ARC_NET_EV_READY, ARC_NET_EV_NAME, ARC_NET_EV_CONNECTED, ARC_NET_EV_DESYNC, ARC_NET_EV_HOST_LOST, ARC_NET_EV_REFUSED, ARC_NET_EV_VERSION, ARC_NET_EV_WAITING, ARC_NET_EV_RESUMED, ARC_NET_EV_DROPPED, ARC_NET_EV_ROOM, ARC_NET_EV_TURN_DONE, ARC_NET_EV_PRIVATE, ARC_NET_EV_DEALT, ARC_NET_EV_DEAL, ARC_NET_EV_REVEALED, ARC_NET_EV_ASKS, ARC_NET_EV_FELLOWS };
 struct arc_net_ev { int type; int player; uint32_t seq; bool sequenced; char text[160]; bool valid; };
 ARC_API bool arc_net_event(arc_net_ev *ev);
 ```
@@ -160,6 +160,18 @@ enum { ARC_NET_LOBBY_OPEN, ARC_NET_LOBBY_STARTED, ARC_NET_LOBBY_BACK };
 ARC_API int arc_net_lobby(const arc_net_desc *desc);
 ```
 
+0.10.98 Coming back to an online match. ARC keeps a key with the saves of each machine, so a game that crashed or was closed takes its
+   place again by itself: the same room code and name, on the same machine. Someone without the key (another machine, saves deleted) needs a
+   yes from the host, or while the host is away from the first player there: ARC shows a small window with the question. To ask in your game's
+   own way call arc_net_ask every tick (then ARC's window stays away): it returns the player whose place is wanted, or -1, and arc_net_answer
+   says yes or no. Nobody answering for a minute is a no. The one who waits sees arc_net_message().
+   Scripts: net wait asked | net answer yes|no.
+
+```c
+ARC_API int arc_net_ask(void);
+ARC_API void arc_net_answer(int player, bool yes);
+```
+
 simulate a bad network (also --net-sim): "lag=80,jitter=40,loss=0.05,drop_at=600,rejoin_at=900,timeout=10000,seed=3";
    NULL or "" turns it off (it applies to LAN links and to WebSocket / TCP links to a relay alike)
 
@@ -181,7 +193,7 @@ ARC_API void arc_net_sim(const char *spec);
        names the relay. A wrong code is refused (ARC_NET_REFUSED, "no room ... on the relay"); so are another game, game
        version or ARC version (as on a LAN), a full room, and a started match (except its players rejoining by name).
      - The room lives on the relay, not on a player's machine: a player who drops (the host too) reconnects by itself for
-       30 s, or rejoins by name with the code; the match goes on meanwhile (an absent player's turn waits, as on a LAN).
+       30 s, or rejoins with the code and the key ARC keeps (0.10.98: arc_net_ask); the match goes on meanwhile (an absent player's turn waits, as on a LAN).
        If the relay restarts, the first players back give it the room's log and play carries on (docs/RELAY.md).
      - Transports: the web build uses the browser's WebSocket (wss:// from an https page such as itch.io); desktop builds
        speak ws:// (plain: no TLS on desktop) or tcp:// (ARC's own protocol) to the relay's plain port. The relay

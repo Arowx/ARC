@@ -68,7 +68,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Loading in the background (0.7.1)](api/loading-in-the-background.md) - 21 names
 - [Developer tools (0.7.2): tile level editor, replay timeline](api/developer-tools.md) - 90 names
 - [Scenes: things placed by hand, and the editor that places them (0.10.89)](api/scenes.md) - 51 names
-- [Multiplayer (0.8): deterministic maths, turn-based LAN sessions](api/multiplayer.md) - 119 names
+- [Multiplayer (0.8): deterministic maths, turn-based LAN sessions](api/multiplayer.md) - 121 names
 
 ## [Math (header-only, inlined)](api/math.md)
 
@@ -1598,6 +1598,8 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_net_log_count`
 - `arc_net_log_line` - "seq from kind flags text", into the frame arena (NULL past the end)
 - `arc_net_lobby`
+- `arc_net_ask` - 0.10.98 Coming back to an online match.
+- `arc_net_answer`
 - `arc_net_sim` - simulate a bad network (also --net-sim): "lag=80,jitter=40,loss=0.05,drop_at=600,rejoin_a…
 - `arc_net_host_online` - ask the relay for a room (the setup's desc); false = no relay / refused
 - `arc_net_join_online` - "K7QF", "k7qf", "K7-QF" or "ws://relay:47880/K7QF"

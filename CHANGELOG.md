@@ -2,6 +2,15 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.10.98 — 30 Dec 2026: a firmer relay, and coming back to a match
+
+**Update the relay** (docs/RELAY.md, "Updating it"). Games already out keep working with it as before.
+
+- **Coming back to a started online match** now needs the key ARC keeps in the player's save folder: a crashed game takes its place again by itself. Anyone else who gives the name is let in only if the
+  host says yes. ARC shows the question (click or tap: keys don't answer it); `arc_net_ask` and `arc_net_answer` let a game ask in its own way. Both sides need 0.10.98, the relay too.
+- The relay limits what one address can make it do and keep: `--max-out-mb` and `--ask-wait` are new. Room codes can't be worked out from earlier ones.
+- LAN games: the host's shuffles and session numbers use the system's random numbers.
+
 ## 0.10.97 — 30 Dec 2026: sturdier with damaged files
 
 - Pictures (PNG, QOI), meshes, sounds (QOA, WAV), fonts, animations and panoramas: a damaged or cut-short file is refused, in web builds too. Good files load as before.

@@ -28,6 +28,8 @@ void arc__con_start(bool on);
 void arc__con_render(void);
 void arc__con_test(const char **in, int *cur, const char **last);
 bool arc__net_in_session(void);
+void arc__net_ask_ui(void);
+extern bool arc__ui_pointer_only;
 
 #define ARC__MAX_MESHES    4096
 #define ARC__MAX_TEXTURES  1024

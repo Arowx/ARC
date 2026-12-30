@@ -18,6 +18,7 @@
    usage: arc_relay [--port 47880] [--bind 0.0.0.0] [--max-rooms 1000] [--max-conns 1000] [--max-conns-per-ip 32]
                     [--room-idle 900] [--room-quiet 21600] [--creates-per-min 20] [--bad-codes-per-min 30]
                     [--rate-msgs 200] [--rate-bytes 524288] [--max-log 1000000] [--max-log-mb 16] [--restore-wait 2] [--code-len 4]
+                    [--max-out-mb 4] [--ask-wait 60]
                     [--no-raw] [--verbose] [--seed N] */
 #if defined(_WIN32)
 #define FD_SETSIZE 1024
@@ -54,7 +55,7 @@ typedef int rsock;
 #define RERR() errno
 #define R_WOULDBLOCK(e) ((e) == EAGAIN || (e) == EWOULDBLOCK || (e) == EINTR)
 #endif
-#define RELAY_VERSION "0.10.97"   /* the ARC release it came with (gen_api_docs.py --check, in `build test`, wants it the same as ARC_VERSION); built from this file and arc_net_core.h alone */
+#define RELAY_VERSION "0.10.98"   /* the ARC release it came with (gen_api_docs.py --check, in `build test`, wants it the same as ARC_VERSION); built from this file and arc_net_core.h alone */
 #include "../../src/arc_net_core.h"
 #include <stdarg.h>
 #include <time.h>
@@ -66,8 +67,8 @@ typedef int rsock;
 #define RELAY_STR(x) RELAY_STR2(x)   /* (0.10.31: the protocol number in messages) */
 static struct {
     int port; char bind[64]; int max_rooms, max_conns, max_conns_ip, creates_min, bad_min, rate_msgs, rate_bytes, max_log, code_len, max_log_mb;
-    double room_idle, room_quiet, restore_wait; bool raw, verbose; uint64_t seed; bool no_ws_dgrams, no_voice;
-} CFG = { NCORE_RELAY_PORT, "0.0.0.0", 1000, 1000, 32, 20, 30, 200, 512 * 1024, 1000000, 4, 16, 900, 21600, 2.0, true, false, 0, false, false };
+    double room_idle, room_quiet, restore_wait; bool raw, verbose; uint64_t seed; bool no_ws_dgrams, no_voice; double max_out_mb, ask_wait;
+} CFG = { NCORE_RELAY_PORT, "0.0.0.0", 1000, 1000, 32, 20, 30, 200, 512 * 1024, 1000000, 4, 16, 900, 21600, 2.0, true, false, 0, false, false, 4, 60 };
 #define RELAY_HASH_RING 256                             /* hashes come back right after each command: a short ring per room */
 static volatile int g_stop;
 static double now_s(void) {
@@ -95,12 +96,14 @@ static void rnd_seed(void) {
     if (CFG.seed) s = CFG.seed;
     g_rng = s ? s : 1; for (int i = 0; i < 8; i++) (void)rnd64();
 }
-/* 0.10.32 dealing's own randomness, apart from the room codes' generator (whose outputs players see): SHA-1 of a secret
-   key and a counter. The key: /dev/urandom where there is one, else the clock, process and counters */
+/* 0.10.32 randomness for dealing, and from 0.10.98 for room codes and session numbers (players see those, and must not be able to work out the
+   next ones from them): SHA-1 of a secret key and a counter. The key: the system's random numbers, and the clock, process and counters.
+   --seed N: the same codes and cards every time (tests) */
 static struct { uint8_t key[20]; uint64_t n; bool init; } g_deal;
 static uint64_t deal_rnd(void) {
     if (!g_deal.init) {
         ncore_sha1 s; ncore_sha1_init(&s);
+        if (CFG.seed) { ncore_sha1_add(&s, &CFG.seed, sizeof CFG.seed); ncore_sha1_end(&s, g_deal.key); g_deal.init = true; return deal_rnd(); }
         uint64_t mix[4] = { (uint64_t)time(NULL), (uint64_t)(now_s() * 1e9), rnd64(), (uint64_t)(uintptr_t)&s };
         ncore_sha1_add(&s, mix, sizeof mix);
 #if !defined(_WIN32)
@@ -108,6 +111,8 @@ static uint64_t deal_rnd(void) {
 #else
         LARGE_INTEGER q; QueryPerformanceCounter(&q); uint64_t w[3] = { (uint64_t)q.QuadPart, (uint64_t)GetCurrentProcessId(), (uint64_t)GetTickCount64() };
         ncore_sha1_add(&s, w, sizeof w);
+        typedef BOOLEAN (WINAPI *gen_fn)(PVOID, ULONG); HMODULE m = LoadLibraryA("advapi32.dll"); gen_fn g = m ? (gen_fn)(void *)GetProcAddress(m, "SystemFunction036") : NULL;   /* RtlGenRandom */
+        uint8_t u[32]; if (g && g(u, (ULONG)sizeof u)) ncore_sha1_add(&s, u, sizeof u);
 #endif
         ncore_sha1_end(&s, g_deal.key); g_deal.init = true;
     }
@@ -119,7 +124,7 @@ static uint64_t deal_rnd(void) {
 /* Connections and rooms                                                    */
 /* ======================================================================== */
 enum { P_UNKNOWN, P_RAW, P_WS, P_HTTP };
-enum { CS_FREE, CS_START, CS_HELLO, CS_HOLD, CS_RESTORING, CS_LIVE, CS_CLOSING };
+enum { CS_FREE, CS_START, CS_HELLO, CS_HOLD, CS_RESTORING, CS_ASK, CS_LIVE, CS_CLOSING };   /* ASK: waits for a player to let it in (0.10.98) */
 typedef struct {
     int state, proto; rsock fd; char ip[48];
     net_buf in, msg, out;                              /* socket bytes in; the ARC byte stream (WebSocket payloads); bytes out */
@@ -129,12 +134,15 @@ typedef struct {
     double tok_msgs, tok_bytes, tok_at;                /* rate limits (token buckets) */
     net_buf dg[NCORE_MAXP]; int dg_n; bool dg_link;    /* 0.10.43 the newest rollback datagram from each player, waiting for `out` to empty */
     struct { double at; int n; uint8_t from, d[NCORE_VOICE_MAX]; } *vq; int vq_n;   /* 0.10.87 voice for this link: behind everything else, never old */
+    size_t out_base; bool slow;                        /* 0.10.98 the backlog it was given on joining, as far as it still waits; its link holds too much */
+    int ask, ask_to; uint32_t ask_id; double ask_until; int let_in;   /* 0.10.98 the slot it asks for, who decides; 1 + the slot it may have */
 } rconn;
 #define VQ_MAX 16
 #define VOICE_LATE 0.3
 typedef struct { uint32_t off, len; int8_t from; uint8_t flags, kind; } rentry;
 typedef struct {
     bool used; char code[8]; char game[48], ver[32], arcv[32], name[48]; int maxp; uint64_t session;
+    bool keys;                                         /* 0.10.98 its games keep their keys (NCORE_HELLO_KEYS) */
     net_view AV; uint64_t tokens[NCORE_MAXP]; int conn[NCORE_MAXP];
     rentry *log; int log_n, log_cap; net_buf text;
     net_hrow *hring; uint32_t desync_seq;
@@ -164,7 +172,11 @@ static int ip_slot(const char *ip) {
 }
 static void ip_window(int i, double now) { if (now - IPS[i].window > 60.0) { IPS[i].window = now; IPS[i].creates = 0; IPS[i].bad = 0; } }
 
-static void c_send_bytes(rconn *c, const void *p, size_t n) { nb_put(&c->out, p, n); }
+/* what waits for a link is limited (--max-out-mb, on top of the log a joining player is sent): one that never reads would fill the memory */
+static void c_send_bytes(rconn *c, const void *p, size_t n) {
+    if (c->slow || c->out.n + n > c->out_base + (size_t)(CFG.max_out_mb * 1048576.0)) { c->slow = true; return; }   /* (housekeeping drops it) */
+    nb_put(&c->out, p, n);
+}
 /* the message in g_msg to one connection (a binary WebSocket frame, or as is on raw TCP) */
 static void c_send(rconn *c) {
     m_finish();
@@ -242,14 +254,15 @@ static int room_new(const char *code, const ncore_hello *h, double now) {
     else {
         int len = CFG.code_len; if (room_count() > 20000 && len < 5) len = 5;
         for (int tries = 0; ; tries++) {
-            char c[8]; ncore_room_code(rnd64(), len + tries / 50, c);
+            char c[8]; ncore_room_code(deal_rnd(), len + tries / 50, c);
             if (room_find(c) < 0) { memcpy(r->code, c, sizeof c); break; }
         }
     }
     snprintf(r->game, sizeof r->game, "%s", h->game); snprintf(r->ver, sizeof r->ver, "%s", h->ver); snprintf(r->arcv, sizeof r->arcv, "%s", h->arcv);
     snprintf(r->name, sizeof r->name, "%s", h->room_name[0] ? h->room_name : "ARC game");
     r->maxp = h->max_players < 2 ? 2 : h->max_players > NCORE_MAXP ? NCORE_MAXP : h->max_players;
-    r->session = h->session ? h->session : (rnd64() | 1);
+    r->session = h->session ? h->session : (deal_rnd() | 1);
+    r->keys = (h->flags & NCORE_HELLO_KEYS) != 0;
     memset(&r->AV, 0, sizeof r->AV); r->AV.owner = -1;
     for (int p = 0; p < NCORE_MAXP; p++) r->conn[p] = -1;
     r->hring = NULL;                                   /* (made on the first hash: a lobby that never plays costs nothing) */
@@ -258,14 +271,36 @@ static int room_new(const char *code, const ncore_hello *h, double now) {
 }
 static bool room_empty(const rroom *r) {
     for (int p = 0; p < NCORE_MAXP; p++) if (r->conn[p] >= 0) return false;
-    for (int i = 0; i < NC; i++) if (C[i].state != CS_FREE && C[i].room == (int)(r - RM) && (C[i].state == CS_HOLD || C[i].state == CS_RESTORING)) return false;
+    for (int i = 0; i < NC; i++) if (C[i].state != CS_FREE && C[i].room == (int)(r - RM) && (C[i].state == CS_HOLD || C[i].state == CS_RESTORING || C[i].state == CS_ASK)) return false;
     return true;
+}
+/* 0.10.98 someone without the key wants a player's place in a started match: another player there decides (the host, or while they are away the
+   first player there) */
+static void ask_tell(const rroom *r, const rconn *c, const char *name) {
+    int d = c->ask_to >= 0 ? r->conn[c->ask_to] : -1;
+    if (d >= 0 && C[d].state == CS_LIVE) { m_begin(M_ASK); m_u32(c->ask_id); m_u8((unsigned)c->ask); m_str(name); c_send(&C[d]); }
+}
+static void ask_over(rconn *c) { ask_tell(&RM[c->room], c, ""); c->ask_to = -1; }
+static bool ask_send(rroom *r, rconn *c) {
+    static uint32_t id;
+    c->ask_to = -1; for (int p = 0; p < NCORE_MAXP && c->ask_to < 0; p++) if (r->conn[p] >= 0 && C[r->conn[p]].state == CS_LIVE) c->ask_to = p;
+    if (c->ask_to < 0) return false;
+    c->ask_id = ++id; ask_tell(r, c, r->AV.p[c->ask].name);
+    m_begin(M_ASKED); m_str(r->AV.p[c->ask_to].name); c_send(c);
+    rlog("room %s: %s asks to have %s's place back from %s; %s decides", r->code, c->hello.name, r->AV.p[c->ask].name, c->ip, r->AV.p[c->ask_to].name);
+    return true;
+}
+static void ask_refuse(rconn *c, const char *text, int bad, double now) {
+    int s = ip_slot(c->ip); ip_window(s, now); IPS[s].bad += bad;
+    rlog("room %s refused %s from %s: %s", RM[c->room].code, c->hello.name, c->ip, text);
+    ask_over(c); c->room = -1; c_refuse(c, R_STARTED, text, now);
 }
 /* a player's link is gone (closed, timed out, left, replaced): LEAVE for everyone */
 static void room_drop(int ci, const char *why, double now) {
     rconn *c = &C[ci];
     if (c->room < 0) return;
     rroom *r = &RM[c->room];
+    if (c->state == CS_ASK) ask_over(c);
     if (c->slot >= 0 && r->conn[c->slot] == ci) {
         r->conn[c->slot] = -1; r->ua[c->slot].known = false;   /* (0.10.4: its UDP address too) */
         rlog("room %s player %d (%s) dropped: %s", r->code, c->slot, r->AV.p[c->slot].name, why);
@@ -297,7 +332,7 @@ static void room_admit(int ci, int ri, double now) {
     unsigned stale = ncore_hello_stale(&r->AV, r->tokens, live, 0, h);
     /* on the internet a name is not proof: a live player is replaced by name (a restarted game) only once its link has
        gone quiet (a crashed game sends nothing; the same running game, by its token, at once) */
-    for (int p = 0; p < NCORE_MAXP; p++) if ((stale & (1u << p)) && h->token != r->tokens[p] && now - C[r->conn[p]].last_recv < 5.0) {
+    for (int p = 0; p < NCORE_MAXP; p++) if ((stale & (1u << p)) && h->token != r->tokens[p] && (now - C[r->conn[p]].last_recv < 5.0 || (r->keys && !ncore_hello_proves(r->tokens, p, h, r->session)))) {
         char m[120]; snprintf(m, sizeof m, "a player named %s is already playing in this room", r->AV.p[p].name);
         rlog("room %s refused %s from %s: %s", r->code, h->name, c->ip, m); c_refuse(c, R_STARTED, m, now); return;
     }
@@ -307,16 +342,31 @@ static void room_admit(int ci, int ri, double now) {
     bool rejoin; uint32_t from; int code = 0; const char *why = NULL;
     int slot = ncore_hello_slot(&r->AV, r->tokens, live, 0, r->maxp, h, r->session, (uint32_t)r->log_n, &rejoin, &from, &code, &why);
     if (slot < 0) { rlog("room %s refused %s: %s", r->code, h->name, why); c_refuse(c, code, why, now); return; }
+    if (rejoin && r->keys && !ncore_hello_proves(r->tokens, slot, h, r->session) && c->let_in != slot + 1) {   /* 0.10.98 it only knows the name */
+        if (!r->AV.started) ncore_priv_free(&r->plog[slot]);   /* in the lobby that is enough, but not for private messages */
+        else {
+            const char *no = NULL;
+            for (int i = 0; i < NC; i++) if (C[i].state == CS_ASK && C[i].room == ri && C[i].ask == slot) no = "someone is asking for that player's place already";
+            c->room = ri; c->slot = -1; c->ask = slot; c->ask_to = -1; c->ask_until = now + CFG.ask_wait; c->next_ping = now;
+            if (!no && !ask_send(r, c)) no = "only the game that played as that player can come back while nobody else is in the room";
+            if (no) { ask_refuse(c, no, 1, now); return; }
+            c->state = CS_ASK; return;
+        }
+    }
+    c->let_in = 0;
     r->tokens[slot] = h->token;
     char nm[32];
     if (!rejoin) ncore_unique_name(&r->AV, h->name, nm, sizeof nm); else snprintf(nm, sizeof nm, "%s", r->AV.p[slot].name);
     r->conn[slot] = ci; c->room = ri; c->slot = slot; c->state = CS_LIVE; c->next_ping = now;
     m_begin(M_WELCOME); m_u16(NET_PROTO); m_u8((unsigned)slot); m_u8((unsigned)r->maxp); m_u64(r->session); m_str(r->name); m_str(r->code);
     m_u8(NCORE_CAP_PRIVATE | NCORE_CAP_CARDS | (CFG.no_ws_dgrams ? 0u : NCORE_CAP_DGRAM) | (CFG.no_voice ? 0u : NCORE_CAP_VOICE)); c_send(c);   /* (0.10.32 caps; 0.10.33 cards) */
+    c->out_base = SIZE_MAX / 2;                        /* the backlog is as long as it is */
     for (uint32_t i = from; i < (uint32_t)r->log_n; i++) send_seq_r(c, r, (int)i);
     m_begin(M_CAUGHT_UP); m_u32((uint32_t)r->log_n); c_send(c);
+    c->out_base = c->out.n;
     if (!rejoin) ncore_priv_free(&r->plog[slot]);      /* 0.10.32: a new player starts with nothing; a returning one gets theirs */
-    for (int i = 0; i < r->plog[slot].n; i++) { ncore_priv_msg(&r->plog[slot].it[i]); c_send(c); }
+    for (int i = 0; i < r->plog[slot].n; i++) { ncore_priv_msg(&r->plog[slot].it[i]); c->out_base = c->out.n; c_send(c); }
+    c->out_base = c->out.n;
     rlog("room %s player %d %s %s from %s (sent %u commands)", r->code, slot, rejoin ? "rejoined:" : "joined:", nm, c->ip, (unsigned)r->log_n - from);
     if (rejoin) room_assign(r, NK_REJOIN, slot, 0, "", now); else room_assign(r, NK_JOIN, slot, 0, nm, now);
     room_pings(r);
@@ -357,6 +407,7 @@ static void on_hello(int ci, net_rd *rd, double now) {
     if (!ncore_code_normalize(h->room, code, sizeof code)) { IPS[s].bad++; c_refuse(c, R_ROOM, "that is not a room code", now); return; }
     int ri = room_find(code);
     if (ri < 0 && (h->flags & NCORE_HELLO_RESTORE) && h->session && h->last > 0 && room_count() < CFG.max_rooms) {
+        if (++IPS[s].creates > CFG.creates_min) { c_refuse(c, R_RELAY, "too many rooms made from your address: wait a minute", now); return; }   /* (0.10.98: it makes one too) */
         ri = room_new(code, h, now);                   /* a player of a room this relay has lost (it restarted): hold on */
         if (ri >= 0) { RM[ri].restoring = 1; RM[ri].restore_until = now + CFG.restore_wait; rlog("room %s: %s is back with %u commands; waiting %.1f s for the others", code, h->name, h->last, CFG.restore_wait); }
     }
@@ -494,6 +545,14 @@ static void on_live(int ci, int type, net_rd *rd, double now) {
     case M_SYNC: { uint32_t id = r_u32(rd); m_begin(M_SYNCED); m_u32(id); m_u32((uint32_t)r->log_n); c_send(c); break; }
     case M_BYE: room_drop(ci, "left", now); c_close_after(c, now); break;
     case M_DGRAM: ws_datagram(r, p, rd); break;        /* 0.10.43 */
+    case M_ANSWER: {                                   /* 0.10.98 */
+        uint32_t id = r_u32(rd); bool yes = r_u8(rd) != 0; if (rd->bad) return;
+        for (int i = 0; i < NC; i++) if (C[i].state == CS_ASK && C[i].room == c->room && C[i].ask_id == id && C[i].ask_to == p) {
+            rconn *w = &C[i]; rlog("room %s: %s says %s", r->code, r->AV.p[p].name, yes ? "yes" : "no");
+            if (!yes) { ask_refuse(w, "the player who was asked did not let you in", 5, now); return; }
+            ask_over(w); w->let_in = w->ask + 1; w->room = -1; room_admit(i, (int)(r - RM), now); return;
+        }
+        break; }
     case M_VKEY: {                                     /* 0.10.87 a voice key on its way to some players: passed on, not looked at */
         unsigned mask = r_u16(rd); size_t n = rd->n - rd->i; if (rd->bad || CFG.no_voice || n < 1 || n > 128) return;
         uint8_t b[128]; memcpy(b, rd->p + rd->i, n);
@@ -561,7 +620,7 @@ static void on_message(int ci, int type, net_rd *rd, double now) {
     case CS_HELLO: if (type != M_HELLO) { c_close_after(c, now); return; } on_hello(ci, rd, now); break;
     case CS_LIVE: on_live(ci, type, rd, now); break;
     case CS_RESTORING: on_restoring(ci, type, rd, now); break;
-    case CS_HOLD: if (type == M_PING) { double t = r_f64(rd); m_begin(M_PONG); m_f64(t); c_send(c); } break;
+    case CS_HOLD: case CS_ASK: if (type == M_PING) { double t = r_f64(rd); m_begin(M_PONG); m_f64(t); c_send(c); } break;
     default: break;
     }
 }
@@ -598,6 +657,14 @@ static void on_start(int ci, double now) {
     nb_drop_front(&c->in, hl);
     c->proto = P_WS; c->state = CS_HELLO;
 }
+/* one more message of n bytes from this link: false = more than its allowance */
+static bool rate_spend(rconn *c, double n, double now) {
+    c->tok_msgs += (now - c->tok_at) * CFG.rate_msgs; c->tok_bytes += (now - c->tok_at) * CFG.rate_bytes; c->tok_at = now;
+    if (c->tok_msgs > CFG.rate_msgs * 10.0) c->tok_msgs = CFG.rate_msgs * 10.0;
+    if (c->tok_bytes > CFG.rate_bytes * 8.0) c->tok_bytes = CFG.rate_bytes * 8.0;
+    c->tok_msgs -= 1.0; c->tok_bytes -= n;
+    return c->tok_msgs >= 0 && c->tok_bytes >= 0;
+}
 /* WebSocket frames from a client (masked) -> the ARC byte stream in c->msg; false = close the link */
 static bool ws_frames(int ci, double now) {
     rconn *c = &C[ci];
@@ -605,6 +672,10 @@ static bool ws_frames(int ci, double now) {
         ncore_wsf f; long k = ncore_ws_parse(c->in.b, c->in.n, (uint64_t)1 << 20, &f);
         if (k == 0) return true;
         if (k < 0 || !f.masked) { rlog("conn %s: bad WebSocket frame", c->ip); return false; }
+        if (f.opcode >= 8 || f.len == 0) {   /* (0.10.98: control frames and empty ones carry no message, so they count here) */
+            if (f.len > 125) { rlog("conn %s: bad WebSocket frame", c->ip); return false; }
+            if (!rate_spend(c, (double)f.hdr + (double)f.len, now)) { rlog("conn %s: rate limit exceeded", c->ip); return false; }
+        }
         uint8_t *pl = c->in.b + f.hdr; ncore_ws_mask(pl, (size_t)f.len, f.mask);
         if (f.opcode == WS_BINARY || f.opcode == WS_CONT) nb_put(&c->msg, pl, (size_t)f.len);
         else if (f.opcode == WS_TEXT) { rlog("conn %s: text frames are not ARC messages", c->ip); return false; }
@@ -628,12 +699,8 @@ static void on_bytes(int ci, double now) {
         /* rate limit: messages per second per link (the log a restoring player sends is exempt) */
         bool dgram = type == M_DGRAM && c->state == CS_LIVE && !CFG.no_ws_dgrams && dgram_spend(&RM[c->room], now);   /* 0.10.43: their own allowance; past it, this one */
         if (type == M_VOICE && c->state == CS_LIVE && !CFG.no_voice && voice_in(&RM[c->room], c->slot, &rd, now)) { nb_drop_front(s, total); continue; }   /* 0.10.87: likewise */
-        if (c->state != CS_RESTORING && !dgram) {
-            c->tok_msgs += (now - c->tok_at) * CFG.rate_msgs; c->tok_bytes += (now - c->tok_at) * CFG.rate_bytes; c->tok_at = now;
-            if (c->tok_msgs > CFG.rate_msgs * 10.0) c->tok_msgs = CFG.rate_msgs * 10.0;
-            if (c->tok_bytes > CFG.rate_bytes * 8.0) c->tok_bytes = CFG.rate_bytes * 8.0;
-            c->tok_msgs -= 1.0; c->tok_bytes -= (double)total;
-            if (c->tok_msgs < 0 || c->tok_bytes < 0) { rlog("conn %s: rate limit exceeded", c->ip); room_drop(ci, "rate limit", now); c_bye(c, "rate limit exceeded: too many messages", false, now); return; }
+        if (c->state != CS_RESTORING && !dgram && !rate_spend(c, (double)total, now)) {
+            rlog("conn %s: rate limit exceeded", c->ip); room_drop(ci, "rate limit", now); c_bye(c, "rate limit exceeded: too many messages", false, now); return;
         }
         if (type == M_VOICE) { }
         else if (type != M_DGRAM || dgram) on_message(ci, type, &rd, now); else STAT.udp_bad++;
@@ -697,6 +764,7 @@ static void flush_out(rconn *c) {
         if (k < 0 && R_WOULDBLOCK(RERR())) break;
         c->out.n = 0; c->close_at = 0; break;            /* the link is gone */
     }
+    if (c->out.n < c->out_base) c->out_base = c->out.n;
 }
 static void read_conn(int ci, double now) {
     rconn *c = &C[ci];
@@ -786,10 +854,17 @@ static void housekeeping(double now) {
     for (int i = 0; i < NC; i++) {
         rconn *c = &C[i];
         if (c->state == CS_FREE) continue;
+        if (c->slow) { rlog("conn %s: more than %g MB waits for it", c->ip, CFG.max_out_mb); c_free(i, "does not read what it is sent", now); continue; }   /* 0.10.98 */
         if (c->state == CS_CLOSING) { if (!c->out.n || now > c->close_at) c_free(i, "closed", now); continue; }
         if ((c->state == CS_START || c->state == CS_HELLO) && now - c->opened > 10.0) { c_free(i, "no hello", now); continue; }
-        if ((c->state == CS_LIVE || c->state == CS_HOLD || c->state == CS_RESTORING) && now - c->last_recv > 15.0) { room_drop(i, "timed out", now); c_free(i, "timed out", now); continue; }
-        if ((c->state == CS_LIVE || c->state == CS_HOLD) && now >= c->next_ping) { m_begin(M_PING); m_f64(now); c_send(c); c->next_ping = now + 1.0; }
+        if ((c->state == CS_LIVE || c->state == CS_HOLD || c->state == CS_RESTORING || c->state == CS_ASK) && now - c->last_recv > 15.0) { room_drop(i, "timed out", now); c_free(i, "timed out", now); continue; }
+        if (c->state == CS_ASK) {                       /* 0.10.98 */
+            rroom *r = &RM[c->room];
+            if (r->conn[c->ask] >= 0) { ask_refuse(c, "that player is back already", 0, now); continue; }
+            if (now > c->ask_until) { ask_refuse(c, "nobody answered whether you may have that player's place", 1, now); continue; }
+            if (r->conn[c->ask_to] < 0 && !ask_send(r, c)) { ask_refuse(c, "nobody is left in the room to let you in", 0, now); continue; }
+        }
+        if ((c->state == CS_LIVE || c->state == CS_HOLD || c->state == CS_ASK) && now >= c->next_ping) { m_begin(M_PING); m_f64(now); c_send(c); c->next_ping = now + 1.0; }
     }
     for (int ri = 0; ri < NR; ri++) {
         rroom *r = &RM[ri]; if (!r->used) continue;
@@ -806,6 +881,7 @@ static void housekeeping(double now) {
         if (now >= r->next_pings) { room_pings(r); r->next_pings = now + 2.0; }
         if (room_empty(r) && now - r->empty_since > CFG.room_idle) { room_free(r, "empty"); continue; }
         if (now - r->last_seq > CFG.room_quiet) {
+            for (int i = 0; i < NC; i++) if (C[i].state == CS_ASK && C[i].room == ri) ask_refuse(&C[i], "the room has closed", 0, now);
             for (int p = 0; p < NCORE_MAXP; p++) if (r->conn[p] >= 0) { int ci = r->conn[p]; C[ci].room = -1; c_bye(&C[ci], "the room has closed (nothing happened in it for too long)", false, now); }
             room_free(r, "quiet");
         }
@@ -822,6 +898,7 @@ static void usage(void) {
            "  --room-idle S (900: empty rooms are kept that long) --room-quiet S (21600: rooms with no command that long close)\n"
            "  --creates-per-min N (20) --bad-codes-per-min N (30) --rate-msgs N (200/s) --rate-bytes N (524288/s)\n"
            "  --max-log N (1000000 entries a room) --max-log-mb N (16 MB of command text a room) --restore-wait S (2)\n"
+           "  --max-out-mb N (4: what may wait for a player who does not read it, besides the log) --ask-wait S (60: to let someone back in)\n"
            "  --code-len N (4..6) --no-ws-datagrams (as before 0.10.43: no real-time matches for browsers) --no-voice (as before 0.10.87) --no-raw --verbose --seed N\n");
 }
 int main(int argc, char **argv) {
@@ -841,6 +918,8 @@ int main(int argc, char **argv) {
         else if (OPT("--rate-bytes")) CFG.rate_bytes = atoi(v);
         else if (OPT("--max-log")) CFG.max_log = atoi(v);
         else if (OPT("--max-log-mb")) CFG.max_log_mb = atoi(v);
+        else if (OPT("--max-out-mb")) CFG.max_out_mb = atof(v);
+        else if (OPT("--ask-wait")) CFG.ask_wait = atof(v);
         else if (OPT("--restore-wait")) CFG.restore_wait = atof(v);
         else if (OPT("--code-len")) CFG.code_len = atoi(v);
         else if (OPT("--seed")) CFG.seed = strtoull(v, NULL, 10);
@@ -859,6 +938,8 @@ int main(int argc, char **argv) {
     if (CFG.rate_msgs < 10) CFG.rate_msgs = 10;
     if (CFG.rate_bytes < 16384) CFG.rate_bytes = 16384;
     if (CFG.max_log_mb < 1) CFG.max_log_mb = 1;
+    if (!(CFG.max_out_mb >= 0.0625)) CFG.max_out_mb = 0.0625;
+    if (CFG.max_out_mb > 1024) CFG.max_out_mb = 1024;
 #if defined(_WIN32)
     WSADATA wd; if (WSAStartup(MAKEWORD(2, 2), &wd) != 0) { printf("relay: no Winsock\n"); return 1; }
     SetConsoleCtrlHandler(on_console, TRUE);
@@ -909,7 +990,7 @@ int main(int argc, char **argv) {
     /* a clean shutdown: every player is told (and reconnects by itself when the relay is back) */
     double now = now_s();
     int told = 0;
-    for (int i = 0; i < NC; i++) if (C[i].state == CS_LIVE || C[i].state == CS_HOLD || C[i].state == CS_RESTORING) { C[i].room = -1; c_bye(&C[i], "the relay is shutting down (it may be restarting)", true, now); told++; }
+    for (int i = 0; i < NC; i++) if (C[i].state == CS_LIVE || C[i].state == CS_HOLD || C[i].state == CS_RESTORING || C[i].state == CS_ASK) { C[i].room = -1; c_bye(&C[i], "the relay is shutting down (it may be restarting)", true, now); told++; }
     rlog("shutting down: %d rooms, %d players told, %lld commands relayed, %lld datagrams forwarded (%lld refused; %lld over WebSocket, %lld replaced by a newer one), %lld voice packets (%lld too late)", room_count(), told, STAT.commands, STAT.udp_fwd, STAT.udp_bad, STAT.ws_fwd, STAT.ws_replaced, STAT.voice, STAT.voice_late);
     for (double until = now_s() + 1.0; now_s() < until; ) {
         bool any = false;
