@@ -11,7 +11,8 @@ Builds the relay and samples/netturns headless first unless given. Each scenario
   raw       one player over ws://, one over tcp:// (the relay's raw ARC protocol on the same port)
   three     three players; one's cable is pulled and plugged back in (--net-sim drop_at/rejoin_at): it reconnects to the
             relay, receives what it missed, and the match ends the same everywhere
-  crash     a player killed mid-match and started again (a new process): it rejoins the room by name and catches up
+  crash     a player killed mid-match and started again (a new process): it rejoins the room with its saved key and catches up
+  seat      someone without the key wants a dropped player's place: the host says no, does not answer, then says yes (0.10.98)
   turn      commands out of turn refused (at once locally; by the relay for a command sent after the player's own turn end)
   desync    one machine changes its state locally: the relay sees the hashes differ, every machine writes its report
   version   another game version is refused with the reason on the player's side, and the relay logs it
@@ -20,11 +21,13 @@ Builds the relay and samples/netturns headless first unless given. Each scenario
             started again: the players reconnect, the first back restores the room from its log, play carries on
   simul     simultaneous turns: three players each send two orders and a turn end in a scrambled order; every machine
             applies them in the same sequence and the turn advances once, after the third turn end (also on a LAN host)
+  hostile   (0.10.98) restores count as room creations, a player who never reads is dropped while the others play on, floods of
+            WebSocket pings, codes that repeat with --seed and otherwise do not
   limits    room creations per minute, the HTTP status answer, and a clean shutdown
   web       (--web) the web build of netturns in headless Chromium and a Linux headless client in one room; with
             --wine a Windows client (Wine) joins too: all reach the same hash after 50+ game commands
 Exit code 0 when everything passes."""
-import argparse, json, os, re, shlex, shutil, signal, subprocess, sys, time, urllib.parse, urllib.request
+import argparse, json, os, re, shlex, shutil, signal, socket, struct, subprocess, sys, time, urllib.parse, urllib.request
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 FAILS = []
@@ -135,8 +138,116 @@ def scen_crash(a, d):
     c1.kill()
     c2 = Proc(a.cexe, 'crashy', f'net join_online {code}; net wait started 30' + turns(6) + '; net wait turn_number 19 60; net sync; dump c.json; net wait time 1.5; net leave; quit', d, (), r.url)
     o2, oh = c2.wait(), h.wait(); r.stop()
-    check('rejoined' in r.out() and 'ARC net rejoined 1' in oh, 'crash: the restarted game rejoined by name')
+    check('rejoined' in r.out() and 'ARC net rejoined 1' in oh, 'crash: the restarted game rejoined with its key')
+    check('decides' not in r.out(), 'crash: nobody was asked')
     same_game(dump(d, 'h.json'), dump(d, 'c.json'), 'crash')
+
+def scen_seat(a, d):
+    r = Relay(a, d, a.port + 12, extra=['--ask-wait', '4'])
+    h = Proc(a.exe, 'Host', 'net host_online; net wait connected 10; net wait players 2 30; net start; net wait started; net wait players 1 30; net wait asked 30; dump asked.json; step 130; press SPACE; step 2; press ENTER; step 2; ui; ui_click "Keep them out"; step 3; '
+             'net wait time 6; net wait asked 30; net answer yes; net wait players 2 30; dump h.json; net wait time 3; quit', d, (), r.url)
+    code = h.room()
+    c1 = Proc(a.cexe, 'Sam', f'net join_online {code}; net wait started 30; step 100000', d, (), r.url)
+    for _ in range(300):
+        if 'ARC net connected' in c1.out() and 'start' in c1.out(): break
+        time.sleep(0.05)
+    time.sleep(1); c1.kill()
+    x = lambda k, cmd: Proc(a.cexe, 'Sam', f'net join_online {code}; ' + cmd, d, ['--save-dir', os.path.join(d, 'other_pc')], r.url, log=f'x{k}')
+    o1 = x(1, 'net wait status refused 20; quit').wait()
+    o2 = x(2, 'net wait status refused 20; quit').wait()   # (the host's script is busy: nobody answers)
+    o3 = x(3, 'net wait connected 30; net wait time 1; dump x.json; quit').wait()
+    oh = h.wait(); ro = r.out(); r.stop(); j = dump(d, 'asked.json').get('net', {})
+    check('did not let you in' in o1 and 'waiting for Host to let us back in' in o1, 'seat: without the key the host is asked, and a no is a no')
+    check(j.get('asks') == 1 and 'ARC net asks player=1 name=Sam' in oh, 'seat: the host saw who asks')
+    check('nobody answered' in o2, 'seat: no answer is a no')
+    check('ARC net connected player=1' in o3 and dump(d, 'x.json').get('net', {}).get('last_hash') == dump(d, 'h.json').get('net', {}).get('last_hash'), 'seat: a yes lets them in')
+    check('Host says yes' in ro and 'Host says no' in ro, 'seat: the relay logged the answers')
+
+class Raw:
+    """a few messages of ARC's protocol by hand (src/arc_net_core.h), over plain TCP"""
+    def __init__(self, port, small=False):
+        self.s = socket.socket()
+        if small: self.s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        self.s.connect(('127.0.0.1', port)); self.s.settimeout(5); self.b = b''
+    @staticmethod
+    def st(t): t = t.encode(); return struct.pack('<H', len(t)) + t
+    def send(self, kind, body=b''): self.s.sendall(struct.pack('<IB', len(body) + 1, kind) + body)
+    def hello(self, name, op, room='', token=1, session=0, last=0, flags=2, key=0):
+        self.send(1, struct.pack('<IH', 0x4E435241, 2) + self.st(arc_version()) + self.st('raw') + self.st('') + self.st(name) + struct.pack('<QQI', token, session, last)
+                  + struct.pack('B', op) + self.st(room) + struct.pack('B', 4) + self.st('') + struct.pack('<BQ', flags, key))
+    def read(self):
+        while len(self.b) < 4 or len(self.b) < 4 + struct.unpack('<I', self.b[:4])[0]:
+            k = self.s.recv(65536)
+            if not k: return None
+            self.b += k
+        n = struct.unpack('<I', self.b[:4])[0]; m = self.b[4:4 + n]; self.b = self.b[4 + n:]; return m
+    def until(self, kind):
+        while True:
+            m = self.read()
+            if m is None or m[0] == kind: return m
+    def closed(self, t=8):
+        self.s.settimeout(t)
+        try:
+            while self.s.recv(65536): pass
+            return True
+        except socket.timeout: return False
+        except OSError: return True
+    @staticmethod
+    def welcome(m):   # slot, session, code
+        n = struct.unpack('<H', m[13:15])[0]; q = 15 + n; k = struct.unpack('<H', m[q:q + 2])[0]; return m[3], struct.unpack('<Q', m[5:13])[0], m[q + 2:q + 2 + k].decode()
+
+def scen_hostile(a, d):
+    fast = ['--rate-msgs', '1000000', '--rate-bytes', '1000000000']
+    r = Relay(a, d, a.port + 13, extra=['--creates-per-min', '3'], name='r1')
+    ans = []
+    for i in range(5):
+        w = Raw(r.port); w.hello(f'p{i}', 2, 'ABC' + 'DEFGH'[i], token=9, session=77 + i, last=5, flags=3); w.s.settimeout(1)
+        try: m = w.read(); ans.append(m[0] if m else -1)
+        except socket.timeout: ans.append(0)
+        w.s.close()
+    check(ans.count(3) == 2 and ans[:3].count(3) == 0, f'hostile: rooms made by restoring count too ({ans})')
+    r.stop()
+    r = Relay(a, d, a.port + 14, extra=fast + ['--max-out-mb', '0.5'], name='r2')
+    h = Raw(r.port); h.hello('Host', 1, token=5); slot, ses, code = Raw.welcome(h.until(2))
+    lazy = Raw(r.port, small=True); lazy.hello('Lazy', 2, code, token=6)
+    ok = Raw(r.port); ok.hello('Good', 2, code, token=7); ok.until(2)
+    text = Raw.st('x' * 900); got = 0
+    for i in range(24):
+        for _ in range(500): h.send(4, bytes([1, 0]) + text)
+        while got < (i + 1) * 500:
+            m = ok.read()
+            if m and m[0] == 5 and len(m) > 900: got += 1
+        while True:                       # (the host reads its own copies too)
+            m = h.read()
+            if m and m[0] == 5 and len(m) > 900: h.n = getattr(h, 'n', 0) + 1
+            if getattr(h, 'n', 0) >= (i + 1) * 500: break
+        if 'does not read' in r.out(): break
+    time.sleep(0.3); ro = r.out()
+    check('player 1 (Lazy) dropped: does not read what it is sent' in ro, f'hostile: a player who never reads is dropped (after {got} messages of 900 bytes)')
+    late = Raw(r.port); late.hello('Late', 2, code, token=8); m = late.until(15); check(m is not None and got * 900 > 1 << 20, 'hostile: a player who joins late is sent the whole log, longer than the limit')
+    h.send(4, bytes([1, 0]) + Raw.st('bye')); ok.s.settimeout(5); check(any((ok.read() or b'')[-3:] == b'bye' for _ in range(20)), 'hostile: the others play on')
+    r.stop()
+    r = Relay(a, d, a.port + 15, name='r3')
+    for flags, want in ((0, 2), (2, 27)):       # a game from before 0.10.98 comes back by name as before; a new one is asked about
+        h = Raw(r.port); h.hello('Host', 1, token=5, flags=flags); code = Raw.welcome(h.until(2))[2]
+        o = Raw(r.port); o.hello('Old', 2, code, token=6, flags=flags); o.until(2); h.send(4, bytes([1, 6]) + Raw.st('42')); o.until(5); time.sleep(0.2); o.s.close(); time.sleep(0.2)
+        o = Raw(r.port); o.hello('Old', 2, code, token=77, flags=flags); m = o.read(); check(m and m[0] == want, f'hostile: coming back by name alone, game {"before" if not flags else "from"} 0.10.98: message {m and m[0]}')
+        if flags:
+            k = Raw(r.port); k.hello('Old', 2, code, token=78, flags=2, key=6); m = k.read(); check(m and m[0] == 2, 'hostile: the key wins over someone who waits'); m = o.until(3); check(m and b'back already' in m, 'hostile: and they are told')
+    w = Raw(r.port); w.s.sendall(b'GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'); w.s.recv(4096)
+    try:
+        for _ in range(60): w.s.sendall(b'\x89\x80\0\0\0\0' * 200); time.sleep(0.005)
+    except OSError: pass
+    check(w.closed(5) and 'rate limit exceeded' in r.out(), 'hostile: a flood of WebSocket pings is cut off')
+    w = Raw(r.port); w.s.sendall(b'GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'); w.s.recv(4096)
+    w.s.sendall(b'\x89\xFE\x04\x00\0\0\0\0' + b'z' * 1024); check(w.closed(5), 'hostile: an oversized WebSocket ping closes the link')
+    r.stop()
+    codes = []
+    for k, extra in enumerate((['--seed', '7'], ['--seed', '7'], [], [])):
+        r = Relay(a, d, a.port + 16, extra=extra, name=f's{k}'); c = []
+        for i in range(3): w = Raw(r.port); w.hello('H', 1); c.append(Raw.welcome(w.until(2))[1:]); w.s.close()
+        codes.append(c); r.stop()
+    check(codes[0] == codes[1] and codes[2] != codes[3] and codes[0] != codes[2] and len(set(codes[0])) == 3, f'hostile: --seed repeats the codes, nothing else does ({codes[0][0][1]} {codes[2][0][1]} {codes[3][0][1]})')
 
 def scen_turn(a, d):
     r = Relay(a, d, a.port + 4)
@@ -254,6 +365,9 @@ def scen_simul(a, d):
         h = Proc(a.exe, 'A', start + '; net wait players 3 30; net start; net wait started; net wait time 0.15; net cmd order a1; net wait time 0.45; net cmd order a2; net wait time 0.45; net end_turn' + tail.format(n='A') + '; net wait players 1 30; quit', sub,
                  flags + ['--net-sim', 'lag=35,jitter=20,seed=11'], url)
         code = h.room() if r else ''
+        for _ in range(200):                             # (a LAN host has to listen before anyone can join)
+            if r or 'ARC net hosting' in h.out(): break
+            time.sleep(0.02)
         b = Proc(a.cexe, 'B', join() + '; net wait started 30; net cmd order b1; net wait time 0.45; net cmd order b2; net wait time 0.45; net end_turn; net cmd order b3; net status' + tail.format(n='B') + '; net leave; quit', sub,
                  flags + ['--net-sim', 'lag=5,seed=12'], url)
         time.sleep(0.3)
@@ -326,7 +440,7 @@ def scen_web(a, d):
     same_game(hj, wj, 'web: Linux vs browser')
     if w: same_game(hj, dump(d, 'w.json'), 'web: Linux vs Windows (Wine)')
 
-SCENARIOS = { 'basic': scen_basic, 'raw': scen_raw, 'three': scen_three, 'crash': scen_crash, 'turn': scen_turn, 'desync': scen_desync,
+SCENARIOS = { 'basic': scen_basic, 'raw': scen_raw, 'three': scen_three, 'crash': scen_crash, 'seat': scen_seat, 'hostile': scen_hostile, 'turn': scen_turn, 'desync': scen_desync,
               'version': scen_version, 'codes': scen_codes, 'restart': scen_restart, 'simul': scen_simul, 'limits': scen_limits, 'web': scen_web }
 
 def main():

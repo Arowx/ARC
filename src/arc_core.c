@@ -2949,6 +2949,7 @@ static void sim_tick_body(bool imm) {
     if (G.app.tick && !hold) { arc__phase = ARC__PHASE_TICK; g_pr.on = true; G.app.tick(); g_pr.on = false; arc__phase = 0; }
     if (!g_resim && !g_sim_clock) { if (g_audio_sim) audio_sim_tick(1.0 / (double)(G.tick_hz > 0 ? G.tick_hz : 60)); arc__mic_tick(G.dt); }   /* 0.10.13; 0.10.86 --voice-mic */
     arc__viewport_close();   /* 0.10.2: one left open */
+    if (!hold && !g_resim) arc__net_ask_ui();   /* 0.10.98 */
     if (!hold) arc__rig_tick();   /* 0.10.0: the `cam rig` override moves with the ticks */
     arc__ui_fit_after_tick();     /* 0.10.1 */
     TL.ticking = false;

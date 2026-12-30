@@ -325,6 +325,7 @@ typedef struct net_machine {
     /* 0.10.32 private messages and dealing: caps (what the host / relay understands: NCORE_CAP_*), each player's private
        log on a LAN host (for rejoins), and this machine's own: what it received (priv_seen: the last id, for rejoins),
        its card and salt, and the full text of the last private event returned (ev_priv: by event slot) */
+    struct { uint32_t id; char name[32]; } ask[NET_MAXP]; int ask_seen;   /* 0.10.98 who wants whose place back (we decide); ticks since the game looked */
     bool relay_old;                                    /* 0.10.43: rollback without UDP on a relay that cannot carry it */
     uint8_t caps; ncore_privlog plog[NET_MAXP]; ncore_privlog mine; uint32_t priv_seen;
     char my_card[NCORE_CARD_MAX + 1], my_salt[33]; int ev_priv[64], last_priv; uint64_t deal_rng;
@@ -1121,6 +1122,26 @@ static int client_ws_answer(net_conn *c) {
     c->ws_open = true;
     return 1;
 }
+/* 0.10.98 this machine's key to its place in a room, kept on disk so that a game that crashed can prove who it was: the token it had there.
+   One of 16 saves, by room and name: they never pile up */
+typedef struct { char magic[4], room[8], name[32]; uint8_t pad[4]; uint64_t token, session; } net_seat;
+static const char *seat_key(void) {
+    net_machine *N = NET; uint32_t h = 2166136261u;
+    for (const char *p = N->room; *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
+    for (const char *p = N->my_name; *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
+    return arc_fmt("net_seat_%u", (h >> 8) % 16u);
+}
+static void seat_save(void) {
+    net_machine *N = NET; if (N->memory || N->replay) return;
+    net_seat s; memset(&s, 0, sizeof s); memcpy(s.magic, "SEAT", 4); snprintf(s.room, sizeof s.room, "%s", N->room); snprintf(s.name, sizeof s.name, "%s", N->my_name);
+    s.token = N->token; s.session = N->session; arc_save(seat_key(), &s, sizeof s);
+}
+static void seat_load(ncore_hello *h) {
+    net_machine *N = NET; if (N->memory || N->replay || h->op != NCORE_OP_JOIN || N->session) return;
+    size_t n = 0, mark = arc_arena_mark(arc_frame()); net_seat s; void *d = arc_load(seat_key(), arc_frame(), &n);
+    if (d && n == sizeof s) { memcpy(&s, d, n); if (!memcmp(s.magic, "SEAT", 4) && !strncmp(s.room, N->room, sizeof s.room) && !strncmp(s.name, N->my_name, sizeof s.name)) { h->key = s.token; h->session = s.session; } }
+    arc_arena_pop(arc_frame(), mark);
+}
 static void client_send_hello(void) {
     net_machine *N = NET; net_conn *c = &N->conns[0];
     ncore_hello h; memset(&h, 0, sizeof h);
@@ -1131,7 +1152,8 @@ static void client_send_hello(void) {
     if (N->online) {                                   /* 0.8.5: which room, and how to make one */
         h.op = N->online_op; snprintf(h.room, sizeof h.room, "%s", N->room);
         h.max_players = N->desc.max_players; snprintf(h.room_name, sizeof h.room_name, "%s", N->d_name);
-        h.flags = (N->session && N->log_n > 0) ? NCORE_HELLO_RESTORE : 0;
+        h.flags = NCORE_HELLO_KEYS | ((N->session && N->log_n > 0) ? NCORE_HELLO_RESTORE : 0);
+        seat_load(&h);
     }
     ncore_hello_write(&h);
     conn_queue(c);
@@ -1165,6 +1187,7 @@ static void client_message(int type, net_rd *r) {
         if (N->online) {
             new_room = strcmp(N->room, room) != 0 || !same;
             snprintf(N->room, sizeof N->room, "%.7s", room); N->online_op = NCORE_OP_JOIN;   /* (a reconnection joins it again) */
+            seat_save();
             if (N->local == 0) N->status = ARC_NET_HOSTING;   /* the room's host: it starts the match */
         }
         net_out("ARC net connected player=%d host=%s%s\n", N->local, hn, same ? " (rejoined)" : "");
@@ -1187,6 +1210,13 @@ static void client_message(int type, net_rd *r) {
         net_entry *e = log_append(seq, from, (int)flags, (int)kind, text, NET_NO_TICK);
         e->backlog = N->catching ? 1 : 0;              /* until CAUGHT_UP, what arrives is the backlog */
         break; }
+    case M_ASK: {                                      /* 0.10.98 someone wants a player's place back: this machine decides */
+        uint32_t id = r_u32(r); unsigned p = r_u8(r); char nm[32]; r_str(r, nm, sizeof nm); if (r->bad || p >= NET_MAXP) break;
+        if (!nm[0]) { if (N->ask[p].id == id) N->ask[p].id = 0; break; }
+        N->ask[p].id = id; snprintf(N->ask[p].name, sizeof N->ask[p].name, "%s", nm);
+        net_out("ARC net asks player=%u name=%s\n", p, nm); ev_push(ARC_NET_EV_ASKS, (int)p, 0, false, nm);
+        break; }
+    case M_ASKED: { char nm[32]; r_str(r, nm, sizeof nm); if (r->bad) break; net_set_message("waiting for %s to let you back in", nm); net_out("ARC net waiting for %s to let us back in\n", nm); break; }
     case M_CAUGHT_UP: { uint32_t s = r_u32(r); N->backlog_end = s; N->catching = false; break; }
     case M_REFUSED: {
         char why[128], text[NET_TEXT_MAX + 1]; r_str(r, why, sizeof why); r_str(r, text, sizeof text);
@@ -1358,11 +1388,18 @@ static void net_default_name(void) {
     const char *u = getenv("ARC_PLAYER"); if (!u || !*u) u = getenv("USER"); if (!u || !*u) u = getenv("USERNAME");
     snprintf(N->my_name, sizeof N->my_name, "%s", u && *u ? u : "Player");
 }
+bool arc__random_bytes(void *out, size_t n);   /* (arc_seal.c) */
 static void net_token(void) {
     net_machine *N = NET;
     if (N->token) return;
     uint64_t t = (uint64_t)(arc__plat_time() * 1e9) ^ ((uint64_t)(uintptr_t)N << 17) ^ (uint64_t)time(NULL) * 0x9E3779B97F4A7C15ull;
-    arc_rng r; arc_rng_seed(&r, t, 99); N->token = ((uint64_t)arc_rng_u32(&r) << 32) | arc_rng_u32(&r); if (!N->token) N->token = 1;
+    arc_rng r; arc_rng_seed(&r, t, 99); N->token = ((uint64_t)arc_rng_u32(&r) << 32) | arc_rng_u32(&r);
+    uint64_t s; if (arc__random_bytes(&s, sizeof s)) N->token ^= s;   /* (0.10.98: nobody can work it out) */
+    if (!N->token) N->token = 1;
+}
+static uint64_t net_mix(uint64_t salt) {   /* another number from the token, which does not give the token away */
+    ncore_sha1 s; uint8_t d[20]; ncore_sha1_init(&s); ncore_sha1_add(&s, &NET->token, sizeof NET->token); ncore_sha1_add(&s, &salt, sizeof salt); ncore_sha1_end(&s, d);
+    uint64_t v; memcpy(&v, d, sizeof v); return v ? v : 1;
 }
 static void net_priv_reset(void);   /* 0.10.32 (below) */
 static void net_begin_session(int mode) {
@@ -1376,7 +1413,8 @@ static void net_begin_session(int mode) {
     if (N->sim.timeout == 0.0) N->sim.timeout = 10.0;
     N->online = false; N->room[0] = 0;
     net_default_name(); net_token();
-    if (!N->ws_rng) N->ws_rng = N->token ^ 0xA5A5F00Dull;
+    if (!N->ws_rng) N->ws_rng = net_mix(1);
+    memset(N->ask, 0, sizeof N->ask);
 }
 /* 0.8.5: a client of the relay is "live" when the relay has welcomed it (the room's host shows HOSTING) */
 static bool client_live(void) { net_machine *N = NET; return N->status == ARC_NET_CONNECTED || (N->online && N->status == ARC_NET_HOSTING); }
@@ -1534,7 +1572,7 @@ bool arc_net_host(const arc_net_desc *d) {
     }
     net_begin_session(MODE_HOST);
     net_token();
-    N->session = N->token ^ 0x5E5510Bull; if (!N->session) N->session = 1;
+    static uint64_t nth; N->session = net_mix(2 + ++nth);
     view_reset(&N->V, true, N->session); view_reset(&N->AV, true, N->session);
     N->local = 0; N->status = ARC_NET_HOSTING; N->message[0] = 0; N->next_pings = net_now() + 2.0;
     host_assign(NK_JOIN, 0, 0, N->my_name);
@@ -1725,11 +1763,10 @@ static void host_whisper(int from, uint32_t mask, uint32_t seq, int kind, const 
         else if (N->conns[q].state == C_LIVE) { ncore_priv_msg(e); conn_queue(&N->conns[q]); }
     }
 }
-static uint64_t net_deal_rnd(void) {   /* the LAN host's dealing: splitmix64 seeded once from the clock and this process */
+static uint64_t net_deal_rnd(void) {   /* the LAN host's dealing: players see some of these numbers and cannot work out the others from them */
     net_machine *N = NET;
-    if (!N->deal_rng) { double t = arc__plat_time(); uint64_t a; memcpy(&a, &t, sizeof a); N->deal_rng = a ^ N->token ^ (uint64_t)(uintptr_t)N ^ 0x9E3779B97F4A7C15ull; }
-    uint64_t z = (N->deal_rng += 0x9E3779B97F4A7C15ull);
-    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; return z ^ (z >> 31);
+    if (!N->deal_rng) { double t = arc__plat_time(); uint64_t a; memcpy(&a, &t, sizeof a); N->deal_rng = a ^ (uint64_t)(uintptr_t)N; }
+    return net_mix(++N->deal_rng);
 }
 /* host: deal (asked by the host's own game: LAN) - shuffle, NK_DEAL with the commitments, each player's card privately */
 static const char *host_deal(char cards[][NCORE_CARD_MAX + 1], int n, char known[][NCORE_CARD_MAX + 1], int nk) {
@@ -2029,6 +2066,7 @@ void arc__net_dump_json(arc_json *j) {
     if (N->V.simul) { arc_json_str_k(j, "turns", "simultaneous"); arc_json_int_k(j, "waiting", (long long)arc_net_turn_waiting()); }   /* 0.8.5 */
     if (N->online) { arc_json_str_k(j, "room", N->room); arc_json_str_k(j, "relay", N->relay_url); }
     if (N->desync_seq) arc_json_int_k(j, "desync_seq", N->desync_seq);
+    for (int p = 0; p < NET_MAXP; p++) if (N->ask[p].id) { arc_json_int_k(j, "asks", p); break; }   /* 0.10.98 */
     arc_json_arr_k(j, "players");
     for (int i = 0; i < NET_MAXP; i++) if (N->V.p[i].used) {
         arc_json_obj(j); arc_json_int_k(j, "index", i); arc_json_str_k(j, "name", N->V.p[i].name);
@@ -2122,9 +2160,9 @@ void arc__net_shutdown(void) {
 /* Agent commands: net ...                                                  */
 /* ======================================================================== */
 enum { W_NONE, W_STARTED, W_TURN, W_CONNECTED, W_PLAYERS, W_SEQ, W_DESYNC, W_STATUS, W_TURNNO, W_SYNC,
-       W_TICK, W_CONFIRMED, W_WAITING, W_RESUMED, W_DROPPED, W_ALONE, W_TIME, W_PRIVATE, W_COUNT };   /* (0.10.32: private) */   /* (0.8.1: the rollback ones; 0.8.5: time) */
+       W_TICK, W_CONFIRMED, W_WAITING, W_RESUMED, W_DROPPED, W_ALONE, W_TIME, W_PRIVATE, W_ASKED, W_COUNT };   /* (0.10.32: private) */   /* (0.8.1: the rollback ones; 0.8.5: time) */
 static const char *const w_names[] = { "", "started", "turn", "connected", "players", "seq", "desync", "status", "turn_number", "sync",
-                                       "tick", "confirmed", "waiting", "resumed", "dropped", "alone", "time", "private" };
+                                       "tick", "confirmed", "waiting", "resumed", "dropped", "alone", "time", "private", "asked" };
 static bool net_wait_cond(void) {
     net_machine *N = NET;
     switch (N->wait.kind) {
@@ -2142,6 +2180,7 @@ static bool net_wait_cond(void) {
         return N->sync_known && (uint32_t)N->napplied >= N->sync_target && N->inflight == 0;
     case W_TICK: case W_CONFIRMED: case W_WAITING: case W_RESUMED: case W_DROPPED: case W_ALONE: return rb_wait_cond(N->wait.kind, N->wait.arg);
     case W_TIME: return net_now() >= N->wait.deadline;
+    case W_ASKED: { for (int p = 0; p < NET_MAXP; p++) if (N->ask[p].id) return true; return false; }   /* 0.10.98 */
     case W_PRIVATE: return N->mine.n >= N->wait.arg;   /* 0.10.32: at least N private messages (a card counts) */   /* 0.8.5: real seconds, the network running meanwhile */
     default: return true;
     }
@@ -2195,6 +2234,9 @@ void arc__net_agent(int argc, const char **argv, const char *line) {
     } else if (!strcmp(sub, "host_online")) { if (arc_net_host_online()) printf("ARC ok net host_online %s\n", N->relay_url); }   /* 0.8.5 */
     else if (!strcmp(sub, "join_online")) { if (argc < 3) printf("ARC error net join_online CODE\n"); else if (arc_net_join_online(argv[2])) printf("ARC ok net join_online %s\n", N->room); }
     else if (!strcmp(sub, "room")) { printf("ARC net room %s relay=%s player=%d\n", arc_net_room()[0] ? arc_net_room() : "-", N->online ? N->relay_url : "-", arc_net_local_player()); printf("ARC ok net room\n");
+    } else if (!strcmp(sub, "answer")) {               /* 0.10.98 */
+        int p = arc_net_ask(); bool yes = argc > 2 && !strcmp(argv[2], "yes"); N->ask_seen = 100000;
+        if (p < 0 || argc < 3) printf("ARC error net answer yes|no: %s\n", p < 0 ? "nobody asks" : "yes or no?"); else { arc_net_answer(p, yes); printf("ARC ok net answer player=%d %s\n", p, yes ? "yes" : "no"); }
     } else if (!strcmp(sub, "players")) { net_print_players(); printf("ARC ok net players\n"); }
     else if (!strcmp(sub, "name")) { if (argc > 2) arc_net_set_name(rest); printf("ARC ok net name %s\n", arc_net_name()); }
     else if (!strcmp(sub, "ready")) { bool on = argc > 2 ? atoi(argv[2]) != 0 : true; arc_net_set_ready(on); printf("ARC ok net ready %d\n", on); }
@@ -2255,6 +2297,29 @@ void arc__net_agent(int argc, const char **argv, const char *line) {
 /* ======================================================================== */
 /* The ready-made lobby (UI kit)                                            */
 /* ======================================================================== */
+/* 0.10.98 someone who only knows a player's name wants their place in the match */
+int arc_net_ask(void) {
+    net_machine *N = NET; N->ask_seen = 0;
+    if (client_live()) for (int p = 0; p < NET_MAXP; p++) if (N->ask[p].id) return p;
+    return -1;
+}
+void arc_net_answer(int player, bool yes) {
+    net_machine *N = NET; if (player < 0 || player >= NET_MAXP || !N->ask[player].id) return;
+    if (N->conns[0].state == C_LIVE) { m_begin(M_ANSWER); m_u32(N->ask[player].id); m_u8(yes ? 1 : 0); conn_queue(&N->conns[0]); }
+    N->ask[player].id = 0;
+}
+/* after the game's tick: a game that has not looked with arc_net_ask for two seconds gets ARC's own question */
+void arc__net_ask_ui(void) {
+    net_machine *N = NET; if (N->ask_seen < 100000) N->ask_seen++;
+    if (N->mode != MODE_CLIENT || N->ask_seen < 2 * G.tick_hz) return;
+    int seen = N->ask_seen, p = arc_net_ask(); N->ask_seen = seen; if (p < 0) return;
+    float k = arc_ui_scale() * arc_dpi_scale(), w = arc_minf(440.0f * k, (float)arc_width() - 16.0f);
+    arc_ui_begin("Somebody wants to come back##netask", ((float)arc_width() - w) * 0.5f, 16.0f * k, w);
+    arc_ui_label(arc_fmt("Someone wants to go on as %s.", N->ask[p].name)); arc_ui_label("Let them in only if it is them: ask.");
+    arc__ui_pointer_only = true; bool no = arc_ui_button("Keep them out"), yes = arc_ui_button("Let them in"); arc__ui_pointer_only = false;
+    if (no || yes) arc_net_answer(p, yes);
+    arc_ui_end();
+}
 int arc_net_lobby(const arc_net_desc *desc) {
     net_machine *N = NET;
     if (N->V.started && net_session()) return ARC_NET_LOBBY_STARTED;
@@ -2322,6 +2387,7 @@ int arc_net_lobby(const arc_net_desc *desc) {
         if (N->status == ARC_NET_LOST) arc_ui_label(arc_fmt("Connection lost: %s%s", N->message, N->auto_retry ? " (reconnecting...)" : ""));
         else if (N->online) arc_ui_label(N->room[0] ? arc_fmt("Joining room %s...", N->room) : "Asking the relay for a room...");
         else arc_ui_label(arc_fmt("Connecting to %s...", N->join_addr));
+        if (N->status == ARC_NET_JOINING && N->message[0]) arc_ui_label(N->message);   /* 0.10.98 (waiting to be let in) */
         if (N->status == ARC_NET_LOST && arc_ui_button("Try again")) { if (N->online) arc_net_join_online(N->room); else arc_net_join(N->join_addr); }
         if (arc_ui_button("Cancel") || arc_ui_back_pressed()) arc_net_leave();
         arc_ui_end();

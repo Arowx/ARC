@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.10.97"
-#define ARC_VERSION_NUM 1097  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.10.98"
+#define ARC_VERSION_NUM 1098  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -151,6 +151,7 @@ extern "C" {
 #define ARC_HAS_PHYSICAL_KEYS  1026  /* arc_app.physical_keys / --physical-keys, arc_key_label, arc_input_physical_keys */
 #define ARC_HAS_FAUNA_SCENE   1091  /* arc_fauna_desc.scene: the animals placed in a scene come alive; arc_fauna_stale */
 #define ARC_HAS_SCENE_FEEL    1092  /* the scene editor: box select, orbit, two-way handles, own axes, snap steps, tilt, a brush for plants */
+#define ARC_HAS_NET_ASK       1098  /* arc_net_ask, arc_net_answer: a player who has lost their key asks to come back */
 #define ARC_HAS_ANDROID       1096  /* Android apps (tools/android_build.py, docs/ANDROID.md); arc_set_touch_pad: an on-screen gamepad */
 #define ARC_HAS_WAKE          1094  /* arc_wake_*: what a boat leaves on the water, and its spray; arc_water_splash */
 #define ARC_HAS_SCENE_LIVE    1093  /* arc_scene_edit_desc.live: move the running game's own things (a ball, the player) in the editor */
@@ -4448,6 +4449,8 @@ enum { ARC_NET_EV_NONE, ARC_NET_EV_START, ARC_NET_EV_JOINED, ARC_NET_EV_LEFT, AR
           in (arc_net_deal_commit). REVEALED (sequenced): `player` showed their card: text = the card, valid = it is the
           card they were dealt */
        ARC_NET_EV_PRIVATE, ARC_NET_EV_DEALT, ARC_NET_EV_DEAL, ARC_NET_EV_REVEALED,
+       /* 0.10.98 (not sequenced): someone wants `player`'s place back and this machine decides (arc_net_ask); text = the name */
+       ARC_NET_EV_ASKS,
        /* 0.10.33 FELLOWS (not sequenced): after a deal_ex, the other players dealt my card: text = "CARD P Q ..."
           (just "CARD" when I am its only holder); arc_net_fellows() */
        ARC_NET_EV_FELLOWS };
@@ -4482,6 +4485,14 @@ ARC_API const char *arc_net_log_line(int i);       /* "seq from kind flags text"
    ARC_NET_LOBBY_BACK when the player backs out (Back / ESC while offline); otherwise ARC_NET_LOBBY_OPEN. */
 enum { ARC_NET_LOBBY_OPEN, ARC_NET_LOBBY_STARTED, ARC_NET_LOBBY_BACK };
 ARC_API int  arc_net_lobby(const arc_net_desc *desc);
+/* 0.10.98 Coming back to an online match. ARC keeps a key with the saves of each machine, so a game that crashed or was closed takes its
+   place again by itself: the same room code and name, on the same machine. Someone without the key (another machine, saves deleted) needs a
+   yes from the host, or while the host is away from the first player there: ARC shows a small window with the question. To ask in your game's
+   own way call arc_net_ask every tick (then ARC's window stays away): it returns the player whose place is wanted, or -1, and arc_net_answer
+   says yes or no. Nobody answering for a minute is a no. The one who waits sees arc_net_message().
+   Scripts: net wait asked | net answer yes|no. */
+ARC_API int  arc_net_ask(void);
+ARC_API void arc_net_answer(int player, bool yes);
 /* simulate a bad network (also --net-sim): "lag=80,jitter=40,loss=0.05,drop_at=600,rejoin_at=900,timeout=10000,seed=3";
    NULL or "" turns it off (it applies to LAN links and to WebSocket / TCP links to a relay alike) */
 ARC_API void arc_net_sim(const char *spec);
@@ -4500,7 +4511,7 @@ ARC_API void arc_net_sim(const char *spec);
        names the relay. A wrong code is refused (ARC_NET_REFUSED, "no room ... on the relay"); so are another game, game
        version or ARC version (as on a LAN), a full room, and a started match (except its players rejoining by name).
      - The room lives on the relay, not on a player's machine: a player who drops (the host too) reconnects by itself for
-       30 s, or rejoins by name with the code; the match goes on meanwhile (an absent player's turn waits, as on a LAN).
+       30 s, or rejoins with the code and the key ARC keeps (0.10.98: arc_net_ask); the match goes on meanwhile (an absent player's turn waits, as on a LAN).
        If the relay restarts, the first players back give it the room's log and play carries on (docs/RELAY.md).
      - Transports: the web build uses the browser's WebSocket (wss:// from an https page such as itch.io); desktop builds
        speak ws:// (plain: no TLS on desktop) or tcp:// (ARC's own protocol) to the relay's plain port. The relay

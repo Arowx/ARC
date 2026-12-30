@@ -418,7 +418,9 @@ static float row_h(void) { return text_h() + pad() * 2; }
 
 /* focus and pointer state of one widget */
 typedef struct { uint32_t id; bool hover, pressed, released_on, focused, activate; int index; } wstate;
+bool arc__ui_pointer_only;   /* 0.10.98 a window that comes up over a game: keys the player is using must not press its buttons */
 static wstate interact(const char *label, float x, float y, float w, float h, bool focusable) {
+    if (arc__ui_pointer_only) focusable = false;
     wstate s; memset(&s, 0, sizeof s); s.index = -1;
     s.id = widget_id(label);
     s.hover = mouse_in(x, y, w, h);

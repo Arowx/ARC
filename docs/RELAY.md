@@ -184,7 +184,7 @@ WantedBy=multi-user.target
 ```sh
 sudo systemctl daemon-reload && sudo systemctl enable --now arc-relay
 journalctl -u arc-relay -f          # the log
-curl -s https://relay.example.com/  # "ARC relay (protocol 2): 0 rooms, 1 connections, ARC 0.10.92, voice on"
+curl -s https://relay.example.com/  # "ARC relay (protocol 2): 0 rooms, 1 connections, ARC 0.10.98, voice on"
 ```
 
 `systemctl restart arc-relay` is safe mid-match: the players reconnect and the rooms are restored (above).
@@ -198,9 +198,15 @@ cleanly. Put a TLS proxy (Caddy for Windows) in front of it for the web build.
 
 - Room codes and player names are not passwords. A code is hard to guess (923,521 four-character codes, and wrong codes
   are limited per address), but anyone who has it can join a room that has not started. Once a match has started only
-  its players can come back, by name: a player who has dropped can have its seat taken by someone else who knows the
-  code and the name. A player who is still connected is not replaced by a newcomer using its name (only by its own
-  running game, or once its link has gone quiet for 5 seconds, as a crashed game's does).
+  its players can come back. From 0.10.98 a game proves that with a key it keeps in its save folder (the token of its last
+  link), so one that crashed takes its place again by itself. Someone who only knows the code and the name is let in when the host
+  says yes, or while the host is away the first player there (`arc_net_ask`; no answer within `--ask-wait` seconds is a no). After
+  the relay itself has restarted it knows no keys: then a game proves it with the room's session number. Rooms made by games from
+  before 0.10.98 still go by name alone. A player who is still connected is not replaced by a newcomer (only by its own
+  running game, or by the key once its link has gone quiet for 5 seconds, as a crashed game's does).
+- **What one player can cost (0.10.98):** a room made again from a player's log counts as a new room of that address; what waits
+  for a player who does not read is limited (`--max-out-mb`, 4, on top of the log they are sent on joining) and then the link is
+  closed; WebSocket pings count as messages. Room codes and session numbers come from the system's random numbers.
 - The relay checks turns, not rules: the games check, in `command()`, that the sender may move that unit
   (`arc_net_command_from()`), as on a LAN. A modified client can still send nonsense that its own rules accept; the others'
   rules refuse it the same way (or the hashes differ and everyone sees a desync).

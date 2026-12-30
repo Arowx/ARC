@@ -183,6 +183,7 @@ To make your own, the same API is there: `arc_net_host`, `arc_net_find` + `arc_n
 
 - A player whose game is still running and loses the link reconnects by itself for 30 seconds (or `arc_net_join` again),
   receives what it missed and carries on.
+- (Online, from 0.10.98, the name is not enough: the game shows a key it has saved, or the host is asked. See `arc_net_ask`.)
 - A player whose game crashed starts it again and joins with the same name: it receives the whole match and catches up
   in one tick. `arc_net_catching_up()` is true while those commands are applied: skip sounds, effects and camera moves.
   If the host has not noticed yet that the old game is gone (a crash or a power cut sends nothing, and the timeout is
@@ -453,8 +454,8 @@ arc_net_setup(&d);
   lobby calls those works in the browser unchanged. The page must reach the relay with `wss://` when it is served over
   https (itch.io); `ws://` only from a plain http page (a local test).
 - **Dropping out:** the room is on the relay, so it survives anyone leaving, the host included. A game whose link
-  drops reconnects by itself for 30 seconds and receives what it missed; a crashed game started again rejoins with the
-  same name and code and catches up in one tick (`arc_net_catching_up()`). Meanwhile the match waits on an absent
+  drops reconnects by itself for 30 seconds and receives what it missed; a crashed game started again on the
+  same machine rejoins with the same name and code (0.10.98: and its saved key; anyone else needs the host's yes, `arc_net_ask`) and catches up in one tick (`arc_net_catching_up()`). Meanwhile the match waits on an absent
   player's turn, as on a LAN (the room's host may pass it with `arc_net_turn_end()`).
 - **The room's host** is the player who made it, for as long as the room lives: if it leaves before the start and does
   not come back, the others cannot start the match (make a new room). There is no host migration.

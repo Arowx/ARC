@@ -75,7 +75,11 @@ enum { M_HELLO = 1, M_WELCOME, M_REFUSE, M_CMD, M_SEQ, M_REFUSED, M_HASH, M_DESY
        M_DGRAM,                          /* 0.10.43 a rollback datagram on the room's link: client -> relay u8 to, payload;
                                               relay -> client u8 from, payload */
        M_VOICE,                            /* 0.10.87 client -> relay u16 to_mask, payload; relay -> client u8 from, payload */
-       M_VKEY };                           /* 0.10.87 the same, for the keys voice is sealed with (reliable, not a voice packet) */
+       M_VKEY,                             /* 0.10.87 the same, for the keys voice is sealed with (reliable, not a voice packet) */
+       M_ASK,                              /* 0.10.98 relay -> the player who decides: u32 id, u8 slot, str name: someone without that player's
+                                              key wants their place in the match; an empty name: no longer */
+       M_ANSWER,                           /* 0.10.98 client -> relay u32 id, u8 yes */
+       M_ASKED };                          /* 0.10.98 relay -> the one who waits: str who is being asked */
                                            /* 0.10.32 private messages and secret dealing (outside the sequence):
                                               WHISPER client -> host: u16 to_mask, u32 after_seq, str text;
                                               PRIV host -> one player: u32 id, u8 kind (NCORE_PRIV_*), u8 from, u32 seq, str text;
@@ -265,25 +269,27 @@ NCORE_FN const char *ncore_cmd_check(const net_view *v, int p, unsigned kind, un
 }
 /* HELLO: the first message from a player (0.8.5 online fields follow the 0.8.0 ones; a LAN host ignores them) */
 enum { NCORE_OP_LAN, NCORE_OP_CREATE, NCORE_OP_JOIN };
-enum { NCORE_HELLO_RESTORE = 1 };   /* flags: this player holds the room's log and may restore it on a relay that lost it */
+enum { NCORE_HELLO_RESTORE = 1,
+       NCORE_HELLO_KEYS = 2 };      /* 0.10.98 this game keeps its key (the last token) on disk: in a room made with this flag, a started match takes a player back by key, not by name alone */
+/* RESTORE: this player holds the room's log and may restore it on a relay that lost it */
 typedef struct {
     uint32_t magic; unsigned proto;
     char arcv[32], game[48], ver[32], name[32];
     uint64_t token, session; uint32_t last;
-    int op; char room[8]; int max_players; char room_name[48]; unsigned flags;
+    int op; char room[8]; int max_players; char room_name[48]; unsigned flags; uint64_t key;   /* key: the token this player had in the room before its game restarted (0 = none) */
 } ncore_hello;
 NCORE_FN void ncore_hello_write(const ncore_hello *h) {
     m_begin(M_HELLO); m_u32(h->magic); m_u16(h->proto);
     m_str(h->arcv); m_str(h->game); m_str(h->ver); m_str(h->name);
     m_u64(h->token); m_u64(h->session); m_u32(h->last);
-    if (h->op != NCORE_OP_LAN) { m_u8((unsigned)h->op); m_str(h->room); m_u8((unsigned)h->max_players); m_str(h->room_name); m_u8(h->flags); }
+    if (h->op != NCORE_OP_LAN) { m_u8((unsigned)h->op); m_str(h->room); m_u8((unsigned)h->max_players); m_str(h->room_name); m_u8(h->flags); m_u64(h->key); }
 }
 NCORE_FN bool ncore_hello_read(net_rd *r, ncore_hello *h) {
     memset(h, 0, sizeof *h);
     h->magic = r_u32(r); h->proto = r_u16(r);
     r_str(r, h->arcv, sizeof h->arcv); r_str(r, h->game, sizeof h->game); r_str(r, h->ver, sizeof h->ver); r_str(r, h->name, sizeof h->name);
     h->token = r_u64(r); h->session = r_u64(r); h->last = r_u32(r);
-    if (r_more(r)) { h->op = (int)r_u8(r); r_str(r, h->room, sizeof h->room); h->max_players = (int)r_u8(r); r_str(r, h->room_name, sizeof h->room_name); h->flags = r_u8(r); }
+    if (r_more(r)) { h->op = (int)r_u8(r); r_str(r, h->room, sizeof h->room); h->max_players = (int)r_u8(r); r_str(r, h->room_name, sizeof h->room_name); h->flags = r_u8(r); if (r_more(r)) h->key = r_u64(r); }
     return !r->bad && h->magic == NET_MAGIC && h->proto == NET_PROTO;
 }
 /* 0 = the same game, version and ARC version; else R_VERSION with the message both sides show */
@@ -302,12 +308,18 @@ NCORE_FN unsigned ncore_hello_stale(const net_view *v, const uint64_t *tokens, c
         if (v->p[p].used && v->p[p].connected && live[p] && ((h->token && tokens[p] == h->token) || (v->started && !strcmp(v->p[p].name, h->name)))) m |= 1u << p;
     return m;
 }
+/* 0.10.98 does this HELLO prove that it comes from player p? By the running game's token or the key kept from it. After a relay has restarted it
+   knows no tokens: then by the room's session number, which only its players were told */
+NCORE_FN bool ncore_hello_proves(const uint64_t *tokens, int p, const ncore_hello *h, uint64_t session) {
+    if (tokens[p]) return h->token == tokens[p] || (h->key && h->key == tokens[p]);
+    return session && h->session == session;
+}
 /* the slot for a joining player (after the stale links are dropped): >= 0 with rejoin and from (the first log entry it
    needs), or -1 with a refusal code and message */
 NCORE_FN int ncore_hello_slot(const net_view *v, const uint64_t *tokens, const bool *live, int first, int maxp, const ncore_hello *h,
                               uint64_t session, uint32_t log_n, bool *rejoin, uint32_t *from, int *code, const char **msg) {
     int slot = -1; *rejoin = false; *from = 0;
-    for (int p = first; p < NCORE_MAXP && slot < 0; p++) if (v->p[p].used && !v->p[p].connected && !live[p] && tokens[p] && tokens[p] == h->token) { slot = p; *rejoin = true; }
+    for (int p = first; p < NCORE_MAXP && slot < 0; p++) if (v->p[p].used && !v->p[p].connected && !live[p] && tokens[p] && (tokens[p] == h->token || tokens[p] == h->key)) { slot = p; *rejoin = true; }
     for (int p = first; p < NCORE_MAXP && slot < 0; p++) if (v->p[p].used && !v->p[p].connected && !live[p] && !strcmp(v->p[p].name, h->name)) { slot = p; *rejoin = true; }
     if (slot < 0 && v->started) { *code = R_STARTED; *msg = "the match has already started (only its players can rejoin, by name)"; return -1; }
     if (slot < 0) for (int p = first; p < maxp && slot < 0; p++) if (!v->p[p].used && !live[p]) slot = p;
@@ -323,7 +335,7 @@ NCORE_FN void ncore_unique_name(const net_view *v, const char *name, char *out, 
     for (int k = 2; k < 99; k++) {
         bool clash = false; for (int p = 0; p < NCORE_MAXP; p++) if (v->p[p].used && !strcmp(v->p[p].name, out)) clash = true;
         if (!clash) break;
-        snprintf(out, n, "%.24s %d", base, k);
+        snprintf(out, n, "%.24s %d", base, k & 127);
     }
 }
 /* desync detection: every machine's hash after each sequence number. ref >= 0: that player's hash decides (a LAN host's
