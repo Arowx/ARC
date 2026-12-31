@@ -3,6 +3,7 @@
 edit an ARC game live through typed tools, headless or in a window you can watch.
 
     python3 <ARC>/tools/arc_mcp.py [--game DIR]          (an MCP server on stdin/stdout; clients start it themselves)
+    python3 <ARC>/tools/arc_mcp.py --scripts             (0.11.2: also offers arc_script, which runs Python with your rights)
     python3 <ARC>/tools/arc_mcp.py --selftest EXE        (start EXE headless, run each tool once, print the results)
 
 Set it up once per project with a `.mcp.json` next to the game (new_game.py writes one; ARC's repo has its own):
@@ -26,8 +27,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import arc_check  # noqa: E402  (parse_expect, test: the same rules as acceptance checks)
 import arc_brief, arc_report  # noqa: E402  (0.10.16: arc_brief / arc_report tools)
+import arc_script, arc_search  # noqa: E402  (0.11.2)
 
-VERSION = '0.10.16'
+VERSION = '0.11.2'
 LOOKS = {'frame', 'dump', 'ui', 'vars', 'get', 'help', 'stats', 'camera', 'shot', 'live', 'echo', 'editor dump',
          'editor info', 'timeline info', 'timeline marks', 'cells', 'lod', 'net status', 'net players'}
 
@@ -243,12 +245,27 @@ TOOLS = [
      {'seeds': ('string', 'sweep these seeds, e.g. "1-20"'), 'frames': ('integer', 'ticks per sweep run (default 600)'),
       'fields': ('string', 'dump fields to sweep, comma separated (default: the numbers under game)'),
       'cmd': ('string', 'agent commands for each sweep run'), 'sessions': ('boolean', 'summarise the newest play session')}, []),
+    ('arc_search', 'Find a name in ARC by word (0.11.2) instead of reading arc.h or AGENTS.md: functions, types, their fields and '
+                   'constants, macros, agent commands, flags, and the running game\'s tunables. All words must match, any case. One line a '
+                   'match, best first: the signature, its comment, its page.',
+     {'query': ('string', 'a word or two, e.g. "decal add", "state_save", "caustic_blur"'), 'limit': ('integer', 'most lines to return (default 20)')}, ['query']),
 ]
+SCRIPT_TOOL = (   # 0.11.2: only with --scripts
+    'arc_script', 'Run a Python script against a fresh headless copy of the game and get back only what it prints (0.11.2): loops, '
+                  'searches and branches in one call, for tuning, balance and bug hunts. In the script: arc.cmd("step 30; press D") -> output '
+                  'lines (raises on ARC error); arc.dump("game.y") / arc.frame("meshes[name=coin]") -> JSON; arc.expect("game.score == 10") '
+                  'raises when false; arc.test(...) -> True / False. arc.cmd("arc_reset") starts over; arc.cmd("state_save a") / "state_load a" go back. '
+                  'The open game is not touched and nothing is recorded: apply the answer with arc_set or arc_run.',
+    {'code': ('string', 'the Python script; print what you want to know'), 'args': ('string', 'command-line flags for the game, e.g. "--seed 7"'),
+     'exe': ('string', 'run this executable (never built), or a name from arc_game.json\'s extra_exes such as "3d"'), 'source': ('string', 'ARC repo only: the .c file'),
+     'timeout': ('number', 'seconds, then the script and its game are stopped (default 60)'), 'max_chars': ('integer', 'longest output returned (default 4000)')}, ['code'])
 
 
 class Server:
-    def __init__(self, game_dir):
+    def __init__(self, game_dir, scripts=False):
         self.g = Game(game_dir)
+        self.scripts = scripts
+        self.tools = TOOLS + ([SCRIPT_TOOL] if scripts else [])
         self.shots = os.path.join(tempfile.gettempdir(), 'arc_mcp_%d' % os.getpid())
         os.makedirs(self.shots, exist_ok=True)
         self.nshot = 0
@@ -485,6 +502,33 @@ class Server:
         R = arc_report.report(self.g.game_dir, a.get('seeds'), int(a.get('frames') or 600), fields, a.get('cmd'), bool(a.get('sessions')))
         return [txt(arc_report.markdown(R) + ('\n(the running game was stopped: arc_start or arc_run starts it again)' if was else ''))], not R['ok']
 
+    # ---- 0.11.2: find a name; a script with a game of its own ----
+    def t_arc_search(self, a):
+        mine = arc_search.tunables(self.g.send('vars', timeout=5, record=False)) if self.g.running() else []
+        return [txt(arc_search.search(str(a['query']), int(a.get('limit') or 20), mine))], False
+
+    def t_arc_script(self, a):
+        g, source, note = self.g, a.get('source'), ''
+        given = bool(a.get('exe'))
+        exe = g.named_exe(a.get('exe')) or g.default_exe(False, source)
+        if not exe and g.running() and not g.window: exe, given = g.exe, True
+        if not exe: raise RuntimeError('no exe: give exe, or run from a game folder (with build.sh / build.bat)')
+        exe = os.path.abspath(exe)
+        if not given and self.sources_newer(exe, source):
+            if g.running() and os.path.normcase(os.path.abspath(g.exe)) == os.path.normcase(exe):
+                raise RuntimeError('the sources changed, and the open game is the program to build again: call arc_stop first')
+            ok, out, warn = g.build(False, source)
+            if not ok: return [txt('BUILD FAILED\n' + '\n'.join((warn or out)[-30:]))], True
+            note = 'built%s; ' % (' with %d warning lines' % len(warn) if warn else '')
+        if not os.path.exists(exe) and os.path.exists(exe + '.exe'): exe += '.exe'
+        if not os.path.exists(exe): raise RuntimeError('no such game: %s (build it first: arc_build)' % exe)
+        timeout, most = a.get('timeout'), a.get('max_chars')
+        text, bad, n, sec = arc_script.run(str(a['code']), exe, shlex.split(a.get('args') or '', posix=os.name != 'nt'), g.game_dir,
+                                           60 if timeout is None else max(0.1, float(timeout)), 4000 if most is None else int(most))
+        if text and not text.endswith('\n'): text += '\n'
+        if bad: text += 'ARC script failed, ' + bad + '\n'
+        return [txt('%s(%s%d game calls, %.2f s in the game)' % (text, note, n, sec))], bool(bad)
+
     # ---- MCP ----
     def handle(self, msg):
         mid, method, params = msg.get('id'), msg.get('method'), msg.get('params') or {}
@@ -496,19 +540,23 @@ class Server:
                                             'arc_run builds if needed, runs a script and tests expect lines in one call; arc_report is a health check. '
                                             'Step by step: arc_build, then arc_start (window=true to show the person), '
                                             'then arc_step / arc_command / arc_frame / arc_dump / arc_shot / arc_expect; '
-                                            'arc_save_check turns the session into a headless test. Read <ARC>/AGENTS.md for every command.'})
+                                            'arc_save_check turns the session into a headless test. arc_search finds any function, command or flag by word; '
+                                            '<ARC>/AGENTS.md has every command.' + (' arc_script runs a Python script with loops against a copy of the game: '
+                                            'use it when the next step depends on the last result.' if self.scripts else '')})
         if method in ('notifications/initialized', 'notifications/cancelled') or (mid is None and method and method.startswith('notifications/')):
             return None
         if method == 'ping': return ok(mid, {})
         if method == 'tools/list':
             tools = []
-            for name, desc, props, req in TOOLS:
+            for name, desc, props, req in self.tools:
                 schema = {'type': 'object', 'properties': {k: dict({'type': t, 'description': d}, **({'items': {'type': 'string'}} if t == 'array' else {})) for k, (t, d) in props.items()}}
                 if req: schema['required'] = req
                 tools.append({'name': name, 'description': desc, 'inputSchema': schema})
             return ok(mid, {'tools': tools})
         if method == 'tools/call':
             name, args = params.get('name'), params.get('arguments') or {}
+            if name == 'arc_script' and not self.scripts:
+                return err(mid, -32602, 'arc_script is off: it runs Python with the user\'s own rights, so the user turns it on, by adding --scripts to the server\'s args (docs/MCP.md)')
             fn = getattr(self, 't_' + str(name), None)
             if not fn: return err(mid, -32602, 'unknown tool ' + str(name))
             try:
@@ -540,8 +588,8 @@ def shrink(path, max_w):
         return raw, 'image/png', 'full size'
 
 
-def serve(game_dir):
-    s = Server(game_dir)
+def serve(game_dir, scripts=False):
+    s = Server(game_dir, scripts)
     out = sys.stdout
     for line in sys.stdin:
         line = line.strip()
@@ -595,11 +643,12 @@ def selftest(exe, game_dir):
 def main():
     ap = argparse.ArgumentParser(description='ARC MCP server', formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     ap.add_argument('--game', default='.', help='the game folder (with build.sh / build.bat), or ARC\'s repo')
+    ap.add_argument('--scripts', action='store_true', help='offer arc_script: Python scripts, run with your rights (0.11.2)')
     ap.add_argument('--selftest', metavar='EXE', help='run every tool once against EXE (headless) and exit')
     a = ap.parse_args()
     game = os.path.abspath(a.game)
     if a.selftest: sys.exit(selftest(a.selftest, game))
-    serve(game)
+    serve(game, a.scripts)
 
 
 if __name__ == '__main__':

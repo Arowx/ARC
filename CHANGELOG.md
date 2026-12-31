@@ -2,6 +2,15 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.11.2 — 31 Dec 2026: scripts with loops, and a search, for AI agents
+
+Tools only; the engine is unchanged. Request: `arc-mcp-script-search`.
+
+- **MCP `arc_search`**: finds functions, types, fields, macros, agent commands, flags and the running game's tunables by word. Also in a terminal: `python tools/arc_search.py decal add`.
+- **MCP `arc_script`**, only when the server is started with `--scripts`: a Python script with loops plays a fresh headless copy of the game, and what it prints comes back. The jump speed for a 2-tile jump at five
+  gravities takes one call and 0.4 s instead of about 45 calls. It is ordinary Python with your rights, not a sandbox, so it is off unless you add the flag. docs/MCP.md.
+- The other 18 tools are as before.
+
 ## 0.11.1 — 30 Dec 2026: Android games for the store
 
 - **`build.bat android NAME --release`**: a signed `.aab` for Google Play and an `.apk` to try or hand out, a version number that counts up by itself, the names for crash reports, and two pictures for the

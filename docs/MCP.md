@@ -46,6 +46,46 @@ Claude Code asks once before it trusts a project's server. On Linux or macOS, if
 | `arc_reload()` | Reloads assets loaded from disk (start with `--hot`). |
 | `arc_save_check(path, title)` | Writes the session as an arc-check file: `game .` (or `exe ...`), the `do` lines of every command that changed the game, and each `arc_expect`. Default `tests/live_<time>.md`. |
 | `arc_stop()` | Quits the game. |
+| `arc_search(query, limit)` | 0.11.2: finds a name by word instead of reading `arc.h` (425 KB) or `AGENTS.md`: functions, types and their fields, macros, agent commands, flags, and the running game's tunables. All words must match, any case. One line a match, best first: the signature, its comment and its page. In a terminal: `python tools/arc_search.py decal add`. |
+| `arc_script(code, args, exe, source, timeout, max_chars)` | 0.11.2, **only with `--scripts`**: a Python script that plays a copy of the game. See the next part. |
+
+## Scripts with loops: `arc_script` (0.11.2)
+
+`arc_run` runs a flat list of commands. When the next step depends on the last result (tuning a jump, balancing waves,
+hunting a bug), that means one round trip of the model for each guess. `arc_script` runs the whole search in one call and
+returns only what the script prints: 2,000 game calls take well under a second.
+
+```python
+for speed in range(8, 16):
+    arc.cmd(f"arc_reset; set jump_speed {speed}; step 5; press SPACE; step 20")
+    print(speed, arc.dump("game.y"))
+```
+
+| In the script | Does |
+|---|---|
+| `arc.cmd("step 30; press D")` | Agent commands, separated by `;` or on lines of their own. Returns their output lines; an `ARC error` line raises. |
+| `arc.dump("game.y")`, `arc.frame("meshes[name=coin]")` | The JSON, or the part a `select` path names. A path with `[*]` always gives a list; a filter that finds nothing gives `[]`; a plain name that isn't there raises. |
+| `arc.expect("game.score == 10", ...)` | Acceptance-check lines; raises on the first that fails, with the value found. |
+| `arc.test("game.score == 10")` | The same, as `True` / `False`. |
+
+- **Its own game.** Each script gets a fresh headless process with no saves, as an acceptance check does, and it is
+  stopped at the end. The game you have open is not touched and nothing is recorded: apply the answer with `arc_set` or
+  `arc_run`, and that is what `arc_save_check` writes.
+- **Starting over:** `arc.cmd("arc_reset")`, or `state_save a` / `state_load a`.
+- **Building:** as `arc_run`, when the sources changed. If the open game is the program to build again, it asks for
+  `arc_stop` first.
+- **Errors** give the message and the script's line, after whatever was printed. After `timeout` seconds (60) the script
+  and its game are stopped. Output over `max_chars` (4000) is cut, with a note. The last line counts the game calls.
+
+**Turning it on.** The script is ordinary Python and can do whatever you can on this computer: read, change and delete
+files, start programs, use the network. It is not a sandbox. So the tool is offered only when you add `--scripts` to the
+server's arguments in `.mcp.json`, by hand; `new_game.py` and `--add-mcp` leave it out (and `--add-mcp` takes it out again):
+
+```json
+{"mcpServers": {"arc": {"command": "python", "args": ["../ARC/tools/arc_mcp.py", "--game", ".", "--scripts"]}}}
+```
+
+A project's `.mcp.json` goes with it to everyone who gets the project, so leave the flag out of what you share.
 
 ## Watching the window
 
