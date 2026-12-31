@@ -8,6 +8,7 @@ Rules the header follows (keep them when editing arc.h):
   - sections start with a banner:  /* ===...=== */ then /* Section title */
   - a comment block directly above a declaration describes it
   - a trailing /* ... */ on the same line is a short note
+tools/arc_search.py imports this file for its reading of the header (`topics`); importing writes nothing.
 """
 import os, re, sys
 
@@ -93,7 +94,7 @@ while i < len(lines):
     else:
         sig = ' '.join(sig.split())
     desc = '\n'.join(p for p in pending if p).strip()
-    it = {'sig': sig.strip(), 'note': note, 'desc': desc}
+    it = {'sig': sig.strip(), 'note': note, 'desc': desc, 'raw': text}   # raw: with the comments inside (tools/arc_search.py)
     cur['items'].append(it); topics[cur_topic]['items'].append(it)
     pending = []; i += 1
 
@@ -193,23 +194,28 @@ for sl in topic_order:
     files[os.path.join('docs', 'api', sl + '.md')] = '\n'.join(pg) + '\n'
 files[os.path.join('docs', 'QUICK.md')] = '\n'.join(q) + '\n'
 
-if '--check' in sys.argv:
-    stale = [p for p, txt in files.items()
-             if not os.path.exists(os.path.join(ROOT, p)) or open(os.path.join(ROOT, p), encoding='utf-8').read() != txt]
-    apidir = os.path.join(ROOT, 'docs', 'api')
-    extra = [os.path.join('docs', 'api', f) for f in (os.listdir(apidir) if os.path.isdir(apidir) else [])
-             if f.endswith('.md') and os.path.join('docs', 'api', f) not in files]
-    if stale or extra:
-        print('ARC error api docs out of date (run python3 tools/gen_api_docs.py):', ', '.join(stale + extra)); sys.exit(1)
-    # the relay is built from two files without arc.h, so it carries the version itself
-    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-    ver = [re.search(r'#define %s "([^"]+)"' % n, open(os.path.join(here, f), encoding='utf-8').read()).group(1)
-           for n, f in (('ARC_VERSION', 'include/arc.h'), ('RELAY_VERSION', 'tools/arc_relay/arc_relay.c'))]
-    if ver[0] != ver[1]:
-        print('ARC error RELAY_VERSION in tools/arc_relay/arc_relay.c is %s, ARC_VERSION is %s: make them the same' % (ver[1], ver[0])); sys.exit(1)
-    print('ARC ok api docs (%d files)' % len(files)); sys.exit(0)
-os.makedirs(os.path.join(ROOT, 'docs', 'api'), exist_ok=True)
-for p, txt in files.items():
-    open(os.path.join(ROOT, p), 'w', encoding='utf-8', newline='\n').write(txt)
-print('wrote docs/API.md, docs/QUICK.md and %d topic pages: %d declarations, %d names'
-      % (len(files) - 2, sum(len(s['items']) for s in sections), nnames))
+def main():
+    if '--check' in sys.argv:
+        stale = [p for p, txt in files.items()
+                 if not os.path.exists(os.path.join(ROOT, p)) or open(os.path.join(ROOT, p), encoding='utf-8').read() != txt]
+        apidir = os.path.join(ROOT, 'docs', 'api')
+        extra = [os.path.join('docs', 'api', f) for f in (os.listdir(apidir) if os.path.isdir(apidir) else [])
+                 if f.endswith('.md') and os.path.join('docs', 'api', f) not in files]
+        if stale or extra:
+            print('ARC error api docs out of date (run python3 tools/gen_api_docs.py):', ', '.join(stale + extra)); sys.exit(1)
+        # the relay is built from two files without arc.h, so it carries the version itself
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+        ver = [re.search(r'#define %s "([^"]+)"' % n, open(os.path.join(here, f), encoding='utf-8').read()).group(1)
+               for n, f in (('ARC_VERSION', 'include/arc.h'), ('RELAY_VERSION', 'tools/arc_relay/arc_relay.c'))]
+        if ver[0] != ver[1]:
+            print('ARC error RELAY_VERSION in tools/arc_relay/arc_relay.c is %s, ARC_VERSION is %s: make them the same' % (ver[1], ver[0])); sys.exit(1)
+        print('ARC ok api docs (%d files)' % len(files)); sys.exit(0)
+    os.makedirs(os.path.join(ROOT, 'docs', 'api'), exist_ok=True)
+    for p, txt in files.items():
+        open(os.path.join(ROOT, p), 'w', encoding='utf-8', newline='\n').write(txt)
+    print('wrote docs/API.md, docs/QUICK.md and %d topic pages: %d declarations, %d names'
+          % (len(files) - 2, sum(len(s['items']) for s in sections), nnames))
+
+
+if __name__ == '__main__':   # imported (tools/arc_search.py): only the lists above
+    main()

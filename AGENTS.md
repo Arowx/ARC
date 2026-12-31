@@ -127,6 +127,11 @@ change (`arc_set`, `arc_editor`, `arc_command`) and check (`arc_expect`) a runni
 a shot only when the look matters. Before stopping, `arc_save_check` keeps the session as an arc-check file, so what
 you found replays headless. `docs/MCP.md` has the details.
 
+0.11.2: **`arc_search("decal add")`** finds any function, type, field, command or flag by word (in a terminal:
+`python3 <ARC>/tools/arc_search.py decal add`): use it before reading `arc.h`. Where the user started the server with
+`--scripts`, **`arc_script`** runs a Python script with loops against a copy of the game: use it when the next step
+depends on the last result (tuning, balance, bug hunts). Only the user turns that on: don't add the flag yourself.
+
 ## Starting a new game from a template (0.9.1)
 
 `python3 <ARC>/tools/new_game.py ../MyGame --template tactics` (or `shooter`, `platformer`, `racer`, `cards`, `deck`, `fps`, `rts`, `outdoors`;

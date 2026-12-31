@@ -363,7 +363,7 @@ Then read:
 - Live (0.10.10): `.mcp.json` starts ARC's MCP server (`<ARC>/tools/arc_mcp.py`): `arc_run` (0.10.16: the whole
   build -> script -> check loop in one call), `arc_build`, `arc_start` (window=true to let the person watch),
   `arc_step`, `arc_frame`, `arc_shot`, `arc_pick`, `arc_expect`, and `arc_save_check` to keep what you found as a
-  headless test. See `<ARC>/docs/MCP.md`.
+  headless test. `arc_search` (0.11.2; also `python <ARC>/tools/arc_search.py decal add`) finds any ARC name by word. See `<ARC>/docs/MCP.md`.
 
 ## Game-specific commands (`command()` callback)
 
