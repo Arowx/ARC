@@ -188,6 +188,7 @@ def plan(workers):
     job('--do flag', do_flag, L('haze'))
     job('every block runs', two_blocks, ['engine'], cost=40)
     script('request tool', ['tools/arc_request.py', 'tests/offset2d_check.md', '--game', 'test', '--dry-run'])
+    script('android pack', ['tests/android_pack_test.py'])   # 0.11.1
     script('launch prompt', ['tests/launch_prompt_test.py'])
     script('line width', ['tests/line_width_test.py', os.path.join(B, 'demo_headless' + X)], L('demo'))
     script('touch replay', ['tests/touch_replay_test.py', os.path.join(B, 'demo_headless' + X)], L('demo'))
