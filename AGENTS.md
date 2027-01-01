@@ -102,6 +102,7 @@ Pass commands with `--cmd "a; b"`, `--script file.txt`, or interactively with `-
 | `net input HEX` / `net input off` / `net input P HEX` | this machine's input as bytes, overriding the game's `net_input` (P: another player, in a synctest) |
 | `net stop_at T` / `net stats` / `net synctest N [PLAYERS]` | hold the match at match tick T (inputs still flow) / one `ARC net rollback ...` line / offline check: roll back N ticks every tick and compare the state |
 | `net wait tick N\|confirmed N\|waiting\|resumed\|dropped\|alone` | rollback: match tick N reached / every input before N known here and acknowledged by the others / the match waited, ran again, lost a player, has no one else left |
+| `full_shaders` / `full_shaders on\|off` | 0.11.6, Direct3D 11: draw everything with the whole mesh shader, to compare; prints how many batches used a short one (`stats.short_batches`) |
 | `quality` / `quality N\|auto` | 0.11.3: drawing quality 0 (everything) .. 4, or by the frame rate; `frame.quality` {level, auto, scene [w, h]}. The software renderer only leaves out effects |
 | `linear on\|off` | 0.10.44: linear light (`arc_set_linear_light`); `frame.lights[0].linear` is true when it is on |
 | `post nan on\|off` | 0.10.12: NaN / Inf scene pixels show magenta (post effects otherwise turn them black); `frame.post.nan_pixels` counts them |
@@ -754,6 +755,10 @@ bring it back. `arc_set_real_falloff(true)` before adding lamps makes them fade 
 brightness 1 unit away, so start from about range^2 / 6 times the old intensity, and turn on `.tonemap`. `samples/shading` shows both.
 **Cheaper corners (0.11.5):** `.ssao_half = true` works ssao out for a quarter of the pixels, then spreads it along surfaces: about a third
 of the pass's time, a little softer, no halos. Use it from 1440p up and on weak GPUs. `build.bat bench` measures both.
+**Plain things are cheap on Direct3D (0.11.6):** batches without detail or paint maps, patterns, glow masks, parallax, hex tiling or a custom
+shader get a mesh shader a quarter as long, by themselves, when the scene has no lamps, environment map, light grid, wet ground or world mask
+(unlit blended things: also with those, but for the mask). A full-screen wall of one such thing is where it counts. If a picture ever looks
+different with `full_shaders on`, that is an ARC bug: report it.
 
 **Try a template or sample (0.10.56):** `build.bat fps`, `build.bat fps fps on`, `build.bat haze --size 1280x720` build it and start it from
 its own folder (`./build.sh fps` on Linux). Any game: `game.exe --do set haze 0 --fps` runs the words as a command.

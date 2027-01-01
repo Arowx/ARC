@@ -97,7 +97,7 @@ static struct {
     float *bones; int bone_count;
     raw_instance *raw; int raw_count, raw_cap, sorted_cap;   /* (0.10.68 sorted has shadow casters' copies behind the rest) */   /* 0.10.29 raw_cap: room in raw / sorted (grows up to arc__max_inst) */
     arc__instance *sorted; arc__mesh_batch *mesh_batches; int mesh_batch_count;
-    int *mesh_counts; uint8_t *mesh_cut;
+    int *mesh_counts; uint8_t *mesh_has;
     arc_vertex *imm; int imm_count;
     arc__line_vertex *lines; int line_count;
     arc__line_vertex *ltris; int ltri_count;          /* 0.10.11 thick lines as triangles (allocated at the first one) */
@@ -383,7 +383,7 @@ bool arc__gfx_init(const arc__backend *backend, int w, int h) {
     R.raw = (raw_instance *)arc__xalloc(sizeof(raw_instance) * (size_t)R.raw_cap);
     R.sorted = (arc__instance *)arc__xalloc(sizeof(arc__instance) * (size_t)R.raw_cap); R.sorted_cap = R.raw_cap;
     R.mesh_batches = (arc__mesh_batch *)arc__xalloc(sizeof(arc__mesh_batch) * ARC__MAX_BATCHES3D);
-    R.mesh_counts = (int *)arc__xalloc(sizeof(int) * ARC__MAX_MESHES * 2); R.mesh_cut = (uint8_t *)arc__xalloc(ARC__MAX_MESHES * 2);
+    R.mesh_counts = (int *)arc__xalloc(sizeof(int) * ARC__MAX_MESHES * 2); R.mesh_has = (uint8_t *)arc__xalloc(ARC__MAX_MESHES * 2);
     R.imm = (arc_vertex *)arc__xalloc(sizeof(arc_vertex) * ARC__MAX_IMM);
     R.lines = (arc__line_vertex *)arc__xalloc(sizeof(arc__line_vertex) * ARC__MAX_LINES * 2);
     if (arc__max_v2 < 65536) arc__max_v2 = ARC__MAX_VERTS2D;   /* 0.10.13 arc_app.max_2d_vertices */
@@ -3633,7 +3633,7 @@ static void gfx_end_mode(int mode) {
         int lo = p->inst_first, hi = p->inst_first + p->inst_count, nt = 0;
         int prof_cull = arc_prof_begin("gfx.cull"); const uint8_t *hide = cull_pass(p, lo, hi); arc_prof_end(prof_cull);   /* 0.10.67 */
         #define HIDDEN(I) (hide && hide[(I) - lo])
-        #define HAS_HOLES(N) ((N).fx[0] > 0 || (N).fx[3] > 0)   /* 0.11.5 as the shadow shaders' discard */
+        #define HAS(N) (((N).fx[0] > 0 || (N).fx[3] > 0 ? ARC__HAS_HOLES : 0) | ((N).fx[2] > 0 || (N).extra[3] >= 128 ? ARC__HAS_ODD : 0) | ((int)((N).extra[2] + 0.5f) & 1 ? 0 : ARC__HAS_LIT))   /* 0.11.5, 0.11.6 */
         for (int i = lo; i < hi; i++) if (R.raw[i].slot != SL_FAST) tsort[nt++] = i;
         /* stable merge sort: slot, order, then far to near for see-through */
         for (int width = 1; width < nt; width *= 2) {
@@ -3662,9 +3662,9 @@ static void gfx_end_mode(int mode) {
                 else if (nb < ARC__MAX_BATCHES3D) { \
                     arc__mesh_batch *mb = &R.mesh_batches[nb++]; \
                     mb->mesh = ri->key >> 1; mb->flip = (int)(ri->key & 1); mb->blend = ri->blend; mb->depth = ri->z; mb->first = at; mb->count = 1; \
-                    mb->paint_tex = ri->paint; mb->tint2 = ri->paint2; mb->tint3 = ri->paint3; mb->pat = ri->pat; mb->glow = ri->glw; mb->shd = ri->shd; mb->ibuf = mb->btint = 0; mb->vis = !gone; mb->cut = 0; \
+                    mb->paint_tex = ri->paint; mb->tint2 = ri->paint2; mb->tint3 = ri->paint3; mb->pat = ri->pat; mb->glow = ri->glw; mb->shd = ri->shd; mb->ibuf = mb->btint = 0; mb->vis = !gone; mb->has = 0; \
                 } \
-                if (nb > run0 && HAS_HOLES(ri->inst)) R.mesh_batches[nb - 1].cut = 1; \
+                if (nb > run0) R.mesh_batches[nb - 1].has |= HAS(ri->inst); \
                 at++; tris += arc__meshes[ri->key >> 1].icount / 3; \
             }
         EMIT_SPECIALS(R.raw[tsort[k]].slot < SL_FAST)
@@ -3678,12 +3678,12 @@ static void gfx_end_mode(int mode) {
             }
         }
         for (int b = f0; b < nb; b++) { R.mesh_batches[b].first = at; at += R.mesh_counts[batch_key[b]]; R.mesh_counts[batch_key[b]] = R.mesh_batches[b].first; }
-        for (int i = lo; i < hi; i++) { if (R.raw[i].slot != SL_FAST || HIDDEN(i)) continue; int dst = R.mesh_counts[R.raw[i].key]++; R.sorted[dst] = R.raw[i].inst; if (HAS_HOLES(R.raw[i].inst)) R.mesh_cut[R.raw[i].key] = 1; }
+        for (int i = lo; i < hi; i++) { if (R.raw[i].slot != SL_FAST || HIDDEN(i)) continue; int dst = R.mesh_counts[R.raw[i].key]++; R.sorted[dst] = R.raw[i].inst; R.mesh_has[R.raw[i].key] |= (uint8_t)HAS(R.raw[i].inst); }
         for (int b = f0; b < nb; b++) R.mesh_batches[b].vis = R.mesh_counts[batch_key[b]] - R.mesh_batches[b].first;   /* 0.10.67 the seen ones first, then the rest (for shadows) */
-        if (hide) for (int i = lo; i < hi; i++) { if (R.raw[i].slot != SL_FAST || !HIDDEN(i)) continue; int dst = R.mesh_counts[R.raw[i].key]++; R.sorted[dst] = R.raw[i].inst; if (HAS_HOLES(R.raw[i].inst)) R.mesh_cut[R.raw[i].key] = 1; }
+        if (hide) for (int i = lo; i < hi; i++) { if (R.raw[i].slot != SL_FAST || !HIDDEN(i)) continue; int dst = R.mesh_counts[R.raw[i].key]++; R.sorted[dst] = R.raw[i].inst; R.mesh_has[R.raw[i].key] |= (uint8_t)HAS(R.raw[i].inst); }
         for (int b = f0; b < nb; b++) {
             arc__mesh_batch *mb = &R.mesh_batches[b];
-            mb->count = R.mesh_counts[batch_key[b]] - mb->first; R.mesh_counts[batch_key[b]] = 0; mb->cut = R.mesh_cut[batch_key[b]]; R.mesh_cut[batch_key[b]] = 0;
+            mb->count = R.mesh_counts[batch_key[b]] - mb->first; R.mesh_counts[batch_key[b]] = 0; mb->has = R.mesh_has[batch_key[b]]; R.mesh_has[batch_key[b]] = 0;
             tris += mb->count * (arc__meshes[mb->mesh].icount / 3);
         }
         for (int d = 0; d < g_rd_n; d++) {   /* 0.10.30 GPU-resident draws into this pass: a batch each, after the solid ones */
@@ -3691,7 +3691,8 @@ static void gfx_end_mode(int mode) {
             if (rd->pass != pi || nb >= ARC__MAX_BATCHES3D || !arc__meshes[rd->mesh].used) continue;
             arc__mesh_batch *mb = &R.mesh_batches[nb++];
             memset(mb, 0, sizeof *mb);
-            mb->mesh = rd->mesh; mb->first = rd->first; mb->count = mb->vis = rd->count; mb->flip = rd->flip; mb->ibuf = rd->buf; mb->btint = rd->tint; mb->shd = arc__meshes[rd->mesh].shader ? shad_index(arc__meshes[rd->mesh].shader, NULL) : 0;
+            mb->mesh = rd->mesh; mb->first = rd->first; mb->count = mb->vis = rd->count; mb->has = ARC__HAS_LIT;   /* (ib_fill: plain copies) */
+            mb->flip = rd->flip; mb->ibuf = rd->buf; mb->btint = rd->tint; mb->shd = arc__meshes[rd->mesh].shader ? shad_index(arc__meshes[rd->mesh].shader, NULL) : 0;
             long long t = (long long)tris + (long long)rd->count * (arc__meshes[rd->mesh].icount / 3);
             tris = t > 2000000000LL ? 2000000000 : (int)t;
         }
@@ -3701,7 +3702,7 @@ static void gfx_end_mode(int mode) {
         EMIT_SPECIALS(true)
         #undef EMIT_SPECIALS
         #undef HIDDEN
-        #undef HAS_HOLES
+        #undef HAS
         p->tb_count = nb - tb0;
         p->soft = 0;   /* 0.7: does any see-through instance want the depth behind it (soft particles)? */
         if (tb0 < nb) for (int i = R.mesh_batches[tb0].first; i < at; i++) if (R.sorted[i].fx[1] < 0 && R.sorted[i].fx[0] <= 0) { p->soft = 1; break; }
@@ -3791,7 +3792,7 @@ static void gfx_end_mode(int mode) {
     R.stats.lines = R.line_count / 2 + g_lines_thick; R.stats.quads = R.v2_count / 6; R.stats.passes = passes_drawn;
     R.stats.vertices_2d = R.v2_count; R.stats.vertices_2d_max = arc__max_v2;   /* 0.10.13 */
     R.stats.dropped = g_dropped; g_dropped = 0;
-    R.stats.gpu_ms = arc__gpu_ms; R.stats.gpu = arc__gpu_name;
+    R.stats.short_batches = arc__short_n; R.stats.gpu_ms = arc__gpu_ms; R.stats.gpu = arc__gpu_name;
     R.stats.shadow_casters = SHC.cast; R.stats.shadow_skipped = SHC.skip; R.stats.out_of_view = OC.out_n; R.stats.hidden = OC.hid_n; R.stats.culled = g_culled; memcpy(R.stats.lod_instances, g_lod_n, sizeof g_lod_n); R.stats.static_draws = g_static_draws;
     for (int i = 0; i < R.pending_shot_count; i++) { bool ok = arc_screenshot(R.pending_shots[i]); printf(ok ? "ARC ok shot %s\n" : "ARC error shot %s\n", R.pending_shots[i]); }
     R.pending_shot_count = 0;

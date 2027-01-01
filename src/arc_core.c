@@ -532,6 +532,7 @@ void     arc__window_size(int *w, int *h) { *w = G.width; *h = G.height; }
 float    arc_aspect(void) { int w = arc_width(), h = arc_height(); return h > 0 ? (float)w / (float)h : 1.0f; }
 float    arc__dpi = 1.0f;   /* set by the web platform with arc_app.hidpi */
 int      arc__msaa = 0;
+double   arc__hold_time; bool     arc__full_shaders; int arc__short_n;   /* 0.11.6 */
 bool     arc__taa_live, arc__gpu_timing; float arc__gpu_ms; char arc__gpu_name[128]; static bool g_gpu_timing;   /* 0.10.69 */
 void arc_set_gpu_timing(bool on) { g_gpu_timing = on; if (!on) arc__gpu_ms = 0; }
 int      arc__depth_mode = 0;   /* 0.7.2 ARC_DEPTH_* */
@@ -2478,6 +2479,10 @@ static bool run_command(const char *line) {
         arc_set_hud_hidden(hide); printf("ARC ok hud %s\n", hide ? "off" : "on"); fflush(stdout); return false;
     }
     if (!strcmp(c, "cull")) { arc__cull_command(argc, argv); return false; }   /* 0.10.67 */
+    if (!strcmp(c, "full_shaders")) {   /* 0.11.6 to compare: the whole mesh shader for everything */
+        if (argc > 1) arc__full_shaders = !strcmp(argv[1], "on");
+        printf("ARC full_shaders %s, %d batches with a short one in the last frame\n", arc__full_shaders ? "on" : "off", arc__short_n); return false;
+    }
     if (!strcmp(c, "cells") || !strcmp(c, "lod")) { arc__scene_command(argc, argv); return false; }
     if (!strcmp(c, "scene") && arc__scene_edit_begun()) { arc__scene_edit_command(argc, argv); return false; }   /* 0.10.89 */
     if (!strcmp(c, "editor")) { arc__editor_command(argc, argv); return false; }                 /* 0.7.2 */
@@ -2889,6 +2894,7 @@ int arc__startup(int argc, char **argv, const arc__platform *plat) {
     arc__vsync_on = !(G.app.vsync_off || arc_arg_flag("no-vsync"));       /* 0.10.29 */
     if (G.headless && arc_arg_flag("audio-sim")) { g_audio_sim = true; arc__audio_test_mode = true; arc__audio_init(44100); }   /* 0.10.13 */
     if ((v = arc_arg_value("msaa"))) arc__msaa = atoi(v);
+    if (arc_arg_flag("full-shaders")) arc__full_shaders = true;   /* 0.11.6 */
     arc__depth_mode = G.app.depth_mode >= ARC_DEPTH_STANDARD && G.app.depth_mode <= ARC_DEPTH_REVERSED_INFINITE ? G.app.depth_mode : ARC_DEPTH_STANDARD;
     if (arc_arg_flag("reversed-z")) arc__depth_mode = ARC_DEPTH_REVERSED;
     if ((v = arc_arg_value("depth-mode")))

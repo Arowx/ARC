@@ -2115,10 +2115,15 @@ ARC_API void arc_screenshot_after_frame(const char *path);
 ```c
 ARC_API void arc_sheet_add(arc_mesh mesh, arc_m4 model, const arc_mesh_style *style, const char *label);
 ARC_API int arc_sheet_count(void);    // items registered while collecting
-typedef struct { int draw_calls, instances, triangles, lines, quads, passes; float cpu_ms, frame_ms; float tick_ms; double avg_frame_ms; const char *backend; int dropped; int culled; int lod_instances[4]; int cells_visible; int static_draws; int textures, textures_compressed; long long texture_bytes; int vertices_2d, vertices_2d_max; int out_of_view, hidden; float gpu_ms; const char *gpu; int shadow_casters, shadow_skipped; } arc_gfx_stats;
+typedef struct { int draw_calls, instances, triangles, lines, quads, passes; float cpu_ms, frame_ms; float tick_ms; double avg_frame_ms; const char *backend; int dropped; int culled; int lod_instances[4]; int cells_visible; int static_draws; int textures, textures_compressed; long long texture_bytes; int vertices_2d, vertices_2d_max; int out_of_view, hidden; int short_batches; float gpu_ms; const char *gpu; int shadow_casters, shadow_skipped; } arc_gfx_stats;
 ARC_API arc_gfx_stats arc_stats(void);
 ```
 
+0.11.6 Direct3D 11 draws plain batches with short versions of its mesh shader by itself; the picture stays the same. Plain: no detail or
+   paint map, pattern, glow mask, parallax, hex tiling, cutaway, planar reflection or custom shader, nothing dissolving or see-through like a
+   hologram, and in the pass no world mask, mirror, lamps, environment map, light grid or wet ground (unlit, blended things may have those
+   four). Normal maps, pbr, shadows, fog, rim, haze and linear light are all fine. `--full-shaders` or the command `full_shaders on|off`
+   draws everything with the whole shader, to compare.
 0.10.69: measure how long the graphics card works on each frame (stats.gpu_ms; Direct3D 11 and desktop OpenGL). frame_ms is the longer of
    the CPU's and the card's work and waits for the screen too, so this is the number to watch when comparing effects. On by itself while the
    FPS overlay shows (it has a line for it).

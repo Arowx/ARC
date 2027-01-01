@@ -215,6 +215,15 @@ static const char *HLSL =
     "  }\n"
     "  o.pos = fix_z(mul(vp, float4(wp, 1.0))); return o;\n"
     "}\n"
+    /* 0.11.6 short versions, for batches whose constants have these features off (d3d_short picks: 1 solid, 2 solid with terrain layers,
+       3 blended and unlit, 4 solid with a cut-out texture, 5 blended): what is off is a constant 0 here, so the compiler takes it out.
+       Whatever gets a line here needs its own in d3d_pass_cb or d3d_material, where the values are looked at */
+    "#ifdef ARC_SHORT\n"
+    "static const float4 ZZ = float4(0, 0, 0, 0); static const float4 ZA[18] = { ZZ, ZZ, ZZ, ZZ, ZZ, ZZ, ZZ, ZZ, ZZ, ZZ, ZZ, ZZ, ZZ, ZZ, ZZ, ZZ, ZZ, ZZ };\n"
+    "#define m3 ZZ\n#define m4 ZZ\n#define m5 ZZ\n#define m6 ZZ\n#define m7 ZZ\n#define m8 ZZ\n#define m11 ZZ\n#define pat ZA\n#define glw ZA\n#define em ZA\n#define lg ZA\n#define wxs ZA\n#define nlt ZZ\n#define wm1 ZZ\n#define clipp ZZ\n#define rpar ZZ\n"
+    "#if ARC_SHORT != 2\n#define m10 ZZ\n#endif\n"
+    "#if ARC_SHORT != 3 && ARC_SHORT != 5\n#define hz ZA\n#endif\n"
+    "#define BR [branch]\n#else\n#define BR\n#endif\n"
     "float fog_f(float d) { float f = 0.0; if (fog.z > 0.0) { if (fog.w > 0.0) { float k = fog.w * d; f = 1.0 - exp(-k * k); } else f = saturate((d - fog.x) * fog.y); } return f; }\n"
     "uint hx_h(int x, int y) { uint h = ((uint)x * 73856093u) ^ ((uint)y * 19349663u); h = h ^ (h >> 13); h = h * 0x5bd1e995u; h = h ^ (h >> 15); return h; }\n"
     "float hx_gain(float x, float k) { x = saturate(x); float s = 0.5 * pow(max(2.0 * (x < 0.5 ? x : 1.0 - x), 0.0), k); return x < 0.5 ? s : 1.0 - s; }\n"   /* 0.10.12: a weight of 1.0000001 made pow's base negative: NaN */
@@ -245,6 +254,7 @@ static const char *HLSL =
     "  float ez = floor(i.ext.z + 0.5), ew = floor(i.ext.w + 0.5);\n"   /* 0.9.9 packed flags (see arc__instance.extra) */
     "  float e_unlit = fmod(ez, 2.0), e_dark = fmod(floor(ez * 0.5), 256.0) / 255.0, e_char = fmod(floor(ez / 512.0), 256.0) / 255.0, e_nomask = fmod(floor(ez / 131072.0), 2.0), e_dry = floor(ez / 262144.0);\n"
     "  float e_addfog = fmod(ew, 2.0), e_layer = fmod(floor(ew * 0.5), 64.0), e_fade = fmod(floor(ew / 128.0), 512.0), e_deep = floor(ew / 65536.0) * 0.25;\n"
+    "#ifdef ARC_SHORT\n  i.fx0.x = 0.0; i.fx0.z = 0.0; i.fx0.w = 0.0; e_fade = 0.0; e_deep = 0.0;\n#if ARC_SHORT == 3\n  e_unlit = 1.0;\n#endif\n#endif\n"
     "  bool gone = false; if (e_fade > 0.5) { int2 fq = int2(i.pos.xy) & 3; int2 fa = fq & 1, fb = fq >> 1; float ft = (float)((fa.x ^ fa.y) * 8 + fa.y * 4 + (fb.x ^ fb.y) * 2 + fb.y); float fl = floor((e_fade - 1.0) / 17.0); gone = ft < fl || ft >= e_fade - 17.0 * fl; }\n"   /* 0.10.80 */
     "  if (dot(clipp.xyz, i.wp) + clipp.w < 0.0) discard;\n"   /* 0.8.7 mirror passes: nothing under the plane */
     "  float wmv = 1.0;\n"   /* 0.9.9 world mask: four texels around the point, softness-shaped weights */
@@ -252,8 +262,8 @@ static const char *HLSL =
     "    uint mw, mh; wmask.GetDimensions(mw, mh); int2 sz = int2((int)mw, (int)mh); float2 g = (i.wp.xz - wm0.xy) * wm0.z - 0.5, b0 = floor(g), f = g - b0;\n"
     "    f = wm0.w < 0.01 ? step(float2(0.5, 0.5), f) : smoothstep(float2(0.5, 0.5) - 0.5 * wm0.w, float2(0.5, 0.5) + 0.5 * wm0.w, f);\n"
     "    int2 i0 = clamp(int2(b0), int2(0, 0), sz - 1), i1 = clamp(int2(b0) + 1, int2(0, 0), sz - 1);\n"
-    "    float m00 = wmask.Load(int3(i0.x, i0.y, 0)).r, m10 = wmask.Load(int3(i1.x, i0.y, 0)).r, m01 = wmask.Load(int3(i0.x, i1.y, 0)).r, m11v = wmask.Load(int3(i1.x, i1.y, 0)).r;\n"
-    "    wmv = lerp(lerp(m00, m10, f.x), lerp(m01, m11v, f.x), f.y); }\n"
+    "    float m00 = wmask.Load(int3(i0.x, i0.y, 0)).r, m1_ = wmask.Load(int3(i1.x, i0.y, 0)).r, m01 = wmask.Load(int3(i0.x, i1.y, 0)).r, m11v = wmask.Load(int3(i1.x, i1.y, 0)).r;\n"
+    "    wmv = lerp(lerp(m00, m1_, f.x), lerp(m01, m11v, f.x), f.y); }\n"
     "  if (m11.x > 0.5) {\n"   /* 0.9.9 cutaway */
     "    float2 ab = cut1.xz - cut0.xz; float ab2 = dot(ab, ab), t = ab2 > 1e-8 ? saturate(dot(i.wp.xz - cut0.xz, ab) / ab2) : 0.0;\n"
     "    float d = length(i.wp.xz - (cut0.xz + ab * t));\n"
@@ -289,7 +299,7 @@ static const char *HLSL =
     "    tx = float4(t > 0.0 ? r / t : float3(0, 0, 0), 1.0);\n"
     "  }\n"
     "  if (m10.w > 0.5) tx = layers_tex.SampleBias(smp2, float3(buv, e_layer), misc.z);\n"   /* 0.9.9 the colour from this draw's layer of the mesh's array */
-    "  if (misc.x > 0.5 && tx.a < 0.5) discard;\n"
+    "#if !defined(ARC_SHORT) || ARC_SHORT == 4\n  if (misc.x > 0.5 && tx.a < 0.5) discard;\n#endif\n"
     "  float3 c = i.c.rgb * tx.rgb;\n"
     "#ifndef ARC_USER\n"   /* (a custom shader's two textures sit where the detail map and its mask do) */
     "  if (m3.x > 0.5) {\n"   /* 0.8.4 detail map: colour *= lerp(1, 2 d, strength); world plane from the face normal */
@@ -315,7 +325,7 @@ static const char *HLSL =
     "    if (pmk > 0.0 && pat[1].w > 0.5) pmk *= m7.w > 0.5 ? ptex.Sample(smp4, muv).r : 0.0;\n"
     "    base = lerp(base, pat[2].rgb * (0.35 + lum), pmk); }\n"
     "  if (e_dark > 0.0) base *= 1.0 - 0.85 * e_dark;\n"   /* 0.9.9 darken and char (as the software renderer) */
-    "  if (e_char > 0.0) { float n1 = dissolve_noise(i.op * 1.7), soot = smoothstep(0.35, 0.7, n1); float n2 = dissolve_noise(i.op * 7.0 + 31.0), sc = 1.0 - smoothstep(0.0, 0.035, abs(n2 - 0.5));\n"
+    "  BR if (e_char > 0.0) { float n1 = dissolve_noise(i.op * 1.7), soot = smoothstep(0.35, 0.7, n1); float n2 = dissolve_noise(i.op * 7.0 + 31.0), sc = 1.0 - smoothstep(0.0, 0.035, abs(n2 - 0.5));\n"
     "    base = base * (1.0 - 0.8 * e_char) * (1.0 - 0.6 * e_char * soot) + float3(0.55, 0.55, 0.55) * sc * e_char * (1.0 - soot); }\n"
     "  float3 n = normalize(i.n), s_wp = i.wp; g_sn = n;\n"
     "  if (m0.x > 0.5) {\n"   /* normal map: frame T = dP/du, B = -dP/dv from the triangle (screen derivatives) */
@@ -389,14 +399,15 @@ static const char *HLSL =
     "    float scan = 0.5 + 0.5 * sin(60.0 * i.wp.y - 6.0 * tm.x);\n"   /* not 'line': a reserved word in HLSL */
     "    oc = float4(i.t.rgb * ((0.6 + 0.8 * fr) * (0.7 + 0.3 * scan)) * (1.0 - f), i.fx0.z * saturate(0.25 + 0.75 * fr + 0.3 * scan));\n"
     "  }\n"
-    "  if (soft.z > 0.5 && i.fx0.y < 0.0 && i.fx0.x <= 0.0) {\n"   /* soft particles (see arc__pass.soft) */
+    "  BR if (soft.z > 0.5 && i.fx0.y < 0.0 && i.fx0.x <= 0.0) {\n"   /* soft particles (see arc__pass.soft) */
     "    float sd = sdepth.Load(int3(i.pos.xy, 0)).r;\n"
     "    float4 sp = mul(ivp, float4(i.pos.x / soft.x * 2.0 - 1.0, 1.0 - i.pos.y / soft.y * 2.0, sd * 2.0 - 1.0, 1.0));\n"
     "    oc.a *= saturate(length(sp.xyz / sp.w - i.wp) / -i.fx0.y);\n"
     "  }\n"
-    "  if (hz[0].x > 0.0 && misc.x < 0.5) oc.a *= hz_veil(eye.xyz, i.wp, hz[0]);\n"   /* 0.10.54 */
+    "  BR if (hz[0].x > 0.0 && misc.x < 0.5) oc.a *= hz_veil(eye.xyz, i.wp, hz[0]);\n"   /* 0.10.54 */
     "  return oc;\n"
     "}\n"
+    "#ifdef ARC_SHORT\n#undef m3\n#undef m4\n#undef m5\n#undef m6\n#undef m7\n#undef m8\n#undef m10\n#undef m11\n#undef pat\n#undef glw\n#undef em\n#undef lg\n#undef hz\n#undef wxs\n#undef nlt\n#undef wm1\n#undef clipp\n#undef rpar\n#endif\n"
     "struct LI { float3 p : POSITION; float4 c : COLOR; float g : TEXCOORD0; };\n"
     "VO vs_line(LI i) { VO o; o.c = float4(i.c.rgb * i.g, i.c.a); o.uv = float2(0, 0); o.pos = fix_z(mul(vp, float4(i.p, 1.0))); return o; }\n"
     "struct QI { float2 p : POSITION; float2 uv : TEXCOORD0; float4 c : COLOR; };\n"
@@ -693,13 +704,14 @@ typedef struct { ID3D11Texture2D *tex; ID3D11RenderTargetView *rtv; ID3D11Shader
 typedef struct { ID3D11Buffer *vb, *ib, *sb; int icount; } d3d_mesh;
 typedef struct { ID3D11Texture2D *tex, *depth; ID3D11ShaderResourceView *srv; ID3D11RenderTargetView *rtv; ID3D11DepthStencilView *dsv; int flags; int w, h; ID3D11ShaderResourceView *dsrv; int fmt; } d3d_tex;
 
+enum { D3D_OFF_ANY = 1, D3D_OFF_LIT = 2, D3D_OFF_SPLAT = 4, D3D_OFF_MIRROR = 8 };   /* 0.11.6 a feature is on that: no short shader has; only the unlit one can ignore; only the layers' has; matters in a pass with a reflection */
 static struct {
     HWND hwnd; int w, h;
     ID3D11Device *dev; ID3D11DeviceContext *ctx; IDXGISwapChain *swap;
     ID3D11RenderTargetView *rtv; ID3D11Texture2D *depth_tex; ID3D11DepthStencilView *dsv; ID3D11ShaderResourceView *dsrv, *ms_dsrv;   /* depth SRVs: soft particles */
     d3d_rt softc; float soft[4];   /* 0.7 soft particles: depth copy (R32F), and w, h, on for the frame constants */
     int msaa; ID3D11Texture2D *ms_tex, *ms_depth; ID3D11RenderTargetView *ms_rtv; ID3D11DepthStencilView *ms_dsv;   /* multisampled screen */
-    ID3D11VertexShader *vs_mesh, *vs_line, *vs_quad; ID3D11PixelShader *ps_mesh, *ps_color, *ps_tex;
+    ID3D11VertexShader *vs_mesh, *vs_line, *vs_quad; ID3D11PixelShader *ps_mesh, *ps_short[6], *ps_color, *ps_tex; int pass_off, mesh_off; bool pass_mirror;   /* 0.11.6 ps_short[1..5], see d3d_short */
     ID3D11InputLayout *il_mesh, *il_line, *il_quad;
     ID3D11Buffer *cb_mat;   /* material constants (b2), per batch */
     ID3D11Buffer *cb_user; pD3DCompile compiler; struct { ID3D11VertexShader *vs; ID3D11PixelShader *ps; int ver; } ush[ARC__MAX_SHADERS]; uint32_t ush_now; int ush_seen;   /* 0.10.52 custom shaders (u_us in b4) */
@@ -792,7 +804,7 @@ static ID3DBlob *mem_blob_make(const void *data, size_t n) {
     memcpy(b->data, data, n); b->n = n; b->refs = 1; b->base.lpVtbl = &mb_vtbl;
     return (ID3DBlob *)b;
 }
-#define SC_MAX 32
+#define SC_MAX 48
 static struct {
     bool on, dirty; uint64_t key; int n, compiled, loaded;
     struct { char name[48]; uint8_t *data; size_t size; } e[SC_MAX];
@@ -850,6 +862,7 @@ static void sc_close(void) {   /* write the cache if anything was compiled; free
     for (int i = 0; i < SC.n; i++) free(SC.e[i].data);
     SC.n = 0;
 }
+static void sc_keep(const char *name, ID3DBlob *code);
 static ID3DBlob *compile_def(pD3DCompile fn, const char *entry, const char *target, const D3D_SHADER_MACRO *defs) {
     /* the cache name carries the defines (0.9.6: ps_ssao is built with or without ARC_ZREV; keyed by entry alone, a
        standard run's copy was handed to a reversed run, and orthographic ssao came out black) */
@@ -862,12 +875,37 @@ static ID3DBlob *compile_def(pD3DCompile fn, const char *entry, const char *targ
     HRESULT hr = fn(HLSL, strlen(HLSL), "arc.hlsl", defs, NULL, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err);
     if (FAILED(hr)) { fprintf(stderr, "ARC error HLSL %s: %s\n", entry, err ? (const char *)ID3D10Blob_GetBufferPointer(err) : "?"); REL(err); return NULL; }
     REL(err);
-    SC.compiled++;
-    if (SC.on && SC.n < SC_MAX) {
-        size_t sz = ID3D10Blob_GetBufferSize(code); uint8_t *d = (uint8_t *)malloc(sz ? sz : 1);
-        if (d) { memcpy(d, ID3D10Blob_GetBufferPointer(code), sz); snprintf(SC.e[SC.n].name, sizeof SC.e[SC.n].name, "%s", name); SC.e[SC.n].data = d; SC.e[SC.n].size = sz; SC.n++; SC.dirty = true; }
-    }
+    sc_keep(name, code);
     return code;
+}
+/* 0.11.6 the short mesh shaders: each compiled on a thread of its own while the others are made */
+typedef struct { pD3DCompile fn; char def[2]; ID3DBlob *code; HANDLE th; bool go; } d3d_sjob;
+static DWORD WINAPI d3d_short_work(LPVOID p) {
+    d3d_sjob *J = (d3d_sjob *)p; D3D_SHADER_MACRO m[2] = { { "ARC_SHORT", J->def }, { NULL, NULL } }; ID3DBlob *err = NULL;
+    if (FAILED(J->fn(HLSL, strlen(HLSL), "arc.hlsl", m, NULL, "ps_mesh", "ps_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &J->code, &err))) { J->code = NULL; fprintf(stderr, "ARC error HLSL ps_mesh, short %s: %s\n", J->def, err ? (const char *)ID3D10Blob_GetBufferPointer(err) : "?"); }
+    REL(err); return 0;
+}
+static void d3d_short_start(pD3DCompile fn, d3d_sjob *J) {
+    for (int k = 1; k < 6; k++) {
+        char name[48]; snprintf(name, sizeof name, "ps_mesh/ps_4_0+ARC_SHORT=%d", k); J[k].fn = fn; J[k].def[0] = (char)('0' + k); J[k].def[1] = 0; J[k].go = fn != NULL;
+        if (SC.on) for (int i = 0; i < SC.n; i++) if (!strcmp(SC.e[i].name, name)) { SC.loaded++; J[k].code = mem_blob_make(SC.e[i].data, SC.e[i].size); J[k].go = J[k].code == NULL && fn; }
+        if (J[k].go) J[k].th = CreateThread(NULL, 0, d3d_short_work, &J[k], 0, NULL);
+    }
+}
+static void sc_keep(const char *name, ID3DBlob *code) {
+    SC.compiled++;
+    if (!SC.on || SC.n >= SC_MAX) return;
+    size_t sz = ID3D10Blob_GetBufferSize(code); uint8_t *d = (uint8_t *)malloc(sz ? sz : 1); if (!d) return;
+    memcpy(d, ID3D10Blob_GetBufferPointer(code), sz); snprintf(SC.e[SC.n].name, sizeof SC.e[SC.n].name, "%s", name); SC.e[SC.n].data = d; SC.e[SC.n].size = sz; SC.n++; SC.dirty = true;
+}
+static void d3d_short_end(d3d_sjob *J) {
+    for (int k = 1; k < 6; k++) {
+        if (J[k].th) { WaitForSingleObject(J[k].th, INFINITE); CloseHandle(J[k].th); } else if (J[k].go) d3d_short_work(&J[k]);
+        if (!J[k].code) continue;
+        if (J[k].go) { char name[48]; snprintf(name, sizeof name, "ps_mesh/ps_4_0+ARC_SHORT=%d", k); sc_keep(name, J[k].code); }
+        if (D.dev) ID3D11Device_CreatePixelShader(D.dev, ID3D10Blob_GetBufferPointer(J[k].code), ID3D10Blob_GetBufferSize(J[k].code), NULL, &D.ps_short[k]);
+        REL(J[k].code);
+    }
 }
 static ID3DBlob *compile(pD3DCompile fn, const char *entry, const char *target) { return compile_def(fn, entry, target, NULL); }
 static ID3D11Buffer *make_buffer(UINT bytes, UINT bind, int usage, const void *init) {   /* usage: 0 immutable, 1 dynamic, 2 default (updatable) */
@@ -917,9 +955,10 @@ static bool d3d_init(void) {
     sc_open();
     HMODULE dc = LoadLibraryA("d3dcompiler_47.dll"); if (!dc) dc = LoadLibraryA("d3dcompiler_43.dll");
     pD3DCompile fn = dc ? (pD3DCompile)(void *)GetProcAddress(dc, "D3DCompile") : NULL; D.compiler = fn;
+    d3d_sjob sj[6]; memset(sj, 0, sizeof sj); d3d_short_start(fn, sj);   /* 0.11.6 */
     ID3DBlob *b_vm = compile(fn, "vs_mesh", "vs_4_0"), *b_vl = compile(fn, "vs_line", "vs_4_0"), *b_vq = compile(fn, "vs_quad", "vs_4_0");
     ID3DBlob *b_pm = compile(fn, "ps_mesh", "ps_4_0"), *b_pc = compile(fn, "ps_color", "ps_4_0"), *b_pt = compile(fn, "ps_tex", "ps_4_0");
-    if (!b_vm || !b_vl || !b_vq || !b_pm || !b_pc || !b_pt) { sc_close(); return false; }
+    if (!b_vm || !b_vl || !b_vq || !b_pm || !b_pc || !b_pt) { d3d_short_end(sj); sc_close(); return false; }
     {   /* shadows and post-processing (optional: the game still runs without them) */
         ID3DBlob *b_ps = compile(fn, "ps_shadow", "ps_4_0"), *b_vp = compile(fn, "vs_post", "vs_4_0"), *b_pd = compile(fn, "ps_down", "ps_4_0"),
                  *b_pu = compile(fn, "ps_up", "ps_4_0"), *b_pcm = compile(fn, "ps_comp", "ps_4_0"), *b_sk = compile(fn, "ps_sky", "ps_4_0");
@@ -956,7 +995,7 @@ static bool d3d_init(void) {
         sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sd.MaxLOD = 0;
         ID3D11Device_CreateSamplerState(D.dev, &sd, &D.smp_shadow);
     }
-    sc_close();
+    d3d_short_end(sj); sc_close();
     QueryPerformanceCounter(&q1);
     arc_log("shaders: %d from the cache, %d compiled (%.0f ms)", SC.loaded, SC.compiled, (double)(q1.QuadPart - q0.QuadPart) * 1000.0 / (double)qf.QuadPart);
     ID3D11Device_CreateVertexShader(D.dev, ID3D10Blob_GetBufferPointer(b_vm), ID3D10Blob_GetBufferSize(b_vm), NULL, &D.vs_mesh); ID3D11Device_CreateVertexShader(D.dev, ID3D10Blob_GetBufferPointer(b_vl), ID3D10Blob_GetBufferSize(b_vl), NULL, &D.vs_line);
@@ -1086,7 +1125,7 @@ static void d3d_shutdown(void) {
     REL(D.bone_srv); REL(D.bone_tex);
     for (int k = 0; k < 3; k++) { REL(D.lt_srv[k]); REL(D.lt_tex[k]); }
     REL(D.lsh_srv); REL(D.lsh_dsv); REL(D.lsh_tex); REL(D.dummy_arr); REL(D.dummy_arr_tex);
-    REL(D.il_mesh); REL(D.il_line); REL(D.il_quad); REL(D.vs_mesh); REL(D.vs_line); REL(D.vs_quad); REL(D.cb_quad); REL(D.ps_mesh); REL(D.ps_color); REL(D.ps_tex);
+    REL(D.il_mesh); REL(D.il_line); REL(D.il_quad); REL(D.vs_mesh); REL(D.vs_line); REL(D.vs_quad); REL(D.cb_quad); REL(D.ps_mesh); for (int i = 1; i < 6; i++) REL(D.ps_short[i]); REL(D.ps_color); REL(D.ps_tex);
     REL(D.rs_cull); REL(D.rs_none); REL(D.ds_on); REL(D.ds_shadow); REL(D.ds_off); REL(D.ds_test); for (int i = 0; i < 8; i++) REL(D.ds_mode[i]); for (int i = 0; i < 4; i++) REL(D.bs[i]); REL(D.bs_mesh_add);
     for (int i = 0; i < 8; i++) REL(D.smp[i]);
     REL(D.ms_rtv); REL(D.ms_dsv); REL(D.ms_tex); REL(D.ms_depth);
@@ -1219,6 +1258,9 @@ static void d3d_pass_cb(const arc__pass *P, int pw, int ph, bool opaque) {
     if (!(D.sh_srv && D.sh_res == (P->shadow_n > 1 ? P->shadow_res * 2 : P->shadow_res))) cb.sh[0] = 0;
     memcpy(cb.wx, P->wx, sizeof cb.wx); memcpy(cb.wds, P->wds, sizeof cb.wds); memcpy(cb.hz, P->hz, sizeof P->hz); cb.hz[24] = (float)pw; cb.hz[25] = (float)ph; cb.hz[26] = (float)((pw + 1) / 2); cb.hz[27] = (float)((ph + 1) / 2);   /* 0.10.54 */
     cb.hz[28] = -1; cb.hz[29] = D.zrev && P->zrev ? 1.0f : 0.0f; cb.hz[30] = cb.nlt[1]; cb.hz[31] = lon ? 1.0f : 0.0f;
+    /* 0.11.6 what the short mesh shaders leave out, looked at as ps_mesh does */
+    D.pass_off = (cb.clip[0] != 0 || cb.clip[1] != 0 || cb.clip[2] != 0 || cb.clip[3] != 0 || cb.wm1[3] > 0.5f ? D3D_OFF_ANY : 0) | (cb.nlt[0] > 0.5f || cb.em[0] > 0.5f || cb.lg[3] > 0.5f || cb.wx[0] + cb.wx[1] > 0 ? D3D_OFF_LIT : 0);
+    D.pass_mirror = cb.rpar[0] > 0;
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(ID3D11DeviceContext_Map(D.ctx, (ID3D11Resource *)D.cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, &cb, sizeof cb); ID3D11DeviceContext_Unmap(D.ctx, (ID3D11Resource *)D.cb, 0); }
     if (lon) {   /* 0.9.5 this pass's light tiles and lists (the light data went up with the frame) */
@@ -1287,6 +1329,8 @@ static void d3d_material(const arc__mesh_rec *M) {
     if (gt) { memcpy(m + 192, g_paint.glow->c, sizeof g_paint.glow->c); m[195] = 1; }
     if (g_paint.btint) { float bt[4]; arc__unpack_rgb(g_paint.btint, bt); m[204] = bt[0] - 1.0f; m[205] = bt[1] - 1.0f; m[206] = bt[2] - 1.0f; }   /* 0.10.30 */
     memcpy(mm.pData, m, 832);
+    /* 0.11.6 as ps_mesh looks at them: detail, hex, world colour, parallax, paint map, colour by layer, cutaway, pattern, glow mask; then the splat layers and the mirror */
+    D.mesh_off = (m[12] > 0.5f || m[16] > 1.5f || m[25] > 0 || m[26] > 0 || m[31] > 0.5f || m[43] > 0.5f || m[44] > 0.5f || m[48] > 0.5f || m[195] > 0.5f ? D3D_OFF_ANY : 0) | (m[42] > 0.5f ? D3D_OFF_SPLAT : 0) | (m[24] > 0 ? D3D_OFF_MIRROR : 0);
     ID3D11ShaderResourceView *psrv = D.texs[pt ? pt : 1].srv; ID3D11DeviceContext_PSSetShaderResources(c, 13, 1, &psrv);
     ID3D11SamplerState *s4 = d3d_sampler(&D.texs[pt ? pt : 1]); ID3D11DeviceContext_PSSetSamplers(c, 4, 1, &s4);   /* the mask's own filtering */ ID3D11DeviceContext_Unmap(c, (ID3D11Resource *)D.cb_mat, 0); }
     ID3D11ShaderResourceView *dsrv = D.texs[dt ? dt : 1].srv; ID3D11DeviceContext_PSSetShaderResources(c, 10, 1, &dsrv);
@@ -1368,8 +1412,17 @@ static void d3d_user_use(const arc__frame_data *f, const arc__pass *P, const arc
 }
 static void d3d_scissor(int x0, int y0, int x1, int y1) { D3D11_RECT r = { x0, y0, x1, y1 }; ID3D11DeviceContext_RSSetScissorRects(D.ctx, 1, &r); }
 /* each batch sets its own blend, depth state and opaque flag (0.6.3); left as the solid defaults afterwards */
+/* 0.11.6 the short shader that draws this batch just as ps_mesh would (its constants are up); 0: there is none */
+static int d3d_short(const arc__mesh_batch *mb, const arc__mesh_rec *M) {
+    bool blend = mb->blend != ARC__MB_OPAQUE, lit = (mb->has & ARC__HAS_LIT) != 0; int k;
+    if (arc__full_shaders || mb->shd || D.ush_now || (mb->has & (ARC__HAS_HOLES | ARC__HAS_ODD)) || ((D.pass_off | D.mesh_off) & D3D_OFF_ANY) || (D.pass_mirror && (D.mesh_off & D3D_OFF_MIRROR))) return 0;
+    if (D.mesh_off & D3D_OFF_SPLAT) k = blend ? 0 : 2;
+    else k = blend ? (lit ? 5 : 3) : arc__tex_solid(M->texture) ? 1 : 4;
+    if (k != 3 && (D.pass_off & D3D_OFF_LIT)) return 0;   /* (unlit things take none of that) */
+    return D.ps_short[k] ? k : 0;
+}
 static void d3d_draw_batches(const arc__frame_data *f, int first, int count, const arc__pass *P, int pw, int ph) {
-    ID3D11DeviceContext *c = D.ctx; float bf[4] = { 0 }; int state = -1, opaque = -1;
+    ID3D11DeviceContext *c = D.ctx; float bf[4] = { 0 }; int state = -1, opaque = -1, shortk = -1;
     for (int b = first; b < first + count; b++) {
         const arc__mesh_batch *mb = &f->mesh_batches[b]; d3d_mesh *dm = &D.meshes[mb->mesh]; if (!mb->vis) continue;   /* 0.10.67 */
         if (!dm->vb) continue;
@@ -1391,6 +1444,8 @@ static void d3d_draw_batches(const arc__frame_data *f, int first, int count, con
             int op = mb->blend == ARC__MB_OPAQUE;
             if (op != opaque) { opaque = op; d3d_pass_cb(P, pw, ph, op != 0); }
         }
+        if (D.ush_now) shortk = -1;   /* 0.11.6 (a custom shader is on; d3d_user_use puts ps_mesh back after it) */
+        else { int k = d3d_short(mb, M); if (k != shortk) { shortk = k; ID3D11DeviceContext_PSSetShader(c, k ? D.ps_short[k] : D.ps_mesh, NULL, 0); } if (k) arc__short_n++; }
         ID3D11Buffer *vbs[3] = { dm->vb, dm->sb ? dm->sb : D.noskin_vb, ivb };
         UINT strides[3] = { sizeof(arc_vertex), dm->sb ? 8u : 0u, sizeof(arc__instance) }, offs[3] = { 0, 0, 0 };
         ID3D11DeviceContext_IASetVertexBuffers(c, 0, 3, vbs, strides, offs);
@@ -1398,7 +1453,7 @@ static void d3d_draw_batches(const arc__frame_data *f, int first, int count, con
         ID3D11DeviceContext_RSSetState(c, (M->double_sided || (D.cut_on && M->cutaway) || mb->flip == 2) ? D.rs_none : ((mb->flip == 1) ^ (P->mirror != 0)) ? D.rs_cull_cw : D.rs_cull);   /* (0.8.7 mirror passes wind the other way; 0.9.9 cut meshes show their backs: the cap; 0.10.30 flip 2: mixed windings) */
         ID3D11DeviceContext_DrawIndexedInstanced(c, (UINT)dm->icount, (UINT)mb->vis, 0, 0, (UINT)mb->first);
     }
-    d3d_user_use(f, P, NULL, false);
+    d3d_user_use(f, P, NULL, false); if (shortk > 0) ID3D11DeviceContext_PSSetShader(c, D.ps_mesh, NULL, 0);
     ID3D11DeviceContext_RSSetState(c, D.rs_cull); g_paint.paint_tex = g_paint.tint2 = g_paint.tint3 = 0; g_paint.pat = NULL; g_paint.glow = NULL; g_paint.btint = 0;
     ID3D11DeviceContext_OMSetBlendState(c, D.bs[ARC__BLEND_NONE], bf, 0xFFFFFFFF); ID3D11DeviceContext_OMSetDepthStencilState(c, D.ds_on, 0);
     if (opaque == 0) d3d_pass_cb(P, pw, ph, true);
@@ -1826,7 +1881,7 @@ static void d3d_render(const arc__frame_data *f) {
     if (f->line_vertex_count) upload(&D.line_vb, &D.line_cap, D3D11_BIND_VERTEX_BUFFER, f->lines, sizeof(arc__line_vertex) * (size_t)f->line_vertex_count);
     if (f->ltri_vertex_count) upload(&D.ltri_vb, &D.ltri_cap, D3D11_BIND_VERTEX_BUFFER, f->ltris, sizeof(arc__line_vertex) * (size_t)f->ltri_vertex_count);
     if (f->vert2d_count) upload(&D.quad_vb, &D.quad_cap, D3D11_BIND_VERTEX_BUFFER, f->verts2d, sizeof(arc__vert2d) * (size_t)f->vert2d_count);
-    D.cur_frame = f;
+    D.cur_frame = f; arc__short_n = 0;
     if (f->light_count && f->lights) {   /* 0.9.5 the frame's lights: 4 RGBA32F texels each */
         D3D11_MAPPED_SUBRESOURCE m;
         if (SUCCEEDED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)D.lt_tex[0], 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {

@@ -81,6 +81,9 @@ typedef struct {            /* 160 bytes, matches the GPU instance layout */
    alpha = hologram * clamp(0.25 + 0.75 fr + 0.3 line), additive. outline: the hull pushed out along normalize(N + normalize(P - model origin)) (world),
    front faces culled, flat colour. */
 
+/* HOLES: pixels of its own missing in shadow maps too (dissolving, an outline hull). ODD (0.11.6): anything else the short mesh shaders
+   leave out (a hologram, a level of detail being exchanged, a cut-out's depth). LIT: not unlit */
+enum { ARC__HAS_HOLES = 1, ARC__HAS_ODD = 2, ARC__HAS_LIT = 4 };
 enum { ARC__MB_OPAQUE = 0, ARC__MB_ALPHA = 1, ARC__MB_ADD = 2 };
 /* 0.6.3: each batch carries its depth state: the compare (ARC__Z_LESS / ALWAYS / GREATER) plus ARC__Z_NOWRITE.
    Backends set blend (blend), depth and the opaque flag (alpha test, alpha out 1: blend == ARC__MB_OPAQUE) per batch.
@@ -90,7 +93,7 @@ typedef struct { uint32_t mesh; int first, count; int flip; int blend; int depth
                  uint32_t paint_tex, tint2, tint3; int pat; int glow; int shd;
                  uint32_t ibuf, btint;
                  int vis;                    /* 0.10.67 the first vis of count can be seen: colour passes draw those, shadows all of them */
-                 int cut;                    /* 0.11.5 some instance has holes of its own in the shadow map (dissolving, an outline hull) */
+                 int has;                    /* 0.11.5 what some of its instances have: ARC__HAS_* */
  } arc__mesh_batch;
 /* 0.10.30 ibuf: 0 = the copies are the frame's instances[first .. first + count - 1]; else a GPU-resident buffer
    (arc_instances id) and first / count index into it (the backend's own copy, see arc__backend.ibuf_*); such
@@ -591,6 +594,7 @@ static inline arc__mesh_batch arc__shadow_batch(const arc__frame_data *f, const 
     if (!P->sh_cull) return f->mesh_batches[i];
     arc__mesh_batch b = f->mesh_batches[f->sdraws[i].batch]; b.first = f->sdraws[i].first; b.count = b.vis = f->sdraws[i].count; return b;
 }
+bool arc__tex_solid(uint32_t id);                    /* 0.11.6 no holes in this texture (0: none, so solid) */
 bool arc__shadow_solid(const arc__mesh_batch *mb);   /* 0.11.5 arc_cull.c: a shadow map needs nothing but this batch's triangles */
 void arc__cull_command(int argc, const char **argv);   /* 0.10.67 arc_cull.c: cull [on|view|off] */
 arc_v3 arc__view_eye(void);   /* 0.9.6 the camera's eye as last set (scatter culling) */
@@ -1005,6 +1009,7 @@ extern int arc__wx_drops, arc__wx_rings;
 uint32_t arc__lod_mesh(uint32_t base, int level);   /* 0.10.80 (tests) */
 bool arc__inverse_d(const float *m, double *out);   /* 0.10.69 a 4 x 4 matrix's inverse, in doubles; false: it has none */
 double arc__seconds(void); float arc__prof_ms(const char *zone);   /* 0.10.69 for bench/bench.c: the clock; a profiler zone's time in the last frame */
+extern bool arc__full_shaders; extern int arc__short_n;   /* 0.11.6 never use the short mesh shaders; batches drawn with one in this frame (Direct3D 11) */
 extern bool arc__gpu_timing; extern float arc__gpu_ms; extern char arc__gpu_name[128];   /* 0.10.69 set by the GPU backends */
 extern bool arc__vsync_on;               /* 0.10.29 vsync wanted (the platform reads it at start; arc_set_vsync) */
 extern int arc__max_v2;                  /* 0.10.13 2D vertices a frame (arc_app.max_2d_vertices) */
@@ -1041,7 +1046,8 @@ void arc__bill_shutdown(void);
 extern float arc__frame_alpha;
 /* 0.10.80 the clock of what only moves on the screen (wind, water, clouds, haze): between the last two ticks, as draw(alpha) is, so it is smooth on screens
    faster than the ticks. Headless and when a tick was just run: arc_time() */
-static inline double arc__draw_time(void) { double t = arc_time() + ((double)arc__frame_alpha - 1) * (double)arc_dt(); return t > 0 ? t : 0; }
+extern double arc__hold_time;            /* 0.11.6 tests: above 0, what is drawn stands still at this time */
+static inline double arc__draw_time(void) { if (arc__hold_time > 0) return arc__hold_time; double t = arc_time() + ((double)arc__frame_alpha - 1) * (double)arc_dt(); return t > 0 ? t : 0; }
 
 /* UI (arc_ui.c) */
 void arc__ui_tick_begin(void);

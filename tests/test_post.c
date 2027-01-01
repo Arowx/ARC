@@ -50,6 +50,7 @@ enum { L_PLAIN, L_SSAO, L_FXAA, L_LUT_ID, L_LUT_INV, L_CRT, L_PIX, L_SCAN, L_ABE
        L_SSREF, L_SSSAME, L_SSOVER, L_SSUNDER, L_SSWORLD, L_SSTARGET, L_SSVIEWS, L_SSVIEWS2, L_SS2D,   /* 0.10.58 full-screen shaders */
        L_HAOFF, L_HAFULL, L_HAHALF, L_HTOFF, L_HTFULL, L_HTHALF,   /* 0.11.5 ssao_half: a near box before a far wall; in a target of odd size */
        L_SPOFF, L_SPREF, L_SPNOW, L_SPSOLID,         /* 0.11.5 shadows without a pixel shader: none; ps_shadow for all; as it is; the same things without holes */
+       L_VS, L_VSEND = L_VS + 2 * 11 - 1,            /* 0.11.6 short mesh shaders: 11 scenes, each with them and with the whole shader (V6_SCENE) */
        L_QFULL, L_QREF, L_QPLAIN,                    /* 0.11.3 L_VPREF's scene with quality 1; the same without post effects, with 0 and 1 */
        L_FDREF, L_FDHALF, L_CTREF, L_CTCUT,                           /* 0.10.81 (the last two) a tree and its cut-out. 0.10.80 a tree, and the same tree between two levels of detail that are both that tree */
        L_COUNT };
@@ -551,12 +552,12 @@ static void v1054_check(void);
 static void v1058_draw(int look);
 static void v1058_check(void);
 static void v1080_draw(int look);
-static void v1103_draw(int look); static void v1103_check(void); static void v1105_draw(int look); static void v1105_check(void);
+static void v1103_draw(int look); static void v1103_check(void); static void v1105_draw(int look); static void v1105_check(void); static void v1106_draw(int look); static void v1106_check(void);
 static void v1080_check(void);
 static void finish(void) {
     bool all = true; for (int i = 0; i < L_COUNT; i++) if (!img[i]) all = false;
     CHECK(all);
-    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); v1047_check(); v1052_check(); v1054_check(); v1058_check(); v1080_check(); v1103_check(); v1105_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
+    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); v1047_check(); v1052_check(); v1054_check(); v1058_check(); v1080_check(); v1103_check(); v1105_check(); v1106_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
     printf("ARC test %s %d/%d post and shadow checks passed\n", fails ? "FAILED" : "OK", checks - fails, checks); exit(fails ? 1 : 0);
 }
 /* ---- 0.7.2 the tile editor: a 4 x 2 grid in the 2D view at 20 px a cell. ARC draws it over the frame (after draw()):
@@ -1293,6 +1294,7 @@ static void draw(float alpha) {
     if (look == L_LOBBY) { v080p_draw(); return; }
     if (look >= L_FDREF) { v1080_draw(look); return; }
     if (look >= L_QFULL) { v1103_draw(look); return; }
+    if (look >= L_VS) { v1106_draw(look); return; }
     if (look >= L_HAOFF) { v1105_draw(look); return; }
     if (look >= L_SSREF) { v1058_draw(look); return; }
     if (look >= L_HZEVEN) { v1054_draw(look); return; }
@@ -2634,4 +2636,98 @@ static void v1105_check(void) {
     for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { same += diff(L_SPREF, L_SPNOW, x, y) <= 1; shade += diff(L_SPOFF, L_SPNOW, x, y) > 20; holes += diff(L_SPSOLID, L_SPNOW, x, y) > 20; }
     printf("ARC note shadows, solid things without a pixel shader: %d of %d pixels the same; %d in shadow, %d changed by holes\n", same, W * H, shade, holes);
     CHECK(same == W * H && shade > 1500 && shade < 1610 && holes > 900);   /* (all filled in: 1887; the software renderer, which has no such short cut: 1557) */
+}
+
+/* ---- 0.11.6: the short mesh shaders (Direct3D 11) draw what the whole one draws. 30 things, one feature each, in 11 scenes, one pass
+   feature each; every picture is made twice, the second time with the whole shader for everything ---- */
+extern double arc__hold_time; extern bool arc__full_shaders; void arc__draw_unlit_fx(uint32_t mesh, arc_m4 model, uint32_t tint, float glow, bool additive, float alpha, float u, float v, float soft);
+enum { V6_PLAIN, V6_LAMPS, V6_ENV, V6_GRID, V6_WET, V6_SNOW, V6_HAZE, V6_LINEAR, V6_MASK, V6_CUT, V6_MIRROR, V6_SCENES };
+static const char *const V6_SCENE[V6_SCENES] = { "plain", "lamps", "environment map", "light grid", "wet", "snow", "haze", "linear light, fog, rim, ssao", "world mask", "cutaway", "reflection" };
+#define V6_N 30
+static const char *const V6_THING[V6_N] = { "plain", "texture", "cut-out texture", "pbr", "normal map, orm", "emissive", "detail", "hex detail, mask", "hex colour", "world colour",
+    "parallax", "paint mask", "pattern", "glow mask", "dissolving", "hologram", "outline", "see-through", "additive", "charred",
+    "dark, recoloured, white", "terrain layers", "terrain cliffs", "texture layer", "cut away", "reflective", "two levels melting", "unlit particle", "no mask, dry", "copies on the card" };
+static arc_mesh v6_m[V6_N], v6_lod, v6_floor; static arc_texture v6_t[8]; static arc_instances v6_i; static int v6_short[2 * V6_SCENES];
+static arc_v3 v6_at(int i) { return arc_v3_make(-3.5f + (float)(i % 8), 2.0f - 1.05f * (float)(i / 8), 0); }
+static arc_texture v6_tex(int kind, int flags) {   /* 0 colour blocks, 1 the same with holes, 2 bumps (a normal map), 3 three groups (r, g, b), 4 grey noise, 5 occlusion, roughness, metal, 6 splat weights */
+    static uint8_t p[32 * 32 * 4]; for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
+        uint8_t *q = p + (y * 32 + x) * 4; int b = ((x / 8) + (y / 8)) & 1, r = (x * 37 + y * 91 + x * y * 13) & 127, g = x / 11;
+        q[0] = (uint8_t)(kind == 2 ? 128 + (x % 8 - 4) * 20 : kind == 3 ? (g == 0 ? 255 : 0) : kind == 4 ? 100 + r : kind == 5 ? 160 + r / 2 : kind == 6 ? 255 - x * 8 : b ? 230 : 90);
+        q[1] = (uint8_t)(kind == 2 ? 128 + (y % 8 - 4) * 20 : kind == 3 ? (g == 1 ? 255 : 0) : kind == 4 ? 100 + r : kind == 5 ? 60 + r : kind == 6 ? x * 8 : b ? 140 : 160);
+        q[2] = (uint8_t)(kind == 2 ? 230 : kind == 3 ? (g == 2 ? 255 : 0) : kind == 4 ? 100 + r : kind == 5 ? (b ? 255 : 0) : kind == 6 ? 0 : b ? 60 : 220);
+        q[3] = (uint8_t)(kind == 1 && b ? 0 : kind == 6 ? 0 : 255);
+    }
+    return arc_texture_create_ex(32, 32, p, flags);
+}
+static void v6_init(void) {
+    for (int k = 0; k < 7; k++) v6_t[k] = v6_tex(k, k == 1 ? 0 : ARC_TEX_SMOOTH | ARC_TEX_MIPMAPS);
+    arc_texture two[2] = { v6_t[0], v6_t[4] }; v6_t[7] = arc_texture_array(two, 2);
+    arc_texture relief = arc_texture_with_height((arc_texture){ 0 }, v6_t[0], 0.08f); CHECK(v6_t[7].id && relief.id);
+    v6_lod = arc_mesh_sphere(0xFF4040, 8); v6_floor = arc_mesh_cube(0xFFFFFF); CHECK(v6_floor.id);
+    for (int i = 0; i < V6_N; i++) {
+        arc_mesh m = v6_m[i] = i == 4 || i == 3 || i == 25 || i == 26 ? arc_mesh_sphere(0xFFFFFF, 20) : arc_mesh_cube(0xFFFFFF); arc_material q; memset(&q, 0, sizeof q); bool on = true;
+        if (i != 0 && i != 21 && i != 22) arc_mesh_set_texture(m, v6_t[i == 2 ? 1 : 0]);
+        if (i == 3) { q.pbr = true; q.metallic = 0.6f; q.roughness = 0.35f; }
+        else if (i == 4) { q.pbr = true; q.metallic = 1; q.roughness = 1; q.normal = v6_t[2]; q.orm = v6_t[5]; }
+        else if (i == 5) { q.emissive = v6_t[3]; q.emissive_rgb[0] = 0.9f; q.emissive_rgb[1] = 0.5f; q.emissive_rgb[2] = 0.7f; }
+        else if (i == 6) { q.detail = v6_t[4]; q.detail_scale = 0; q.detail_strength = 1; }
+        else if (i == 7) { q.detail = v6_t[4]; q.detail_scale = 2; q.detail_strength = 1; q.detail_tiling = ARC_TILE_HEX; q.detail_mask = v6_t[3]; q.mask_scale = 0.7f; q.mask_threshold = 0.3f; }
+        else if (i == 8) { q.base_tiling = ARC_TILE_HEX; q.base_rotate = 1; }
+        else if (i == 9) q.base_scale = 0.6f;
+        else if (i == 10) { q.normal = relief; q.height_depth = 0.12f; q.height_shadow = 0.8f; }
+        else if (i == 21 || i == 22) { arc_mesh_set_texture(m, v6_t[6]); q.layers = v6_t[7]; q.layer_scale[0] = 1.3f; q.layer_scale[1] = 0.8f; q.splat_cliffs = i == 22; }
+        else on = false;
+        if (on) arc_mesh_set_material(m, &q);
+    }
+    arc_mesh_set_texture_array(v6_m[23], v6_t[7]); arc_mesh_set_cutaway(v6_m[24], true); arc_mesh_set_reflective(v6_m[25], 0.9f);
+    arc_mesh_set_lod(v6_m[26], 1, v6_lod, 0.175f); arc_mesh_set_lod_fade(v6_m[26], true); arc_mesh_set_weather(v6_m[28], false);
+    arc_m4 at[2]; for (int k = 0; k < 2; k++) at[k] = arc_m4_trs_y(arc_v3_add(v6_at(29), arc_v3_make(-0.2f + 0.4f * (float)k, 0, 0)), 0.5f, arc_v3_make(0.3f, 0.5f, 0.3f)); v6_i = arc_instances_create(at, NULL, 2);
+}
+static void v1106_draw(int look) {
+    if (!v6_floor.id) v6_init();
+    int s = (look - L_VS) / 2; char path[64]; look_path(path, sizeof path, look); arc__full_shaders = (look - L_VS) & 1; arc__hold_time = 1.3;
+    arc_set_linear_light(s == V6_LINEAR); arc_set_fog(0x8090A0, s == V6_LINEAR ? 5.0f : 0, s == V6_LINEAR ? 14.0f : 0); arc_set_rim(s == V6_LINEAR ? 0x406080 : 0, 3); arc_set_environment_map(NULL); arc_set_light_grid((arc_light_grid){ 0 }, 1);
+    arc_reflection_plane(-2, s == V6_MIRROR ? 0.9f : 0, 0); arc_set_sky_ex(0x305080, 0x8090A0, 0x202020); arc_set_post(NULL); arc_set_shadow_cascades(1, 0); arc_set_shadow_softness(0); arc_set_haze(NULL); arc_set_wet_snow(s == V6_WET ? 0.9f : 0, s == V6_SNOW ? 0.8f : 0);
+    arc_set_light(arc_v3_make(-0.5f, 0.8f, 0.9f), 0xE0D8C8, 0x506070); arc_set_shadows(arc_v3_make(0, 0, 0), 6, 1024); arc_set_environment(0x6080C0, 0xA0A090, 0x302820, 1);
+    arc_camera cam = { { 0, 0.8f, 8.2f }, { 0, 0.2f, 0 }, { 0, 1, 0 }, 0.72f, 0, 0.1f, 60 }; arc_set_camera(&cam);
+    if (s == V6_LAMPS) { arc_light_point_ex(arc_v3_make(-2, 1, 1.6f), 0xFF8040, 2, 5, ARC_LIGHT_SHADOW); arc_light_point(arc_v3_make(2, 0, 1.6f), 0x4080FF, 2, 5); }
+    if (s == V6_ENV) { arc_environment e; memset(&e, 0, sizeof e); e.map = v1045_pic; e.ambient = 0.7f; arc_set_environment_map(&e); }
+    if (s == V6_GRID) { CHECK(v1046_g[1].id); arc_set_light_grid(v1046_g[1], 1); }
+    if (s == V6_HAZE) { arc_haze z; memset(&z, 0, sizeof z); z.density = 0.06f; z.rgb = 0xC0D0FF; arc_set_haze(&z); }
+    if (s == V6_LINEAR) { arc_post p; memset(&p, 0, sizeof p); p.exposure = 1.0001f; p.ssao = 0.9f; p.ssao_ambient = true; arc_set_post(&p); }
+    if (s == V6_MASK) { static arc_texture mk; if (!mk.id) { uint8_t p[4 * 4 * 4]; for (int k = 0; k < 16; k++) { memset(p + k * 4, (k % 4) & 1 ? 40 : 255, 4); } mk = arc_texture_create(4, 4, p, false); } arc_set_world_mask(mk, arc_v3_make(-4, 0, -4), 2, 0x200040, 0.5f); }
+    else arc_set_world_mask((arc_texture){ 0 }, arc_v3_make(0, 0, 0), 1, 0, 0);
+    arc_set_cutaway(cam.eye, arc_v3_make(-2, -1, 0), s == V6_CUT ? 5.0f : 0, -1.3f, s == V6_CUT ? ARC_CUTAWAY_CLIP : ARC_CUTAWAY_OFF);
+    arc_draw_mesh(v6_floor, arc_m4_trs_y(arc_v3_make(0, -2.1f, 0), 0, arc_v3_make(10, 0.1f, 5)), 0x909090); arc_draw_mesh(v6_floor, arc_m4_trs_y(arc_v3_make(0, 0, -1.2f), 0, arc_v3_make(10, 6, 0.1f)), 0x7090A0);
+    for (int i = 0; i < V6_N; i++) {
+        arc_mesh_style st; memset(&st, 0, sizeof st); st.tint = 0xF0E0D0;
+        if (i == 11) { st.paint_mask = v6_t[3]; st.tint = 0xFF3020; st.tint2 = 0x20FF30; st.tint3 = 0x3040FF; }
+        if (i == 12) { st.pattern.kind = ARC_PAINT_STRIPES; st.pattern.rgb = 0x101080; st.pattern.angle = 0.6f; }
+        if (i == 13) { st.emissive_mask = v6_t[3]; for (int k = 0; k < 3; k++) { st.glow_rgb[k] = 0xFF8000u >> (8 * k); st.glow[k] = 0.8f; } }
+        if (i == 14) { st.dissolve = 0.45f; st.dissolve_glow = 1; }
+        if (i == 15) st.hologram = 0.9f;
+        if (i == 16) { st.outline = 0.05f; st.outline_rgb = 0xFFFF00; }
+        if (i == 17) st.transparency = 0.5f;
+        if (i == 18) { st.additive = true; st.transparency = 0.3f; }
+        if (i == 19) st.charred = 0.9f;
+        if (i == 20) { st.darken = 0.4f; st.recolour = 0.7f; st.whiten = 0.2f; st.emissive = 0.3f; }
+        if (i == 23) st.tex_layer = 1;
+        if (i == 28) st.no_world_mask = true;
+        if (i == 27) { arc__draw_unlit_fx(v6_m[i].id, arc_m4_trs_y(v6_at(i), 0.5f, arc_v3_make(0.55f, 0.55f, 0.55f)), 0xFFC080, 0.2f, false, 0.6f, 0.1f, 0, 0.9f); continue; }
+        if (i == 26) { arc_draw_mesh(v6_m[i], arc_m4_trs_y(v6_at(i), 0.5f, arc_v3_make(0.6f, 0.6f, 0.6f)), 0xF0E0D0); continue; }   /* (levels melt in plain draws only) */
+        if (i == 29) { arc_draw_instances(v6_m[i], v6_i, 0, 2, 0xC0FFC0); continue; }
+        arc_draw_mesh_styled(v6_m[i], arc_m4_trs_y(v6_at(i), 0.5f, arc_v3_make(0.6f, 0.6f, 0.6f)), &st);
+    }
+    static int was = -1; if (was == look) { v6_short[look - L_VS] = arc_stats().short_batches; arc_screenshot_after_frame(path); } was = look;   /* (the stats are the frame before's) */
+}
+static void v1106_check(void) {
+    arc__full_shaders = false; arc__hold_time = 0; bool d3d = v6_short[0] > 0;
+    for (int s = 0; s < V6_SCENES; s++) {
+        int a = L_VS + 2 * s, worst = 0, n = 0, wx = 0, wy = 0; double apart = 0;
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { int d = diff(a, a + 1, x, y); n += d > 1; if (d > worst) { worst = d; wx = x; wy = y; } if (s) apart += diff(a, L_VS, x, y); }
+        printf("ARC note short shaders, %s: %d batches with one; %d pixels differ from the whole shader's, at most %d of 255; the scene itself changes the picture by %.1f a pixel%s\n", V6_SCENE[s], v6_short[2 * s], n, worst, apart / (W * H), d3d ? "" : " (only Direct3D 11 has them)");
+        if (n) { static const arc_camera c = { { 0, 0.8f, 8.2f }, { 0, 0.2f, 0 }, { 0, 1, 0 }, 0.72f, 0, 0.1f, 60 }; int bi = 0; float bd = 1e9f; for (int i = 0; i < V6_N; i++) { arc_v2 p; if (!arc_camera_to_screen(&c, W, H, v6_at(i), &p)) continue; float d = (p.x - (float)wx) * (p.x - (float)wx) + (p.y - (float)wy) * (p.y - (float)wy); if (d < bd) { bd = d; bi = i; } } printf("ARC note   nearest thing: %s\n", V6_THING[bi]); }
+        CHECK(n == 0 && v6_short[2 * s + 1] == 0 && (!s || apart > W * H / 8));   /* (and the scene's feature shows at all) */
+    }
+    if (d3d) CHECK(v6_short[0] >= 12 && v6_short[2 * V6_LAMPS] >= 1 && v6_short[2 * V6_LAMPS] < 8 && v6_short[2 * V6_HAZE] == v6_short[0] && v6_short[2 * V6_MASK] == 0);
 }

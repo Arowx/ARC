@@ -2,6 +2,14 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.11.6 — 1 Jan 2027: short mesh shaders on Direct3D (Breach: Front Line, 2 of 2)
+
+- **Plain batches are drawn with short versions of the mesh shader** (Direct3D 11), by themselves: five versions (solid, solid with a cut-out texture, terrain layers, see-through, unlit and see-through) of 570 to 1,400
+  instructions instead of 3,900. Anything a version leaves out (see `arc_gfx_stats`) is drawn with the whole shader as before. The game's trial: 203 -> 297 frames a second on an RX 6800 XT at 2560x1440 with 1,500 units.
+- Which one is decided from the very numbers the shader is given, so a feature cannot be lost by being switched on another way. The picture test draws 30 things with one feature each in 11 scenes, with and without the short
+  versions: the same to the pixel; each of the 22 reasons to use the whole shader, taken away, makes it fail.
+- `stats.short_batches`; `--full-shaders` and the command `full_shaders on|off` to compare. The first start after an update compiles five more shaders, on threads (a second at most); later starts take them from the cache.
+
 ## 0.11.5 — 1 Jan 2027: faster on Direct3D (Breach: Front Line, 1 of 2)
 
 - **Lighter shadow maps** (Direct3D 11): a batch with no holes (no cut-out texture, nothing dissolving) is drawn into the sun's and the lamps' shadow maps without a pixel shader. Shadows are the same; nothing to switch on.
