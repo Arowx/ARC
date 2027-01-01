@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.11.5"
-#define ARC_VERSION_NUM 1105  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.11.6"
+#define ARC_VERSION_NUM 1106  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -184,6 +184,7 @@ extern "C" {
 #define ARC_HAS_MORPHS         1064  /* arc_mesh_set_morph: faces; arc_mesh_copy */
 #define ARC_HAS_VEHICLES       1063  /* arc_physics_add_vehicle, arc_physics_drive: cars, trucks, buggies on sprung wheels */
 #define ARC_HAS_HULLS          1062  /* ARC_SHAPE_HULL, arc_hull_*: convex physics shapes; arc_physics_center */
+#define ARC_HAS_SHORT_SHADERS  1106  /* stats.short_batches, --full-shaders (Direct3D 11) */
 #define ARC_HAS_SSAO_HALF      1105  /* arc_post.ssao_half */
 #define ARC_HAS_QUALITY        1103  /* arc_set_quality, arc_set_quality_auto, arc_quality: fewer pixels and effects on slow machines */
 #define ARC_HAS_MESH_PARTS     1061  /* arc_mesh_part*, arc_mesh_add_part, arc_mesh_set_opacity: several materials in one model */
@@ -2172,11 +2173,17 @@ typedef struct {
     int vertices_2d, vertices_2d_max;   /* 0.10.13: 2D vertices this frame and the limit (arc_app.max_2d_vertices):
                                         lower the detail before vertices_2d reaches it */
     int out_of_view, hidden;         /* 0.10.67 mesh instances left out of the picture (they still cast shadows): outside the view; behind others (arc_set_occlusion_culling) */
+    int short_batches;               /* 0.11.6 mesh batches the last frame drew with a short version of the mesh shader (Direct3D 11; 0 elsewhere): see below */
     float gpu_ms;                    /* 0.10.69 the graphics card's own time for a frame, a few frames ago (0: not measured; see arc_set_gpu_timing) */
     const char *gpu;                 /* 0.10.69 the graphics card's name, "" with the software renderer */
     int shadow_casters, shadow_skipped;   /* 0.10.68 meshes drawn into shadow maps (once for each sun slice or lamp face they are in) / left out there: outside it, or their shadow falls out of view */
 } arc_gfx_stats;
 ARC_API arc_gfx_stats arc_stats(void);
+/* 0.11.6 Direct3D 11 draws plain batches with short versions of its mesh shader by itself; the picture stays the same. Plain: no detail or
+   paint map, pattern, glow mask, parallax, hex tiling, cutaway, planar reflection or custom shader, nothing dissolving or see-through like a
+   hologram, and in the pass no world mask, mirror, lamps, environment map, light grid or wet ground (unlit, blended things may have those
+   four). Normal maps, pbr, shadows, fog, rim, haze and linear light are all fine. `--full-shaders` or the command `full_shaders on|off`
+   draws everything with the whole shader, to compare. */
 /* 0.10.69: measure how long the graphics card works on each frame (stats.gpu_ms; Direct3D 11 and desktop OpenGL). frame_ms is the longer of
    the CPU's and the card's work and waits for the screen too, so this is the number to watch when comparing effects. On by itself while the
    FPS overlay shows (it has a line for it). */
