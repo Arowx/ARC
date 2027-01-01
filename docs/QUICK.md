@@ -57,11 +57,12 @@ arc_app arc_main(int argc, char **argv) {
 - [UX: easing, screen transitions, captions, colour blindness, localisation](api/ux.md) - 42 names
 - [Collision: ray tests, a static collision world, a character controller](api/collision.md) - 18 names
 - [Physics (0.9.4): deterministic rigid bodies](api/physics.md) - 75 names
-- [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md) - 10 names
+- [Jobs (0.12.0): a loop of the game's own on every core](api/jobs.md) - 2 names
+- [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md) - 11 names
 - [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md) - 29 names
 - [Action (0.10.0): AI brains, senses, shots, camera rigs](api/action.md) - 81 names
 - [Terrain (0.9.6): height grids, splatted ground, scattered props](api/terrain.md) - 101 names
-- [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md) - 23 names
+- [Flow fields and crowds (0.10.35): one field per goal, hundreds of units](api/flow-fields-and-crowds.md) - 25 names
 - [RTS screens (0.10.36): box selection, bars over units, the minimap](api/rts-screens.md) - 10 names
 - [Profiling](api/profiling.md) - 3 names
 - [Files](api/files.md) - 5 names
@@ -1093,6 +1094,11 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_ragdoll_draw` - each part as `unit` (diameter 1, height 1) scaled
 - `arc_ragdoll_remove`
 
+## [Jobs (0.12.0): a loop of the game's own on every core](api/jobs.md)
+
+- `arc_jobs_count` - cores that work on a run (1 on the web)
+- `arc_jobs_run`
+
 ## [Spatial hash (0.10.34): who is near here, for thousands of units](api/spatial-hash.md)
 
 - `arc_spatial` _(type)_ - A uniform grid on the x/z plane, rebuilt each tick: arc_spatial_clear, then arc_spatial_i…
@@ -1104,6 +1110,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_spatial_query_rect`
 - `arc_spatial_nearest` - the nearest within r, measured as centre distance minus the item's radius; ties: the lowe…
 - `arc_spatial_pairs` - every pair of overlapping circles (centres closer than the radii's sum) once, both in the…
+- `arc_spatial_build` - 0.12.0 sorts the items now (otherwise the first search does): from here until the next in…
 - `arc_spatial_get_stats`
 
 ## [Navigation (0.9.2): navmeshes, paths, agents that follow them](api/navigation.md)
@@ -1325,7 +1332,7 @@ arc_app arc_main(int argc, char **argv) {
 
 - `arc_flow` _(type)_ - For RTS groups: a cost grid on the x/z plane (0 = blocked, 1 normal, up to 254 slow; buil…
 - `arc_flow_stats` _(type)_
-- `arc_flow_create` - max_fields 0 = 32; all cost 1
+- `arc_flow_create` - max_fields 0 = 32, up to 4096 (0.12.0; 5 bytes a cell each); all cost 1
 - `arc_flow_destroy`
 - `arc_flow_set_cost` - 0 = blocked, 1 normal, up to 254 slow
 - `arc_flow_set_costs` - from a tile grid: cost(id) per cell (NULL: id 0 = open, anything else blocked)
@@ -1334,6 +1341,8 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_flow_cost` - with blocks; 0 outside
 - `arc_flow_blocked_at`
 - `arc_flow_field` - a field toward goal; returns its index 0 ..
+- `arc_flow_set_budget` - 0.12.0 at most this many fields worked out a tick, for when many new goals appear at once…
+- `arc_flow_is_ready`
 - `arc_flow_dir` - unit direction (x, z), blended between cells; 0,0 at the goal
 - `arc_flow_distance` - cost-weighted distance to go (world units); < 0 = unreachable
 - `arc_flow_line_clear` - straight line over open cells (corners: both sides open)

@@ -20,8 +20,8 @@ For RTS groups: a cost grid on the x/z plane (0 = blocked, 1 normal, up to 254 s
 
 ```c
 typedef struct { uint32_t id; } arc_flow;
-typedef struct { uint32_t builds, evictions; int fields, dirty, max_fields, blocked_cells; } arc_flow_stats;
-ARC_API arc_flow arc_flow_create(int w, int h, arc_v3 origin, float cell, int max_fields);    // max_fields 0 = 32; all cost 1
+typedef struct { uint32_t builds, evictions; int fields, dirty, max_fields, blocked_cells; int waiting; } arc_flow_stats;
+ARC_API arc_flow arc_flow_create(int w, int h, arc_v3 origin, float cell, int max_fields);    // max_fields 0 = 32, up to 4096 (0.12.0; 5 bytes a cell each); all cost 1
 ARC_API void arc_flow_destroy(arc_flow f);
 ARC_API void arc_flow_set_cost(arc_flow f, int x, int y, uint8_t cost);    // 0 = blocked, 1 normal, up to 254 slow
 ```
@@ -54,6 +54,15 @@ a field toward goal; returns its index 0 .. max_fields - 1, or -1. The goal cell
 
 ```c
 ARC_API int arc_flow_field(arc_flow f, arc_v3 goal, float goal_radius);
+```
+
+0.12.0 at most this many fields worked out a tick, for when many new goals appear at once (0, the default: at once, when asked). A new field, or one asked for after a cost change, then waits
+   its turn, first asked first built; the turn comes at the end of the tick, side by side on the cores. Until then arc_flow_is_ready is false, arc_flow_dir gives 0,0 and _distance -1:
+   walk straight on (arc_crowd_update walks toward the goal). The order depends only on the calls, so replays stay the same; saves keep it. Call it once, after arc_flow_create.
+
+```c
+ARC_API void arc_flow_set_budget(arc_flow f, int fields_per_tick);
+ARC_API bool arc_flow_is_ready(arc_flow f, int field);
 ARC_API arc_v2 arc_flow_dir(arc_flow f, int field, arc_v3 pos);    // unit direction (x, z), blended between cells; 0,0 at the goal
 ARC_API float arc_flow_distance(arc_flow f, int field, arc_v3 pos);    // cost-weighted distance to go (world units); < 0 = unreachable
 ARC_API bool arc_flow_line_clear(arc_flow f, arc_v3 a, arc_v3 b);    // straight line over open cells (corners: both sides open)

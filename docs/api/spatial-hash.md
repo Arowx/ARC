@@ -12,10 +12,11 @@ A uniform grid on the x/z plane, rebuilt each tick: arc_spatial_clear, then arc_
    + - * / and arc_sqrtf, so every machine gets the same lists: safe in lockstep and rollback rules. Positions outside
    the bounds count in the edge cells (still found, just slower). Pick a cell about the size of the usual query radius;
    `stats` prints an `ARC spatial` line (items, cells used, the fullest cell) for the last hash filled.
-   Memory: the arena needs about 60 bytes per item plus 4 per cell.
+   Memory: the arena needs about 60 bytes per item plus 4 per cell; 4 more per cell, when there is room, make _nearest
+   faster (0.12.0: it skips cells with nobody wanted).
 
 ```c
-typedef struct arc_spatial { int max, n, dropped, gw, gh; float cell, inv, x0, z0, x1, z1, max_r; int *id, *cellof, *scratch; uint32_t *mask; float *x, *z, *r; int *start, *sidx; float *sx, *sz, *sr; uint32_t *smask, *tests; } arc_spatial;
+typedef struct arc_spatial { int max, n, dropped, gw, gh; float cell, inv, x0, z0, x1, z1, max_r; int *id, *cellof, *scratch; uint32_t *mask; float *x, *z, *r; int *start, *sidx; float *sx, *sz, *sr; uint32_t *smask, *tests; uint32_t *cmask; } arc_spatial;
 typedef struct { int items, cells, cells_used, largest_cell, dropped; uint32_t tests; } arc_spatial_stats;
 ARC_API bool arc_spatial_init(arc_spatial *s, arc_arena *a, int max_items, float cell, float x0, float z0, float x1, float z1);
 ARC_API void arc_spatial_clear(arc_spatial *s);    // each tick, before inserting
@@ -42,5 +43,12 @@ every pair of overlapping circles (centres closer than the radii's sum) once, bo
 
 ```c
 ARC_API int arc_spatial_pairs(const arc_spatial *s, uint32_t mask, int (*out)[2], int max);
+```
+
+0.12.0 sorts the items now (otherwise the first search does): from here until the next insert or clear the radius, rect and nearest searches only read, so any number of threads may search at
+   once (arc_jobs_run). They then leave `tests` alone. arc_spatial_pairs still works inside the hash: one thread.
+
+```c
+ARC_API void arc_spatial_build(arc_spatial *s);
 ARC_API arc_spatial_stats arc_spatial_get_stats(const arc_spatial *s);
 ```

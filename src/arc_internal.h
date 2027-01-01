@@ -15,9 +15,14 @@ __attribute__((format(__printf__, 1, 2)))
 int arc__printf(const char *fmt, ...);
 #define printf arc__printf
 #if defined(_MSC_VER)
+#include <intrin.h>
 #define ARC__TLS __declspec(thread)
+#define arc__atomic_add(p, v) _InterlockedExchangeAdd((p), (v))   /* the value before */
+#define arc__atomic_get(p)    _InterlockedExchangeAdd((p), 0)
 #else
 #define ARC__TLS _Thread_local
+#define arc__atomic_add(p, v) __atomic_fetch_add((p), (v), __ATOMIC_SEQ_CST)
+#define arc__atomic_get(p)    __atomic_load_n((p), __ATOMIC_ACQUIRE)
 #endif
 bool arc__con_key(arc_key k, bool down);         /* true: the console took it */
 bool arc__con_char(uint32_t cp);
@@ -1009,6 +1014,19 @@ typedef struct arc__threads {
     void  (*cond_destroy)(void *cond);
     int   (*cpus)(void);
 } arc__threads;
+
+/* 0.12.0 jobs (arc_jobs.c). ARC__JOB_BAD("drawing"): true inside a job, and says so once; costs one look at a number otherwise */
+extern volatile long arc__jobs_live;
+const arc__threads *arc__job_threads(void);   /* arc.c; NULL on the web */
+bool arc__in_job(void);
+bool arc__job_bad(const char *what);
+int  arc__job_errors(void);
+void arc__jobs_lock(void);
+void arc__jobs_unlock(void);
+void arc__jobs_cores(int n);
+void arc__jobs_shutdown(void);
+void arc__flow_tick(void);               /* arc_flow.c: maps waiting under a budget */
+#define ARC__JOB_BAD(what) (arc__jobs_live && arc__job_bad(what))
 
 extern const arc__backend *arc__gfx;     /* active render backend */
 void arc__spatial_stats_line(void);       /* 0.10.34 `stats` */

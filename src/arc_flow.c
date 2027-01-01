@@ -19,19 +19,25 @@
 #define FLOW_DIR_MARK 10      /* (while building: a cell of the blocked area round a goal) */
 #define FLOW_COMP_MAX 4096    /* 0.10.39: the largest blocked area a goal inside one is taken to be "next to" */
 
-typedef struct { int gx, gy; float radius; uint32_t lru, gen; bool used, dirty, stale; } flow_slot;
+#define FLOW_MAX_FIELDS 4096
+typedef struct { int gx, gy; float radius; uint32_t lru, gen; bool used, dirty, stale; } flow_slot_old;   /* (saves before 0.12.0) */
+typedef struct { int gx, gy; float radius; uint32_t lru, gen, turn; bool used, dirty, stale; } flow_slot;   /* turn: under a budget, when it was asked for (0 = nobody has) */
+typedef struct { int next, cell; uint32_t dist; } flow_entry;
+typedef struct { int *bhead, *comp; flow_entry *pool; uint32_t *dist; int room; } flow_work;   /* what one thread needs to build a field */
 typedef struct {
     bool used;
     int w, h, nf;
     arc_v3 origin; float cell, inv;
     uint8_t *base, *blk;          /* cost set by the game; > 0 = inside a block_box */
+    uint8_t *cost; bool cost_old; /* both together, with a blocked border: what the builder reads */
     flow_slot *slot;
     uint32_t *dist;               /* nf * cells */
     uint8_t *dir;                 /* nf * cells: neighbour 0..7, FLOW_DIR_NONE, FLOW_DIR_GOAL */
-    int *bhead, *pnext, *pcell;   /* the bucket queue: heads, then a pool of entries */
-    int *comp;                    /* 0.10.39: the blocked area round a blocked goal (FLOW_COMP_MAX cells) */
-    uint32_t *pdist;
-    int pool;
+    flow_work work[JOBS_MAX];     /* the bucket queue (heads, then a pool of entries) and the blocked area round a blocked goal (FLOW_COMP_MAX cells); more than one only under a budget */
+    int *hhead, *hnext, hmask;    /* 0.12.0: fields by goal */
+    int nused, budget, nwait;
+    volatile long nstale;         /* fields a load has to work out again when next used */
+    bool all_dirty;               /* no field is clean: another cost change has nothing to mark */
     uint32_t clock, builds, evictions;
     arc_terrain terrain; bool has_terrain;
 } flow_grid;
@@ -49,28 +55,42 @@ static uint8_t flow_cost(const flow_grid *g, int x, int y) {
 }
 static int flow_cx(const flow_grid *g, float x) { float c = (x - g->origin.x) * g->inv; return c < 0 ? -1 : c >= (float)g->w ? g->w : (int)c; }
 static int flow_cz(const flow_grid *g, float z) { float c = (z - g->origin.z) * g->inv; return c < 0 ? -1 : c >= (float)g->h ? g->h : (int)c; }
-static void flow_dirty_all(flow_grid *g) { for (int k = 0; k < g->nf; k++) if (g->slot[k].used) g->slot[k].dirty = true; }
+static void flow_dirty_all(flow_grid *g) { g->cost_old = true; if (g->all_dirty) return; for (int k = 0; k < g->nused; k++) g->slot[k].dirty = true; g->all_dirty = true; }
+static uint32_t flow_hash(int gx, int gy, float radius) { uint32_t r; memcpy(&r, &radius, 4); uint32_t h = (uint32_t)gx * 73856093u ^ (uint32_t)gy * 19349663u ^ r * 2654435761u; return h ^ h >> 15; }
+static void flow_link(flow_grid *g, int k) { int h = (int)(flow_hash(g->slot[k].gx, g->slot[k].gy, g->slot[k].radius) & (uint32_t)g->hmask); g->hnext[k] = g->hhead[h]; g->hhead[h] = k; }
+static void flow_unlink(flow_grid *g, int k) { int *at = &g->hhead[flow_hash(g->slot[k].gx, g->slot[k].gy, g->slot[k].radius) & (uint32_t)g->hmask]; while (*at != k) at = &g->hnext[*at]; *at = g->hnext[k]; }
+static void flow_work_free(flow_work *q) { free(q->bhead); free(q->pool); free(q->dist); free(q->comp); memset(q, 0, sizeof *q); }
+static bool flow_work_ready(const flow_grid *g, flow_work *q) {
+    if (q->room) return true;
+    size_t n = (size_t)g->w * (size_t)g->h * 9 + 16;
+    q->bhead = (int *)malloc(sizeof(int) * FLOW_NBUCKET); q->comp = (int *)malloc(sizeof(int) * FLOW_COMP_MAX);
+    q->pool = (flow_entry *)malloc(sizeof(flow_entry) * n); q->dist = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(g->w + 2) * (size_t)(g->h + 2));
+    if (!q->bhead || !q->comp || !q->pool || !q->dist) { flow_work_free(q); return false; }
+    q->room = (int)n; return true;
+}
+static void flow_free(flow_grid *g) {
+    free(g->base); free(g->blk); free(g->cost); free(g->slot); free(g->dist); free(g->dir); free(g->hhead); free(g->hnext);
+    for (int i = 0; i < JOBS_MAX; i++) flow_work_free(&g->work[i]);
+    memset(g, 0, sizeof *g);
+}
 
 arc_flow arc_flow_create(int w, int h, arc_v3 origin, float cell, int max_fields) {
     if (w < 1 || h < 1 || w > 4096 || h > 4096 || !(cell > 0)) return (arc_flow){ 0 };
     if (max_fields <= 0) max_fields = 32;
-    if (max_fields > 256) max_fields = 256;
+    if (max_fields > FLOW_MAX_FIELDS) { printf("ARC error arc_flow_create: %d fields asked for, %d is the most\n", max_fields, FLOW_MAX_FIELDS); max_fields = FLOW_MAX_FIELDS; }
     for (int i = 0; i < FLOW_MAX; i++) if (!g_flow[i].used) {
         flow_grid *g = &g_flow[i]; memset(g, 0, sizeof *g);
         size_t cells = (size_t)w * (size_t)h;
         g->w = w; g->h = h; g->nf = max_fields; g->origin = origin; g->cell = cell; g->inv = 1.0f / cell;
-        g->pool = (int)cells * 9 + 16;
+        bool fits = (double)cells * (double)max_fields * 4.0 < (double)(SIZE_MAX / 2); int hs = 16; while (hs < max_fields * 2) hs *= 2;
+        g->hmask = hs - 1; g->hhead = (int *)malloc(sizeof(int) * (size_t)hs); g->hnext = (int *)malloc(sizeof(int) * (size_t)max_fields); if (g->hhead) for (int j = 0; j < hs; j++) g->hhead[j] = -1;
         g->base = (uint8_t *)malloc(cells); g->blk = (uint8_t *)calloc(cells, 1);
+        g->cost = (uint8_t *)malloc((size_t)(w + 2) * (size_t)(h + 2)); g->cost_old = true;
         g->slot = (flow_slot *)calloc((size_t)max_fields, sizeof(flow_slot));
-        g->dist = (uint32_t *)malloc(cells * (size_t)max_fields * sizeof(uint32_t));
-        g->dir = (uint8_t *)malloc(cells * (size_t)max_fields);
-        g->bhead = (int *)malloc(sizeof(int) * FLOW_NBUCKET);
-        g->pnext = (int *)malloc(sizeof(int) * (size_t)g->pool); g->pcell = (int *)malloc(sizeof(int) * (size_t)g->pool);
-        g->pdist = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)g->pool);
-        g->comp = (int *)malloc(sizeof(int) * FLOW_COMP_MAX);
-        if (!g->comp || !g->base || !g->blk || !g->slot || !g->dist || !g->dir || !g->bhead || !g->pnext || !g->pcell || !g->pdist) {
-            free(g->base); free(g->blk); free(g->slot); free(g->dist); free(g->dir); free(g->bhead); free(g->pnext); free(g->pcell); free(g->pdist); free(g->comp);
-            memset(g, 0, sizeof *g);
+        g->dist = fits ? (uint32_t *)malloc(cells * (size_t)max_fields * sizeof(uint32_t)) : NULL;
+        g->dir = fits ? (uint8_t *)malloc(cells * (size_t)max_fields) : NULL;
+        if (!g->base || !g->blk || !g->cost || !g->slot || !g->dist || !g->dir || !g->hhead || !g->hnext || !flow_work_ready(g, &g->work[0])) {
+            flow_free(g);
             printf("ARC error arc_flow_create: out of memory for %dx%d with %d fields\n", w, h, max_fields);
             return (arc_flow){ 0 };
         }
@@ -83,8 +103,7 @@ arc_flow arc_flow_create(int w, int h, arc_v3 origin, float cell, int max_fields
 }
 void arc_flow_destroy(arc_flow f) {
     flow_grid *g = flow_get(f); if (!g) return;
-    free(g->base); free(g->blk); free(g->slot); free(g->dist); free(g->dir); free(g->bhead); free(g->pnext); free(g->pcell); free(g->pdist); free(g->comp);
-    memset(g, 0, sizeof *g);
+    flow_free(g);
 }
 void arc_flow_set_cost(arc_flow f, int x, int y, uint8_t cost) {
     flow_grid *g = flow_get(f); if (!g || x < 0 || y < 0 || x >= g->w || y >= g->h) return;
@@ -171,36 +190,39 @@ static bool flow_nearest_open(const flow_grid *g, int gx, int gy, int *ox, int *
 /* 0.10.39: the blocked cells joined (4-way) to the blocked cell (gx, gy), into g->comp, marked FLOW_DIR_MARK in dir
    (the caller clears the marks). 0 when (gx, gy) is off the grid or the area is bigger than FLOW_COMP_MAX: then the
    goal falls back to the nearest open cell. Order: a fixed flood, so every machine gets the same list. */
-static int flow_blocked_area(flow_grid *g, int gx, int gy, uint8_t *dir) {
+static int flow_blocked_area(const flow_grid *g, int *comp, int gx, int gy, uint8_t *dir) {
     if (gx < 0 || gy < 0 || gx >= g->w || gy >= g->h) return 0;
     int n = 0, head = 0;
-    g->comp[n++] = gy * g->w + gx; dir[gy * g->w + gx] = FLOW_DIR_MARK;
+    comp[n++] = gy * g->w + gx; dir[gy * g->w + gx] = FLOW_DIR_MARK;
     while (head < n) {
-        int i = g->comp[head++], x = i % g->w, y = i / g->w;
+        int i = comp[head++], x = i % g->w, y = i / g->w;
         for (int k = 0; k < 4; k++) {
             int nx = x + FLOW_DX[k], ny = y + FLOW_DY[k];
             if (nx < 0 || ny < 0 || nx >= g->w || ny >= g->h || flow_cost(g, nx, ny)) continue;
             int ni = ny * g->w + nx;
             if (dir[ni] == FLOW_DIR_MARK) continue;
-            if (n >= FLOW_COMP_MAX) { for (int c = 0; c < n; c++) dir[g->comp[c]] = FLOW_DIR_NONE; return 0; }
-            dir[ni] = FLOW_DIR_MARK; g->comp[n++] = ni;
+            if (n >= FLOW_COMP_MAX) { for (int c = 0; c < n; c++) dir[comp[c]] = FLOW_DIR_NONE; return 0; }
+            dir[ni] = FLOW_DIR_MARK; comp[n++] = ni;
         }
     }
     return n;
 }
-static bool flow_diag_ok(const flow_grid *g, int x, int y, int k) {
-    return k < 4 || (flow_cost(g, x + FLOW_DX[k], y) && flow_cost(g, x, y + FLOW_DY[k]));
+/* 0.12.0 about three times faster than before: every cell's cost with its blocks in one array with a blocked border round it (so nothing asks where the edge is), and distances in an array of
+   the same shape. The distances are the shortest ones whatever order equal cells come in, so the fields are the same as ever */
+static void flow_costs_ready(flow_grid *g) {
+    if (!g->cost_old) return;
+    int w2 = g->w + 2; memset(g->cost, 0, (size_t)w2 * (size_t)(g->h + 2));
+    for (int y = 0; y < g->h; y++) for (int x = 0; x < g->w; x++) { int i = y * g->w + x; g->cost[(y + 1) * w2 + x + 1] = g->blk[i] ? 0 : g->base[i]; }
+    g->cost_old = false;
 }
-static void flow_build(flow_grid *g, int k) {
-    flow_slot *sl = &g->slot[k];
-    int cells = g->w * g->h;
-    uint32_t *dist = g->dist + (size_t)k * (size_t)cells;
+static void flow_build(const flow_grid *g, flow_work *q, int k) {   /* flow_costs_ready first */
+    const flow_slot *sl = &g->slot[k];
+    int w2 = g->w + 2, all = w2 * (g->h + 2), cells = g->w * g->h, used = 0, queued = 0, gx, gy;
+    uint32_t *out = g->dist + (size_t)k * (size_t)cells, *dist = q->dist;
     uint8_t *dir = g->dir + (size_t)k * (size_t)cells;
-    for (int i = 0; i < cells; i++) { dist[i] = FLOW_UNREACHED; dir[i] = FLOW_DIR_NONE; }
-    for (int b = 0; b < FLOW_NBUCKET; b++) g->bhead[b] = -1;
-    int used = 0, queued = 0;
-    int gx, gy;
-    int nc = flow_cost(g, sl->gx, sl->gy) ? 0 : flow_blocked_area(g, sl->gx, sl->gy, dir);
+    const uint8_t *cost = g->cost; flow_entry *pool = q->pool; int *head = q->bhead;
+    memset(dir, FLOW_DIR_NONE, (size_t)cells); memset(dist, 0xFF, sizeof(uint32_t) * (size_t)all); memset(head, 0xFF, sizeof(int) * FLOW_NBUCKET);
+    int nc = flow_cost(g, sl->gx, sl->gy) ? 0 : flow_blocked_area(g, q->comp, sl->gx, sl->gy, dir);
     if (nc > 0) {
         /* 0.10.39: the goal is inside a blocked area (a building, a rock): the goal cells are the open cells within
            radius of that area, measured between cell centres, and always the cells touching it. Units arrive on
@@ -209,18 +231,17 @@ static void flow_build(flow_grid *g, int k) {
         int rc = (int)(sl->radius * g->inv) + 2;
         float r = sl->radius > g->cell * 1.5f ? sl->radius : g->cell * 1.5f, r2 = r * r;
         for (int c = 0; c < nc; c++) {
-            int cx = g->comp[c] % g->w, cy = g->comp[c] / g->w;
+            int cx = q->comp[c] % g->w, cy = q->comp[c] / g->w;
             for (int y = cy - rc; y <= cy + rc; y++) for (int x = cx - rc; x <= cx + rc; x++) {
                 if (!flow_cost(g, x, y)) continue;
-                int i = y * g->w + x;
+                int i = (y + 1) * w2 + x + 1;
                 if (dist[i] == 0) continue;
                 float dx = (float)(x - cx) * g->cell, dz = (float)(y - cy) * g->cell;
                 if (dx * dx + dz * dz > r2) continue;
-                dist[i] = 0; dir[i] = FLOW_DIR_GOAL;
-                g->pcell[used] = i; g->pdist[used] = 0; g->pnext[used] = g->bhead[0]; g->bhead[0] = used; used++; queued++;
+                dist[i] = 0; pool[used] = (flow_entry){ head[0], i, 0 }; head[0] = used++; queued++;
             }
         }
-        for (int c = 0; c < nc; c++) dir[g->comp[c]] = FLOW_DIR_NONE;
+        for (int c = 0; c < nc; c++) dir[q->comp[c]] = FLOW_DIR_NONE;
     } else if (flow_nearest_open(g, sl->gx, sl->gy, &gx, &gy)) {
         /* goal cells: open cells whose centre is within radius of the goal cell's centre (the goal cell always) */
         int rc = (int)(sl->radius * g->inv) + 1;
@@ -229,59 +250,92 @@ static void flow_build(flow_grid *g, int k) {
             if (!flow_cost(g, x, y)) continue;
             float dx = (float)(x - gx) * g->cell, dz = (float)(y - gy) * g->cell;
             if (!(x == gx && y == gy) && dx * dx + dz * dz > r2) continue;
-            int i = y * g->w + x;
-            dist[i] = 0; dir[i] = FLOW_DIR_GOAL;
-            g->pcell[used] = i; g->pdist[used] = 0; g->pnext[used] = g->bhead[0]; g->bhead[0] = used; used++; queued++;
+            int i = (y + 1) * w2 + x + 1;
+            dist[i] = 0; pool[used] = (flow_entry){ head[0], i, 0 }; head[0] = used++; queued++;
         }
     }
     /* Dial's algorithm: buckets by distance mod FLOW_NBUCKET; stale entries skipped */
-    uint32_t cur = 0;
-    while (queued > 0) {
-        int b = (int)(cur % FLOW_NBUCKET), e = g->bhead[b];
+    const int step[8] = { 1, -1, w2, -w2, w2 + 1, w2 - 1, 1 - w2, -w2 - 1 };   /* (as FLOW_DX, FLOW_DY) */
+    for (uint32_t cur = 0; queued > 0; ) {
+        int b = (int)(cur % FLOW_NBUCKET), e = head[b];
         if (e < 0) { cur++; continue; }
-        g->bhead[b] = g->pnext[e]; queued--;
-        int i = g->pcell[e];
-        if (g->pdist[e] != dist[i]) continue;
-        int x = i % g->w, y = i / g->w;
+        head[b] = pool[e].next; queued--;
+        int i = pool[e].cell;
+        if (pool[e].dist != dist[i]) continue;
+        uint32_t c[4];
         for (int n = 0; n < 8; n++) {
-            int nx = x + FLOW_DX[n], ny = y + FLOW_DY[n];
-            uint8_t c = flow_cost(g, nx, ny);
-            if (!c || !flow_diag_ok(g, x, y, n)) continue;
-            uint32_t nd = cur + (n < 4 ? FLOW_STRAIGHT : FLOW_DIAG) * c;
-            int ni = ny * g->w + nx;
+            int ni = i + step[n]; uint32_t cn = cost[ni];
+            if (n < 4) c[n] = cn;
+            if (!cn || (n >= 4 && (!c[n & 1] || !c[n < 6 ? 2 : 3]))) continue;
+            uint32_t nd = cur + (n < 4 ? FLOW_STRAIGHT : FLOW_DIAG) * cn;
             if (nd >= dist[ni]) continue;
             dist[ni] = nd;
-            if (used >= g->pool) continue;   /* (cannot happen: each cell improves at most 8 times) */
+            if (used >= q->room) continue;   /* (cannot happen: each cell improves at most 8 times) */
             int nb = (int)(nd % FLOW_NBUCKET);
-            g->pcell[used] = ni; g->pdist[used] = nd; g->pnext[used] = g->bhead[nb]; g->bhead[nb] = used; used++; queued++;
+            pool[used] = (flow_entry){ head[nb], ni, nd }; head[nb] = used++; queued++;
         }
     }
     /* each reached cell points at its cheapest neighbour (fixed order breaks ties) */
     for (int y = 0; y < g->h; y++) for (int x = 0; x < g->w; x++) {
-        int i = y * g->w + x;
-        if (dist[i] == FLOW_UNREACHED || dist[i] == 0) continue;
-        uint32_t best = dist[i]; int bk = FLOW_DIR_NONE;
-        for (int n = 0; n < 8; n++) {
-            int nx = x + FLOW_DX[n], ny = y + FLOW_DY[n];
-            if (!flow_cost(g, nx, ny) || !flow_diag_ok(g, x, y, n)) continue;
-            uint32_t d = dist[ny * g->w + nx];
-            if (d < best) { best = d; bk = n; }
-        }
+        int i = y * g->w + x, p = (y + 1) * w2 + x + 1;
+        uint32_t best = out[i] = dist[p]; int bk = FLOW_DIR_NONE;
+        if (best == 0) { dir[i] = FLOW_DIR_GOAL; continue; }
+        if (best == FLOW_UNREACHED) continue;
+        for (int n = 0; n < 4; n++) { uint32_t d = dist[p + step[n]]; if (d < best) { best = d; bk = n; } }   /* (blocked cells are never reached) */
+        for (int n = 4; n < 8; n++) { uint32_t d = dist[p + step[n]]; if (d < best && cost[p + step[n & 1]] && cost[p + step[n < 6 ? 2 : 3]]) { best = d; bk = n; } }
         dir[i] = (uint8_t)bk;
     }
-    sl->stale = false;
 }
+static void flow_unstale(flow_grid *g, flow_slot *sl) { if (sl->stale) { sl->stale = false; g->nstale--; } }
 static flow_grid *flow_ready(arc_flow f, int field) {
     flow_grid *g = flow_get(f);
     if (!g || field < 0 || field >= g->nf || !g->slot[field].used) return NULL;
     flow_slot *sl = &g->slot[field];
-    if (sl->dirty) { flow_build(g, field); sl->dirty = false; g->builds++; sl->gen = g->builds; }
-    else if (sl->stale) flow_build(g, field);
+    if (arc__in_job()) {   /* 0.12.0: several threads at once. They only read, but for the first of them to meet a field that a load has to work out again */
+        if (sl->dirty) { if (!sl->turn) arc__job_bad("an arc_flow field was used that the costs have changed under (ask arc_flow_field for it again first)"); return NULL; }
+        if (arc__atomic_get(&g->nstale)) { arc__jobs_lock(); if (sl->stale) { flow_costs_ready(g); flow_build(g, &g->work[0], field); sl->stale = false; arc__atomic_add(&g->nstale, -1); } arc__jobs_unlock(); }
+        return g;
+    }
+    if (sl->dirty && g->budget) { if (!sl->turn) { sl->turn = ++g->clock; g->nwait++; } return NULL; }
+    if (!sl->dirty && !sl->stale) return g;
+    flow_costs_ready(g);
+    if (sl->dirty) { flow_build(g, &g->work[0], field); flow_unstale(g, sl); sl->dirty = false; g->all_dirty = false; g->builds++; sl->gen = g->builds; }
+    else { flow_build(g, &g->work[0], field); flow_unstale(g, sl); }
     return g;
+}
+/* 0.12.0 under a budget: at the end of a tick the fields that have waited longest, side by side. What a field comes out as depends on nothing but the costs and its goal, and they are counted
+   afterwards in their order, so neither the number of threads nor who was first shows */
+typedef struct { uint32_t turn; int k; } flow_turn;
+typedef struct { flow_grid *g; const flow_turn *list; int n, lanes; } flow_batch;
+static int flow_turn_cmp(const void *a, const void *b) { uint32_t x = ((const flow_turn *)a)->turn, y = ((const flow_turn *)b)->turn; return x < y ? -1 : x > y; }
+static void flow_lane(int from, int to, void *user) { flow_batch *b = (flow_batch *)user; for (int l = from; l < to; l++) for (int i = l; i < b->n; i += b->lanes) flow_build(b->g, &b->g->work[l], b->list[i].k); }
+void arc__flow_tick(void) {
+    for (int i = 0; i < FLOW_MAX; i++) {
+        flow_grid *g = &g_flow[i]; if (!g->used || !g->nwait) continue;
+        flow_turn *list = (flow_turn *)malloc(sizeof(flow_turn) * (size_t)g->nwait); if (!list) return;
+        int n = 0; for (int k = 0; k < g->nused && n < g->nwait; k++) if (g->slot[k].turn) list[n++] = (flow_turn){ g->slot[k].turn, k };
+        qsort(list, (size_t)n, sizeof *list, flow_turn_cmp);
+        flow_batch b = { g, list, n < g->budget ? n : g->budget, 1 };
+        int lanes = arc_jobs_count() < b.n ? arc_jobs_count() : b.n; while (b.lanes < lanes && flow_work_ready(g, &g->work[b.lanes])) b.lanes++;
+        flow_costs_ready(g);
+        arc_jobs_run(flow_lane, b.lanes, 1, &b);
+        for (int q = 0; q < b.n; q++) { flow_slot *sl = &g->slot[list[q].k]; flow_unstale(g, sl); sl->dirty = false; sl->turn = 0; sl->gen = ++g->builds; g->nwait--; g->all_dirty = false; }
+        free(list);
+    }
+}
+void arc_flow_set_budget(arc_flow f, int fields_per_tick) {
+    flow_grid *g = flow_get(f); if (!g) return;
+    g->budget = fields_per_tick > 0 ? fields_per_tick : 0;
+    if (!g->budget) { for (int k = 0; k < g->nused; k++) g->slot[k].turn = 0; g->nwait = 0; }   /* (those waiting: when next used, as ever) */
+}
+bool arc_flow_is_ready(arc_flow f, int field) {
+    flow_grid *g = flow_get(f);
+    return g && field >= 0 && field < g->nused && !(g->budget && g->slot[field].dirty);
 }
 int arc_flow_field(arc_flow f, arc_v3 goal, float goal_radius) {
     flow_grid *g = flow_get(f); if (!g) return -1;
-    if (!(goal_radius >= 0)) goal_radius = 0;
+    if (ARC__JOB_BAD("arc_flow_field was called (ask for the fields before, sample them inside)")) return -1;
+    if (!(goal_radius > 0)) goal_radius = 0;
     int gx = flow_cx(g, goal.x), gy = flow_cz(g, goal.z);
     if (gx < 0) gx = 0;
     if (gx >= g->w) gx = g->w - 1;
@@ -289,14 +343,15 @@ int arc_flow_field(arc_flow f, arc_v3 goal, float goal_radius) {
     if (gy >= g->h) gy = g->h - 1;
     g->clock++;
     int k = -1;
-    for (int i = 0; i < g->nf; i++) if (g->slot[i].used && g->slot[i].gx == gx && g->slot[i].gy == gy && g->slot[i].radius == goal_radius) { k = i; break; }
+    for (int i = g->hhead[flow_hash(gx, gy, goal_radius) & (uint32_t)g->hmask]; i >= 0; i = g->hnext[i]) if (g->slot[i].gx == gx && g->slot[i].gy == gy && g->slot[i].radius == goal_radius) { k = i; break; }
     if (k < 0) {
-        for (int i = 0; i < g->nf; i++) if (!g->slot[i].used) { k = i; break; }
-        if (k < 0) {   /* least recently used */
+        if (g->nused < g->nf) k = g->nused++;
+        else {   /* least recently used */
             k = 0; for (int i = 1; i < g->nf; i++) if (g->slot[i].lru < g->slot[k].lru) k = i;
-            g->evictions++;
+            g->evictions++; flow_unlink(g, k); flow_unstale(g, &g->slot[k]); if (g->slot[k].turn) g->nwait--;
         }
-        g->slot[k] = (flow_slot){ gx, gy, goal_radius, 0, 0, true, true, false };
+        g->slot[k] = (flow_slot){ gx, gy, goal_radius, 0, 0, 0, true, true, false };
+        flow_link(g, k);
     }
     g->slot[k].lru = g->clock;
     flow_ready(f, k);
@@ -312,7 +367,7 @@ static arc_v2 flow_cell_vec(const uint8_t d) {
 }
 arc_v2 arc_flow_dir(arc_flow f, int field, arc_v3 pos) {
     flow_grid *g = flow_ready(f, field); if (!g) return (arc_v2){ 0, 0 };
-    g->slot[field].lru = g->clock;
+    if (!arc__in_job()) g->slot[field].lru = g->clock;
     int cells = g->w * g->h;
     const uint8_t *dir = g->dir + (size_t)field * (size_t)cells;
     int cx = flow_cx(g, pos.x), cz = flow_cz(g, pos.z);
@@ -399,8 +454,8 @@ void arc_flow_draw(arc_flow f, int field, uint32_t rgb) {
 arc_flow_stats arc_flow_get_stats(arc_flow f) {
     arc_flow_stats st; memset(&st, 0, sizeof st);
     flow_grid *g = flow_get(f); if (!g) return st;
-    st.builds = g->builds; st.evictions = g->evictions; st.max_fields = g->nf;
-    for (int k = 0; k < g->nf; k++) if (g->slot[k].used) { st.fields++; if (g->slot[k].dirty) st.dirty++; }
+    st.builds = g->builds; st.evictions = g->evictions; st.max_fields = g->nf; st.fields = g->nused; st.waiting = g->nwait;
+    for (int k = 0; k < g->nused; k++) if (g->slot[k].dirty) st.dirty++;
     for (int i = 0; i < g->w * g->h; i++) if (!flow_cost(g, i % g->w, i / g->w)) st.blocked_cells++;
     return st;
 }
@@ -410,7 +465,7 @@ size_t arc_flow_save(arc_flow f, void *buf, size_t cap) {
     size_t cells = (size_t)g->w * (size_t)g->h, need = 16 + cells * 2 + (size_t)g->nf * sizeof(flow_slot) + 12;
     if (!buf || cap < need) return need;
     uint8_t *p = (uint8_t *)buf;
-    int32_t hdr[4] = { 0x574F4C46, g->w, g->h, g->nf };
+    int32_t hdr[4] = { 0x324F4C46, g->w, g->h, g->nf };
     memcpy(p, hdr, 16); p += 16;
     memcpy(p, g->base, cells); p += cells;
     memcpy(p, g->blk, cells); p += cells;
@@ -424,13 +479,26 @@ bool arc_flow_load(arc_flow f, const void *buf, size_t size) {
     size_t cells = (size_t)g->w * (size_t)g->h, need = 16 + cells * 2 + (size_t)g->nf * sizeof(flow_slot) + 12;
     const uint8_t *p = (const uint8_t *)buf;
     int32_t hdr[4];
-    if (size < need) return false;
+    if (size < 16) return false;
     memcpy(hdr, p, 16);
-    if (hdr[0] != 0x574F4C46 || hdr[1] != g->w || hdr[2] != g->h || hdr[3] != g->nf) return false;
+    bool old = hdr[0] == 0x574F4C46; if (old) need -= (size_t)g->nf * (sizeof(flow_slot) - sizeof(flow_slot_old));   /* (saved before 0.12.0) */
+    if (size < need) return false;
+    if ((hdr[0] != 0x324F4C46 && !old) || hdr[1] != g->w || hdr[2] != g->h || hdr[3] != g->nf) return false;
     p += 16;
     memcpy(g->base, p, cells); p += cells;
     memcpy(g->blk, p, cells); p += cells;
-    for (int k = 0; k < g->nf; k++) { memcpy(&g->slot[k], p, sizeof(flow_slot)); p += sizeof(flow_slot); g->slot[k].stale = g->slot[k].used && !g->slot[k].dirty; }
+    for (int j = 0; j <= g->hmask; j++) g->hhead[j] = -1;
+    g->nused = g->nwait = 0; g->nstale = 0; g->all_dirty = true; g->cost_old = true;
+    for (int k = 0; k < g->nf; k++) {
+        flow_slot *sl = &g->slot[k];
+        if (old) { flow_slot_old o; memcpy(&o, p, sizeof o); p += sizeof o; *sl = (flow_slot){ o.gx, o.gy, o.radius, o.lru, o.gen, 0, o.used, o.dirty, false }; }
+        else { memcpy(sl, p, sizeof *sl); p += sizeof *sl; }
+        if (!sl->used) continue;
+        sl->stale = !sl->dirty; g->nstale += sl->stale; g->nwait += sl->turn != 0; if (!sl->dirty) g->all_dirty = false;
+        g->nused = k + 1;
+    }
+    for (int k = g->nused - 1; k >= 0; k--) flow_link(g, k);
+    if (!g->budget && g->nwait) arc_flow_set_budget(f, 0);
     uint32_t tail[3]; memcpy(tail, p, 12);
     g->clock = tail[0]; g->builds = tail[1]; g->evictions = tail[2];
     return true;
@@ -521,6 +589,12 @@ void arc_crowd_update(arc_crowd_unit *u, int n, arc_flow f, arc_spatial *s, cons
                     continue;
                 }
             }
+            if (dist < 0 && a->field < g->nused && !arc_flow_is_ready(f, a->field)) {   /* 0.12.0: its map waits under a budget: straight toward the goal meanwhile */
+                const flow_slot *sl = &g->slot[a->field];
+                float hx = g->origin.x + ((float)sl->gx + 0.5f) * g->cell - a->pos.x, hz = g->origin.z + ((float)sl->gy + 0.5f) * g->cell - a->pos.z, hd = arc_sqrtf(hx * hx + hz * hz);
+                if (hd > sl->radius + g->cell) want[i] = (arc_v2){ hx / hd * a->speed, hz / hd * a->speed };
+                continue;
+            }
             if (dist < 0) continue;   /* unreachable: hold (stuck after stuck_time) */
             dir = arc_flow_dir(f, a->field, a->pos);
             /* avoid slower units ahead: steer to the side with more room */
@@ -594,7 +668,8 @@ void arc_crowd_update(arc_crowd_unit *u, int n, arc_flow f, arc_spatial *s, cons
             uint32_t gen = a->field < g->nf ? g->slot[a->field].gen : 0;
             if (gen != a->gen) { a->gen = gen; a->best = 1e30f; a->still = 0; }   /* (the field was rebuilt: distances changed) */
             float dist = a->slotted ? arc_sqrtf((a->slot.x - a->pos.x) * (a->slot.x - a->pos.x) + (a->slot.z - a->pos.z) * (a->slot.z - a->pos.z)) : arc_flow_distance(f, a->field, a->pos);
-            if (dist >= 0 && dist < a->best - 0.25f) { a->best = dist; a->still = 0; a->stuck = false; }
+            if (dist < 0 && a->field < g->nused && !arc_flow_is_ready(f, a->field)) {}   /* (waiting for its map is not being stuck) */
+            else if (dist >= 0 && dist < a->best - 0.25f) { a->best = dist; a->still = 0; a->stuck = false; }
             else { a->still += dt; if (a->still > d.stuck_time) a->stuck = true; }
         } else {
             a->stuck = false;

@@ -59,6 +59,7 @@ enum { ARC__NO_AGENT = 0 };
 #include "arc_fx.c"
 #include "arc_bill.c"
 #include "arc_collide.c"
+#include "arc_jobs.c"      /* 0.12.0 */
 #include "arc_spatial.c"   /* 0.10.34 */
 #include "arc_nav.c"
 #include "arc_phys.c"
@@ -130,6 +131,11 @@ static void sp_put_bit(op_ec *e, int val, unsigned logp) { (void)e; (void)val; (
 #endif
 
 #if defined(ARC_HEADLESS_ONLY)
+#if defined(__linux__)
+#include <unistd.h>
+#include <pthread.h>
+#include "plat_threads.h"
+#endif
 int main(int argc, char **argv) { return arc__run(argc, argv, &arc__platform_headless); }
 #elif defined(__EMSCRIPTEN__)
 #define ARC_GL 1
@@ -152,3 +158,13 @@ int main(int argc, char **argv) { return arc__run(argc, argv, &arc__platform_hea
 #else
 #error "ARC: unsupported platform (build with -DARC_HEADLESS_ONLY for a headless-only binary)"
 #endif
+/* 0.12.0 threads for jobs: headless runs have them too (the loader and the light grids there stay on the main thread) */
+const arc__threads *arc__job_threads(void) {
+#if defined(__linux__)
+    return &x_threads;
+#elif defined(_WIN32) && !defined(ARC_HEADLESS_ONLY)
+    return &w_threads;
+#else
+    return NULL;
+#endif
+}

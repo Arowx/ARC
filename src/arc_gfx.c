@@ -2383,6 +2383,7 @@ static uint32_t g_drawn_mesh;    /* 0.10.61 the mesh draw_mesh_full drew last (i
 static bool g_draw_part;         /* 0.10.61 drawing a part: the LOD level is picked already */
 static raw_instance *draw_mesh_full(arc_mesh m, arc_m4 model, uint32_t tint, float multiply, float mix, float emissive, float whiten,
                            int blend, float alpha, int bone_base) {
+    if (ARC__JOB_BAD("something was drawn")) return NULL;
     g_drawn_mesh = 0;
     if (!mesh_ok(m) || !arc__meshes[m.id].vcount) return NULL;   /* vcount 0: still loading (or failed): nothing */
     if (!R.in_frame) { arc__hint("draw-outside", "a mesh was drawn outside draw() (from tick() or init()): nothing shows, because each frame's draw list starts empty. Draw in draw(), or set arc_app.immediate to draw from tick()."); return NULL; }
@@ -2955,6 +2956,7 @@ static void thick_line(arc_v3 a, arc_v3 b, uint32_t c) {
     g_lines_thick++;
 }
 void arc_draw_line(arc_v3 a, arc_v3 b, uint32_t rgb) {
+    if (ARC__JOB_BAD("something was drawn")) return;
     if (R.line_push > 0) { a = line_push(a); b = line_push(b); }
     uint32_t c = arc__to_abgr(rgb);
     if (R.line_glow <= 0.0f) R.line_glow = 1.0f;
@@ -3050,6 +3052,7 @@ arc_v2 arc_offset2d(void) { return arc_v2_make(g_off_x, g_off_y); }
 /* reserve n vertices in the right batch; NULL when full. A new batch starts when the texture, blend or clip changes,
    except that plain triangles join any batch, and a batch of only plain ones takes the next texture (0.6.5) */
 static arc__vert2d *v2_alloc(uint32_t tex, int n) {
+    if (ARC__JOB_BAD("something was drawn")) return NULL;
     if (!R.in_frame) { arc__hint("draw2d-outside", "2D (text, rects, sprites) was drawn outside draw(): nothing shows. Draw in draw() or draw_top(), or set arc_app.immediate."); return NULL; }
     if (g_hud_hidden && R.target_depth == (R.vp_cur >= 0 ? 1 : 0) && !g_vp_compositing) return NULL;
     plain_fixup();

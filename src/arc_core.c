@@ -113,7 +113,7 @@ void arc__hint(const char *key, const char *fmt, ...) {
     char line[1024]; va_list ap; va_start(ap, fmt); vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
     printf("ARC hint %s\n", line); fflush(stdout);
 }
-static void rand_in_draw(void) { if (arc__phase == ARC__PHASE_DRAW) arc__hint("rand-draw", "arc_rand_* called in draw(): the game's random sequence now depends on the frame rate and replays/multiplayer drift. Use an arc_rng of your own for visual randomness, or move this to tick()."); }
+static void rand_in_draw(void) { if (ARC__JOB_BAD("arc_rand_* was called (the order of the numbers would change from run to run; give each thing an arc_rng of its own)")) return; if (arc__phase == ARC__PHASE_DRAW) arc__hint("rand-draw", "arc_rand_* called in draw(): the game's random sequence now depends on the frame rate and replays/multiplayer drift. Use an arc_rng of your own for visual randomness, or move this to tick()."); }
 static arc_rng g_rng; static uint64_t g_seed = 1;
 uint32_t arc_rand_u32(void) { rand_in_draw(); return arc_rng_u32(&g_rng); }
 int      arc_rand_range(int lo, int hi) { rand_in_draw(); return arc_rng_range(&g_rng, lo, hi); }
@@ -155,14 +155,20 @@ void *arc__xalloc(size_t size) {
     return p;
 }
 void arc_arena_init(arc_arena *a, void *mem, size_t cap) { a->base = (uint8_t *)mem; a->used = 0; a->cap = cap; a->peak = 0; }
+static arc_arena g_perm, g_frame;
 void *arc_arena_alloc(arc_arena *a, size_t size, size_t align) {
     if (!align) align = 16;
+    if (arc__jobs_live && (a == &g_perm || a == &g_frame) && arc__job_bad("arc_frame() or arc_perm() was used (an arena for each piece is fine)")) {   /* 0.12.0: one at a time, so nothing overlaps */
+        arc__jobs_lock(); size_t p0 = (a->used + (align - 1)) & ~(align - 1); void *q = NULL;
+        if (p0 + size <= a->cap) { a->used = p0 + size; if (a->used > a->peak) a->peak = a->used; q = a->base + p0; }
+        arc__jobs_unlock(); if (q) memset(q, 0, size);
+        return q;
+    }
     size_t at = (a->used + (align - 1)) & ~(align - 1);
     if (at + size > a->cap) return NULL;
     a->used = at + size; if (a->used > a->peak) a->peak = a->used;
     void *p = a->base + at; memset(p, 0, size); return p;
 }
-static arc_arena g_perm, g_frame;
 arc_arena *arc_perm(void) { return &g_perm; }
 arc_arena *arc_frame(void) { return &g_frame; }
 char *arc_fmt(const char *fmt, ...) {
@@ -1314,6 +1320,7 @@ float arc_var_get(const char *name) {
 /* ======================================================================== */
 
 int arc_prof_begin(const char *name) {
+    if (ARC__JOB_BAD("arc_prof_begin was called")) return -1;
     int i = 0;
     for (; i < g_prof_count; i++) if (g_prof[i].name == name || !strcmp(g_prof[i].name, name)) break;
     if (i == g_prof_count) { if (g_prof_count >= 64) return -1; g_prof[i].name = name; g_prof_count++; }
@@ -2692,6 +2699,7 @@ static void usage(void) {
          "  --console             the in-game console: the key left of 1 opens it, commands are typed there\n"
          "  --stdin               read agent commands from stdin (REPL; prints 'ARC ready' when waiting)\n"
          "  --seed N              seed for arc_rand_*\n"
+         "  --cores N             threads for arc_jobs_run (1 = none beside the main one; the results must be the same) (0.12.0)\n"
          "  --save-dir DIR        where arc_save writes (headless default: ./arc_saves)\n"
          "  --set name=value      preset a tunable var (repeatable)\n"
          "  --record FILE         record input for replay;  --replay FILE  play it back\n"
@@ -2894,6 +2902,7 @@ int arc__startup(int argc, char **argv, const arc__platform *plat) {
     arc__vsync_on = !(G.app.vsync_off || arc_arg_flag("no-vsync"));       /* 0.10.29 */
     if (G.headless && arc_arg_flag("audio-sim")) { g_audio_sim = true; arc__audio_test_mode = true; arc__audio_init(44100); }   /* 0.10.13 */
     if ((v = arc_arg_value("msaa"))) arc__msaa = atoi(v);
+    if (!app_owns("cores") && arc_arg_value("cores")) arc__jobs_cores(atoi(arc_arg_value("cores")));   /* 0.12.0 */
     if (arc_arg_flag("full-shaders")) arc__full_shaders = true;   /* 0.11.6 */
     arc__depth_mode = G.app.depth_mode >= ARC_DEPTH_STANDARD && G.app.depth_mode <= ARC_DEPTH_REVERSED_INFINITE ? G.app.depth_mode : ARC_DEPTH_STANDARD;
     if (arc_arg_flag("reversed-z")) arc__depth_mode = ARC_DEPTH_REVERSED;
@@ -2967,6 +2976,7 @@ static void sim_tick_body(bool imm) {
                     /* 0.7.2: an open editor pauses the game (and takes the input first) */
     arc__ui_fit_before_tick();    /* 0.10.1: `ui_fit` sizes */
     if (G.app.tick && !hold) { arc__phase = ARC__PHASE_TICK; g_pr.on = true; G.app.tick(); g_pr.on = false; arc__phase = 0; }
+    if (!hold) arc__flow_tick();   /* 0.12.0: route maps asked for under a budget */
     if (!g_resim && !g_sim_clock) { if (g_audio_sim) audio_sim_tick(1.0 / (double)(G.tick_hz > 0 ? G.tick_hz : 60)); arc__mic_tick(G.dt); }   /* 0.10.13; 0.10.86 --voice-mic */
     arc__viewport_close();   /* 0.10.2: one left open */
     if (!hold && !g_resim) arc__net_ask_ui();   /* 0.10.98 */
@@ -3144,6 +3154,7 @@ void arc__shutdown(void) {
     rumble_send(0, false, true);                    /* 0.10.55: no pad is left shaking */
     if (G.app.shutdown) G.app.shutdown();
     arc__load_shutdown();
+    arc__jobs_shutdown();   /* 0.12.0 */
 #if defined(ARC_HOT_HOST) && !defined(_WIN32)
     for (int i = 0; i < g_lib.gen; i++) remove(arc_fmt("%s.live%d", g_lib.path, i));
 #endif

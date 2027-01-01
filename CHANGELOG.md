@@ -2,6 +2,18 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.12.0 — 1 Jan 2027: the game's own rules on every core (Breach: Front Line, gains 3 and 4 of 4)
+
+- **Jobs**: `arc_jobs_run(fn, count, piece, user)` runs a loop of the game's own in pieces on all cores and returns when they are done; `arc_jobs_count()`; `--cores N` to test with other numbers. The pieces are the same on every
+  machine, also with one core and on the web, where they run in order. Drawing, sound, `arc_rand_*`, the engine's arenas and `arc_flow_field` inside a job print an `ARC error`, with one core too, so a test finds it.
+- **`arc_spatial` searches from several threads**: after `arc_spatial_build` the radius, rect and nearest searches only read. They also keep the lowest ids while searching instead of sorting everybody found, and `_nearest` goes
+  outwards and passes cells with nobody wanted. 40,000 units in two armies, each looking for a foe: 60 -> 33 ms on one core, 17 on two. The same answers: 72,000 random searches of each kind against looking at everybody
+  (`tests/spatial_check.c`), then again on 1, 3 and 8 threads. Inside the hash there is one more array (4 bytes a cell); in an arena with no room for it everything still works.
+- **`arc_flow`: up to 4,096 fields** a grid (256 before), found by their goal without walking a list. **`arc_flow_set_budget(flow, n)`**: at most n fields a tick, first asked first built, side by side on the cores;
+  `arc_flow_is_ready`, and `waiting` in the stats. Units of a crowd walk straight toward the goal meanwhile. Without a budget all is as before.
+- Building a field takes a third of the time: 280 x 280 cells 6.3 -> 2.2 ms. The fields, and a crowd of 400 over 1,200 ticks, are the same to the last bit.
+- Saves of `arc_flow_save` are 4 bytes a field larger; older ones still load.
+
 ## 0.11.9 — 1 Jan 2027: materials are sent once (Breach: Front Line, gain 2 of 4)
 
 - **A batch with the same material as the one before it sends nothing** (Direct3D 11, OpenGL, WebGL): no constants filled or mapped, no maps or samplers set. Same means the same settings, so the levels of detail of one model and a

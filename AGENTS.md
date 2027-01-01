@@ -403,6 +403,11 @@ may use them. Crowds of navmesh agents: `arc_nav_agents_separate_ex(agents, n, n
 
 ## Groups of units: flow fields and crowds (0.10.35)
 
+**Rules on every core (0.12.0).** With thousands of units whose thinking takes more than about a millisecond: `arc_jobs_run(fn, count, piece, user)` calls `fn(from, to, user)` in pieces on all
+cores and returns when all are done. Work out first, change afterwards: in the job read the units as they were at the start of the tick and write only `want[i]`, then apply the wants in an
+ordinary loop. Then results are the same on any number of cores: check with `--cores 1` against a run without it. Inside a job: `arc_spatial` searches after `arc_spatial_build(&s)`,
+`arc_flow_dir`, math, an `arc_rng` per unit or piece. Not: drawing, sound, `arc_rand_*`, `arc_frame()`, `arc_flow_field` (an `ARC error` says so).
+
 For RTS orders to dozens or hundreds of units, don't give each an `arc_nav_agent`. Make one `arc_flow` cost grid in
 init (`arc_flow_create(w, h, origin, cell, 0)`; buildings with `arc_flow_block_box`, ground with
 `arc_flow_set_costs` / `_terrain`). On an order: `int f = arc_flow_field(flow, goal, radius)` (radius about
@@ -413,6 +418,8 @@ cost changes by themselves; `arc_flow_get_stats(flow).builds` counts builds for 
 `arc_crowd_formation` gives slots: set `slot` and `slotted` after the order. Dump `arrived`, `stuck` and
 `arc_flow_blocked_at(pos)` counts. `samples/rts` shows it (`select all; order 110 110; build wall 40 0 44 100`,
 `bench`).
+0.12.0: up to 4,096 fields a grid, and `arc_flow_set_budget(flow, 4)` when many new goals can appear in one tick: then a field waits its turn (`arc_flow_is_ready`), `arc_flow_dir` gives 0,0
+meanwhile (walk straight on; `arc_crowd_update` does).
 0.10.39: aim at a building's centre (or anything blocked) with a small radius, `arc_flow_field(flow, centre, 0.5f)`:
 a goal inside a blocked area means "next to it", so units stop at whichever wall they reach. Don't compute a point
 outside the footprint yourself.

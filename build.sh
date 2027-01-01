@@ -42,7 +42,7 @@ CFLAGS="-std=c11 -Wall -Wextra -O2 -ffp-contract=off -Iinclude"   # no fused mul
 case "$target" in
   linux)    ${CC:-cc} $CFLAGS -D_GNU_SOURCE "$game" src/arc.c -o "build/$name" -lX11 -lGL -ldl -lpthread -lm ;;
   headless) engine=src/arc.c; [ -f "$ARC_HEADLESS_OBJ" ] && engine=$ARC_HEADLESS_OBJ   # (tools/run_tests.py has it compiled)
-            ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY "$game" "$engine" -o "build/${name}_headless" -lm ;;
+            ${CC:-cc} $CFLAGS -D_GNU_SOURCE -DARC_HEADLESS_ONLY "$game" "$engine" -o "build/${name}_headless" -lpthread -lm ;;
   win)      x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -O2 -ffp-contract=off -Iinclude "$game" src/arc.c -o "build/$name.exe" -static -ld3d11 -ldxguid -lwinmm -luuid ;;
   web|web-small|web-lean) mkdir -p build/web; WOPT="-O2"
             [ "$target" != web ] && WOPT="-Oz -flto -sENVIRONMENT=web --closure 1 --closure-args=--externs=web/externs.js"

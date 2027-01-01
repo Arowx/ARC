@@ -394,6 +394,7 @@ static bool make_room(int snd, int bus, int max, int steal, int prio) {
 }
 arc_voice arc_play_ex(arc_sound s, float volume, float pan, float pitch, bool loop) {
     arc_voice none = { 0 };
+    if (ARC__JOB_BAD("a sound was played")) return none;
     int bus = s.id && (int)s.id < g_sound_count ? g_sounds[s.id].bus : ARC_BUS_SFX;   /* the bus set on the handle the game holds */
     int orig = (int)s.id;
     if (s.id && (int)s.id < g_sound_count && g_sound_alias[s.id]) s.id = g_sound_alias[s.id];
