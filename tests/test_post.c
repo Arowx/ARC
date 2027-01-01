@@ -48,6 +48,7 @@ enum { L_PLAIN, L_SSAO, L_FXAA, L_LUT_ID, L_LUT_INV, L_CRT, L_PIX, L_SCAN, L_ABE
        L_SHREF, L_SHSAME, L_SHPAT,                  /* 0.10.52 custom shaders: ARC's own looks, the same made with shaders, known colours */
        L_HZEVEN, L_HZMIST, L_HZBEAM, L_HZLAMP,      /* 0.10.54 haze: even, on the ground, the sun past an edge, a lamp: worked-out brightness */
        L_SSREF, L_SSSAME, L_SSOVER, L_SSUNDER, L_SSWORLD, L_SSTARGET, L_SSVIEWS, L_SSVIEWS2, L_SS2D,   /* 0.10.58 full-screen shaders */
+       L_QFULL, L_QREF, L_QPLAIN,                    /* 0.11.3 L_VPREF's scene with quality 1; the same without post effects, with 0 and 1 */
        L_FDREF, L_FDHALF, L_CTREF, L_CTCUT,                           /* 0.10.81 (the last two) a tree and its cut-out. 0.10.80 a tree, and the same tree between two levels of detail that are both that tree */
        L_COUNT };
 static const arc_camera SCAM = { { 0, 3.0f, 6 }, { 0, 0, -12 }, { 0, 1, 0 }, 0.9f, 0, 0.1f, 100 };   /* the shadow looks */
@@ -548,11 +549,12 @@ static void v1054_check(void);
 static void v1058_draw(int look);
 static void v1058_check(void);
 static void v1080_draw(int look);
+static void v1103_draw(int look); static void v1103_check(void);
 static void v1080_check(void);
 static void finish(void) {
     bool all = true; for (int i = 0; i < L_COUNT; i++) if (!img[i]) all = false;
     CHECK(all);
-    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); v1047_check(); v1052_check(); v1054_check(); v1058_check(); v1080_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
+    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); v1047_check(); v1052_check(); v1054_check(); v1058_check(); v1080_check(); v1103_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
     printf("ARC test %s %d/%d post and shadow checks passed\n", fails ? "FAILED" : "OK", checks - fails, checks); exit(fails ? 1 : 0);
 }
 /* ---- 0.7.2 the tile editor: a 4 x 2 grid in the 2D view at 20 px a cell. ARC draws it over the frame (after draw()):
@@ -1288,6 +1290,7 @@ static void draw(float alpha) {
     if (look == L_EDIT) { v072p_draw(); return; }
     if (look == L_LOBBY) { v080p_draw(); return; }
     if (look >= L_FDREF) { v1080_draw(look); return; }
+    if (look >= L_QFULL) { v1103_draw(look); return; }
     if (look >= L_SSREF) { v1058_draw(look); return; }
     if (look >= L_HZEVEN) { v1054_draw(look); return; }
     if (look >= L_SHREF) { v1052_draw(look); return; }
@@ -2546,4 +2549,19 @@ static void v1080_check(void) {
     for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { const uint8_t *p = px(L_CTREF, x, y), *q = px(L_CTCUT, x, y); bool a = p[1] > p[2] + 8, b = q[1] > q[2] + 8; int s = x >= W / 2; np += a; nq += b; if (a) { lp[s] += p[1]; cp[s]++; } if (b) { lq[s] += q[1]; cq[s]++; } far_ += a != b; }
     printf("ARC note a tree and its cut-out: %d and %d leaf pixels, %d not shared; left %.0f and %.0f, right %.0f and %.0f\n", np, nq, far_, lp[0] / cp[0], lq[0] / cq[0], lp[1] / cp[1], lq[1] / cq[1]);
     CHECK(np > 1500 && abs(np - nq) * 8 < np && far_ * 4 < np); for (int s = 0; s < 2; s++) CHECK(fabs(lp[s] / cp[s] - lq[s] / cq[s]) < lp[s] / cp[s] * 0.12);
+}
+/* ---- 0.11.3 drawing quality: the scene in fewer pixels is the same picture, a little softer; what is 2D stays exact ---- */
+static void v1103_draw(int look) {
+    char path[64]; look_path(path, sizeof path, look); arc_set_quality(look == L_QREF ? 0 : 1); CHECK(arc_quality() == (look == L_QREF ? 0 : 1) && !arc_quality_is_auto());
+    v102_scene(&V102_A, false, 0); if (look != L_QFULL) arc_set_post(NULL);
+    arc_screenshot_after_frame(path);
+}
+static void v1103_check(void) {
+    static const int pair[2][2] = { { L_VPREF, L_QFULL }, { L_QREF, L_QPLAIN } };
+    for (int k = 0; k < 2; k++) {
+        double sum = 0; int far_ = 0, map = 0;
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { int d = diff(pair[k][0], pair[k][1], x, y); sum += d; far_ += d > 60; if (x >= W - 46 && x < W - 6 && y >= 6 && y < 36) map += d > 0; }
+        printf("ARC note quality 1, %s: %.2f of 255 away on average, %d pixels far off, %d of the 2D map's\n", k ? "no post effects" : "post effects", sum / (W * H), far_, map);
+        CHECK(sum / (W * H) < 6 && far_ < W * H / 40 && map == 0);
+    }
 }

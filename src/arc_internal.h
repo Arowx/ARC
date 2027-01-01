@@ -579,6 +579,7 @@ typedef struct {
     const arc__glow *glows; int glow_count;  /* 0.10.15 glow schemes (arc__mesh_batch.glow) */
     const arc__sdraw *sdraws;                /* 0.10.68 (see arc__pass.sh_cull) */
     bool targets_only;                       /* run passes into render targets, leave the screen alone */
+    int scene_w, scene_h; bool scene_scaled, scene_plain;   /* 0.11.3 (arc_quality.c): the size the screen's 3D is drawn at; fewer pixels than width x height (one sample each); the game asked for no post effects, so 8 bits a channel do */
     bool screen_only;                        /* the reverse: targets already hold this frame's drawing */
 } arc__frame_data;
 
@@ -1104,7 +1105,7 @@ bool arc__sh_surface(arc__shader_rec *S, arc__sh_point *q, float uv_ratio);
 bool arc__sh_compile(arc__shader_rec *S, const char *src, char *err, size_t errn);
 bool arc__shader_reload(uint32_t id, const char *path);
 void arc__sh_frame_json(arc_json *j);
-void arc__haze_json(arc_json *j);
+void arc__haze_json(arc_json *j); void arc__quality_json(arc_json *j); void arc__quality_force(const char *v); void arc__quality_frame(double seconds, double now);   /* 0.11.3 */
 void arc__sh_command(int argc, const char **argv);
 enum { ARC__HOT_TEXTURE = 1, ARC__HOT_MESH, ARC__HOT_ANIM, ARC__HOT_SOUND, ARC__HOT_LEVEL, ARC__HOT_SHADER, ARC__HOT_SCENE };
 void arc__hot_watch(int kind, uint32_t id, const char *path);

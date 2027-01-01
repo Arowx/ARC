@@ -27,7 +27,7 @@ static void taa_mark(const arc__pass *p, const raw_instance *r, uint16_t *mark) 
         float w = a->w + (e->w - a->w) * q, x = (a->x + (e->x - a->x) * q) / w, y = (a->y + (e->y - a->y) * q) / w; x0 = fminf(x0, x); x1 = fmaxf(x1, x); y0 = fminf(y0, y); y1 = fmaxf(y1, y);
     }
     if (x0 > x1) return;
-    float px = 6.0f / (float)p->width, py = 6.0f / (float)p->height; x0 -= px; x1 += px; y0 -= py; y1 += py; if (x1 < -1 || x0 > 1 || y1 < -1 || y0 > 1) return;   /* (three pixels round it) */
+    float px = 6.0f / (float)(p->target ? p->width : Q.w), py = 6.0f / (float)(p->target ? p->height : Q.h); x0 -= px; x1 += px; y0 -= py; y1 += py; if (x1 < -1 || x0 > 1 || y1 < -1 || y0 > 1) return;   /* (three pixels round it) */
     int a = arc_clampi((int)((fmaxf(x0, -1) + 1) * 32), 0, 63), b = arc_clampi((int)((fminf(x1, 1) + 1) * 32), 0, 63), t = arc_clampi((int)((1 - fminf(y1, 1)) * 18), 0, 35), u = arc_clampi((int)((1 - fmaxf(y0, -1)) * 18), 0, 35);
     for (int y = t; y <= u; y++) for (int x = a; x <= b; x++) mark[y * 4 + (x >> 4)] = (uint16_t)(mark[y * 4 + (x >> 4)] | 1u << (x & 15));
 }
@@ -69,6 +69,8 @@ bool arc__inverse_d(const float *a, double *o) {   /* in doubles: a camera that 
     return true;
 }
 /* before the passes' ivp are worked out; mode as gfx_end_mode's */
+#define TAA_W(p) ((p)->target ? (p)->width : Q.w)   /* 0.11.3: the pixels it is drawn with, not the window's */
+#define TAA_H(p) ((p)->target ? (p)->height : Q.h)
 static void taa_passes(int mode) {
     for (int pi = 0; pi < R.pass_count; pi++) {
         arc__pass *p = &R.passes[pi]; p->taa[3] = p->taa_bias = 0; if (p->post[ARC__POST_ON] <= 0 || p->post[ARC__POST_TAA] <= 0) continue;
@@ -79,7 +81,7 @@ static void taa_passes(int mode) {
         taa_view *V = NULL, *old = &g_taa[0];
         for (int i = 0; i < (int)(sizeof g_taa / sizeof g_taa[0]); i++) { if (g_taa[i].used && g_taa[i].target == p->target) V = &g_taa[i]; if (g_taa[i].used < old->used) old = &g_taa[i]; }
         if (!V) { V = old; free(V->was.h); free(V->was.at); free(V->was.it); memset(V, 0, sizeof *V); V->target = p->target; }
-        if (V->w != p->width || V->h != p->height || V->used + 8 < arc__gfx_frame) V->n = 0;
+        if (V->w != TAA_W(p) || V->h != TAA_H(p) || V->used + 8 < arc__gfx_frame) V->n = 0;
         {   /* 0.10.85 a cut (a teleport, another camera): turned by more than 40 degrees in one frame, or moved far more than the frame before: starts afresh, or the old view lingers in the new one */
             const float *m = src->view_proj_std.m; arc_v3 ahead = arc_v3_norm(arc_v3_make(m[3], m[7], m[11])); float step = arc_v3_dist(src->eye, V->eye);
             if (V->n && (arc_v3_dot(ahead, V->ahead) < 0.766f || step > 4 + V->step * 6)) V->n = 0;
@@ -88,7 +90,7 @@ static void taa_passes(int mode) {
         int n = V->n; float jx = n ? taa_halton((n - 1) % 8 + 1, 2) - 0.5f : 0, jy = n ? taa_halton((n - 1) % 8 + 1, 3) - 0.5f : 0;   /* pixels, y up */
         for (int k = pi; k < R.pass_count; k++) {
             arc__pass *q = &R.passes[k]; if (q->target != p->target) continue;
-            float *m = q->view_proj.m, sx = 2 * jx / (float)p->width, sy = 2 * jy / (float)p->height; for (int c = 0; c < 4; c++) { m[c * 4] += sx * m[c * 4 + 3]; m[c * 4 + 1] += sy * m[c * 4 + 3]; }
+            float *m = q->view_proj.m, sx = 2 * jx / (float)TAA_W(p), sy = 2 * jy / (float)TAA_H(p); for (int c = 0; c < 4; c++) { m[c * 4] += sx * m[c * 4 + 3]; m[c * 4 + 1] += sy * m[c * 4 + 3]; }
             q->taa[0] = jx; q->taa[1] = jy; q->taa[2] = n ? fmaxf(0.1f, 1.0f / (float)(n + 1)) : 1.0f; q->taa[3] = (float)(n + 1); q->taa_bias = n ? ARC__TAA_BIAS : 0;
         }
         taa_moving(V, pi, p->target, src->taa_k);
@@ -96,6 +98,6 @@ static void taa_passes(int mode) {
             if (src->zrev) for (int r = 0; r < 4; r++) { iv[12 + r] += 0.5 * iv[8 + r]; iv[8 + r] *= 0.5; }   /* (as ivp: takes depth * 2 - 1) */
             for (int c = 0; c < 4; c++) for (int r = 0; r < 4; r++) { double s = 0; for (int k = 0; k < 4; k++) s += (double)V->vp[k * 4 + r] * iv[c * 4 + k]; src->taa_m[c * 4 + r] = (float)s; }
         } else for (int k = pi; k < R.pass_count; k++) if (R.passes[k].target == p->target) R.passes[k].taa[2] = 1;
-        memcpy(V->vp, src->view_proj_std.m, sizeof V->vp); V->w = p->width; V->h = p->height; V->used = arc__gfx_frame; if (V->n < 1 << 20) V->n++;
+        memcpy(V->vp, src->view_proj_std.m, sizeof V->vp); V->w = TAA_W(p); V->h = TAA_H(p); V->used = arc__gfx_frame; if (V->n < 1 << 20) V->n++;
     }
 }

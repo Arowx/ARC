@@ -1240,13 +1240,15 @@ static void fps_render(void) {
     char rbl[96]; int rbn = arc__rb_fps_line(rbl, sizeof rbl);   /* 0.8.1: a rollback match adds a line */
     arc_blend b = arc_get_blend(); arc_set_blend(ARC_BLEND_ALPHA);
     bool gt = st.gpu_ms > 0;   /* 0.10.69 */
-    arc_draw_rect(x, y, w, lh * (float)(6 + rbn + (gt ? 1 : 0)) + gh + 10 * k, arc_rgba(0x000000, 0.65f));
+    bool ql = arc_quality() > 0 || arc_quality_is_auto();   /* 0.11.3 */
+    arc_draw_rect(x, y, w, lh * (float)(6 + rbn + (gt ? 1 : 0) + (ql ? 1 : 0)) + gh + 10 * k, arc_rgba(0x000000, 0.65f));
     float ty = y + 4 * k, tx = x + 4 * k;
     arc_draw_textf(tx, ty, ts, fps_col((float)ms), "%.0f FPS  %.2f ms", ms > 0 ? 1000.0 / ms : 0.0, ms); ty += lh;
     arc_draw_textf(tx, ty, ts, fps_col(ft.p99), "1%% low %.0f  max %.1f ms", ft.low1_fps, ft.max); ty += lh;
     arc_draw_textf(tx, ty, ts, 0xE0E0E0, "p50 %.1f p95 %.1f p99 %.1f", ft.p50, ft.p95, ft.p99); ty += lh;
     arc_draw_textf(tx, ty, ts, 0xE0E0E0, "cpu %.2f  tick %.2f ms", st.cpu_ms, st.tick_ms); ty += lh;
     if (gt) { arc_draw_textf(tx, ty, ts, 0xE0E0E0, "gpu %.2f ms", st.gpu_ms); ty += lh; }
+    if (ql) { arc_draw_textf(tx, ty, ts, 0xE0E0E0, "quality %d%s", arc_quality(), arc_quality_is_auto() ? " (auto)" : ""); ty += lh; }
     arc_draw_textf(tx, ty, ts, 0xE0E0E0, "%d draws  %d inst", st.draw_calls, st.instances); ty += lh;
     arc_draw_textf(tx, ty, ts, 0xA0A0A0, "%d tris  %s", st.triangles, st.backend ? st.backend : "?"); ty += lh;
     if (rbn) { arc_draw_text(tx, ty, ts, 0x80D0FF, rbl); ty += lh; }
@@ -1738,6 +1740,7 @@ static void print_help(const char *word) {   /* 0.10.57: word: only the lines wi
          "ARC help   vars | set NAME V | get NAME   tunable variables\n"
          "ARC help   stats                   timings and draw counts, the frame budget\n"
          "ARC help   cells [on|off|draw]     visible cells (arc_cell_add) / culling on or off / wireframe overlay\n"
+         "ARC help   quality [N|auto]        drawing quality: 0 everything .. 4 half the pixels; what it is now\n"
          "ARC help   lod [bias X|force N]    level-of-detail counts / quality bias / always level N (-1 = auto)\n"
          "ARC help   ui | ui_click LABEL      list the UI widgets of the last tick / click one (then step 2)\n"
          "ARC help   ui_fit WxH [WxH ...]    one tick at each window size: widgets outside the window / safe area or overlapping\n"
@@ -2566,6 +2569,11 @@ static bool run_command(const char *line) {
         printf("ARC ok post nan %s (non-finite scene pixels %s; frame.post.nan_pixels counts them)\n", arc__post_nan ? "on" : "off", arc__post_nan ? "show magenta" : "show black"); fflush(stdout);
         return false;
     }
+    if (!strcmp(c, "quality")) {                     /* 0.11.3 */
+        if (argc >= 2) arc__quality_force(argv[1]);
+        printf("ARC ok quality %d%s\n", arc_quality(), arc_quality_is_auto() ? " auto" : ""); fflush(stdout);
+        return false;
+    }
     if (!strcmp(c, "linear")) {                      /* 0.10.44: linear on|off (arc_set_linear_light) */
         if (argc >= 2) arc_set_linear_light(!strcmp(argv[1], "on"));
         printf("ARC ok linear light %s\n", arc_linear_light() ? "on" : "off"); fflush(stdout);
@@ -2684,6 +2692,7 @@ static void usage(void) {
          "  --record FILE         record input for replay;  --replay FILE  play it back\n"
          "  --size WxH            window/render size;  --tick-hz N  simulation rate\n"
          "  --pretend-keyboard N  a phone's keyboard covers N pixels while a text field is edited\n"
+         "  --quality N|auto      drawing quality 0 (everything) .. 4, or by the frame rate; the game's own choice is ignored (0.11.3)\n"
          "  --safe-area L,T,R,B   pretend the screen has notches (pixels): arc_safe_area, anchored UI, ui_fit\n"
          "  --render-all          headless: render every frame (for benchmarking the renderer)\n"
          "  --draw-last N         headless: draw only the last N ticks before the end (--frames) or a --shot-at shot\n"
@@ -2898,6 +2907,7 @@ int arc__startup(int argc, char **argv, const arc__platform *plat) {
     g_dev_flag = arc_arg_flag("dev");
     arc__con_start(G.app.console || arc_arg_flag("console"));   /* 0.10.57 */
     if (arc_arg_flag("fps")) g_fps_on = true;
+    { const char *ql = arc_arg_value("quality"); if (ql) arc__quality_force(ql); }   /* 0.11.3 */
     if (arc_arg_flag("fullscreen") && !G.headless) arc__fs_want = true;          /* 0.10.49 */
     if (arc_arg_flag("no-hud")) arc_set_hud_hidden(true);
     if (arc_arg_flag("timeline")) arc_timeline_show(true);                       /* 0.7.2 */
@@ -2968,7 +2978,7 @@ static void sim_tick_body(bool imm) {
     BG.audio += (arc__plat_time() - ta) * 1000.0;
 }
 bool arc__frame(void) {
-    double now = G.plat->time(), real_dt = now - G.last_time; G.last_time = now;
+    double now = G.plat->time(), real_dt = now - G.last_time, whole_dt = real_dt; G.last_time = now;
     if (!ARC__NO_AGENT && g_hot_on && g_hot_count && now >= g_hot_next) { g_hot_next = now + 0.5; hot_check(false); }
 #if defined(ARC_HOT_HOST)
     hot_code_check(now);
@@ -3114,6 +3124,7 @@ bool arc__frame(void) {
     if (ticks_to_run > 0 || want_render) prof_roll();   /* prof_ms = the last frame that did work */
     double end = G.plat->time();
     arc__stats_frame_ms((float)(real_dt * 1000.0), (float)((end - cpu0) * 1000.0));
+    if (want_render && !G.headless && !tl_hold) arc__quality_frame(whole_dt, end);   /* 0.11.3 */
     if (want_render) { fps_sample((float)(real_dt * 1000.0)); budget_frame((float)(real_dt * 1000.0)); }
     return !G.quit;
 }

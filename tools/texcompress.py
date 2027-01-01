@@ -620,6 +620,7 @@ def recompress_mesh(d, src, a, astc):
     def conv(b, kind):
         if not b: return b
         img = decode_image(b)
+        if img is None and astc and struct.unpack('<I', b[8:12])[0] != 8: img = read_arct(b)['levels'][0]   # 0.11.3: BC blocks are no use to a phone
         if img is None: return b                         # already compressed
         img = shrink(img, a.max_size)
         h, w = img.shape[:2]

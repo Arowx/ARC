@@ -102,6 +102,7 @@ Pass commands with `--cmd "a; b"`, `--script file.txt`, or interactively with `-
 | `net input HEX` / `net input off` / `net input P HEX` | this machine's input as bytes, overriding the game's `net_input` (P: another player, in a synctest) |
 | `net stop_at T` / `net stats` / `net synctest N [PLAYERS]` | hold the match at match tick T (inputs still flow) / one `ARC net rollback ...` line / offline check: roll back N ticks every tick and compare the state |
 | `net wait tick N\|confirmed N\|waiting\|resumed\|dropped\|alone` | rollback: match tick N reached / every input before N known here and acknowledged by the others / the match waited, ran again, lost a player, has no one else left |
+| `quality` / `quality N\|auto` | 0.11.3: drawing quality 0 (everything) .. 4, or by the frame rate; `frame.quality` {level, auto, scene [w, h]}. The software renderer only leaves out effects |
 | `linear on\|off` | 0.10.44: linear light (`arc_set_linear_light`); `frame.lights[0].linear` is true when it is on |
 | `post nan on\|off` | 0.10.12: NaN / Inf scene pixels show magenta (post effects otherwise turn them black); `frame.post.nan_pixels` counts them |
 | `live` / `live run\|hold` / `live speed X` | 0.10.10: a window build driven through `--stdin` from a program (`tools/arc_mcp.py`) keeps drawing while it waits; `run` lets it tick on its own clock (the person can play), `hold` stops it; X 0.25..64 also sets how fast `step` plays there |
@@ -134,7 +135,7 @@ depends on the last result (tuning, balance, bug hunts). Only the user turns tha
 
 ## Starting a new game from a template (0.9.1)
 
-`python3 <ARC>/tools/new_game.py ../MyGame --template tactics` (or `shooter`, `platformer`, `racer`, `cards`, `deck`, `fps`, `rts`, `outdoors`;
+`python3 <ARC>/tools/new_game.py ../MyGame --template tactics` (or `shooter`, `platformer`, `racer`, `cards`, `deck`, `fps`, `rts`, `outdoors`, `touch`;
 `--list-templates`) makes a playable game: the rules in `tick()`, a full `dump()`, debug commands for
 agents, tunables, `save_state`/`load_state` (so rewind and the timeline work), `tests/acceptance.md` with checks of its
 rules (`python3 <ARC>/tools/arc_check.py tests/acceptance.md`, which builds the game with its own script: `game .`), a
@@ -152,6 +153,9 @@ walls, collisions and drawing all read. Aim in scripts with `look YAW PITCH` (de
 features: workers gather bricks, a Barracks and a Factory train riflemen and tanks, the tan AI attacks in waves, win by
 destroying its HQ. Script it with `select army; amove X Z`, `train rifle 5`, `build barracks X Z`, `spawn KIND N X Z
 [tan]`, `ai off`, `ai_wave`, `kill_hq tan` (the game's `NOTES.md` lists them all).
+0.11.4: `--template touch` is Pocket Putt, mini golf for one thumb, upright on a phone and the same with a mouse. Start here for a phone game: `fingers()` (taps, pulls, two-finger turning), `buttons()` (sizes and
+places that fit any screen and its notch), scores kept at once.
+
 0.10.85: `--template outdoors` is Snapshot Isle: an island explored on foot and by boat to photograph ten kinds of animal. Start here for anything outdoors: it
 shows the order things are made in (land, rivers, woods, shore, sea, animals), walking on a terrain among trees without a physics world, a boat on the waves,
 animals that notice you, a clock with weather, and pictures rendered into textures. Script it with `near deer 6; lens 1 2; snap`, `board`, `boat_at X Z YAW`,
@@ -925,6 +929,9 @@ says what is missing, `--args "--fps"` are the game's flags. A script on the pho
 0.11.0: gamepads, rumble, keyboard, notch (`arc_safe_area`), microphone work there; text input of your own needs `arc_show_keyboard(true)`; put HUD corners at `arc_safe_area()`, not at 0.
 Phones have no keys: read a gamepad in tick() (`arc_pad_axis`, `arc_pad_pressed`) and the on-screen pad shows just those buttons; name them with `arc_touch_pad_label(ARC_PAD_RT, "FIRE")`.
 Try it anywhere: `touch_pad on; touch down 1 200 520; touch move 1 260 460; step 30`; `input.touch_pad` in the dump. Saves go through `arc_save`, assets through ARC's loaders: no `fopen("assets/...")`.
+
+0.11.3: on Android a 3D game lowers its drawing quality by itself when frames come late (`arc_set_quality_auto`, `arc_set_quality`, `--quality N|auto`, `frame.quality`; on other systems it is 0 unless the game
+asks). Offer it in an options menu: Auto, 0, 2, 4. The build packs the models' textures in ASTC (numpy and Pillow; `--no-astc`).
 
 `build.bat android GAME --release` (0.11.1) makes the signed .aab for Google Play and a signed .apk in build/android/release. The app is `com.Arowx.NAME`; the icon is `icon.png` (512 px, square, the subject in the middle) in the game folder, otherwise one is drawn. The signing key is made once in the user's own folder (`~/.arc/android`): never print it, move it or put it in a repository.
 

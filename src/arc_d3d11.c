@@ -1540,7 +1540,6 @@ static bool d3d_post_ready_s(int w, int h, int msaa) {
     }
     return PS->scene_dsv != NULL;
 }
-static bool d3d_post_ready(int w, int h) { return d3d_post_ready_s(w, h, D.msaa); }
 /* 0.8.2: the post buffers of render target id (a free set if make); targets are not multisampled, nor is their post */
 static d3d_pset *d3d_pset_for(uint32_t id, bool make) {
     for (int i = 1; i <= ARC__PSET_MAX; i++) if (D.ps_id[i] == id) return &D.ps[i];
@@ -1612,7 +1611,7 @@ static void d3d_user_screen(uint32_t id, const arc__pass *P, ID3D11ShaderResourc
     ID3D11DeviceContext_Draw(c, 3, 0); ID3D11DeviceContext_PSSetShaderResources(c, 26, 2, none);
 }
 /* post effects from the scene buffer onto `screen`, then the game's full-screen shaders and the 2D of the passes up to `last` */
-static void d3d_post(const arc__frame_data *f, int last, const float *post, const arc__pass *P, ID3D11RenderTargetView *screen, int w, int h) {
+static void d3d_post(const arc__frame_data *f, int last, const float *post, const arc__pass *P, ID3D11RenderTargetView *screen, int w, int h, int sw, int sh) {   /* drawn at sw x sh, shown at w x h (0.11.3) */
     ID3D11DeviceContext *c = D.ctx; float bf[4] = { 0 };
     uint32_t ids[ARC_POST_SHADERS]; bool dep = false; int nu = arc__sh_screens(post, ids, &dep), nk = 0;   /* 0.10.58 */
     for (int i = 0; i < nu; i++) if (D.ush[ids[i]].ps) ids[nk++] = ids[i];
@@ -1623,13 +1622,13 @@ static void d3d_post(const arc__frame_data *f, int last, const float *post, cons
     bool taa = post[ARC__POST_TAA] > 0 && P && P->taa[3] > 0 && D.ps_taa && PS->depthc.srv && (PS->scene_samples ? PS->scene_ms_dsrv && D.ps_dcopy_ms : PS->scene_dsrv && D.ps_dcopy);   /* 0.10.69 */
     uint32_t lut = post[ARC__POST_LUT] > 0 ? (uint32_t)post[ARC__POST_LUT] : 0; if (lut && (!arc__textures[lut].used || !D.texs[lut].srv)) lut = 0;
     memset(g_post_x, 0, sizeof g_post_x);
-    g_post_x[0] = ssao ? post[ARC__POST_SSAO] + 2.0f * post[ARC__POST_SSAO_AMB] : 0; g_post_x[1] = post[ARC__POST_FXAA]; g_post_x[2] = post[ARC__POST_CRT]; g_post_x[3] = post[ARC__POST_PIXELATE];
+    g_post_x[0] = ssao ? post[ARC__POST_SSAO] + 2.0f * post[ARC__POST_SSAO_AMB] : 0; g_post_x[1] = post[ARC__POST_FXAA]; g_post_x[2] = post[ARC__POST_CRT]; g_post_x[3] = post[ARC__POST_PIXELATE] * (float)sh / (float)h;
     g_post_x[4] = post[ARC__POST_ABERRATION]; g_post_x[5] = post[ARC__POST_SCANLINES]; g_post_x[6] = lut ? post[ARC__POST_LUT_STRENGTH] : 0; g_post_x[7] = post[ARC__POST_LUT_N];
-    g_post_x[8] = (float)w; g_post_x[9] = (float)h; g_post_x[10] = 1.0f / (float)w; g_post_x[11] = 1.0f / (float)h;
+    g_post_x[8] = (float)sw; g_post_x[9] = (float)sh; g_post_x[10] = 1.0f / (float)sw; g_post_x[11] = 1.0f / (float)sh;
     if (P) {
         const float *vp = P->view_proj.m;
         memcpy(g_post_x + 12, P->ivp, 64); memcpy(g_post_x + 28, vp, 64);
-        g_post_x[44] = (float)w; g_post_x[45] = (float)h; g_post_x[46] = post[ARC__POST_SSAO_RADIUS]; g_post_x[47] = fabsf(vp[3]) + fabsf(vp[7]) + fabsf(vp[11]) > 1e-6f ? 1.0f : 0.0f;
+        g_post_x[44] = (float)sw; g_post_x[45] = (float)sh; g_post_x[46] = post[ARC__POST_SSAO_RADIUS]; g_post_x[47] = fabsf(vp[3]) + fabsf(vp[7]) + fabsf(vp[11]) > 1e-6f ? 1.0f : 0.0f;
     }
     if (PS->scene_samples) ID3D11DeviceContext_ResolveSubresource(c, (ID3D11Resource *)PS->scene.tex, 0, (ID3D11Resource *)PS->scene_ms, 0, DXGI_FORMAT_R16G16B16A16_FLOAT);
     ID3D11DeviceContext_IASetInputLayout(c, NULL); ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1642,22 +1641,22 @@ static void d3d_post(const arc__frame_data *f, int last, const float *post, cons
     if (ssao || ((dep || taa) && PS->depthc.srv && (PS->scene_samples ? PS->scene_ms_dsrv && D.ps_dcopy_ms : PS->scene_dsrv && D.ps_dcopy))) {   /* depth (sample 0 when multisampled) -> R32F, then the AO buffer */
         float z[4] = { 0 }; d3d_post_cb(z, z);
         if (PS->scene_samples) { ID3D11DeviceContext_OMSetRenderTargets(c, 1, &PS->depthc.rtv, NULL); ID3D11DeviceContext_PSSetShaderResources(c, 8, 1, &PS->scene_ms_dsrv); }
-        d3d_fullscreen(PS->depthc.rtv, w, h, PS->scene_samples ? D.ps_dcopy_ms : D.ps_dcopy, PS->scene_samples ? NULL : PS->scene_dsrv, NULL);
+        d3d_fullscreen(PS->depthc.rtv, sw, sh, PS->scene_samples ? D.ps_dcopy_ms : D.ps_dcopy, PS->scene_samples ? NULL : PS->scene_dsrv, NULL);
         ID3D11ShaderResourceView *nul8 = NULL; ID3D11DeviceContext_PSSetShaderResources(c, 8, 1, &nul8);
     }
     if (taa) {   /* 0.10.69 the scene joined with the picture so far (arc_taa.c) */
         bool fresh = P->taa[2] >= 1;
-        if (PS->past[0].w != w || PS->past[0].h != h || !PS->past_go[1].srv) { for (int k = 0; k < 2; k++) { d3d_rt_free(&PS->past[k]); d3d_rt_free(&PS->past_go[k]); } taa = d3d_rt_make(&PS->past_go[0], w, h, DXGI_FORMAT_R8G8B8A8_UNORM) && d3d_rt_make(&PS->past_go[1], w, h, DXGI_FORMAT_R8G8B8A8_UNORM) && d3d_rt_make(&PS->past[0], w, h, DXGI_FORMAT_R16G16B16A16_FLOAT) && d3d_rt_make(&PS->past[1], w, h, DXGI_FORMAT_R16G16B16A16_FLOAT); fresh = true; }
+        if (PS->past[0].w != sw || PS->past[0].h != sh || !PS->past_go[1].srv) { for (int k = 0; k < 2; k++) { d3d_rt_free(&PS->past[k]); d3d_rt_free(&PS->past_go[k]); } taa = d3d_rt_make(&PS->past_go[0], sw, sh, DXGI_FORMAT_R8G8B8A8_UNORM) && d3d_rt_make(&PS->past_go[1], sw, sh, DXGI_FORMAT_R8G8B8A8_UNORM) && d3d_rt_make(&PS->past[0], sw, sh, DXGI_FORMAT_R16G16B16A16_FLOAT) && d3d_rt_make(&PS->past[1], sw, sh, DXGI_FORMAT_R16G16B16A16_FLOAT); fresh = true; }
         if (taa) {
             int to = PS->past_at ^= 1; float p[4] = { P->taa[0], -P->taa[1], fresh ? 1.0f : P->taa[2], 0 }, z[4] = { 0 }, keep[16]; memcpy(keep, g_post_x + 12, 64); memcpy(g_post_x + 12, P->taa_m, 64); memcpy(g_post_x + 52, P->taa_k, sizeof P->taa_k); d3d_post_cb(p, z); memcpy(g_post_x + 12, keep, 64);
             ID3D11ShaderResourceView *no[2] = { NULL, NULL }, *in0 = PS->scene.srv, *in1 = PS->past[to ^ 1].srv, *in5[2] = { PS->depthc.srv, PS->past_go[to ^ 1].srv }; ID3D11RenderTargetView *rt[2] = { PS->past[to].rtv, PS->past_go[to].rtv };
             ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, no); ID3D11DeviceContext_PSSetShaderResources(c, 3, 1, no); ID3D11DeviceContext_OMSetRenderTargets(c, 2, rt, NULL);
-            D3D11_VIEWPORT tv = { 0, 0, (float)w, (float)h, 0, 1 }; ID3D11DeviceContext_RSSetViewports(c, 1, &tv); d3d_scissor(0, 0, w, h); ID3D11DeviceContext_PSSetShader(c, D.ps_taa, NULL, 0);
+            D3D11_VIEWPORT tv = { 0, 0, (float)sw, (float)sh, 0, 1 }; ID3D11DeviceContext_RSSetViewports(c, 1, &tv); d3d_scissor(0, 0, sw, sh); ID3D11DeviceContext_PSSetShader(c, D.ps_taa, NULL, 0);
             ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &in0); ID3D11DeviceContext_PSSetShaderResources(c, 3, 1, &in1); ID3D11DeviceContext_PSSetShaderResources(c, 5, 2, in5); ID3D11DeviceContext_Draw(c, 3, 0);
             ID3D11DeviceContext_PSSetShaderResources(c, 5, 2, no); PS->col = &PS->past[to];
         }
     }
-    if (ssao) { float z[4] = { 0 }; d3d_post_cb(z, z); d3d_fullscreen(PS->aort.rtv, w, h, D.ps_ssao, PS->depthc.srv, NULL); }
+    if (ssao) { float z[4] = { 0 }; d3d_post_cb(z, z); d3d_fullscreen(PS->aort.rtv, sw, sh, D.ps_ssao, PS->depthc.srv, NULL); }
     g_post_x[1] = post[ARC__POST_FXAA] > 0 ? 1.0f : taa && P->taa[2] < 1 ? -post[ARC__POST_TAA_SHARP] : 0;
     bool bloom = post[ARC__POST_BLOOM] > 0, tilt = post[ARC__POST_TILT] > 0;
     g_post_pc[0] = 0; g_post_pc[1] = g_post_pc[2] = g_post_pc[3] = 0;
@@ -1665,7 +1664,7 @@ static void d3d_post(const arc__frame_data *f, int last, const float *post, cons
     if (tilt) d3d_chain(PS->tl, PS->tu, ARC__TILT_LEVELS, -1.0f, 1.0f);
     g_post_pc[0] = tilt ? post[ARC__POST_TILT] : 0; g_post_pc[1] = post[ARC__POST_TILT_FOCUS]; g_post_pc[2] = post[ARC__POST_TILT_WIDTH]; g_post_pc[3] = 1.0f / ARC__TILT_LEVELS;
     float a[4] = { bloom ? post[ARC__POST_BLOOM] / ARC__BLOOM_LEVELS : 0, post[ARC__POST_EXPOSURE], post[ARC__POST_TONEMAP] + 2.0f * post[ARC__POST_LINEAR], post[ARC__POST_DESAT] };
-    float b[4] = { post[ARC__POST_CONTRAST], post[ARC__POST_VIGNETTE], (float)w / (float)h, fmaxf(2.0f, roundf((float)h / 270.0f)) };
+    float b[4] = { post[ARC__POST_CONTRAST], post[ARC__POST_VIGNETTE], (float)w / (float)h, fmaxf(2.0f, roundf((float)h / 270.0f)) * (float)sh / (float)h };
     ID3D11DeviceContext_OMSetRenderTargets(c, 1, &screen, NULL);   /* the blur's last target must be unbound before it is read */
     ID3D11ShaderResourceView *t2 = tilt ? PS->tu[0].srv : PS->col->srv; ID3D11DeviceContext_PSSetShaderResources(c, 4, 1, &t2);
     ID3D11ShaderResourceView *t56[2] = { ssao ? PS->aort.srv : PS->col->srv, lut ? D.texs[lut].srv : PS->col->srv }; ID3D11DeviceContext_PSSetShaderResources(c, 5, 2, t56);
@@ -1768,7 +1767,7 @@ static void d3d_target_post(const arc__frame_data *f, int pi) {
     for (int k = pi; k >= 0; k--) { const arc__pass *q = &f->passes[k]; if (q->target == id && q->post[ARC__POST_ON] > 0 && (q->mb_count || q->imm_count)) { src = q; break; } }
     d3d_pset *ps = d3d_pset_for(id, false); d3d_tex *tt = &D.texs[id]; if (!ps || !tt->rtv) return;
     ID3D11ShaderResourceView *nul2 = NULL; ID3D11DeviceContext_PSSetShaderResources(c, 2, 1, &nul2);
-    PS = ps; d3d_post(f, pi, P->post, src, tt->rtv, tt->w, tt->h); PS = &D.ps[0];
+    PS = ps; d3d_post(f, pi, P->post, src, tt->rtv, tt->w, tt->h, tt->w, tt->h); PS = &D.ps[0];
     ID3D11DeviceContext_PSSetSamplers(c, 1, 1, &D.smp_shadow);
 }
 /* 0.10.69 the card's time for a frame, asked for a few frames later so nothing waits for it */
@@ -1825,7 +1824,7 @@ static void d3d_render(const arc__frame_data *f) {
         if ((tt && !tt->rtv) || (f->targets_only && !tt) || (f->screen_only && P->target)) continue;
         if (P->shadow[0] > 0 && P->shadow_res > 0 && P->mb_count) d3d_shadow_pass(f, P);
         D.lsh_ok = false; if (P->lsh_n > 0 && P->mb_count) d3d_lshadow_pass(f, P);
-        bool to_scene = !tt && P->post[ARC__POST_ON] > 0 && d3d_post_ready(D.w, D.h);
+        bool to_scene = !tt && P->post[ARC__POST_ON] > 0 && d3d_post_ready_s(f->scene_w, f->scene_h, f->scene_scaled ? 0 : D.msaa);
         if (to_scene) { post_last = pi; post = P->post; if (!post_pass || P->mb_count || P->imm_count) post_pass = P; }
         d3d_pset *tps = NULL;   /* 0.8.2: a target with its own post draws its 3D into its own scene buffer */
         if (tt && P->post[ARC__POST_ON] > 0 && (tps = d3d_pset_for(P->target, true)) != NULL) {
@@ -1836,7 +1835,7 @@ static void d3d_render(const arc__frame_data *f) {
         ID3D11RenderTargetView *rtv = tps ? tps->scene.rtv : tt ? tt->rtv : to_scene ? (PS->scene_samples ? PS->scene_ms_rtv : PS->scene.rtv) : screen_rtv;
         ID3D11DepthStencilView *dsv = tps ? tps->scene_dsv : tt ? tt->dsv : to_scene ? (PS->scene_samples ? PS->scene_ms_dsv : PS->scene_dsv) : (D.msaa ? D.ms_dsv : D.dsv);
         if (!tt) screen_drawn = true;
-        int pw = tt ? tt->w : D.w, ph = tt ? tt->h : D.h;
+        int pw = tt ? tt->w : to_scene ? f->scene_w : D.w, ph = tt ? tt->h : to_scene ? f->scene_h : D.h;
         ID3D11ShaderResourceView *nul = NULL; ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &nul);   /* a target can't be bound as input and output */
         {   /* 0.8.7: the reflection this pass samples (t12, s3); white otherwise, never the pass's own target */
             uint32_t rt = P->refl_tex && P->refl[0] > 0 && D.texs[P->refl_tex].srv && P->refl_tex != P->target ? P->refl_tex : 1;
@@ -1945,7 +1944,7 @@ static void d3d_render(const arc__frame_data *f) {
     }
     ID3D11ShaderResourceView *nul2 = NULL; ID3D11DeviceContext_PSSetShaderResources(c, 2, 1, &nul2);
     if (post) {                                 /* post-process the screen's 3D, then draw the screen's 2D on top */
-        d3d_post(f, post_last, post, post_pass, screen_rtv, D.w, D.h);
+        d3d_post(f, post_last, post, post_pass, screen_rtv, D.w, D.h, f->scene_w, f->scene_h);
     }
     ID3D11ShaderResourceView *nul = NULL; ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &nul);
     if (D.msaa && screen_drawn) {               /* resolve the multisampled screen into the back buffer */

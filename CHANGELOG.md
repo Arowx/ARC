@@ -2,6 +2,21 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.11.4 — 1 Jan 2027: a game made for fingers
+
+- **Template `touch`, Pocket Putt**: nine holes of mini golf for one thumb, upright on a phone (`build.bat android touch`), the same with a mouse (`build.bat touch`). Pull back anywhere and let go; two fingers turn and
+  zoom. It shows what a touch game needs: fingers and mouse through one function, big buttons placed by `arc_safe_area()`, a second finger that cancels, the phone's shake, the back button, scores kept at once. No model files.
+  `new_game.py MyGame --template touch`.
+- The engine is unchanged. This ends the Android plan (0.10.96 to 0.11.4).
+
+## 0.11.3 — 1 Jan 2027: slower phones
+
+- **Drawing quality**: `arc_set_quality(level)` and `arc_set_quality_auto(fps, lowest)`. Levels 1 to 4 draw the 3D with fewer pixels (85% to 50% of each side) and scale it up, then leave out ssao, soft shadow edges, half
+  the shadow map, most of haze's steps; text, UI and 2D stay sharp. Automatic finds the level that holds 60 frames a second, looks up again now and then, and goes back when fewer pixels do not help.
+  **On by itself on Android**, 0 elsewhere. The game never sees it: replays and matches stay the same. OpenGL, WebGL and Direct3D 11.
+- `--quality N|auto`, the command `quality`, `frame.quality`, a line in the FPS overlay.
+- **Android builds pack the models' textures in the phone's own format** (ASTC): a quarter of the memory (Scrap Yard 29 -> 7 MB), a bigger app (5 -> 8.4 MB). Needs numpy and Pillow; `--no-astc`. `tools/phone_textures.py`.
+
 ## 0.11.2 — 31 Dec 2026: scripts with loops, and a search, for AI agents
 
 Tools only; the engine is unchanged. Request: `arc-mcp-script-search`.
