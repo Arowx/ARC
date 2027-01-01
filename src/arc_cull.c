@@ -57,7 +57,7 @@ static void oc_joint_boxes(arc__mesh_rec *m) {
     m->jbox = (float *)arc__xalloc(sizeof(float) * 6 * (size_t)n); for (int j = 0; j < n; j++) for (int k = 0; k < 3; k++) { m->jbox[j * 6 + k] = 1e30f; m->jbox[j * 6 + 3 + k] = -1e30f; }
     for (int i = 0; i < m->vcount; i++) for (int b = 0; b < 4; b++) {
         const uint8_t *s = m->skin + (size_t)i * 8; if (!s[4 + b] || s[b] >= n) continue;
-        float *q = m->jbox + s[b] * 6; const float *p = &m->v[i].px; for (int k = 0; k < 3; k++) { q[k] = fminf(q[k], p[k]); q[3 + k] = fmaxf(q[3 + k], p[k]); }
+        float *q = m->jbox + s[b] * 6; const float *p = &m->v[i].px; for (int k = 0; k < 3; k++) { q[k] = arc_minf(q[k], p[k]); q[3 + k] = arc_maxf(q[3 + k], p[k]); }
     }
 }
 static bool oc_box(const arc__instance *in, uint32_t mesh, bool shaded, arc_v3 *lo, arc_v3 *hi) {   /* in the model's space; false: not known, always drawn */
@@ -72,7 +72,7 @@ static bool oc_box(const arc__instance *in, uint32_t mesh, bool shaded, arc_v3 *
     int base = (int)in->extra[0]; float a[3] = { 1e30f, 1e30f, 1e30f }, b[3] = { -1e30f, -1e30f, -1e30f }; if (base < 0 || base + m->joints > R.bone_count) return false;
     for (int j = 0; j < m->joints; j++) {
         const float *q = m->jbox + j * 6, *M = R.bones + (size_t)(base + j) * 12; if (q[0] > q[3]) continue;
-        for (int k = 0; k < 3; k++) { float c = M[k * 4 + 3], e = 0; for (int x = 0; x < 3; x++) { c += M[k * 4 + x] * (q[x] + q[3 + x]) * 0.5f; e += fabsf(M[k * 4 + x]) * (q[3 + x] - q[x]) * 0.5f; } a[k] = fminf(a[k], c - e); b[k] = fmaxf(b[k], c + e); }
+        for (int k = 0; k < 3; k++) { float c = M[k * 4 + 3], e = 0; for (int x = 0; x < 3; x++) { c += M[k * 4 + x] * (q[x] + q[3 + x]) * 0.5f; e += fabsf(M[k * 4 + x]) * (q[3 + x] - q[x]) * 0.5f; } a[k] = arc_minf(a[k], c - e); b[k] = arc_maxf(b[k], c + e); }
     }
     *lo = arc_v3_make(a[0], a[1], a[2]); *hi = arc_v3_make(b[0], b[1], b[2]); return a[0] <= b[0];
 }
@@ -81,8 +81,8 @@ static bool oc_box(const arc__instance *in, uint32_t mesh, bool shaded, arc_v3 *
    oc_finish can tell surfaces that touch between two centres from a gap there, however thin. */
 static void oc_spans(const float *a, const float *b, const float *c, int X, int Y, int W, int H, float *K, uint8_t *L, uint8_t *R_, int stride) {
     float area = (b[X] - a[X]) * (c[Y] - a[Y]) - (c[X] - a[X]) * (b[Y] - a[Y]); if (fabsf(area) < 1e-6f) return;
-    float y0 = fminf(a[Y], fminf(b[Y], c[Y])), y1 = fmaxf(a[Y], fmaxf(b[Y], c[Y])); if (y1 < 0 || y0 > (float)H) return;
-    int ya = (int)ceilf(fmaxf(y0, 0) - 0.5f), yb = (int)floorf(fminf(y1, (float)H) - 0.5f); if (ya < 0) ya = 0;
+    float y0 = arc_minf(a[Y], arc_minf(b[Y], c[Y])), y1 = arc_maxf(a[Y], arc_maxf(b[Y], c[Y])); if (y1 < 0 || y0 > (float)H) return;
+    int ya = (int)ceilf(arc_maxf(y0, 0) - 0.5f), yb = (int)floorf(arc_minf(y1, (float)H) - 0.5f); if (ya < 0) ya = 0;
     if (yb > H - 1) yb = H - 1;
     float dkx = ((b[2] - a[2]) * (c[Y] - a[Y]) - (c[2] - a[2]) * (b[Y] - a[Y])) / area, dky = ((c[2] - a[2]) * (b[X] - a[X]) - (b[2] - a[2]) * (c[X] - a[X])) / area;
     const float *v[3] = { a, b, c };
@@ -91,7 +91,7 @@ static void oc_spans(const float *a, const float *b, const float *c, int X, int 
         for (int e = 0; e < 3; e++) {
             const float *p = v[e], *q = v[(e + 1) % 3]; if ((p[Y] > cy) == (q[Y] > cy)) continue;
             if (p[Y] > q[Y]) { const float *o = p; p = q; q = o; }   /* (the same sum for both triangles of an edge) */
-            float x = p[X] + (q[X] - p[X]) * (cy - p[Y]) / (q[Y] - p[Y]); xl = fminf(xl, x); xr = fmaxf(xr, x);
+            float x = p[X] + (q[X] - p[X]) * (cy - p[Y]) / (q[Y] - p[Y]); xl = arc_minf(xl, x); xr = arc_maxf(xr, x);
         }
         if (xl > xr) continue;
         int xa = (int)ceilf(arc_clampf(xl, 0, (float)W) - 0.5f), xb = (int)ceilf(arc_clampf(xr, -1, (float)W) - 0.5f) - 1; if (xa < 0) xa = 0;
@@ -129,7 +129,7 @@ static void oc_draw(const oc_view *V, const raw_instance *r) {
             for (int pass = 0; pass < 2; pass++) {
                 if (pass == 0) { if (dp < 0) continue; memcpy(g, p, sizeof g); }
                 else { if ((dp < 0) == (dw < 0)) continue; float u = dp / (dp - dw); for (int k = 0; k < 4; k++) g[k] = p[k] + (w[k] - p[k]) * u; }
-                float iw = V->persp ? 1.0f / fmaxf(g[3], 1e-6f) : 1; s[n][0] = (g[0] * iw + 1) * V->cx; s[n][1] = (1 - g[1] * iw) * V->cy; s[n][2] = V->persp ? iw : 2 - g[2]; n++;
+                float iw = V->persp ? 1.0f / arc_maxf(g[3], 1e-6f) : 1; s[n][0] = (g[0] * iw + 1) * V->cx; s[n][1] = (1 - g[1] * iw) * V->cy; s[n][2] = V->persp ? iw : 2 - g[2]; n++;
             }
         }
         if (n < 3) continue;
@@ -155,7 +155,7 @@ static void oc_finish(int W, int H) {
         for (int x = 0; x < W; x++) { float k = u[x] < m[x] ? u[x] : m[x]; o[x] = k < d[x] ? k : d[x]; }
     }
     for (int ty = 0; ty * OC_T < H; ty++) for (int tx = 0; tx * OC_T < W; tx++) {
-        float k = 1e30f; for (int y = ty * OC_T; y < arc_mini((ty + 1) * OC_T, H); y++) for (int x = tx * OC_T; x < arc_mini((tx + 1) * OC_T, W); x++) k = fminf(k, OC.far_[y * OC_W + x]);
+        float k = 1e30f; for (int y = ty * OC_T; y < arc_mini((ty + 1) * OC_T, H); y++) for (int x = tx * OC_T; x < arc_mini((tx + 1) * OC_T, W); x++) k = arc_minf(k, OC.far_[y * OC_W + x]);
         OC.tile[ty * (OC_W / OC_T) + tx] = k;
     }
 }
@@ -164,7 +164,7 @@ static bool oc_hidden(const oc_view *V, const raw_instance *r, arc_v3 lo, arc_v3
     for (int i = 0; i < 8; i++) {
         float p[3] = { i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z }, g[4]; for (int k = 0; k < 4; k++) g[k] = M.m[k] * p[0] + M.m[4 + k] * p[1] + M.m[8 + k] * p[2] + M.m[12 + k];
         if (g[2] + g[3] <= 0 || g[3] <= 1e-6f) return false;   /* reaches the camera */
-        float iw = V->persp ? 1.0f / g[3] : 1, x = (g[0] * iw + 1) * V->cx, y = (1 - g[1] * iw) * V->cy, k = V->persp ? iw : 2 - g[2]; x0 = fminf(x0, x); x1 = fmaxf(x1, x); y0 = fminf(y0, y); y1 = fmaxf(y1, y); near_k = fmaxf(near_k, k);
+        float iw = V->persp ? 1.0f / g[3] : 1, x = (g[0] * iw + 1) * V->cx, y = (1 - g[1] * iw) * V->cy, k = V->persp ? iw : 2 - g[2]; x0 = arc_minf(x0, x); x1 = arc_maxf(x1, x); y0 = arc_minf(y0, y); y1 = arc_maxf(y1, y); near_k = arc_maxf(near_k, k);
     }
     near_k *= 1.0005f;   /* (rounding) */
     int ax = (int)arc_clampf(floorf(x0), 0, (float)(V->W - 1)), bx = (int)arc_clampf(floorf(x1), 0, (float)(V->W - 1)), ay = (int)arc_clampf(floorf(y0), 0, (float)(V->H - 1)), by = (int)arc_clampf(floorf(y1), 0, (float)(V->H - 1));
@@ -194,7 +194,7 @@ static const uint8_t *cull_pass(const arc__pass *p, int lo, int hi) {
         for (int k = 0; k < 6; k++) { float d = pl[k][0] * x + pl[k][1] * y + pl[k][2] * z + pl[k][3]; if (d < -rad) { OC.hide[i - lo] = 1; break; } if (k == 4) near_d = d; }
         if (OC.hide[i - lo]) { any = true; OC.out_n++; continue; }
         if (occlude && !r->blend && !r->z && r->inst.fx[0] == 0 && r->inst.extra[1] <= 0 && r->inst.extra[3] < 128 && !(M->cutaway && p->cut[8] > 0.5f)) {
-            float lim = sqrtf(s0 * s0 + s1 * s1 + s2 * s2), size = lim / fmaxf(near_d, lim * 0.5f + 0.01f); if (size > 0.04f || M->occ_user > 0) cand[nc++] = (oc_cand){ size * size / (float)(M->icount / 3 + 100), i, M->icount / 3 };   /* the most hidden for the least work */
+            float lim = sqrtf(s0 * s0 + s1 * s1 + s2 * s2), size = lim / arc_maxf(near_d, lim * 0.5f + 0.01f); if (size > 0.04f || M->occ_user > 0) cand[nc++] = (oc_cand){ size * size / (float)(M->icount / 3 + 100), i, M->icount / 3 };   /* the most hidden for the least work */
         }
     }
     if (!nc) return any ? OC.hide : NULL;
@@ -271,11 +271,11 @@ static void shadow_lists(void) {
             p->sd[v] = SHC.nd; int sl = (v - 3) / 6, fi = (v - 3) % 6; bool lamp = v >= 3; if (lamp ? sl >= p->lsh_n || fi >= R.lsh_faces[sl] : !sun || v >= arc_maxi(p->shadow_n, 1)) continue;
             sc_view V; memset(&V, 0, sizeof V); V.sun = !lamp; const float *m = lamp ? R.lsh_vp + (sl * 6 + fi) * 16 : p->shadow_n > 1 ? p->shadow_cvp + v * 16 : p->shadow_vp; oc_planes(m, V.pl); view++;
             if (!lamp) {
-                float r = 1.0f / fmaxf(sqrtf(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]), 1e-9f), l = sqrtf(p->light_dir[0] * p->light_dir[0] + p->light_dir[1] * p->light_dir[1] + p->light_dir[2] * p->light_dir[2]); for (int k = 0; k < 3; k++) V.dir[k] = -p->light_dir[k] / fmaxf(l, 1e-6f);
+                float r = 1.0f / arc_maxf(sqrtf(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]), 1e-9f), l = sqrtf(p->light_dir[0] * p->light_dir[0] + p->light_dir[1] * p->light_dir[1] + p->light_dir[2] * p->light_dir[2]); for (int k = 0; k < 3; k++) V.dir[k] = -p->light_dir[k] / arc_maxf(l, 1e-6f);
                 for (int k = 0; k < 6; k++) V.on[k] = cam[k][0] * V.dir[0] + cam[k][1] * V.dir[1] + cam[k][2] * V.dir[2];
                 V.reach = 16 * r; V.margin = 2 * r / (float)p->shadow_res * (8 + 16 * p->shadow_soft);   /* (what the soft edge and the offsets look past) */
             } else {
-                const float *L = R.lt[R.lsh_light[sl]]; for (int k = 0; k < 3; k++) V.at[k] = L[k]; V.range = 1.0f / sqrtf(fmaxf(fabsf(L[3]), 1e-12f)); V.spread = 16 * L[14] * L[15];
+                const float *L = R.lt[R.lsh_light[sl]]; for (int k = 0; k < 3; k++) V.at[k] = L[k]; V.range = 1.0f / sqrtf(arc_maxf(fabsf(L[3]), 1e-12f)); V.spread = 16 * L[14] * L[15];
                 bool out = false; for (int k = 0; k < 6; k++) { V.on[k] = oc_dist(cam[k], V.at); out = out || V.on[k] < -V.range; } if (out) { SHC.skip += n; continue; }   /* it lights nothing in view */
             }
             int at = 0;

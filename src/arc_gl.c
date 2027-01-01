@@ -548,7 +548,7 @@ static const char *SKY_FS =   /* the same gradient as the soft renderer's sky_fi
 static const char *HAZE_FS =
     "uniform highp sampler2D u_depth, u_half; uniform highp sampler2DShadow u_shadow, u_lshadow; uniform highp usampler2D u_ltile; uniform float u_two; out vec4 o_col;\n"
     "uniform vec4 hz[8]; uniform vec4 sh, shc, ld, mlc, cp[3]; uniform mat4 cvp[3], ivp;\n"
-    "#define HZ_LOOP\n#define HZ_MUL(m, v) ((m) * (v))\n#define HZ_CMP(at, r) texture(u_shadow, vec3(at, r))\n#define HZ_LCMP(at, r) texture(u_lshadow, vec3(at, r))\n"
+    "#define HZ_LOOP\n#define HZ_UNROLL\n#define HZ_HLIN(h) hz_lin(HZ_DEP(min((h) * 2, fs - 1)))\n#define HZ_MUL(m, v) ((m) * (v))\n#define HZ_CMP(at, r) texture(u_shadow, vec3(at, r))\n#define HZ_LCMP(at, r) texture(u_lshadow, vec3(at, r))\n"
     "#define HZ_DEP(p) texelFetch(u_depth, p, 0).r\n#define HZ_HALF(p) texelFetch(u_half, p, 0)\n"
     "vec4 HZ_LT(int li, int k) { int i = li * 4 + k; return uintBitsToFloat(texelFetch(u_ltile, ivec2(i & 63, 37 + (i >> 6)), 0)); }\n"
     "uint HZ_TILE(int x, int y) { int t = y * 16 + x; return texelFetch(u_ltile, ivec2(t >> 2, 36), 0)[t & 3]; }\n"

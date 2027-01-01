@@ -30,7 +30,7 @@ static float g_off_x, g_off_y; static int g_offfix_first = -1, g_offfix_n; stati
 int arc__draw_cell;
 static int g_culled, g_lod_n[4], g_static_draws; static uint32_t g_cam_version = 1;
 static bool scene_cell_drawable(int cell);
-static uint32_t scene_lod_pick(uint32_t mesh, const float *model);
+static uint32_t scene_lod_pick(uint32_t mesh, const float *model); static int g_lod_known;   /* 0.11.8 */
 static int scene_lod_fade(uint32_t mesh, const float *model, uint32_t *near_m, uint32_t *far_m);   /* 0.10.80 */
 static bool cut_draw(arc_mesh m, const arc_m4 *model, uint32_t tint, float multiply, float mix, float emissive, float whiten);   /* 0.10.81 arc_cutout.c */
 static void cut_forget(uint32_t id);
@@ -2425,10 +2425,10 @@ static void draw_mesh_parts(arc_mesh m, arc_m4 model, uint32_t tint, float multi
         if (q && !arc__meshes[a].part_next && !arc__meshes[b].part_next && !arc__meshes[a].skin && !arc__meshes[b].skin && arc__meshes[a].see <= 0 && arc__meshes[b].see <= 0) {
             g_draw_part = true; raw_instance *r = draw_mesh_full((arc_mesh){ a }, model, tint, multiply, mix, emissive, whiten, 0, 1, -1); if (r) r->inst.extra[3] += 128.0f * (float)(q * 17 + 16);
             r = draw_mesh_full((arc_mesh){ b }, model, tint, multiply, mix, emissive, whiten, 0, 1, -1); if (r) r->inst.extra[3] += 128.0f * (float)q;
-            g_draw_part = false; return;
+            g_draw_part = false; g_lod_known = -2; return;
         }
     }
-    draw_mesh_full(m, model, tint, multiply, mix, emissive, whiten, blend, alpha, bone_base >= 0 && mesh_ok(m) && !arc__meshes[m.id].skin ? -1 : bone_base);
+    draw_mesh_full(m, model, tint, multiply, mix, emissive, whiten, blend, alpha, bone_base >= 0 && mesh_ok(m) && !arc__meshes[m.id].skin ? -1 : bone_base); g_lod_known = -2;
     uint32_t id = g_drawn_mesh, p = arc__mesh_first_part(id); if (!p) return;
     uint32_t keep = g_draw_shader; if (!keep && id != m.id) g_draw_shader = arc__meshes[m.id].shader;
     g_draw_part = true;
@@ -3608,6 +3608,80 @@ static int refl_pass(int nb) {
 }
 #include "arc_cull.c"
 #include "arc_taa.c"
+/* what is not SL_FAST, in drawing order: slot, order, then far to near for see-through, painted things by what they are painted with;
+   ties keep their order. 0.11.8: by a 64-bit key each, not by going back to the records (200 bytes each) at every comparison */
+static bool special_first(int a, int b, const uint8_t *hide, int lo) {   /* strictly before */
+    const raw_instance *x = &R.raw[a], *y = &R.raw[b];
+    return x->slot != y->slot ? x->slot < y->slot : x->order != y->order ? x->order < y->order
+         : x->slot == SL_TRANS ? x->depth > y->depth
+         : x->slot == SL_PAINT && (x->paint != y->paint ? x->paint < y->paint : x->paint2 != y->paint2 ? x->paint2 < y->paint2 : x->paint3 != y->paint3 ? x->paint3 < y->paint3 : x->shd != y->shd ? x->shd < y->shd : x->pat != y->pat ? x->pat < y->pat : x->glw != y->glw ? x->glw < y->glw : x->key != y->key ? x->key < y->key : hide && hide[a - lo] < hide[b - lo]);
+}
+static void specials_merge(int *t, int *tmp, int n, const uint8_t *hide, int lo) {
+    int *a = t, *b = tmp;
+    for (int width = 1; width < n; width *= 2) {
+        for (int l = 0; l < n; l += 2 * width) {
+            int m = arc_mini(l + width, n), r = arc_mini(l + 2 * width, n), i = l, j = m, o = l;
+            while (i < m && j < r) b[o++] = special_first(a[j], a[i], hide, lo) ? a[j++] : a[i++];
+            while (i < m) b[o++] = a[i++];
+            while (j < r) b[o++] = a[j++];
+        }
+        int *sw = a; a = b; b = sw;
+    }
+    if (a != t) memcpy(t, a, sizeof(int) * (size_t)n);
+}
+typedef struct { uint64_t k; int i; } special_key;
+static struct { special_key *a; uint64_t *w; int cap; } g_sk_;
+static special_key *keys_sort(special_key *a, special_key *b, int n) {   /* a byte at a time from the lowest, keeping ties in order; returns the one of the two that holds the result */
+    static uint32_t count[8][256]; memset(count, 0, sizeof count); bool up = true;
+    for (int q = 0; q < n; q++) { uint64_t k = a[q].k; if (q && k < a[q - 1].k) up = false; for (int c = 0; c < 8; c++) count[c][(k >> (8 * c)) & 255]++; }
+    if (!up) for (int c = 0; c < 8; c++) {
+        if (count[c][(a[0].k >> (8 * c)) & 255] == (uint32_t)n) continue;   /* the same in all: it changes nothing */
+        uint32_t at = 0; for (int v = 0; v < 256; v++) { uint32_t m = count[c][v]; count[c][v] = at; at += m; }
+        for (int q = 0; q < n; q++) b[count[c][(a[q].k >> (8 * c)) & 255]++] = a[q];
+        special_key *sw = a; a = b; b = sw;
+    }
+    return a;
+}
+/* painted things: what special_first compares, each field in as many bits as it needs here, the first one highest */
+static void paint_sort(int *t, int *tmp, int n, const uint8_t *hide, int lo) {
+    enum { NF = 8 }; uint32_t mn[NF], mx[NF]; int bits[NF], sum = 0;
+    #define PAINT_FIELDS(V, I) { const raw_instance *r_ = &R.raw[I]; V[0] = r_->paint; V[1] = r_->paint2; V[2] = r_->paint3; V[3] = (uint32_t)r_->shd; V[4] = (uint32_t)r_->pat; V[5] = (uint32_t)r_->glw; V[6] = r_->key; V[7] = hide ? hide[(I) - lo] : 0; }
+    uint64_t *w = g_sk_.w; special_key *a = g_sk_.a, *b = a + g_sk_.cap;
+    for (int q = 0; q < n; q++) { uint32_t v[NF]; PAINT_FIELDS(v, t[q]) for (int f = 0; f < NF; f++) { if (!q || v[f] < mn[f]) mn[f] = v[f]; if (!q || v[f] > mx[f]) mx[f] = v[f]; } }
+    for (int f = 0; f < NF; f++) { bits[f] = 0; while (bits[f] < 32 && (mx[f] - mn[f]) >> bits[f]) bits[f]++; sum += bits[f]; }
+    if (!sum) return;
+    int split = NF, low = 0; while (split > 0 && low + bits[split - 1] <= 64) low += bits[--split];   /* fields split .. 7 in one word, the rest in a second */
+    if (sum - low > 64) { specials_merge(t, tmp, n, hide, lo); return; }
+    for (int q = 0; q < n; q++) {
+        uint32_t v[NF]; uint64_t h = 0, k = 0; PAINT_FIELDS(v, t[q])
+        for (int f = 0; f < split; f++) h = h << bits[f] | (v[f] - mn[f]);
+        for (int f = split; f < NF; f++) k = k << bits[f] | (v[f] - mn[f]);
+        w[q] = h; a[q].k = k; a[q].i = q;
+    }
+    #undef PAINT_FIELDS
+    special_key *s = keys_sort(a, b, n);
+    if (split) { special_key *o = s == a ? b : a; for (int q = 0; q < n; q++) s[q].k = w[s[q].i]; s = keys_sort(s, o, n); }
+    for (int q = 0; q < n; q++) tmp[q] = t[s[q].i];
+    memcpy(t, tmp, sizeof(int) * (size_t)n);
+}
+static void sort_specials(int *t, int *tmp, int n, const uint8_t *hide, int lo) {
+    if (n < 2) return;
+    if (n > g_sk_.cap) { free(g_sk_.a); free(g_sk_.w); g_sk_.cap = n + n / 2; g_sk_.a = (special_key *)arc__xalloc(sizeof(special_key) * 2 * (size_t)g_sk_.cap); g_sk_.w = (uint64_t *)arc__xalloc(sizeof(uint64_t) * (size_t)g_sk_.cap); }
+    special_key *a = g_sk_.a; int painted = 0;
+    for (int q = 0; q < n; q++) {
+        const raw_instance *r = &R.raw[t[q]]; uint32_t d = 0;
+        if (r->order <= -(1 << 27) || r->order >= 1 << 27) { specials_merge(t, tmp, n, hide, lo); return; }   /* (no room for it in the key) */
+        if (r->slot == SL_TRANS) { float f = r->depth + 0.0f; memcpy(&d, &f, 4); d = ~(d & 0x80000000u ? ~d : d | 0x80000000u); }   /* far first */
+        painted += r->slot == SL_PAINT; a[q].i = t[q];
+        a[q].k = (uint64_t)((uint32_t)r->slot << 28 | (uint32_t)(r->order + (1 << 27))) << 32 | d;
+    }
+    a = keys_sort(a, a + g_sk_.cap, n);
+    for (int q = 0; q < n; q++) t[q] = a[q].i;
+    if (painted > 1) {   /* they stand together, one order after the other (today all have order 0) */
+        int p0 = 0; while (R.raw[t[p0]].slot < SL_PAINT) p0++;
+        if (R.raw[t[p0]].order == R.raw[t[p0 + painted - 1]].order) paint_sort(t + p0, tmp, painted, hide, lo); else specials_merge(t + p0, tmp, painted, hide, lo);
+    }
+}
 static void gfx_end_mode(int mode) {
     if (R.vp_cur >= 0) arc_viewport_end();   /* 0.10.2: one left open */
     R.vpl_count = R.vp_count; memcpy(R.vpl, R.vps, sizeof R.vps);
@@ -3635,22 +3709,7 @@ static void gfx_end_mode(int mode) {
         #define HIDDEN(I) (hide && hide[(I) - lo])
         #define HAS(N) (((N).fx[0] > 0 || (N).fx[3] > 0 ? ARC__HAS_HOLES : 0) | ((N).fx[2] > 0 ? ARC__HAS_ODD : 0) | ((N).extra[3] >= 128 ? ARC__HAS_FADE : 0) | ((int)((N).extra[2] + 0.5f) & 1 ? 0 : ARC__HAS_LIT))   /* 0.11.5, 0.11.6 */
         for (int i = lo; i < hi; i++) if (R.raw[i].slot != SL_FAST) tsort[nt++] = i;
-        /* stable merge sort: slot, order, then far to near for see-through */
-        for (int width = 1; width < nt; width *= 2) {
-            for (int l = 0; l < nt; l += 2 * width) {
-                int m = arc_mini(l + width, nt), r = arc_mini(l + 2 * width, nt), i = l, j = m, o = l;
-                while (i < m && j < r) {
-                    const raw_instance *x = &R.raw[tsort[j]], *y = &R.raw[tsort[i]];   /* take x first only if strictly before y */
-                    bool first = x->slot != y->slot ? x->slot < y->slot : x->order != y->order ? x->order < y->order
-                               : x->slot == SL_TRANS ? x->depth > y->depth
-                               : x->slot == SL_PAINT && (x->paint != y->paint ? x->paint < y->paint : x->paint2 != y->paint2 ? x->paint2 < y->paint2 : x->paint3 != y->paint3 ? x->paint3 < y->paint3 : x->shd != y->shd ? x->shd < y->shd : x->pat != y->pat ? x->pat < y->pat : x->glw != y->glw ? x->glw < y->glw : x->key != y->key ? x->key < y->key : hide && HIDDEN(tsort[j]) < HIDDEN(tsort[i]));
-                    tmerge[o++] = first ? tsort[j++] : tsort[i++];
-                }
-                while (i < m) tmerge[o++] = tsort[i++];
-                while (j < r) tmerge[o++] = tsort[j++];
-            }
-            int *sw = tsort; tsort = tmerge; tmerge = sw;
-        }
+        sort_specials(tsort, tmerge, nt, hide, lo);
         int at = lo, k = 0, b0 = nb;
         #define EMIT_SPECIALS(cond) \
             for (int run0 = nb; k < nt && (cond); k++) { \

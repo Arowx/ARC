@@ -19,7 +19,7 @@ typedef struct {
     bool used; uint32_t ter; arc_scatter_desc d;
     int n; arc_m4 *m; uint32_t *tint; int *cstart;   /* copies grouped by chunk: chunk k holds cstart[k] .. cstart[k + 1] - 1 */
     arc_v3 *clo, *chi;                                  /* per chunk: the box round its copies (mesh size included) */
-    int drawn;
+    int drawn; float rad;                               /* rad: how far the largest copy reaches from its place */
 } sct_rec;
 static sct_rec sct_pool[SCT_MAX];
 
@@ -478,7 +478,7 @@ static void sct_build(sct_rec *S) {
     S->m = (arc_m4 *)malloc(sizeof(arc_m4) * (size_t)(n ? n : 1)); S->tint = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(n ? n : 1));
     int *fill = (int *)malloc(sizeof(int) * (size_t)nch); memcpy(fill, S->cstart, sizeof(int) * (size_t)nch);
     arc_v3 mlo, mhi; arc_mesh_bounds(d->mesh, &mlo, &mhi);
-    float rad = arc_maxf(arc_v3_len(mlo), arc_v3_len(mhi)) * smax;
+    float rad = arc_maxf(arc_v3_len(mlo), arc_v3_len(mhi)) * smax; S->rad = rad;
     for (int k = 0; k < nch; k++) { S->clo[k] = arc_v3_make(1e30f, 1e30f, 1e30f); S->chi[k] = arc_v3_make(-1e30f, -1e30f, -1e30f); }
     for (int i = 0; i < n; i++) {
         int at = fill[ck[i]]++; S->m[at] = m[i]; S->tint[at] = tn[i];
@@ -515,20 +515,24 @@ void arc_scatter_draw(arc_scatter s) {
     float dd = S->d.draw_distance > 0 ? S->d.draw_distance : 60, fade = dd * 0.85f;
     float pl[6][4];   /* frustum planes from the view-projection's rows */
     for (int p = 0; p < 6; p++) { int r = p >> 1; float sg = (p & 1) ? -1.0f : 1.0f; for (int c = 0; c < 4; c++) pl[p][c] = v[c * 4 + 3] + sg * v[c * 4 + r]; }
+    arc_v3 sun; bool shadows, mirror; arc__cull_info(&sun, &shadows, &mirror); bool each = arc__meshes[S->d.mesh.id].no_shadow && !mirror;   /* 0.11.8: what casts no shadow (grass) and is out of view itself is not even queued */
+    float pn[6]; for (int p = 0; p < 6; p++) pn[p] = sqrtf(pl[p][0] * pl[p][0] + pl[p][1] * pl[p][1] + pl[p][2] * pl[p][2]) * (S->rad * 2 + 0.5f);   /* (room for the wind) */
     for (int k = 0; k < T->ncx * T->ncz; k++) {
         int a = S->cstart[k], b = S->cstart[k + 1]; if (a == b) continue;
         arc_v3 lo = S->clo[k], hi = S->chi[k];
         arc_v3 q = arc_v3_make(arc_clampf(eye.x, lo.x, hi.x), arc_clampf(eye.y, lo.y, hi.y), arc_clampf(eye.z, lo.z, hi.z));
         if (arc_v3_dist(q, eye) > dd) continue;
-        bool out = false;
+        bool out = false; int cut = 0;   /* the planes that go through this chunk */
         for (int p = 0; p < 6 && !out; p++) {   /* the box's corner furthest along the plane's normal */
             float x = pl[p][0] >= 0 ? hi.x : lo.x, y = pl[p][1] >= 0 ? hi.y : lo.y, z = pl[p][2] >= 0 ? hi.z : lo.z;
             if (pl[p][0] * x + pl[p][1] * y + pl[p][2] * z + pl[p][3] < 0) out = true;
+            if (each && pl[p][0] * (lo.x + hi.x - x) + pl[p][1] * (lo.y + hi.y - y) + pl[p][2] * (lo.z + hi.z - z) + pl[p][3] < 0) cut |= 1 << p;
         }
         if (out) continue;
         for (int i = a; i < b; i++) {
             const arc_m4 *M = &S->m[i]; arc_v3 p = arc_v3_make(M->m[12], M->m[13], M->m[14]); float dist = arc_v3_dist(p, eye);
             if (dist > dd) continue;
+            if (cut) { int q = 0; while (q < 6 && !((cut >> q & 1) && pl[q][0] * p.x + pl[q][1] * p.y + pl[q][2] * p.z + pl[q][3] < -pn[q])) q++; if (q < 6) continue; }
             if (dist > fade) {   /* shrink away over the last 15% */
                 float f = (dd - dist) / (dd - fade); arc_m4 m2 = *M;
                 for (int c = 0; c < 12; c++) m2.m[c] *= f;

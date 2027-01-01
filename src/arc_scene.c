@@ -271,14 +271,15 @@ void arc_mesh_set_lod_fade(arc_mesh base, bool on) { if (mesh_ok(base) && g_lod)
 /* 0.10.80 is this one between two levels? They share the pixels in a 4 x 4 pattern: returns how many of the 16 go to the further one (1..15), 0 = no */
 static int scene_lod_fade(uint32_t mesh, const float *model, uint32_t *near_m, uint32_t *far_m) {
     if (!g_lod || !g_lod[mesh].fade || g_lod_force >= 0) return 0;
-    const lod_rec *L = &g_lod[mesh]; int lvl = lod_level(mesh, model); if (lvl <= 0 || L->by_dist[lvl]) return 0;
+    const lod_rec *L = &g_lod[mesh]; int lvl = g_lod_known = lod_level(mesh, model); if (lvl <= 0 || L->by_dist[lvl]) return 0;
     int q = (int)((1 - g_lod_cov / L->thr[lvl]) * (16 / 0.16f)) + 1; if (q > 15) return 0;
     int up = lvl - 1; while (up > 0 && !L->mesh[up]) up--;
     *near_m = up ? L->mesh[up] : mesh; *far_m = L->mesh[lvl]; if (!mesh_ok((arc_mesh){ *near_m })) return 0;
     g_lod_n[lvl]++; return q;
 }
+static int g_lod_known = -2;   /* 0.11.8 what scene_lod_fade has just worked out for the draw that comes next (-2: nothing) */
 static uint32_t scene_lod_pick(uint32_t mesh, const float *model) {
-    int lvl = lod_level(mesh, model);
+    int lvl = g_lod_known != -2 ? g_lod_known : lod_level(mesh, model); g_lod_known = -2;
     if (lvl < 0) return mesh;
     g_lod_n[lvl]++;
     return lvl ? g_lod[mesh].mesh[lvl] : mesh;
