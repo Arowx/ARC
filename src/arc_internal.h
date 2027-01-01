@@ -498,20 +498,20 @@ typedef struct {
     "  int xy = hp.x ^ hp.y; float off = (float((xy & 1) * 8 + (hp.y & 1) * 4 + (xy & 2) + ((hp.y & 2) >> 1)) + 0.5) / 16.0;\n" \
     "  float ds = len / hz[3].y; vec3 S = vec3(0.0, 0.0, 0.0); float T = 1.0; vec3 sun = mlc.rgb * (hz[1].w * hz_ph(dot(D, ld.xyz)));\n" \
     "  int first = 0; int cnt = 0;\n" \
-    "  vec4 W[16]; vec4 w4 = vec4(0.0, 0.0, 0.0, 0.0);   \n" /* the steps' weights, four to a vector (0.11.8: 64 floats took 64 vectors, more than a card keeps at hand) */ \
+    "  float W[64];\n" /* (packed four to a vector in 0.11.8: 0.16 ms slower with lamps on an RX 6800 XT) */ \
     "  vec3 a0 = HZ_MUL(cvp[0], vec4(O, 1.0)).xyz * 0.5 + 0.5; vec3 b0 = HZ_MUL(cvp[0], vec4(D, 0.0)).xyz * 0.5; vec3 a1 = HZ_MUL(cvp[1], vec4(O, 1.0)).xyz * 0.5 + 0.5; vec3 b1 = HZ_MUL(cvp[1], vec4(D, 0.0)).xyz * 0.5;\n" \
     "  vec3 a2 = HZ_MUL(cvp[2], vec4(O, 1.0)).xyz * 0.5 + 0.5; vec3 b2 = HZ_MUL(cvp[2], vec4(D, 0.0)).xyz * 0.5;\n" \
     "  if (hz[7].w > 0.5 && hz[2].w > 0.0) { uint e = HZ_TILE(clamp(int(floor((nd.x * 0.5 + 0.5) * 16.0)), 0, 15), clamp(int(floor((nd.y * 0.5 + 0.5) * 9.0)), 0, 8)); first = int(e >> 8u); cnt = int(e & 255u); }\n" \
     "  HZ_LOOP for (int k = 0; k < 64; k++) { if (float(k) >= hz[3].y) break;\n" \
     "    float t = (float(k) + off) * ds; vec3 p = O + D * t; float tr = exp(-hz_den(p) * ds); vec3 L = hz[2].rgb;\n" \
     "    if (hz[1].w > 0.0) L += sun * hz_sun(t, a0, b0, a1, b1, a2, b2);\n" \
-    "    float w = T * (1.0 - tr); S += w * L; T *= tr; int m = k & 3; w4 = m == 0 ? vec4(w, 0.0, 0.0, 0.0) : w4 + vec4(0.0, m == 1 ? w : 0.0, m == 2 ? w : 0.0, m == 3 ? w : 0.0); W[k >> 2] = w4; }\n" \
+    "    float w = T * (1.0 - tr); S += w * L; T *= tr; W[k] = w; }\n" \
     /* 0.10.72 a lamp at a time, and only the steps inside its reach: most lamps of a tile are off most of the ray */ \
     "  HZ_LOOP for (int j = 0; j < 64; j++) { if (j >= cnt) break;\n" \
     "    int li = HZ_IDX(first + j); vec4 a = HZ_LT(li, 0); vec3 to = a.xyz - O; float mid = dot(to, D); float hh = 1.0 / abs(a.w) - (dot(to, to) - mid * mid);\n" \
     "    if (hh > 0.0) { float hw = sqrt(hh); float di = max(ds, 1e-9); int k1 = int(min(floor((mid + hw) / di - off), hz[3].y - 1.0)); int k0 = int(clamp(ceil((mid - hw) / di - off), 0.0, 64.0));\n" \
     "      if (k0 <= k1) { vec4 b = HZ_LT(li, 1); vec4 c = HZ_LT(li, 2); vec4 s = HZ_LT(li, 3); vec3 G = vec3(0.0, 0.0, 0.0);\n" \
-    "        HZ_LOOP for (int k = k0; k <= k1; k++) G += hz_lamp(O + D * ((float(k) + off) * ds), D, a, b, c, s) * W[k >> 2][k & 3];\n" \
+    "        HZ_LOOP for (int k = k0; k <= k1; k++) G += hz_lamp(O + D * ((float(k) + off) * ds), D, a, b, c, s) * W[k];\n" \
     "        S += G * hz[2].w; } } }\n" \
     "  return vec4(S * hz[1].rgb, T);\n}\n" \
     "float hz_lin(float dep) { float z = dep * 2.0 - 1.0; return hz[5].z > 0.5 ? min(1.0 / max(hz[5].x * z + hz[5].y, 1e-9), hz[0].w) : z * hz[5].w; }\n" \
