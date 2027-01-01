@@ -102,6 +102,6 @@ build.bat android fps --release --install      and onto the phone
 4. A personal account made after 13 November 2023 first runs a closed test: at least 12 people for 14 days in a row
    (https://support.google.com/googleplay/android-developer/answer/14151465). Then you can ask for production.
 
-## Not there yet
+## A game made for fingers (0.11.4)
 
-A template made for fingers from the start.
+`new_game.py MyGame --template touch` starts from Pocket Putt (`build.bat android touch` to try it): upright, one thumb, big buttons, two fingers to turn the view. Its main.c says at the top what to keep.

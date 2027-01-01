@@ -135,7 +135,7 @@ depends on the last result (tuning, balance, bug hunts). Only the user turns tha
 
 ## Starting a new game from a template (0.9.1)
 
-`python3 <ARC>/tools/new_game.py ../MyGame --template tactics` (or `shooter`, `platformer`, `racer`, `cards`, `deck`, `fps`, `rts`, `outdoors`;
+`python3 <ARC>/tools/new_game.py ../MyGame --template tactics` (or `shooter`, `platformer`, `racer`, `cards`, `deck`, `fps`, `rts`, `outdoors`, `touch`;
 `--list-templates`) makes a playable game: the rules in `tick()`, a full `dump()`, debug commands for
 agents, tunables, `save_state`/`load_state` (so rewind and the timeline work), `tests/acceptance.md` with checks of its
 rules (`python3 <ARC>/tools/arc_check.py tests/acceptance.md`, which builds the game with its own script: `game .`), a
@@ -153,6 +153,9 @@ walls, collisions and drawing all read. Aim in scripts with `look YAW PITCH` (de
 features: workers gather bricks, a Barracks and a Factory train riflemen and tanks, the tan AI attacks in waves, win by
 destroying its HQ. Script it with `select army; amove X Z`, `train rifle 5`, `build barracks X Z`, `spawn KIND N X Z
 [tan]`, `ai off`, `ai_wave`, `kill_hq tan` (the game's `NOTES.md` lists them all).
+0.11.4: `--template touch` is Pocket Putt, mini golf for one thumb, upright on a phone and the same with a mouse. Start here for a phone game: `fingers()` (taps, pulls, two-finger turning), `buttons()` (sizes and
+places that fit any screen and its notch), scores kept at once.
+
 0.10.85: `--template outdoors` is Snapshot Isle: an island explored on foot and by boat to photograph ten kinds of animal. Start here for anything outdoors: it
 shows the order things are made in (land, rivers, woods, shore, sea, animals), walking on a terrain among trees without a physics world, a boat on the waves,
 animals that notice you, a clock with weather, and pictures rendered into textures. Script it with `near deer 6; lens 1 2; snap`, `board`, `boat_at X Z YAW`,

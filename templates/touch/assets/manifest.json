@@ -1,0 +1,14 @@
+{
+ "version": 1,
+ "assets": {
+  "music/music.opus": {
+   "prompt": "relaxed lounge jazz loop (Ludo createMusic; the cards template's)"
+  },
+  "sfx/win.mp3": {
+   "prompt": "win jingle (Ludo; the platformer template's)"
+  },
+  "fonts/fredoka_sdf48.arcf": {
+   "prompt": "Fredoka (OFL, OFL.txt beside it)"
+  }
+ }
+}
