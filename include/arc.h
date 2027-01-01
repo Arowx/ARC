@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.11.6"
-#define ARC_VERSION_NUM 1106  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.11.7"
+#define ARC_VERSION_NUM 1107  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -2179,11 +2179,12 @@ typedef struct {
     int shadow_casters, shadow_skipped;   /* 0.10.68 meshes drawn into shadow maps (once for each sun slice or lamp face they are in) / left out there: outside it, or their shadow falls out of view */
 } arc_gfx_stats;
 ARC_API arc_gfx_stats arc_stats(void);
-/* 0.11.6 Direct3D 11 draws plain batches with short versions of its mesh shader by itself; the picture stays the same. Plain: no detail or
-   paint map, pattern, glow mask, parallax, hex tiling, cutaway, planar reflection or custom shader, nothing dissolving or see-through like a
-   hologram, and in the pass no world mask, mirror, lamps, environment map, light grid or wet ground (unlit, blended things may have those
-   four). Normal maps, pbr, shadows, fog, rim, haze and linear light are all fine. `--full-shaders` or the command `full_shaders on|off`
-   draws everything with the whole shader, to compare. */
+/* 0.11.6 Direct3D 11 draws most batches with short versions of its mesh shader by itself; the picture stays the same. 0.11.7: there is one for
+   each kind of batch and set of things that are on around it (lamps, environment map, light grid, wet ground, world mask, a mirror pass) or in
+   its mesh (detail map, hex tiling, parallax, a melting level of detail). Plain ones are there from the start; the others are made in the
+   background when a game first needs them, about a second each, and kept in its save folder; the whole shader draws meanwhile. Always the
+   whole shader: paint maps, patterns, glow masks, texture layers by draw, cutaways, a mesh that shows the planar reflection, holograms,
+   dissolving, outlines. `--full-shaders` or the command `full_shaders on|off` draws everything with the whole one, to compare. */
 /* 0.10.69: measure how long the graphics card works on each frame (stats.gpu_ms; Direct3D 11 and desktop OpenGL). frame_ms is the longer of
    the CPU's and the card's work and waits for the screen too, so this is the number to watch when comparing effects. On by itself while the
    FPS overlay shows (it has a line for it). */

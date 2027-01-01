@@ -50,7 +50,7 @@ enum { L_PLAIN, L_SSAO, L_FXAA, L_LUT_ID, L_LUT_INV, L_CRT, L_PIX, L_SCAN, L_ABE
        L_SSREF, L_SSSAME, L_SSOVER, L_SSUNDER, L_SSWORLD, L_SSTARGET, L_SSVIEWS, L_SSVIEWS2, L_SS2D,   /* 0.10.58 full-screen shaders */
        L_HAOFF, L_HAFULL, L_HAHALF, L_HTOFF, L_HTFULL, L_HTHALF,   /* 0.11.5 ssao_half: a near box before a far wall; in a target of odd size */
        L_SPOFF, L_SPREF, L_SPNOW, L_SPSOLID,         /* 0.11.5 shadows without a pixel shader: none; ps_shadow for all; as it is; the same things without holes */
-       L_VS, L_VSEND = L_VS + 2 * 11 - 1,            /* 0.11.6 short mesh shaders: 11 scenes, each with them and with the whole shader (V6_SCENE) */
+       L_VS, L_VSEND = L_VS + 2 * 12 - 1,            /* 0.11.6 short mesh shaders: 12 scenes, each with them and with the whole shader (V6_SCENE) */
        L_QFULL, L_QREF, L_QPLAIN,                    /* 0.11.3 L_VPREF's scene with quality 1; the same without post effects, with 0 and 1 */
        L_FDREF, L_FDHALF, L_CTREF, L_CTCUT,                           /* 0.10.81 (the last two) a tree and its cut-out. 0.10.80 a tree, and the same tree between two levels of detail that are both that tree */
        L_COUNT };
@@ -552,7 +552,7 @@ static void v1054_check(void);
 static void v1058_draw(int look);
 static void v1058_check(void);
 static void v1080_draw(int look);
-static void v1103_draw(int look); static void v1103_check(void); static void v1105_draw(int look); static void v1105_check(void); static void v1106_draw(int look); static void v1106_check(void);
+static void v1103_draw(int look); static void v1103_check(void); static void v1105_draw(int look); static void v1105_check(void); static void v1106_draw(int look); static void v1106_check(void); static void v1106_off(void);
 static void v1080_check(void);
 static void finish(void) {
     bool all = true; for (int i = 0; i < L_COUNT; i++) if (!img[i]) all = false;
@@ -1289,6 +1289,7 @@ static void tick(void) {
 static void draw(float alpha) {
     (void)alpha;
     int look = look_now; if (look >= L_COUNT) return;
+    if (look > L_VSEND) v1106_off();
     if (look == L_CTEX) { ct_draw(); char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path); return; }
     if (look == L_EDIT) { v072p_draw(); return; }
     if (look == L_LOBBY) { v080p_draw(); return; }
@@ -2638,11 +2639,11 @@ static void v1105_check(void) {
     CHECK(same == W * H && shade > 1500 && shade < 1610 && holes > 900);   /* (all filled in: 1887; the software renderer, which has no such short cut: 1557) */
 }
 
-/* ---- 0.11.6: the short mesh shaders (Direct3D 11) draw what the whole one draws. 30 things, one feature each, in 11 scenes, one pass
-   feature each; every picture is made twice, the second time with the whole shader for everything ---- */
-extern double arc__hold_time; extern bool arc__full_shaders; void arc__draw_unlit_fx(uint32_t mesh, arc_m4 model, uint32_t tint, float glow, bool additive, float alpha, float u, float v, float soft);
-enum { V6_PLAIN, V6_LAMPS, V6_ENV, V6_GRID, V6_WET, V6_SNOW, V6_HAZE, V6_LINEAR, V6_MASK, V6_CUT, V6_MIRROR, V6_SCENES };
-static const char *const V6_SCENE[V6_SCENES] = { "plain", "lamps", "environment map", "light grid", "wet", "snow", "haze", "linear light, fog, rim, ssao", "world mask", "cutaway", "reflection" };
+/* ---- 0.11.6: the short mesh shaders (Direct3D 11) draw what the whole one draws. 30 things, one feature each, in 12 scenes, one pass
+   feature each and the last with five; every picture is made twice, the second time with the whole shader for everything ---- */
+extern double arc__hold_time; extern bool arc__full_shaders, arc__wait_shaders; void arc__draw_unlit_fx(uint32_t mesh, arc_m4 model, uint32_t tint, float glow, bool additive, float alpha, float u, float v, float soft);
+enum { V6_PLAIN, V6_LAMPS, V6_ENV, V6_GRID, V6_WET, V6_SNOW, V6_HAZE, V6_LINEAR, V6_MASK, V6_CUT, V6_MIRROR, V6_ALL, V6_SCENES };
+static const char *const V6_SCENE[V6_SCENES] = { "plain", "lamps", "environment map", "light grid", "wet", "snow", "haze", "linear light, fog, rim, ssao", "world mask", "cutaway", "reflection", "lamps, map, grid, wet, mask" };
 #define V6_N 30
 static const char *const V6_THING[V6_N] = { "plain", "texture", "cut-out texture", "pbr", "normal map, orm", "emissive", "detail", "hex detail, mask", "hex colour", "world colour",
     "parallax", "paint mask", "pattern", "glow mask", "dissolving", "hologram", "outline", "see-through", "additive", "charred",
@@ -2685,17 +2686,17 @@ static void v6_init(void) {
 }
 static void v1106_draw(int look) {
     if (!v6_floor.id) v6_init();
-    int s = (look - L_VS) / 2; char path[64]; look_path(path, sizeof path, look); arc__full_shaders = (look - L_VS) & 1; arc__hold_time = 1.3;
+    int s = (look - L_VS) / 2; char path[64]; look_path(path, sizeof path, look); arc__full_shaders = (look - L_VS) & 1; arc__hold_time = 1.3; arc__wait_shaders = true; bool all = s == V6_ALL;
     arc_set_linear_light(s == V6_LINEAR); arc_set_fog(0x8090A0, s == V6_LINEAR ? 5.0f : 0, s == V6_LINEAR ? 14.0f : 0); arc_set_rim(s == V6_LINEAR ? 0x406080 : 0, 3); arc_set_environment_map(NULL); arc_set_light_grid((arc_light_grid){ 0 }, 1);
-    arc_reflection_plane(-2, s == V6_MIRROR ? 0.9f : 0, 0); arc_set_sky_ex(0x305080, 0x8090A0, 0x202020); arc_set_post(NULL); arc_set_shadow_cascades(1, 0); arc_set_shadow_softness(0); arc_set_haze(NULL); arc_set_wet_snow(s == V6_WET ? 0.9f : 0, s == V6_SNOW ? 0.8f : 0);
+    arc_reflection_plane(-2, s == V6_MIRROR ? 0.9f : 0, 0); arc_set_sky_ex(0x305080, 0x8090A0, 0x202020); arc_set_post(NULL); arc_set_shadow_cascades(1, 0); arc_set_shadow_softness(0); arc_set_haze(NULL); arc_set_wet_snow(s == V6_WET || all ? 0.9f : 0, s == V6_SNOW ? 0.8f : 0);
     arc_set_light(arc_v3_make(-0.5f, 0.8f, 0.9f), 0xE0D8C8, 0x506070); arc_set_shadows(arc_v3_make(0, 0, 0), 6, 1024); arc_set_environment(0x6080C0, 0xA0A090, 0x302820, 1);
     arc_camera cam = { { 0, 0.8f, 8.2f }, { 0, 0.2f, 0 }, { 0, 1, 0 }, 0.72f, 0, 0.1f, 60 }; arc_set_camera(&cam);
-    if (s == V6_LAMPS) { arc_light_point_ex(arc_v3_make(-2, 1, 1.6f), 0xFF8040, 2, 5, ARC_LIGHT_SHADOW); arc_light_point(arc_v3_make(2, 0, 1.6f), 0x4080FF, 2, 5); }
-    if (s == V6_ENV) { arc_environment e; memset(&e, 0, sizeof e); e.map = v1045_pic; e.ambient = 0.7f; arc_set_environment_map(&e); }
-    if (s == V6_GRID) { CHECK(v1046_g[1].id); arc_set_light_grid(v1046_g[1], 1); }
+    if (s == V6_LAMPS || all) { arc_light_point_ex(arc_v3_make(-2, 1, 1.6f), 0xFF8040, 2, 5, ARC_LIGHT_SHADOW); arc_light_point(arc_v3_make(2, 0, 1.6f), 0x4080FF, 2, 5); }
+    if (s == V6_ENV || all) { arc_environment e; memset(&e, 0, sizeof e); e.map = v1045_pic; e.ambient = 0.7f; arc_set_environment_map(&e); }
+    if (s == V6_GRID || all) { CHECK(v1046_g[1].id); arc_set_light_grid(v1046_g[1], 1); }
     if (s == V6_HAZE) { arc_haze z; memset(&z, 0, sizeof z); z.density = 0.06f; z.rgb = 0xC0D0FF; arc_set_haze(&z); }
     if (s == V6_LINEAR) { arc_post p; memset(&p, 0, sizeof p); p.exposure = 1.0001f; p.ssao = 0.9f; p.ssao_ambient = true; arc_set_post(&p); }
-    if (s == V6_MASK) { static arc_texture mk; if (!mk.id) { uint8_t p[4 * 4 * 4]; for (int k = 0; k < 16; k++) { memset(p + k * 4, (k % 4) & 1 ? 40 : 255, 4); } mk = arc_texture_create(4, 4, p, false); } arc_set_world_mask(mk, arc_v3_make(-4, 0, -4), 2, 0x200040, 0.5f); }
+    if (s == V6_MASK || all) { static arc_texture mk; if (!mk.id) { uint8_t p[4 * 4 * 4]; for (int k = 0; k < 16; k++) { memset(p + k * 4, (k % 4) & 1 ? 40 : 255, 4); } mk = arc_texture_create(4, 4, p, false); } arc_set_world_mask(mk, arc_v3_make(-4, 0, -4), 2, 0x200040, 0.5f); }
     else arc_set_world_mask((arc_texture){ 0 }, arc_v3_make(0, 0, 0), 1, 0, 0);
     arc_set_cutaway(cam.eye, arc_v3_make(-2, -1, 0), s == V6_CUT ? 5.0f : 0, -1.3f, s == V6_CUT ? ARC_CUTAWAY_CLIP : ARC_CUTAWAY_OFF);
     arc_draw_mesh(v6_floor, arc_m4_trs_y(arc_v3_make(0, -2.1f, 0), 0, arc_v3_make(10, 0.1f, 5)), 0x909090); arc_draw_mesh(v6_floor, arc_m4_trs_y(arc_v3_make(0, 0, -1.2f), 0, arc_v3_make(10, 6, 0.1f)), 0x7090A0);
@@ -2720,8 +2721,11 @@ static void v1106_draw(int look) {
     }
     static int was = -1; if (was == look) { v6_short[look - L_VS] = arc_stats().short_batches; arc_screenshot_after_frame(path); } was = look;   /* (the stats are the frame before's) */
 }
+static void v1106_off(void) {   /* what its last scene had on */
+    arc__full_shaders = arc__wait_shaders = false; arc__hold_time = 0; arc_set_wet_snow(0, 0); arc_set_world_mask((arc_texture){ 0 }, arc_v3_make(0, 0, 0), 1, 0, 0); arc_set_environment_map(NULL); arc_set_light_grid((arc_light_grid){ 0 }, 1); arc_set_environment(0, 0, 0, 0);
+}
 static void v1106_check(void) {
-    arc__full_shaders = false; arc__hold_time = 0; bool d3d = v6_short[0] > 0;
+    arc__full_shaders = arc__wait_shaders = false; arc__hold_time = 0; bool d3d = v6_short[0] > 0;
     for (int s = 0; s < V6_SCENES; s++) {
         int a = L_VS + 2 * s, worst = 0, n = 0, wx = 0, wy = 0; double apart = 0;
         for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { int d = diff(a, a + 1, x, y); n += d > 1; if (d > worst) { worst = d; wx = x; wy = y; } if (s) apart += diff(a, L_VS, x, y); }
@@ -2729,5 +2733,5 @@ static void v1106_check(void) {
         if (n) { static const arc_camera c = { { 0, 0.8f, 8.2f }, { 0, 0.2f, 0 }, { 0, 1, 0 }, 0.72f, 0, 0.1f, 60 }; int bi = 0; float bd = 1e9f; for (int i = 0; i < V6_N; i++) { arc_v2 p; if (!arc_camera_to_screen(&c, W, H, v6_at(i), &p)) continue; float d = (p.x - (float)wx) * (p.x - (float)wx) + (p.y - (float)wy) * (p.y - (float)wy); if (d < bd) { bd = d; bi = i; } } printf("ARC note   nearest thing: %s\n", V6_THING[bi]); }
         CHECK(n == 0 && v6_short[2 * s + 1] == 0 && (!s || apart > W * H / 8));   /* (and the scene's feature shows at all) */
     }
-    if (d3d) CHECK(v6_short[0] >= 12 && v6_short[2 * V6_LAMPS] >= 1 && v6_short[2 * V6_LAMPS] < 8 && v6_short[2 * V6_HAZE] == v6_short[0] && v6_short[2 * V6_MASK] == 0);
+    if (d3d) for (int s = 0; s < V6_SCENES; s++) CHECK(s == V6_CUT ? v6_short[2 * s] == v6_short[0] - 1 : s == V6_MIRROR ? v6_short[2 * s] > v6_short[0] + 8 : v6_short[0] >= 12 && v6_short[2 * s] == v6_short[0]);   /* (0.11.7: whatever the pass has on; the reflection is a pass of its own) */
 }

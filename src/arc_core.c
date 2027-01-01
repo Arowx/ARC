@@ -532,7 +532,7 @@ void     arc__window_size(int *w, int *h) { *w = G.width; *h = G.height; }
 float    arc_aspect(void) { int w = arc_width(), h = arc_height(); return h > 0 ? (float)w / (float)h : 1.0f; }
 float    arc__dpi = 1.0f;   /* set by the web platform with arc_app.hidpi */
 int      arc__msaa = 0;
-double   arc__hold_time; bool     arc__full_shaders; int arc__short_n;   /* 0.11.6 */
+double   arc__hold_time; bool     arc__full_shaders, arc__wait_shaders; int arc__short_n;   /* 0.11.6 */
 bool     arc__taa_live, arc__gpu_timing; float arc__gpu_ms; char arc__gpu_name[128]; static bool g_gpu_timing;   /* 0.10.69 */
 void arc_set_gpu_timing(bool on) { g_gpu_timing = on; if (!on) arc__gpu_ms = 0; }
 int      arc__depth_mode = 0;   /* 0.7.2 ARC_DEPTH_* */

@@ -2,6 +2,15 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.11.7 — 1 Jan 2027: short mesh shaders in lit scenes too
+
+- Scenes with **lamps, an environment map, a light grid, wet ground, a world mask or a mirror** now use short mesh shaders as well (Direct3D 11), and so do meshes with a **detail map, hex tiling, parallax** or a level of
+  detail that is melting into the next: 1,100 to 2,600 instructions instead of 3,900 (570 to 1,400 without any of these). In the FPS template 10 batches instead of 1, in Snapshot Isle 49 instead of 0.
+- There is one version for each set of things that is really on. A game's first start makes the ones it needs on a background thread and keeps them in its save folder; until one is ready the whole shader draws, so nothing
+  waits and the picture never changes.
+- The picture test has a 12th scene with five things on at once, and again each reason to keep a feature was taken away to see the test fail.
+- Benchmark: group `whole`, the same scenes with the whole shader, so both are timed in one run.
+
 ## 0.11.6 — 1 Jan 2027: short mesh shaders on Direct3D (Breach: Front Line, 2 of 2)
 
 - **Plain batches are drawn with short versions of the mesh shader** (Direct3D 11), by themselves: five versions (solid, solid with a cut-out texture, terrain layers, see-through, unlit and see-through) of 570 to 1,400

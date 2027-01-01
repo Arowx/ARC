@@ -14,7 +14,7 @@
 #include <math.h>
 
 typedef struct {
-    int sun, slices; float soft; int lamps, shadow_lamps; bool linear, haze, water, occlude, cull_off, relief, sky, rain, plants, land, sea;
+    int sun, slices; float soft; int lamps, shadow_lamps; bool linear, haze, water, occlude, cull_off, full, relief, sky, rain, plants, land, sea;
     float ssao; bool ssao_half, bloom, fxaa, taa;
     int props, copies, people, particles, bodies, sprites;
 } look;
@@ -44,6 +44,11 @@ static const bench_case CASES[] = {
     { "post", "bloom and tonemap", { .bloom = true } },
     { "post", "ambient occlusion", { .ssao = 0.6f } },
     { "post", "ambient occlusion at half size", { .ssao = 0.6f, .ssao_half = true } },
+    { "whole", "town, whole mesh shader", { .full = true } },   /* 0.11.7: the same as without, drawn with the whole shader (on Direct3D; elsewhere there are no short ones) */
+    { "whole", "8,000 particles, whole mesh shader", { .particles = 8000, .full = true } },
+    { "whole", "64 lamps, whole mesh shader", { .lamps = 64, .full = true } },
+    { "whole", "relief, whole mesh shader", { .relief = true, .full = true } },
+    { "whole", "everything, whole mesh shader", { .full = true, .sun = 1, .slices = 3, .soft = 1, .lamps = 32, .shadow_lamps = 2, .linear = true, .haze = true, .water = true, .ssao = 0.6f, .bloom = true, .taa = true, .people = 30, .particles = 3000, .occlude = true } },
     { "aa", "no anti-aliasing", { 0 } },
     { "aa", "fxaa", { .fxaa = true } },
     { "aa", "taa", { .taa = true } },
@@ -103,7 +108,7 @@ static void init(void) {
     dot = arc_texture_create(32, 32, px, true);
     only = arc_arg_value("bench-only"); out_path = arc_arg_value("bench-out"); const char *v = arc_arg_value("bench-frames"); if (v) { want = arc_clampi(atoi(v), 2, MAXF); WARM = arc_mini(24, want * 2); } do_quality = !arc_arg_flag("no-quality");
     if (arc_arg_flag("bench-list")) { for (int i = 0; i < NC; i++) printf("%-6s %s\n", CASES[i].group, CASES[i].name); arc_quit(); cur = NC; do_quality = false; return; }
-    arc_set_gpu_timing(true);
+    arc_set_gpu_timing(true); arc__wait_shaders = true;
 }
 static bool chosen(const char *group, const char *name) {
     if (arc_arg_flag("bench-short") && !strncmp(name, "all but ", 8) && strcmp(name, "all but haze")) return false;   /* (the test suite) */
@@ -112,6 +117,7 @@ static bool chosen(const char *group, const char *name) {
     return false;
 }
 static void set_look(const look *k) {
+    arc__full_shaders = k->full || arc_arg_flag("full-shaders");
     arc_post p; memset(&p, 0, sizeof p); p.fxaa = k->fxaa; p.taa = k->taa; p.ssao = k->ssao; p.ssao_ambient = k->ssao > 0; p.ssao_half = k->ssao_half; if (k->bloom) { p.bloom = 0.4f; p.tonemap = true; }
     arc_set_post(&p); arc_set_linear_light(k->linear); arc_haze h = { .density = 0.03f }; arc_set_haze(k->haze ? &h : NULL);
     static arc_material rel; if (k->relief && !rel.normal.id) { rel.normal = arc_texture_with_height((arc_texture){ 0 }, arc_texture_height_from_color(arc_mesh_texture(brick), 0.1f), 0.03f); rel.height_depth = 0.03f; rel.height_shadow = 0.6f; }

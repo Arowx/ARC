@@ -3633,7 +3633,7 @@ static void gfx_end_mode(int mode) {
         int lo = p->inst_first, hi = p->inst_first + p->inst_count, nt = 0;
         int prof_cull = arc_prof_begin("gfx.cull"); const uint8_t *hide = cull_pass(p, lo, hi); arc_prof_end(prof_cull);   /* 0.10.67 */
         #define HIDDEN(I) (hide && hide[(I) - lo])
-        #define HAS(N) (((N).fx[0] > 0 || (N).fx[3] > 0 ? ARC__HAS_HOLES : 0) | ((N).fx[2] > 0 || (N).extra[3] >= 128 ? ARC__HAS_ODD : 0) | ((int)((N).extra[2] + 0.5f) & 1 ? 0 : ARC__HAS_LIT))   /* 0.11.5, 0.11.6 */
+        #define HAS(N) (((N).fx[0] > 0 || (N).fx[3] > 0 ? ARC__HAS_HOLES : 0) | ((N).fx[2] > 0 ? ARC__HAS_ODD : 0) | ((N).extra[3] >= 128 ? ARC__HAS_FADE : 0) | ((int)((N).extra[2] + 0.5f) & 1 ? 0 : ARC__HAS_LIT))   /* 0.11.5, 0.11.6 */
         for (int i = lo; i < hi; i++) if (R.raw[i].slot != SL_FAST) tsort[nt++] = i;
         /* stable merge sort: slot, order, then far to near for see-through */
         for (int width = 1; width < nt; width *= 2) {
