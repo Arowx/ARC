@@ -357,7 +357,7 @@ Post-processing of the 3D picture (2D drawing stays untouched on top). Zero mean
    colours off smoothly instead of clipping them. NULL turns it all off. Kept until changed.
 
 ```c
-typedef struct { float bloom; float bloom_threshold; float bloom_radius; float exposure; bool tonemap; float desaturate; float contrast; float vignette; float tilt_shift; float tilt_focus; float tilt_width; float ssao; float ssao_radius; bool fxaa; arc_texture lut; float lut_strength; float scanlines; float crt_curve; float pixelate; float aberration; bool ssao_ambient; arc_shader shaders[ARC_POST_SHADERS]; bool taa; float taa_sharpen; bool shaders_2d; } arc_post;
+typedef struct { float bloom; float bloom_threshold; float bloom_radius; float exposure; bool tonemap; float desaturate; float contrast; float vignette; float tilt_shift; float tilt_focus; float tilt_width; float ssao; float ssao_radius; bool fxaa; arc_texture lut; float lut_strength; float scanlines; float crt_curve; float pixelate; float aberration; bool ssao_ambient; bool ssao_half; arc_shader shaders[ARC_POST_SHADERS]; bool taa; float taa_sharpen; bool shaders_2d; } arc_post;
 ```
 
 A colour-grading table for arc_post.lut: fn maps each colour (0..1, in place) to its graded colour, sampled on a

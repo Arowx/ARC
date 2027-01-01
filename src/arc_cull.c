@@ -41,6 +41,8 @@ static bool oc_tex_solid(uint32_t id) {   /* no holes in it */
     }
     return t->solid == 1;
 }
+/* 0.11.5 a batch with no holes: no cut-out texture, nothing dissolving, no outline hull. A shadow map then needs no pixel shader */
+bool arc__shadow_solid(const arc__mesh_batch *mb) { const arc__mesh_rec *m = &arc__meshes[mb->mesh]; return !mb->cut && (m->layers_tex || oc_tex_solid(m->texture)); }
 static bool oc_mesh_solid(uint32_t id) {
     arc__mesh_rec *m = &arc__meshes[id]; if (m->occ_user) return m->occ_user > 0 && !m->skin && !m->shader;
     if (m->skin || m->shader || m->see > 0 || m->layers_mode || m->icount > 3 * 12000) return false;

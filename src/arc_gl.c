@@ -683,9 +683,12 @@ static const char *UP_FS =
     "  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) c += texture(u_src, v_uv + vec2(float(i), float(j)) * u_texel).rgb * (float((i == 0 ? 2 : 1) * (j == 0 ? 2 : 1)) / 16.0);\n"
     "  o_col = vec4(c, 1.0);\n"
     "}\n";
+/* 0.11.5 straight across a flat surface: 1 / distance, or the distance (orthographic). n: from the top left */
+#define AO_AV \
+    "float AV(vec2 n, float d) { float z = d * 2.0 - 1.0; return u_ss.w > 0.5 ? dot(vec4(u_ivp[0].w, u_ivp[1].w, u_ivp[2].w, u_ivp[3].w), vec4(n.x * 2.0 - 1.0, 1.0 - n.y * 2.0, z, 1.0)) : z * length(u_ivp[2].xyz); }\n"
 /* ssao (as soft_ssao): r = ao, g = 1 where something was drawn; rows here are bottom-up, x/y below top-down */
 static const char *SSAO_FS =
-    "in vec2 v_uv; uniform highp sampler2D u_depth; uniform mat4 u_ivp, u_vp; uniform vec4 u_ss; out vec4 o_col;\n"   /* ss: w, h, radius, perspective */
+    "in vec2 v_uv; uniform highp sampler2D u_depth; uniform mat4 u_ivp, u_vp; uniform vec4 u_ss; uniform float u_half; out vec4 o_col;\n" AO_AV   /* ss: w, h, radius, perspective */
     "#ifdef ARC_ZREV\n"   /* 0.7.2 reversed-Z: nothing drawn = 0; orthographic clip z falls with distance */
     "#define EMPTY(d) ((d) <= 0.0)\n#define ZS(v) (-(v))\n"
     "#else\n"
@@ -696,7 +699,7 @@ static const char *SSAO_FS =
     "float dep(int x, int y) { int w = int(u_ss.x), h = int(u_ss.y); x = clamp(x, 0, w - 1); y = clamp(y, 0, h - 1); return texelFetch(u_depth, ivec2(x, h - 1 - y), 0).r; }\n"
     "vec3 wpos(int x, int y, float d) { vec4 p = u_ivp * vec4((float(x) + 0.5) / u_ss.x * 2.0 - 1.0, 1.0 - (float(y) + 0.5) / u_ss.y * 2.0, d * 2.0 - 1.0, 1.0); return p.xyz / p.w; }\n"
     "void main() {\n"
-    "  int x = int(gl_FragCoord.x), y = int(u_ss.y) - 1 - int(gl_FragCoord.y);\n"
+    "  bool hf = u_half > 0.5; int px = int(gl_FragCoord.x), py = (hf ? (int(u_ss.y) + 1) / 2 : int(u_ss.y)) - 1 - int(gl_FragCoord.y), x = hf ? px * 2 : px, y = hf ? py * 2 : py;\n"   /* 0.11.5 */
     "  float d = dep(x, y);\n"
     "  if (EMPTY(d)) { o_col = vec4(0.0); return; }\n"
     "  vec3 P = wpos(x, y, d);\n"
@@ -704,7 +707,7 @@ static const char *SSAO_FS =
     "  vec3 ex = abs(dr - d) < abs(d - dl) ? wpos(x + 1, y, dr) - P : P - wpos(x - 1, y, dl);\n"
     "  vec3 ey = abs(dd - d) < abs(d - du) ? wpos(x, y + 1, dd) - P : P - wpos(x, y - 1, du);\n"
     "  vec3 N = normalize(cross(ey, ex));\n"
-    "  float ang = BY[(y & 3) * 4 + (x & 3)] * (6.28318531 / 16.0);\n"
+    "  float ang = BY[(py & 3) * 4 + (px & 3)] * (6.28318531 / 16.0);\n"
     "  vec3 hlp = abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);\n"
     "  vec3 T0 = normalize(cross(hlp, N)), B0 = cross(N, T0), T = T0 * cos(ang) + B0 * sin(ang), B = cross(N, T);\n"
     "  float occ = 0.0, R = u_ss.z;\n"
@@ -720,10 +723,12 @@ static const char *SSAO_FS =
     "    bool hid = u_ss.w > 0.5 ? qc.w < c.w - 0.025 * R : ZS(qc.z) < ZS(c.z) - 0.025 * R * abs(u_vp[2][2]);\n"
     "    if (hid) occ += clamp(2.0 - distance(Q, P) / R, 0.0, 1.0);\n"
     "  }\n"
-    "  o_col = vec4(1.0 - occ / 16.0, 1.0, 0.0, 1.0);\n"
+    "  o_col = vec4(1.0 - occ / 16.0, 1.0, hf ? AV((vec2(float(x), float(y)) + 0.5) / u_ss.xy, d) : 0.0, 1.0);\n"
     "}\n";
 static const char *COMP_FS =
     "in vec2 v_uv; uniform sampler2D u_scene, u_bloom, u_tilt, u_ao, u_lut; uniform vec4 u_p0, u_p1, u_p2, u_p3, u_p4, u_res; uniform float u_nan; out vec4 o_col;\n"
+    "uniform highp sampler2D u_dep; uniform mat4 u_ivp; uniform vec4 u_ss; uniform float u_half;\n" AO_AV
+    "#ifdef ARC_ZREV\n#define EMPTY(d) ((d) <= 0.0)\n#else\n#define EMPTY(d) ((d) >= 1.0)\n#endif\n"
     "bool badf(float x) { highp uint u = floatBitsToUint(x); return (u & 0x7F800000u) == 0x7F800000u; }\n"   /* 0.10.12: NaN or Inf (bit test: no compiler folds it) */
     "vec3 fin(vec3 c) { return vec3(badf(c.r) ? 0.0 : max(c.r, 0.0), badf(c.g) ? 0.0 : max(c.g, 0.0), badf(c.b) ? 0.0 : max(c.b, 0.0)); }\n"
 
@@ -765,7 +770,24 @@ static const char *COMP_FS =
     "  float off = good ? 0.5 - min(dstn, dstp) / (dstn + dstp) : 0.0; off = max(off, sub);\n"
     "  return S(tc + st * off);\n"
     "}\n"
+    /* 0.11.5 ssao_half (as soft_ao_half, arc_soft.c); q, pixels and rows here are from the top left */
+    "float AS(float a, float b, float c) { float d = b - a, e = c - b; return abs(d) < abs(e) ? d : e; }\n"
+    "float ao_half(vec2 q) {\n"
+    "  ivec2 sz = ivec2(u_ss.xy), P = clamp(ivec2(q * u_ss.xy), ivec2(0), sz - 1); float d = texelFetch(u_dep, ivec2(P.x, sz.y - 1 - P.y), 0).r; if (EMPTY(d)) return 1.0;\n"
+    "  float v = AV((vec2(P) + 0.5) / u_ss.xy, d), tol = 0.5 * u_ss.z; if (u_ss.w > 0.5) { tol += 0.004 / v; tol *= v * v; }\n"
+    "  vec2 hp = (q * u_ss.xy - 0.5) * 0.5, b = floor(hp), f = hp - b; ivec2 B = ivec2(b), top = (sz + 1) / 2 - 1; vec3 t[16];\n"
+    "  for (int j = 0; j < 4; j++) for (int k = 0; k < 4; k++) { ivec2 h = clamp(B + ivec2(k - 1, j - 1), ivec2(0), top); t[j * 4 + k] = texelFetch(u_ao, ivec2(h.x, top.y - h.y), 0).rgb; }\n"
+    "  vec4 ro = f.y > 0.5 ? vec4(t[8].b, t[9].b, t[10].b, t[11].b) : vec4(t[4].b, t[5].b, t[6].b, t[7].b), co = f.x > 0.5 ? vec4(t[2].b, t[6].b, t[10].b, t[14].b) : vec4(t[1].b, t[5].b, t[9].b, t[13].b);\n"
+    "  ro = f.x > 0.5 ? ro.yzww : ro; co = f.y > 0.5 ? co.yzww : co; float gx = AS(ro.x, ro.y, ro.z), gy = AS(co.x, co.y, co.z), sr = 0.0, sw = 0.0;\n"
+    "  vec4 wx = vec4(1.0 - f.x, 1.0, 1.0, f.x), wy = vec4(1.0 - f.y, 1.0, 1.0, f.y);\n"
+    "  for (int m = 0; m < 4; m++) for (int n = 0; n < 4; n++) {\n"
+    "    vec3 a = t[m * 4 + n]; vec2 o = b + vec2(float(n - 1), float(m - 1)) - vec2(P) * 0.5; float e = (a.b - v - gx * o.x - gy * o.y) / tol, w = a.g * wx[n] * wy[m] / (1.0 + e * e * e * e);\n"
+    "    sr += a.r * w; sw += w;\n"
+    "  }\n"
+    "  return (sr + 0.02) / (sw + 0.02);\n"
+    "}\n"
     "float ao(vec2 tc) {\n"
+    "  if (u_half > 0.5) return ao_half(vec2(tc.x, 1.0 - tc.y));\n"
     "  vec2 c = texture(u_ao, tc).rg; if (c.g < 0.5) return 1.0;\n"
     "  float sr = 0.0, sg = 0.0;\n"
     "  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 a = texture(u_ao, tc + vec2(float(i), float(j)) * 1.5 * u_res.zw).rg; sr += a.r; sg += a.g; }\n"
@@ -861,13 +883,13 @@ static struct {
     GLuint haze_prog, hz_tex, hz_fbo; int hz_w, hz_h; GLint uz[16];   /* 0.10.54 haze: its program, half-size picture and uniforms */
     GLint ud_src, ud_texel, ud_thr, uu_src, uu_down, uu_texel, uc_scene, uc_bloom, uc_p0, uc_p1, uc_p2, uc_tilt, uc_ao, uc_lut, uc_p3, uc_p4, uc_res, uc_nan;
     GLuint taa_prog; GLint ut[8]; GLuint tq[4]; bool tq_on[4], tq_open; int tq_at;   /* 0.10.69: joining frames; the card's own time, a ring of queries */
-    GLuint ssao_prog; GLint ua_depth, ua_ivp, ua_vp, ua_ss;
+    GLuint ssao_prog; GLint ua_depth, ua_ivp, ua_vp, ua_ss, ua_half, uc_half, uc_dep, uc_ivp, uc_ss;
     /* the post buffers: ps[0] the screen's, the rest render targets' own (0.8.2, arc_target_set_post; ps_id: the target) */
     struct gl_pset {
         GLuint scene_tex, scene_depth, scene_fbo, scene_ms_fbo, scene_ms_color, scene_ms_depth; int scene_w, scene_h, scene_samples; bool scene_plain; GLenum scene_fmt;
         GLuint bl_tex[ARC__BLOOM_LEVELS], bl_fbo[ARC__BLOOM_LEVELS], bu_tex[ARC__BLOOM_LEVELS], bu_fbo[ARC__BLOOM_LEVELS]; int bl_w[ARC__BLOOM_LEVELS], bl_h[ARC__BLOOM_LEVELS];
         GLuint tl_tex[ARC__TILT_LEVELS], tl_fbo[ARC__TILT_LEVELS], tu_tex[ARC__TILT_LEVELS], tu_fbo[ARC__TILT_LEVELS];   /* tilt-shift blur (sizes as bl_w/bl_h) */
-        GLuint ao_tex, ao_fbo;
+        GLuint ao_tex, ao_fbo, aoh_tex, aoh_fbo; int aoh_w, aoh_h;   /* (0.11.5 aoh: at half size) */
         GLuint past_tex[2], past_go[2], past_fbo[2], col; int past_w, past_h, past_at;   /* 0.10.69 the picture so far, this one and the last (past_go: how fast each pixel moved); col: what the post effects read: scene_tex, or the joined picture */
         GLuint us_tex[2], us_fbo[2]; int us_w, us_h;   /* 0.10.58 the finished picture on its way through the game's full-screen shaders */
     } ps[1 + ARC__PSET_MAX];
@@ -1173,12 +1195,12 @@ static bool gl_init(void) {
         GL.uc_scene = glGetUniformLocation(GL.comp_prog, "u_scene"); GL.uc_bloom = glGetUniformLocation(GL.comp_prog, "u_bloom");
         GL.uc_p0 = glGetUniformLocation(GL.comp_prog, "u_p0"); GL.uc_p1 = glGetUniformLocation(GL.comp_prog, "u_p1");
         GL.uc_p2 = glGetUniformLocation(GL.comp_prog, "u_p2"); GL.uc_tilt = glGetUniformLocation(GL.comp_prog, "u_tilt");
-        GL.uc_ao = glGetUniformLocation(GL.comp_prog, "u_ao"); GL.uc_lut = glGetUniformLocation(GL.comp_prog, "u_lut");
+        GL.uc_ao = glGetUniformLocation(GL.comp_prog, "u_ao"); GL.uc_half = glGetUniformLocation(GL.comp_prog, "u_half"); GL.uc_dep = glGetUniformLocation(GL.comp_prog, "u_dep"); GL.uc_ivp = glGetUniformLocation(GL.comp_prog, "u_ivp"); GL.uc_ss = glGetUniformLocation(GL.comp_prog, "u_ss"); GL.uc_lut = glGetUniformLocation(GL.comp_prog, "u_lut");
         GL.uc_p3 = glGetUniformLocation(GL.comp_prog, "u_p3"); GL.uc_p4 = glGetUniformLocation(GL.comp_prog, "u_p4"); GL.uc_res = glGetUniformLocation(GL.comp_prog, "u_res"); GL.uc_nan = glGetUniformLocation(GL.comp_prog, "u_nan");
         GL.ssao_prog = gl_program(POST_VS, SSAO_FS);
         if (GL.ssao_prog) {
             GL.ua_depth = glGetUniformLocation(GL.ssao_prog, "u_depth"); GL.ua_ivp = glGetUniformLocation(GL.ssao_prog, "u_ivp");
-            GL.ua_vp = glGetUniformLocation(GL.ssao_prog, "u_vp"); GL.ua_ss = glGetUniformLocation(GL.ssao_prog, "u_ss");
+            GL.ua_vp = glGetUniformLocation(GL.ssao_prog, "u_vp"); GL.ua_ss = glGetUniformLocation(GL.ssao_prog, "u_ss"); GL.ua_half = glGetUniformLocation(GL.ssao_prog, "u_half");
         }
     }
     GL.taa_prog = gl_program(POST_VS, TAA_FS);   /* 0.10.69 */
@@ -1614,6 +1636,7 @@ static void gl_past_free(void) { for (int i = 0; i < 2; i++) if (PS->past_fbo[i]
 static void gl_post_free(void) {
     gl_us_free(); gl_past_free();
     if (PS->scene_fbo) { glDeleteFramebuffers(1, &PS->scene_fbo); glDeleteTextures(1, &PS->scene_tex); glDeleteTextures(1, &PS->scene_depth); }
+    if (PS->aoh_fbo) { glDeleteFramebuffers(1, &PS->aoh_fbo); glDeleteTextures(1, &PS->aoh_tex); PS->aoh_fbo = 0; PS->aoh_w = PS->aoh_h = 0; }
     if (PS->ao_fbo) { glDeleteFramebuffers(1, &PS->ao_fbo); glDeleteTextures(1, &PS->ao_tex); PS->ao_fbo = 0; }
     if (PS->scene_ms_fbo) { glDeleteFramebuffers(1, &PS->scene_ms_fbo); glDeleteRenderbuffers(1, &PS->scene_ms_color); glDeleteRenderbuffers(1, &PS->scene_ms_depth); }
     for (int l = 0; l < ARC__BLOOM_LEVELS; l++) if (PS->bl_fbo[l]) {
@@ -1754,12 +1777,17 @@ static void gl_post(const arc__frame_data *f, int last, const float *post, const
     bool bloom = post[ARC__POST_BLOOM] > 0, tilt = post[ARC__POST_TILT] > 0;
     if (bloom) gl_chain(PS->bl_fbo, PS->bl_tex, PS->bu_fbo, PS->bu_tex, ARC__BLOOM_LEVELS, post[ARC__POST_THRESHOLD], post[ARC__POST_RADIUS], sw, sh);
     if (tilt) gl_chain(PS->tl_fbo, PS->tl_tex, PS->tu_fbo, PS->tu_tex, ARC__TILT_LEVELS, -1.0f, 1.0f, sw, sh);
+    bool half_ = ssao && post[ARC__POST_SSAO_HALF] > 0 && PS->scene_fmt == GL_RGBA16F; float ss[4] = { 0 };   /* 0.11.5 (needs room for a distance) */
     if (ssao) {
-        const float *vp = P->view_proj.m;
-        glBindFramebuffer(GL_FRAMEBUFFER, PS->ao_fbo); glViewport(0, 0, sw, sh);
+        const float *vp = P->view_proj.m; int aw = half_ ? (sw + 1) / 2 : sw, ah = half_ ? (sh + 1) / 2 : sh;
+        if (half_ && (PS->aoh_w != aw || PS->aoh_h != ah)) {
+            if (PS->aoh_fbo) { glDeleteFramebuffers(1, &PS->aoh_fbo); glDeleteTextures(1, &PS->aoh_tex); }
+            PS->aoh_tex = gl_color_tex(aw, ah, GL_RGBA16F); PS->aoh_fbo = gl_fbo_for(PS->aoh_tex); PS->aoh_w = aw; PS->aoh_h = ah;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, half_ ? PS->aoh_fbo : PS->ao_fbo); glViewport(0, 0, aw, ah);
         glUseProgram(GL.ssao_prog); glUniform1i(GL.ua_depth, 0);
         glUniformMatrix4fv(GL.ua_ivp, 1, GL_FALSE, P->ivp); glUniformMatrix4fv(GL.ua_vp, 1, GL_FALSE, vp);
-        float ss[4] = { (float)sw, (float)sh, post[ARC__POST_SSAO_RADIUS], fabsf(vp[3]) + fabsf(vp[7]) + fabsf(vp[11]) > 1e-6f ? 1.0f : 0.0f }; glUniform4fv(GL.ua_ss, 1, ss);
+        ss[0] = (float)sw; ss[1] = (float)sh; ss[2] = post[ARC__POST_SSAO_RADIUS]; ss[3] = fabsf(vp[3]) + fabsf(vp[7]) + fabsf(vp[11]) > 1e-6f ? 1.0f : 0.0f; glUniform4fv(GL.ua_ss, 1, ss); glUniform1f(GL.ua_half, half_ ? 1.0f : 0.0f);
         glBindTexture(GL_TEXTURE_2D, PS->scene_depth);
         gl_fullscreen();
     }
@@ -1772,7 +1800,10 @@ static void gl_post(const arc__frame_data *f, int last, const float *post, const
     float p4[4] = { post[ARC__POST_ABERRATION], post[ARC__POST_SCANLINES], lut ? post[ARC__POST_LUT_STRENGTH] : 0, post[ARC__POST_LUT_N] };
     float res[4] = { (float)sw, (float)sh, 1.0f / (float)sw, 1.0f / (float)sh };
     glUniform4fv(GL.uc_p3, 1, p3); glUniform4fv(GL.uc_p4, 1, p4); glUniform4fv(GL.uc_res, 1, res); glUniform1f(GL.uc_nan, arc__post_nan ? 1.0f : 0.0f);
-    glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, ssao ? PS->ao_tex : PS->col);
+    glUniform1i(GL.uc_dep, 5); glUniform1f(GL.uc_half, half_ ? 1.0f : 0.0f);
+    if (half_) { glUniformMatrix4fv(GL.uc_ivp, 1, GL_FALSE, P->ivp); glUniform4fv(GL.uc_ss, 1, ss); }
+    glActiveTexture(GL_TEXTURE5); glBindTexture(GL_TEXTURE_2D, half_ ? PS->scene_depth : PS->col);
+    glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, half_ ? PS->aoh_tex : ssao ? PS->ao_tex : PS->col);
     glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, lut ? GL.tex[lut] : PS->col);
     float p2[4] = { tilt ? post[ARC__POST_TILT] : 0, post[ARC__POST_TILT_FOCUS], post[ARC__POST_TILT_WIDTH], 1.0f / ARC__TILT_LEVELS };
     glUniform4fv(GL.uc_p0, 1, p0); glUniform4fv(GL.uc_p1, 1, p1); glUniform4fv(GL.uc_p2, 1, p2); glUniform1i(GL.uc_tilt, 2);

@@ -563,8 +563,9 @@ static const char *HLSL =
     "#else\n"
     "#define EMPTY(d) ((d) >= 1.0)\n#define ZS(v) (v)\n"
     "#endif\n"
+    "float AV(float2 n, float d) { float z = d * 2.0 - 1.0; return ass.w > 0.5 ? dot(aivp[3], float4(n.x * 2.0 - 1.0, 1.0 - n.y * 2.0, z, 1.0)) : z * length(float3(aivp[0].z, aivp[1].z, aivp[2].z)); }\n"   /* 0.11.5 straight across a flat surface: 1 / distance, or the distance (orthographic) */
     "float4 ps_ssao(VP i) : SV_Target {\n"
-    "  int x = (int)i.pos.x, y = (int)i.pos.y;\n"
+    "  int px = (int)i.pos.x, py = (int)i.pos.y, x = pf.y > 0.5 ? px * 2 : px, y = pf.y > 0.5 ? py * 2 : py;\n"   /* 0.11.5 pf.y: half size */
     "  float d = dep(x, y);\n"
     "  if (EMPTY(d)) return float4(0, 0, 0, 0);\n"
     "  float3 P = wpos(x, y, d);\n"
@@ -572,7 +573,7 @@ static const char *HLSL =
     "  float3 ex = abs(dr - d) < abs(d - dl) ? wpos(x + 1, y, dr) - P : P - wpos(x - 1, y, dl);\n"
     "  float3 ey = abs(dd - d) < abs(d - du) ? wpos(x, y + 1, dd) - P : P - wpos(x, y - 1, du);\n"
     "  float3 N = normalize(cross(ey, ex));\n"
-    "  float ang = BY[(y & 3) * 4 + (x & 3)] * (6.28318531 / 16.0);\n"
+    "  float ang = BY[(py & 3) * 4 + (px & 3)] * (6.28318531 / 16.0);\n"
     "  float3 hlp = abs(N.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);\n"
     "  float3 T0 = normalize(cross(hlp, N)), B0 = cross(N, T0), T = T0 * cos(ang) + B0 * sin(ang), B = cross(N, T);\n"
     "  float occ = 0.0, R = ass.z;\n"
@@ -588,7 +589,7 @@ static const char *HLSL =
     "    bool hid = ass.w > 0.5 ? qc.w < c.w - 0.025 * R : ZS(qc.z) < ZS(c.z) - 0.025 * R * abs(avp[2][2]);\n"
     "    if (hid) occ += saturate(2.0 - distance(Q, P) / R);\n"
     "  }\n"
-    "  return float4(1.0 - occ / 16.0, 1.0, 0.0, 1.0);\n"
+    "  return float4(1.0 - occ / 16.0, 1.0, pf.y > 0.5 ? AV((float2(x, y) + 0.5) / ass.xy, d) : 0.0, 1.0);\n"
     "}\n"
     /* composite: pa bloom, exposure, tonemap, desaturate; pb contrast, vignette, aspect, scanline period; pc tilt, focus, width, 1/levels;
        pd ssao, fxaa (below 0: taa's sharpening), crt, pixelate; pe aberration, scanlines, lut strength (0 = none), lut size; pres w, h, 1/w, 1/h.
@@ -633,7 +634,25 @@ static const char *HLSL =
     "  float off = good ? 0.5 - min(dstn, dstp) / (dstn + dstp) : 0.0; off = max(off, sub);\n"
     "  return S(tc + st * off);\n"
     "}\n"
+    /* 0.11.5 ssao_half (as soft_ao_half): the 4 x 4 half-size pixels around, each as far as it lies on this pixel's surface.
+       The slope comes from those pixels themselves, so a floor seen from low down counts as one surface */
+    "float AS(float a, float b, float c) { float d = b - a, e = c - b; return abs(d) < abs(e) ? d : e; }\n"
+    "float ao_half(float2 q) {\n"
+    "  int2 P = clamp(int2(q * ass.xy), int2(0, 0), int2(ass.xy) - 1); float d = sdepth.Load(int3(P, 0)).r; if (EMPTY(d)) return 1.0;\n"
+    "  float v = AV((float2(P) + 0.5) / ass.xy, d), tol = 0.5 * ass.z; if (ass.w > 0.5) { tol += 0.004 / v; tol *= v * v; }\n"
+    "  float2 hp = (q * ass.xy - 0.5) * 0.5, b = floor(hp), f = hp - b; int2 B = int2(b), top = (int2(ass.xy) + 1) / 2 - 1; float3 t[4][4];\n"
+    "  [unroll] for (int j = 0; j < 4; j++) [unroll] for (int k = 0; k < 4; k++) t[j][k] = ntex.Load(int3(clamp(B + int2(k - 1, j - 1), int2(0, 0), top), 0)).rgb;\n"
+    "  float4 ro = f.y > 0.5 ? float4(t[2][0].b, t[2][1].b, t[2][2].b, t[2][3].b) : float4(t[1][0].b, t[1][1].b, t[1][2].b, t[1][3].b), co = f.x > 0.5 ? float4(t[0][2].b, t[1][2].b, t[2][2].b, t[3][2].b) : float4(t[0][1].b, t[1][1].b, t[2][1].b, t[3][1].b);\n"
+    "  ro = f.x > 0.5 ? ro.yzww : ro; co = f.y > 0.5 ? co.yzww : co; float gx = AS(ro.x, ro.y, ro.z), gy = AS(co.x, co.y, co.z), sr = 0.0, sw = 0.0;\n"
+    "  float4 wx = float4(1.0 - f.x, 1.0, 1.0, f.x), wy = float4(1.0 - f.y, 1.0, 1.0, f.y);\n"
+    "  [unroll] for (int m = 0; m < 4; m++) [unroll] for (int n = 0; n < 4; n++) {\n"
+    "    float2 o = b + float2(n - 1, m - 1) - float2(P) * 0.5; float e = (t[m][n].b - v - gx * o.x - gy * o.y) / tol, w = t[m][n].g * wx[n] * wy[m] / (1.0 + e * e * e * e);\n"
+    "    sr += t[m][n].r * w; sw += w;\n"
+    "  }\n"
+    "  return (sr + 0.02) / (sw + 0.02);\n"   /* nothing of this surface around (a thin thing): light */
+    "}\n"
     "float ao(float2 q) {\n"
+    "  if (pf.y > 0.5) return ao_half(q);\n"
     "  float2 c = ntex.Sample(smp0, q).rg; if (c.g < 0.5) return 1.0;\n"
     "  float sr = 0.0, sg = 0.0;\n"
     "  [unroll] for (int j = -1; j <= 1; j++) [unroll] for (int k = -1; k <= 1; k++) { float2 a = ntex.Sample(smp0, q + float2(k, j) * 1.5 * pres.zw).rg; sr += a.r; sg += a.g; }\n"
@@ -708,7 +727,7 @@ static struct {
     struct d3d_pset {
         d3d_rt scene, bl[ARC__BLOOM_LEVELS], bu[ARC__BLOOM_LEVELS], tl[ARC__TILT_LEVELS], tu[ARC__TILT_LEVELS];
         ID3D11Texture2D *scene_depth, *scene_ms, *scene_ms_depth; ID3D11DepthStencilView *scene_dsv, *scene_ms_dsv; ID3D11RenderTargetView *scene_ms_rtv; int scene_samples;
-        ID3D11ShaderResourceView *scene_dsrv, *scene_ms_dsrv; d3d_rt depthc, aort;   /* ssao */
+        ID3D11ShaderResourceView *scene_dsrv, *scene_ms_dsrv; d3d_rt depthc, aort, aoh;   /* ssao; aoh: at half size (0.11.5) */
         d3d_rt past[2], past_go[2], *col; int past_at;   /* 0.10.69 the picture so far, this one and the last; col: what the post effects read: scene, or the joined picture */
         d3d_rt us[2];   /* 0.10.58 the finished picture on its way through the game's full-screen shaders */
     } ps[1 + ARC__PSET_MAX];
@@ -1055,7 +1074,7 @@ static void d3d_post_free(void) {
     d3d_rt_free(&PS->scene); for (int l = 0; l < ARC__BLOOM_LEVELS; l++) { d3d_rt_free(&PS->bl[l]); d3d_rt_free(&PS->bu[l]); }
     for (int l = 0; l < ARC__TILT_LEVELS; l++) { d3d_rt_free(&PS->tl[l]); d3d_rt_free(&PS->tu[l]); }
     REL(PS->scene_dsv); REL(PS->scene_depth); REL(PS->scene_ms_rtv); REL(PS->scene_ms_dsv); REL(PS->scene_ms); REL(PS->scene_ms_depth);
-    REL(PS->scene_dsrv); REL(PS->scene_ms_dsrv); d3d_rt_free(&PS->depthc); d3d_rt_free(&PS->aort); d3d_rt_free(&PS->past[0]); d3d_rt_free(&PS->past[1]); d3d_rt_free(&PS->past_go[0]); d3d_rt_free(&PS->past_go[1]); d3d_rt_free(&PS->us[0]); d3d_rt_free(&PS->us[1]);
+    REL(PS->scene_dsrv); REL(PS->scene_ms_dsrv); d3d_rt_free(&PS->depthc); d3d_rt_free(&PS->aort); d3d_rt_free(&PS->aoh); d3d_rt_free(&PS->past[0]); d3d_rt_free(&PS->past[1]); d3d_rt_free(&PS->past_go[0]); d3d_rt_free(&PS->past_go[1]); d3d_rt_free(&PS->us[0]); d3d_rt_free(&PS->us[1]);
 }
 static void d3d_shutdown(void) {
     for (int i = 0; i < ARC__MAX_MESHES; i++) { REL(D.meshes[i].vb); REL(D.meshes[i].ib); REL(D.meshes[i].sb); }
@@ -1414,7 +1433,7 @@ static void d3d_shadow_pass(const arc__frame_data *f, const arc__pass *P) {
     d3d_pass_cb(&L, D.sh_res, D.sh_res, true);
     ID3D11DeviceContext_OMSetBlendState(c, D.bs[ARC__BLEND_NONE], bf, 0xFFFFFFFF); ID3D11DeviceContext_OMSetDepthStencilState(c, D.ds_shadow, 0);
     ID3D11DeviceContext_IASetInputLayout(c, D.il_mesh); ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ID3D11DeviceContext_VSSetShader(c, D.vs_mesh, NULL, 0); ID3D11DeviceContext_PSSetShader(c, D.ps_shadow, NULL, 0);
+    ID3D11DeviceContext_VSSetShader(c, D.vs_mesh, NULL, 0); ID3D11DeviceContext_PSSetShader(c, D.ps_shadow, NULL, 0); bool shaded = true;
     ID3D11DeviceContext_RSSetState(c, D.rs_none);
     for (int b = arc__shadow_first(P, ci); b < arc__shadow_end(P, ci); b++) {
         const arc__mesh_batch sb = arc__shadow_batch(f, P, b), *mb = &sb;   /* 0.10.68 */ d3d_mesh *dm = &D.meshes[mb->mesh];
@@ -1429,6 +1448,7 @@ static void d3d_shadow_pass(const arc__frame_data *f, const arc__pass *P) {
         ID3D11DeviceContext_IASetVertexBuffers(c, 0, 3, vbs, strides, offs);
         ID3D11DeviceContext_IASetIndexBuffer(c, dm->ib, DXGI_FORMAT_R32_UINT, 0);
         if (mb->shd || D.ush_now) d3d_user_use(f, P, mb, true);   /* 0.10.52 */
+        bool holes = !arc__shadow_solid(mb); if (holes != shaded) { shaded = holes; ID3D11DeviceContext_PSSetShader(c, holes ? D.ps_shadow : NULL, NULL, 0); }   /* 0.11.5 a solid thing: depth only */
         ID3D11DeviceContext_DrawIndexedInstanced(c, (UINT)dm->icount, (UINT)mb->count, 0, 0, (UINT)mb->first);
     }
     d3d_user_use(f, P, NULL, true);
@@ -1465,7 +1485,7 @@ static void d3d_lshadow_pass(const arc__frame_data *f, const arc__pass *P) {
         d3d_pass_cb(&L, r * 6, r * 4, true);
         ID3D11DeviceContext_OMSetBlendState(c, D.bs[ARC__BLEND_NONE], bf, 0xFFFFFFFF); ID3D11DeviceContext_OMSetDepthStencilState(c, D.ds_shadow, 0);
         ID3D11DeviceContext_IASetInputLayout(c, D.il_mesh); ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        ID3D11DeviceContext_VSSetShader(c, D.vs_mesh, NULL, 0); ID3D11DeviceContext_PSSetShader(c, D.ps_shadow, NULL, 0);
+        ID3D11DeviceContext_VSSetShader(c, D.vs_mesh, NULL, 0); ID3D11DeviceContext_PSSetShader(c, D.ps_shadow, NULL, 0); bool shaded = true;
         ID3D11DeviceContext_RSSetState(c, D.rs_none);
         for (int b = arc__shadow_first(P, 3 + sl * 6 + fi); b < arc__shadow_end(P, 3 + sl * 6 + fi); b++) {
             const arc__mesh_batch sb = arc__shadow_batch(f, P, b), *mb = &sb;   /* 0.10.68 */ d3d_mesh *dm = &D.meshes[mb->mesh];
@@ -1480,6 +1500,7 @@ static void d3d_lshadow_pass(const arc__frame_data *f, const arc__pass *P) {
             ID3D11DeviceContext_IASetVertexBuffers(c, 0, 3, vbs, strides, offs);
             ID3D11DeviceContext_IASetIndexBuffer(c, dm->ib, DXGI_FORMAT_R32_UINT, 0);
             if (mb->shd || D.ush_now) d3d_user_use(f, P, mb, true);   /* 0.10.52 */
+            bool holes = !arc__shadow_solid(mb); if (holes != shaded) { shaded = holes; ID3D11DeviceContext_PSSetShader(c, holes ? D.ps_shadow : NULL, NULL, 0); }   /* 0.11.5 a solid thing: depth only */
             ID3D11DeviceContext_DrawIndexedInstanced(c, (UINT)dm->icount, (UINT)mb->count, 0, 0, (UINT)mb->first);
         }
         d3d_user_use(f, P, NULL, true);
@@ -1547,12 +1568,13 @@ static d3d_pset *d3d_pset_for(uint32_t id, bool make) {
     return NULL;
 }
 static float g_post_pc[4];   /* tilt-shift: strength, focus, width */
+static float g_post_half;   /* 0.11.5 ssao_half: pf.y */
 static float g_post_x[52 + 144];   /* the rest of cbuffer PP from pd: pd, pe, pres, aivp, avp, ass, pf, ta_k */
 static void d3d_post_cb(const float a[4], const float b[4]) {
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(ID3D11DeviceContext_Map(D.ctx, (ID3D11Resource *)D.cb_post, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
         memset(m.pData, 0, 160); memcpy(m.pData, a, 16); memcpy((uint8_t *)m.pData + 16, b, 16); memcpy((uint8_t *)m.pData + 144, g_post_pc, 16);
-        g_post_x[48] = arc__post_nan ? 1.0f : 0.0f;
+        g_post_x[48] = arc__post_nan ? 1.0f : 0.0f; g_post_x[49] = g_post_half;
         memcpy((uint8_t *)m.pData + 160, g_post_x, sizeof g_post_x);
         ID3D11DeviceContext_Unmap(D.ctx, (ID3D11Resource *)D.cb_post, 0);
     }
@@ -1656,7 +1678,13 @@ static void d3d_post(const arc__frame_data *f, int last, const float *post, cons
             ID3D11DeviceContext_PSSetShaderResources(c, 5, 2, no); PS->col = &PS->past[to];
         }
     }
-    if (ssao) { float z[4] = { 0 }; d3d_post_cb(z, z); d3d_fullscreen(PS->aort.rtv, sw, sh, D.ps_ssao, PS->depthc.srv, NULL); }
+    d3d_rt *aot = &PS->aort; g_post_half = 0;
+    if (ssao && post[ARC__POST_SSAO_HALF] > 0) {   /* 0.11.5 */
+        int hw = (sw + 1) / 2, hh = (sh + 1) / 2; bool ok = PS->aoh.srv && PS->aoh.w == hw && PS->aoh.h == hh;
+        if (!ok) { d3d_rt_free(&PS->aoh); ok = d3d_rt_make(&PS->aoh, hw, hh, DXGI_FORMAT_R16G16B16A16_FLOAT); if (!ok) d3d_rt_free(&PS->aoh); }
+        if (ok) { aot = &PS->aoh; g_post_half = 1; }
+    }
+    if (ssao) { float z[4] = { 0 }; d3d_post_cb(z, z); d3d_fullscreen(aot->rtv, aot->w, aot->h, D.ps_ssao, PS->depthc.srv, NULL); }
     g_post_x[1] = post[ARC__POST_FXAA] > 0 ? 1.0f : taa && P->taa[2] < 1 ? -post[ARC__POST_TAA_SHARP] : 0;
     bool bloom = post[ARC__POST_BLOOM] > 0, tilt = post[ARC__POST_TILT] > 0;
     g_post_pc[0] = 0; g_post_pc[1] = g_post_pc[2] = g_post_pc[3] = 0;
@@ -1667,12 +1695,13 @@ static void d3d_post(const arc__frame_data *f, int last, const float *post, cons
     float b[4] = { post[ARC__POST_CONTRAST], post[ARC__POST_VIGNETTE], (float)w / (float)h, fmaxf(2.0f, roundf((float)h / 270.0f)) * (float)sh / (float)h };
     ID3D11DeviceContext_OMSetRenderTargets(c, 1, &screen, NULL);   /* the blur's last target must be unbound before it is read */
     ID3D11ShaderResourceView *t2 = tilt ? PS->tu[0].srv : PS->col->srv; ID3D11DeviceContext_PSSetShaderResources(c, 4, 1, &t2);
-    ID3D11ShaderResourceView *t56[2] = { ssao ? PS->aort.srv : PS->col->srv, lut ? D.texs[lut].srv : PS->col->srv }; ID3D11DeviceContext_PSSetShaderResources(c, 5, 2, t56);
-    d3d_post_cb(a, b);
+    ID3D11ShaderResourceView *t56[2] = { ssao ? aot->srv : PS->col->srv, lut ? D.texs[lut].srv : PS->col->srv }; ID3D11DeviceContext_PSSetShaderResources(c, 5, 2, t56);
+    if (g_post_half > 0) ID3D11DeviceContext_PSSetShaderResources(c, 9, 1, &PS->depthc.srv);
+    d3d_post_cb(a, b); g_post_half = 0;
     d3d_fullscreen(screen, w, h, D.ps_comp, PS->col->srv, bloom ? PS->bu[0].srv : PS->col->srv);
     ID3D11ShaderResourceView *nul = NULL, *nul2[2] = { NULL, NULL };
     ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &nul); ID3D11DeviceContext_PSSetShaderResources(c, 3, 1, &nul); ID3D11DeviceContext_PSSetShaderResources(c, 4, 1, &nul);
-    ID3D11DeviceContext_PSSetShaderResources(c, 5, 2, nul2);
+    ID3D11DeviceContext_PSSetShaderResources(c, 5, 2, nul2); ID3D11DeviceContext_PSSetShaderResources(c, 9, 1, &nul);
     uint32_t target = f->passes[last].target; bool over = nu && post[ARC__POST_SH2D] > 0;   /* 0.10.58 */
     if (over) d3d_post_2d(f, target, last, screen, w, h);
     for (int i = 0; i < nu; i++) d3d_user_screen(ids[i], P, PS->us[i & 1].srv, i == nu - 1 ? goal : PS->us[(i + 1) & 1].rtv, w, h);

@@ -752,6 +752,8 @@ wall behind a crate: a smaller `.spacing` (a probe sits close behind it). Check
 only where the light is ambient. It shows most in shade and indoors, least in full sun; that is right, don't raise the radius to
 bring it back. `arc_set_real_falloff(true)` before adding lamps makes them fade as real ones do: `intensity` is then the
 brightness 1 unit away, so start from about range^2 / 6 times the old intensity, and turn on `.tonemap`. `samples/shading` shows both.
+**Cheaper corners (0.11.5):** `.ssao_half = true` works ssao out for a quarter of the pixels, then spreads it along surfaces: about a third
+of the pass's time, a little softer, no halos. Use it from 1440p up and on weak GPUs. `build.bat bench` measures both.
 
 **Try a template or sample (0.10.56):** `build.bat fps`, `build.bat fps fps on`, `build.bat haze --size 1280x720` build it and start it from
 its own folder (`./build.sh fps` on Linux). Any game: `game.exe --do set haze 0 --fps` runs the words as a command.
