@@ -3851,7 +3851,7 @@ static void gfx_end_mode(int mode) {
     R.stats.lines = R.line_count / 2 + g_lines_thick; R.stats.quads = R.v2_count / 6; R.stats.passes = passes_drawn;
     R.stats.vertices_2d = R.v2_count; R.stats.vertices_2d_max = arc__max_v2;   /* 0.10.13 */
     R.stats.dropped = g_dropped; g_dropped = 0;
-    R.stats.short_batches = arc__short_n; R.stats.gpu_ms = arc__gpu_ms; R.stats.gpu = arc__gpu_name;
+    R.stats.short_batches = arc__short_n; R.stats.materials_sent = arc__mat_sent; R.stats.materials_same = arc__mat_same; R.stats.gpu_ms = arc__gpu_ms; R.stats.gpu = arc__gpu_name;
     R.stats.shadow_casters = SHC.cast; R.stats.shadow_skipped = SHC.skip; R.stats.out_of_view = OC.out_n; R.stats.hidden = OC.hid_n; R.stats.culled = g_culled; memcpy(R.stats.lod_instances, g_lod_n, sizeof g_lod_n); R.stats.static_draws = g_static_draws;
     for (int i = 0; i < R.pending_shot_count; i++) { bool ok = arc_screenshot(R.pending_shots[i]); printf(ok ? "ARC ok shot %s\n" : "ARC error shot %s\n", R.pending_shots[i]); }
     R.pending_shot_count = 0;

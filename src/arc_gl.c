@@ -1820,22 +1820,22 @@ static void gl_post(const arc__frame_data *f, int last, const float *post, const
 /* each batch sets its own blend, depth compare and write, and the opaque flag (0.6.3); left as the solid
    defaults afterwards (no blend, LESS, depth writes on) */
 static void gl_draw_batches(const arc__frame_data *f, int first, int count, GLenum front, GLenum back_front) {
-    int state = -1;
+    int state = -1; const arc__mesh_rec *pM = NULL; const arc__mesh_batch *pmb = NULL;   /* 0.11.9 the batch whose material is set (NULL: none, or in another program) */
     for (int b = first; b < first + count; b++) {
         const arc__mesh_batch *mb = &f->mesh_batches[b]; gl_mesh *m = &GL.meshes[mb->mesh];
         if (!m->vao || !mb->vis) continue;
         const arc__mesh_rec *M = &arc__meshes[mb->mesh];
         uint32_t tex = M->texture && GL.tex[M->texture] ? M->texture : 1;   /* 1 = white */
         const arc__shader_rec *S; const arc__shad *sd = gl_shad(f, mb, &S);   /* 0.10.52 */
-        if (GL.ush_now != (sd ? (int)sd->shader : 0)) { gl_mesh_switch(sd ? (int)sd->shader : 0); state = -1; }
-        gl_material(M);
+        if (GL.ush_now != (sd ? (int)sd->shader : 0)) { gl_mesh_switch(sd ? (int)sd->shader : 0); state = -1; pM = NULL; }
+        bool same = pM && arc__same_look(M, mb, pM, pmb); if (same) arc__mat_same++; else { gl_material(M); arc__mat_sent++; }
         if (sd) {
             float us[44]; arc__sh_uniforms(S, sd->args, GL.up, true, us); glUniform4fv(GL.u_us, 11, us);
             for (int i = 0; i < ARC__SH_TEXTURES; i++) { uint32_t t = S->tex[i] && GL.tex[S->tex[i]] && !GL.arr[S->tex[i]] ? S->tex[i] : 1; glActiveTexture(GL_TEXTURE7 + (GLenum)i); glBindTexture(GL_TEXTURE_2D, GL.tex[t]); }
             glActiveTexture(GL_TEXTURE0);
         }
         glBindTexture(GL_TEXTURE_2D, GL.tex[tex]); glUniform1f(GL.u_mflip, arc__textures[tex].target ? 1.0f : 0.0f);
-        {   /* 0.8.8 the batch's paint scheme */
+        if (!same) {   /* 0.8.8 the batch's paint scheme */
             uint32_t pt = mb->paint_tex && GL.tex[mb->paint_tex] ? mb->paint_tex : 0; float pp[4]; arc__unpack_rgb(mb->tint2, pp); pp[3] = pt ? 1.0f : 0.0f;
             glUniform4fv(GL.u_paint, 1, pp);
             float p3[4]; arc__unpack_rgb(mb->tint3 & 0xFFFFFF, p3); p3[3] = pt && (mb->tint3 >> 24) ? 1.0f : 0.0f; glUniform4fv(GL.u_paint3, 1, p3);
@@ -1850,6 +1850,7 @@ static void gl_draw_batches(const arc__frame_data *f, int first, int count, GLen
             if (gw) { memcpy(gu, gw->c, sizeof gu); gu[3] = 1; glActiveTexture(GL_TEXTURE5); glBindTexture(GL_TEXTURE_2D, GL.tex[gw->tex]); glActiveTexture(GL_TEXTURE0); }
             glUniform4fv(GL.u_glow, 3, gu);
         }
+        pM = sd ? NULL : M; pmb = mb;   /* (a custom shader's own textures go where the detail map's are) */
         bool wrap = M->mat2[ARC__MAT2_BMODE] > 0.5f && tex != 1 && !(arc__textures[tex].flags & ARC_TEX_REPEAT);   /* 0.8.8: hex / world colour repeats */
         if (wrap) { glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT); }
         if (state != (mb->blend << 4 | mb->depth)) {
@@ -2048,7 +2049,7 @@ static void gl_time(bool begin) {
 }
 static void gl_render(const arc__frame_data *f) {
     gl_time(true);
-    GL.w = f->width; GL.h = f->height; GL.cur_frame = f;
+    GL.w = f->width; GL.h = f->height; GL.cur_frame = f; arc__mat_sent = arc__mat_same = 0;
     for (uint32_t i = 1; i < ARC__MAX_SHADERS; i++) { const arc__shader_rec *S = arc__sh_get(i); if (S && GL.ush[i].ver != S->ver) gl_user_ready(i, S); }   /* 0.10.52 new and changed shaders now, not when first drawn */
     if (f->light_count && f->lights) {   /* 0.9.5 the frame's lights: 4 texels each (the floats' bits), 16 lights a row */
         glBindTexture(GL_TEXTURE_2D, GL.ltile_tex); glPixelStorei(GL_UNPACK_ALIGNMENT, 4);

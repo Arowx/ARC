@@ -552,7 +552,7 @@ static void v1054_check(void);
 static void v1058_draw(int look);
 static void v1058_check(void);
 static void v1080_draw(int look);
-static void v1103_draw(int look); static void v1103_check(void); static void v1105_draw(int look); static void v1105_check(void); static void v1106_draw(int look); static void v1106_check(void); static void v1106_off(void);
+static void v1103_draw(int look); static void v1103_check(void); static void v1105_draw(int look); static void v1105_check(void); extern double arc__hold_time; static void v1106_draw(int look); static void v1106_check(void); static void v1106_off(void);
 static void v1080_check(void);
 static void finish(void) {
     bool all = true; for (int i = 0; i < L_COUNT; i++) if (!img[i]) all = false;
@@ -1290,6 +1290,7 @@ static void draw(float alpha) {
     (void)alpha;
     int look = look_now; if (look >= L_COUNT) return;
     if (look > L_VSEND) v1106_off();
+    arc__hold_time = look == L_DEPTH || look >= L_FDREF ? 1.3 : 0;   /* what moves with the clock stands still: the same picture in every run (0.11.9) */
     if (look == L_CTEX) { ct_draw(); char path[64]; look_path(path, sizeof path, look); arc_screenshot_after_frame(path); return; }
     if (look == L_EDIT) { v072p_draw(); return; }
     if (look == L_LOBBY) { v080p_draw(); return; }
@@ -2641,14 +2642,14 @@ static void v1105_check(void) {
 
 /* ---- 0.11.6: the short mesh shaders (Direct3D 11) draw what the whole one draws. 30 things, one feature each, in 12 scenes, one pass
    feature each and the last with five; every picture is made twice, the second time with the whole shader for everything ---- */
-extern double arc__hold_time; extern bool arc__full_shaders, arc__wait_shaders; void arc__draw_unlit_fx(uint32_t mesh, arc_m4 model, uint32_t tint, float glow, bool additive, float alpha, float u, float v, float soft);
+extern bool arc__full_shaders, arc__wait_shaders; void arc__draw_unlit_fx(uint32_t mesh, arc_m4 model, uint32_t tint, float glow, bool additive, float alpha, float u, float v, float soft);
 enum { V6_PLAIN, V6_LAMPS, V6_ENV, V6_GRID, V6_WET, V6_SNOW, V6_HAZE, V6_LINEAR, V6_MASK, V6_CUT, V6_MIRROR, V6_ALL, V6_SCENES };
 static const char *const V6_SCENE[V6_SCENES] = { "plain", "lamps", "environment map", "light grid", "wet", "snow", "haze", "linear light, fog, rim, ssao", "world mask", "cutaway", "reflection", "lamps, map, grid, wet, mask" };
 #define V6_N 30
 static const char *const V6_THING[V6_N] = { "plain", "texture", "cut-out texture", "pbr", "normal map, orm", "emissive", "detail", "hex detail, mask", "hex colour", "world colour",
     "parallax", "paint mask", "pattern", "glow mask", "dissolving", "hologram", "outline", "see-through", "additive", "charred",
     "dark, recoloured, white", "terrain layers", "terrain cliffs", "texture layer", "cut away", "reflective", "two levels melting", "unlit particle", "no mask, dry", "copies on the card" };
-static arc_mesh v6_m[V6_N], v6_lod, v6_floor; static arc_texture v6_t[8]; static arc_instances v6_i; static int v6_short[2 * V6_SCENES];
+static arc_mesh v6_m[V6_N], v6_lod, v6_floor; static arc_texture v6_t[8]; static arc_instances v6_i; static int v6_short[2 * V6_SCENES]; static int v6_mat[2];   /* 0.11.9 materials sent, and the same as the batch before's, in the plain scene */
 static arc_v3 v6_at(int i) { return arc_v3_make(-3.5f + (float)(i % 8), 2.0f - 1.05f * (float)(i / 8), 0); }
 static arc_texture v6_tex(int kind, int flags) {   /* 0 colour blocks, 1 the same with holes, 2 bumps (a normal map), 3 three groups (r, g, b), 4 grey noise, 5 occlusion, roughness, metal, 6 splat weights */
     static uint8_t p[32 * 32 * 4]; for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
@@ -2719,7 +2720,7 @@ static void v1106_draw(int look) {
         if (i == 29) { arc_draw_instances(v6_m[i], v6_i, 0, 2, 0xC0FFC0); continue; }
         arc_draw_mesh_styled(v6_m[i], arc_m4_trs_y(v6_at(i), 0.5f, arc_v3_make(0.6f, 0.6f, 0.6f)), &st);
     }
-    static int was = -1; if (was == look) { v6_short[look - L_VS] = arc_stats().short_batches; arc_screenshot_after_frame(path); } was = look;   /* (the stats are the frame before's) */
+    static int was = -1; if (was == look) { v6_short[look - L_VS] = arc_stats().short_batches; if (look == L_VS) { v6_mat[0] = arc_stats().materials_sent; v6_mat[1] = arc_stats().materials_same; } arc_screenshot_after_frame(path); } was = look;   /* (the stats are the frame before's) */
 }
 static void v1106_off(void) {   /* what its last scene had on */
     arc__full_shaders = arc__wait_shaders = false; arc__hold_time = 0; arc_set_wet_snow(0, 0); arc_set_world_mask((arc_texture){ 0 }, arc_v3_make(0, 0, 0), 1, 0, 0); arc_set_environment_map(NULL); arc_set_light_grid((arc_light_grid){ 0 }, 1); arc_set_environment(0, 0, 0, 0);
@@ -2733,5 +2734,6 @@ static void v1106_check(void) {
         if (n) { static const arc_camera c = { { 0, 0.8f, 8.2f }, { 0, 0.2f, 0 }, { 0, 1, 0 }, 0.72f, 0, 0.1f, 60 }; int bi = 0; float bd = 1e9f; for (int i = 0; i < V6_N; i++) { arc_v2 p; if (!arc_camera_to_screen(&c, W, H, v6_at(i), &p)) continue; float d = (p.x - (float)wx) * (p.x - (float)wx) + (p.y - (float)wy) * (p.y - (float)wy); if (d < bd) { bd = d; bi = i; } } printf("ARC note   nearest thing: %s\n", V6_THING[bi]); }
         CHECK(n == 0 && v6_short[2 * s + 1] == 0 && (!s || apart > W * H / 8));   /* (and the scene's feature shows at all) */
     }
+    printf("ARC note materials: %d batches sent theirs, %d had the one before them\n", v6_mat[0], v6_mat[1]); CHECK(!v6_mat[0] || (v6_mat[0] >= 20 && v6_mat[1] >= 2));   /* (the floor and two things without any, among others; 0: the software renderer) */
     if (d3d) for (int s = 0; s < V6_SCENES; s++) CHECK(s == V6_CUT ? v6_short[2 * s] == v6_short[0] - 1 : s == V6_MIRROR ? v6_short[2 * s] > v6_short[0] + 8 : v6_short[0] >= 12 && v6_short[2 * s] == v6_short[0]);   /* (0.11.7: whatever the pass has on; the reflection is a pass of its own) */
 }

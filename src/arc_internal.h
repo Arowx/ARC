@@ -696,6 +696,15 @@ typedef struct {
     uint8_t occ; int8_t occ_user;          /* its vertices are opaque (0 not looked yet, 1 yes, 2 no); arc_mesh_set_occluder */
     uint32_t copy_of;                      /* 0.10.64 arc_mesh_copy: whose pictures these are (0 = its own) */
 } arc__mesh_rec;
+/* 0.11.9 do two batches of one frame have the same material: everything the backends' material constants, maps and paint come from? (Not the
+   mesh's colour texture.) Other meshes with the same settings count: the levels of detail of a model, for one */
+static inline bool arc__same_look(const arc__mesh_rec *a, const arc__mesh_batch *x, const arc__mesh_rec *b, const arc__mesh_batch *y) {
+    if (x->paint_tex != y->paint_tex || x->tint2 != y->tint2 || x->tint3 != y->tint3 || x->pat != y->pat || x->glow != y->glow || (x->ibuf ? x->btint & 0xFFFFFFu : 0xFFFFFFu) != (y->ibuf ? y->btint & 0xFFFFFFu : 0xFFFFFFu)) return false;
+    if (a == b) return true;
+    if (a->has_mat != b->has_mat || a->detail_tex != b->detail_tex || a->mask_tex != b->mask_tex || a->layers_tex != b->layers_tex || a->layers_mode != b->layers_mode || a->reflect != b->reflect || a->cutaway != b->cutaway) return false;
+    if (a->has_mat && (memcmp(a->mat_tex, b->mat_tex, sizeof a->mat_tex) || memcmp(a->mat, b->mat, sizeof a->mat))) return false;
+    return !memcmp(a->mat2, b->mat2, sizeof a->mat2) && (!a->layers_tex || !memcmp(a->mat3, b->mat3, sizeof a->mat3));
+}
 /* mat[]: has normal map, normal scale, pbr, occlusion | metallic, roughness, has orm, has emissive map | emissive rgb, 0.
    Shading (all renderers, see arc_soft.c shade()): with a normal map the normal is bent by it in a frame (T, B, N) with
    T = dP/du, B = -dP/dv (green points up the texture) worked out from the triangle, made orthonormal to N.
@@ -1013,6 +1022,7 @@ extern int arc__wx_drops, arc__wx_rings;
 uint32_t arc__lod_mesh(uint32_t base, int level);   /* 0.10.80 (tests) */
 bool arc__inverse_d(const float *m, double *out);   /* 0.10.69 a 4 x 4 matrix's inverse, in doubles; false: it has none */
 double arc__seconds(void); float arc__prof_ms(const char *zone);   /* 0.10.69 for bench/bench.c: the clock; a profiler zone's time in the last frame */
+extern int arc__mat_sent, arc__mat_same;   /* 0.11.9 batches whose material was sent to the GPU in this frame, and those that had the one before them (OpenGL, Direct3D 11) */
 extern bool arc__wait_shaders;   /* 0.11.7 wait for a short shader to be made instead of drawing with the whole one meanwhile (tests, the benchmark) */
 extern bool arc__full_shaders; extern int arc__short_n;   /* 0.11.6 never use the short mesh shaders; batches drawn with one in this frame (Direct3D 11) */
 extern bool arc__gpu_timing; extern float arc__gpu_ms; extern char arc__gpu_name[128];   /* 0.10.69 set by the GPU backends */

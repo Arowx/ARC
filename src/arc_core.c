@@ -532,7 +532,7 @@ void     arc__window_size(int *w, int *h) { *w = G.width; *h = G.height; }
 float    arc_aspect(void) { int w = arc_width(), h = arc_height(); return h > 0 ? (float)w / (float)h : 1.0f; }
 float    arc__dpi = 1.0f;   /* set by the web platform with arc_app.hidpi */
 int      arc__msaa = 0;
-double   arc__hold_time; bool     arc__full_shaders, arc__wait_shaders; int arc__short_n;   /* 0.11.6 */
+double   arc__hold_time; bool     arc__full_shaders, arc__wait_shaders; int arc__short_n, arc__mat_sent, arc__mat_same;   /* 0.11.6 */
 bool     arc__taa_live, arc__gpu_timing; float arc__gpu_ms; char arc__gpu_name[128]; static bool g_gpu_timing;   /* 0.10.69 */
 void arc_set_gpu_timing(bool on) { g_gpu_timing = on; if (!on) arc__gpu_ms = 0; }
 int      arc__depth_mode = 0;   /* 0.7.2 ARC_DEPTH_* */
@@ -2481,7 +2481,7 @@ static bool run_command(const char *line) {
     if (!strcmp(c, "cull")) { arc__cull_command(argc, argv); return false; }   /* 0.10.67 */
     if (!strcmp(c, "full_shaders")) {   /* 0.11.6 to compare: the whole mesh shader for everything */
         if (argc > 1) arc__full_shaders = !strcmp(argv[1], "on");
-        printf("ARC full_shaders %s, %d batches with a short one in the last frame\n", arc__full_shaders ? "on" : "off", arc__short_n); return false;
+        printf("ARC full_shaders %s, %d batches with a short one in the last frame; %d materials sent, %d as the batch before\n", arc__full_shaders ? "on" : "off", arc__short_n, arc__mat_sent, arc__mat_same); return false;
     }
     if (!strcmp(c, "cells") || !strcmp(c, "lod")) { arc__scene_command(argc, argv); return false; }
     if (!strcmp(c, "scene") && arc__scene_edit_begun()) { arc__scene_edit_command(argc, argv); return false; }   /* 0.10.89 */
