@@ -22,13 +22,16 @@ static void taa_mark(const arc__pass *p, const raw_instance *r, uint16_t *mark) 
     const arc__mesh_rec *M = &arc__meshes[r->key >> 1]; arc_v3 lo = M->lo, hi = M->hi; oc_box(&r->inst, r->key >> 1, r->shd != 0, &lo, &hi);
     arc_m4 at; memcpy(at.m, r->inst.model, sizeof at.m); arc_m4 vp = arc_m4_mul(p->view_proj_std, at); float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
     arc_v4 c[8]; for (int k = 0; k < 8; k++) c[k] = arc_m4_mul_v4(vp, (arc_v4){ k & 1 ? hi.x : lo.x, k & 2 ? hi.y : lo.y, k & 4 ? hi.z : lo.z, 1 });
-    for (int k = 0; k < 8; k++) for (int b = 0; b < 3; b++) {   /* its edges, cut a little in front of the camera */
-        const arc_v4 *a = &c[k], *e = &c[k ^ (1 << b)]; const float W = 0.05f; float q = 0; if (a->w < W) { if (e->w < W) continue; q = (W - a->w) / (e->w - a->w); }
-        float w = a->w + (e->w - a->w) * q, x = (a->x + (e->x - a->x) * q) / w, y = (a->y + (e->y - a->y) * q) / w; x0 = fminf(x0, x); x1 = fmaxf(x1, x); y0 = fminf(y0, y); y1 = fmaxf(y1, y);
+    const float W = 0.05f;   /* its corners, or where its edges pass a plane a little in front of the camera */
+    #define TAA_AT(X_, Y_) { float x = (X_), y = (Y_); x0 = arc_minf(x0, x); x1 = arc_maxf(x1, x); y0 = arc_minf(y0, y); y1 = arc_maxf(y1, y); }
+    for (int k = 0; k < 8; k++) {   /* (0.11.8: a corner in front once, not once an edge) */
+        const arc_v4 *a = &c[k]; if (a->w >= W) { TAA_AT(a->x / a->w, a->y / a->w) continue; }
+        for (int b = 0; b < 3; b++) { const arc_v4 *e = &c[k ^ (1 << b)]; if (e->w < W) continue; float q = (W - a->w) / (e->w - a->w), w = a->w + (e->w - a->w) * q; TAA_AT((a->x + (e->x - a->x) * q) / w, (a->y + (e->y - a->y) * q) / w) }
     }
+    #undef TAA_AT
     if (x0 > x1) return;
     float px = 6.0f / (float)(p->target ? p->width : Q.w), py = 6.0f / (float)(p->target ? p->height : Q.h); x0 -= px; x1 += px; y0 -= py; y1 += py; if (x1 < -1 || x0 > 1 || y1 < -1 || y0 > 1) return;   /* (three pixels round it) */
-    int a = arc_clampi((int)((fmaxf(x0, -1) + 1) * 32), 0, 63), b = arc_clampi((int)((fminf(x1, 1) + 1) * 32), 0, 63), t = arc_clampi((int)((1 - fminf(y1, 1)) * 18), 0, 35), u = arc_clampi((int)((1 - fmaxf(y0, -1)) * 18), 0, 35);
+    int a = arc_clampi((int)((arc_maxf(x0, -1) + 1) * 32), 0, 63), b = arc_clampi((int)((arc_minf(x1, 1) + 1) * 32), 0, 63), t = arc_clampi((int)((1 - arc_minf(y1, 1)) * 18), 0, 35), u = arc_clampi((int)((1 - arc_maxf(y0, -1)) * 18), 0, 35);
     for (int y = t; y <= u; y++) for (int x = a; x <= b; x++) mark[y * 4 + (x >> 4)] = (uint16_t)(mark[y * 4 + (x >> 4)] | 1u << (x & 15));
 }
 static int taa_find(const taa_set *t, uint64_t h) { for (size_t at = (size_t)h & (size_t)(t->cap - 1); t->h[at]; at = (at + 1) & (size_t)(t->cap - 1)) if (t->h[at] == h) return t->at[at]; return -1; }
@@ -91,7 +94,7 @@ static void taa_passes(int mode) {
         for (int k = pi; k < R.pass_count; k++) {
             arc__pass *q = &R.passes[k]; if (q->target != p->target) continue;
             float *m = q->view_proj.m, sx = 2 * jx / (float)TAA_W(p), sy = 2 * jy / (float)TAA_H(p); for (int c = 0; c < 4; c++) { m[c * 4] += sx * m[c * 4 + 3]; m[c * 4 + 1] += sy * m[c * 4 + 3]; }
-            q->taa[0] = jx; q->taa[1] = jy; q->taa[2] = n ? fmaxf(0.1f, 1.0f / (float)(n + 1)) : 1.0f; q->taa[3] = (float)(n + 1); q->taa_bias = n ? ARC__TAA_BIAS : 0;
+            q->taa[0] = jx; q->taa[1] = jy; q->taa[2] = n ? arc_maxf(0.1f, 1.0f / (float)(n + 1)) : 1.0f; q->taa[3] = (float)(n + 1); q->taa_bias = n ? ARC__TAA_BIAS : 0;
         }
         taa_moving(V, pi, p->target, src->taa_k);
         double iv[16]; if (arc__inverse_d(src->view_proj.m, iv)) {

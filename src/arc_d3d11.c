@@ -452,13 +452,14 @@ static const char *HLSL =
     "float w_s1(int x, int y) { float2 c = wsh.Load(int3(x, y, 0)).rg; return (c.r * 256.0 + c.g) / 257.0; }\n"
     "float w_shore(float2 uv) { uint mw, mh; wsh.GetDimensions(mw, mh); int2 sz = int2((int)mw, (int)mh); float2 g = uv * float2(sz - 1), b = floor(g), f = g - b; int2 i0 = clamp(int2(b), int2(0, 0), sz - 1), i1 = min(i0 + 1, sz - 1);\n"
     "  return lerp(lerp(w_s1(i0.x, i0.y), w_s1(i1.x, i0.y), f.x), lerp(w_s1(i0.x, i1.y), w_s1(i1.x, i1.y), f.x), f.y); }\n"
-    "Texture2D hhalf : register(t25);\n"   /* 0.10.54 haze (ARC__HAZE_SRC) */
-    "#define HZ_LOOP [loop]\n#define HZ_MUL(m, v) mul(m, v)\n#define HZ_CMP(at, r) hz_cs(at, r)\n#define HZ_LCMP(at, r) hz_cl(at, r)\n#define HZ_DEP(p) sdepth.Load(int3(p, 0)).r\n#define HZ_HALF(p) hhalf.Load(int3(p, 0))\n"
+    "Texture2D hhalf : register(t25); Texture2D<float> hhlin : register(t28);\n"   /* 0.10.54 haze (ARC__HAZE_SRC) */
+    "#define HZ_LOOP [loop]\n#define HZ_UNROLL [unroll]\n#define HZ_HLIN(h) hhlin.Load(int3(h, 0))\n#define HZ_MUL(m, v) mul(m, v)\n#define HZ_CMP(at, r) hz_cs(at, r)\n#define HZ_LCMP(at, r) hz_cl(at, r)\n#define HZ_DEP(p) sdepth.Load(int3(p, 0)).r\n#define HZ_HALF(p) hhalf.Load(int3(p, 0))\n"
     "#define HZ_LT(li, k) ltex.Load(int3(k, li, 0))\n#define HZ_TILE(x, y) ltile.Load(int3(x, y, 0))\n#define HZ_IDX(at) (int)lidx.Load(int3((at) & 255, (at) >> 8, 0))\n"
     "float hz_cs(float2 at, float r) { return shadow_tex.SampleCmpLevelZero(shadow_smp, float2(at.x, 1.0 - at.y), r); }\n"
     "float hz_cl(float2 at, float r) { return lshadow_tex.SampleCmpLevelZero(shadow_smp, float2(at.x, 1.0 - at.y), r); }\n"
     ARC__HAZE_NAMES ARC__HAZE_SRC ARC__HAZE_UNDEF
-    "float4 ps_haze(VP i) : SV_Target { return hz_march(int2(i.pos.xy)); }\n"
+    "struct HZO { float4 c : SV_Target0; float l : SV_Target1; };   \n"   /* 0.11.8 with how far its pixel is, for hz_join */
+    "HZO ps_haze(VP i) { HZO o; int2 q = int2(i.pos.xy); o.c = hz_march(q); o.l = hz_lin(HZ_DEP(min(q * 2, int2(int(hz[6].x), int(hz[6].y)) - 1))); return o; }\n"
     "float4 ps_hjoin(VP i) : SV_Target { return hz_join(int2(i.pos.xy)); }\n"
     "#define SE_W(i) wt[i]\n#define SE_SH(uv) w_shore(uv)\n" ARC__HAZE_NAMES ARC__SEA_SRC ARC__HAZE_UNDEF
     "float3 w_unp(float2 n, float z) { float4 v = mul(ivp, float4(n, z, 1.0)); return v.xyz / (abs(v.w) < 1e-12 ? 1e-12 : v.w); }\n"
@@ -751,7 +752,7 @@ static struct {
     uint32_t ps_id[1 + ARC__PSET_MAX];
     bool share;
     ID3D11PixelShader *ps_taa; ID3D11Query *tq[4][3]; bool tq_on[4], tq_open; int tq_at;   /* 0.10.69: joining frames; the card's own time, a ring of queries */
-    ID3D11PixelShader *ps_ssao, *ps_dcopy, *ps_dcopy_ms, *ps_water, *ps_haze, *ps_hjoin; d3d_rt hzrt; ID3D11BlendState *bs_haze; ID3D11Buffer *cb_water; ID3D11BlendState *bs_premul;   /* 0.10.37 water */
+    ID3D11PixelShader *ps_ssao, *ps_dcopy, *ps_dcopy_ms, *ps_water, *ps_haze, *ps_hjoin; d3d_rt hzrt, hzlin; ID3D11BlendState *bs_haze; ID3D11Buffer *cb_water; ID3D11BlendState *bs_premul;   /* 0.10.37 water */
 } D;
 typedef struct d3d_pset d3d_pset;
 static d3d_pset *PS = &D.ps[0];   /* the post buffers in use */
@@ -1138,7 +1139,7 @@ static void d3d_shutdown(void) {
     REL(D.ms_rtv); REL(D.ms_dsv); REL(D.ms_tex); REL(D.ms_depth);
     REL(D.ps_shadow); REL(D.smp_shadow); REL(D.sh_srv); REL(D.sh_dsv); REL(D.sh_tex);
     for (int i = 0; i <= ARC__PSET_MAX; i++) { PS = &D.ps[i]; d3d_post_free(); D.ps_id[i] = 0; } PS = &D.ps[0];
-    REL(D.vs_post); REL(D.ps_down); REL(D.ps_up); REL(D.ps_comp); REL(D.ps_sky); REL(D.cb_post); REL(D.ps_ssao); REL(D.ps_taa); for (int i = 0; i < 4; i++) for (int k = 0; k < 3; k++) REL(D.tq[i][k]); REL(D.ps_dcopy); REL(D.ps_dcopy_ms); REL(D.ps_water); REL(D.ps_haze); REL(D.ps_hjoin); REL(D.bs_haze); d3d_rt_free(&D.hzrt); REL(D.cb_water); REL(D.bs_premul);
+    REL(D.vs_post); d3d_rt_free(&D.hzlin); REL(D.ps_down); REL(D.ps_up); REL(D.ps_comp); REL(D.ps_sky); REL(D.cb_post); REL(D.ps_ssao); REL(D.ps_taa); for (int i = 0; i < 4; i++) for (int k = 0; k < 3; k++) REL(D.tq[i][k]); REL(D.ps_dcopy); REL(D.ps_dcopy_ms); REL(D.ps_water); REL(D.ps_haze); REL(D.ps_hjoin); REL(D.bs_haze); d3d_rt_free(&D.hzrt); REL(D.cb_water); REL(D.bs_premul);
     d3d_rt_free(&D.softc); REL(D.dsrv); REL(D.ms_dsrv);
     REL(D.rtv); REL(D.dsv); REL(D.depth_tex); REL(D.swap); REL(D.ctx); REL(D.dev);
 }
@@ -1867,16 +1868,17 @@ static void d3d_water(const arc__pass *P, int pw, int ph, ID3D11RenderTargetView
 static void d3d_haze(const arc__pass *P, int pw, int ph, ID3D11RenderTargetView *rtv, ID3D11DepthStencilView *dsv, ID3D11ShaderResourceView *ds, bool ms) {
     ID3D11DeviceContext *c = D.ctx; float bf[4] = { 0 }; ID3D11ShaderResourceView *nul = NULL; int hw = (pw + 1) / 2, hh = (ph + 1) / 2;
     if (!D.ps_haze || !D.ps_hjoin || !D.vs_post || !D.bs_haze) return;
-    if (D.hzrt.w != hw || D.hzrt.h != hh || !D.hzrt.tex) { d3d_rt_free(&D.hzrt); if (!d3d_rt_make(&D.hzrt, hw, hh, DXGI_FORMAT_R16G16B16A16_FLOAT)) { d3d_rt_free(&D.hzrt); return; } }
+    if (D.hzrt.w != hw || D.hzrt.h != hh || !D.hzrt.tex) { d3d_rt_free(&D.hzrt); d3d_rt_free(&D.hzlin); if (!d3d_rt_make(&D.hzrt, hw, hh, DXGI_FORMAT_R16G16B16A16_FLOAT) || !d3d_rt_make(&D.hzlin, hw, hh, DXGI_FORMAT_R16_FLOAT)) { d3d_rt_free(&D.hzrt); d3d_rt_free(&D.hzlin); return; } }
     if (!d3d_soft_depth(pw, ph, rtv, dsv, ds, ms)) return;
     D.soft[2] = 0; d3d_pass_cb(P, pw, ph, true);
     ID3D11DeviceContext_IASetInputLayout(c, NULL); ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D11DeviceContext_VSSetShader(c, D.vs_post, NULL, 0); ID3D11DeviceContext_RSSetState(c, D.rs_none); ID3D11DeviceContext_OMSetDepthStencilState(c, D.ds_off, 0);
     ID3D11DeviceContext_OMSetBlendState(c, D.bs[ARC__BLEND_NONE], bf, 0xFFFFFFFF);
-    ID3D11DeviceContext_PSSetShaderResources(c, 25, 1, &nul); d3d_fullscreen(D.hzrt.rtv, hw, hh, D.ps_haze, NULL, NULL);
-    ID3D11DeviceContext_OMSetRenderTargets(c, 1, &rtv, NULL); ID3D11DeviceContext_PSSetShaderResources(c, 25, 1, &D.hzrt.srv);
+    ID3D11DeviceContext_PSSetShaderResources(c, 25, 1, &nul); ID3D11DeviceContext_PSSetShaderResources(c, 28, 1, &nul); ID3D11RenderTargetView *both[2] = { D.hzrt.rtv, D.hzlin.rtv }; ID3D11DeviceContext_OMSetRenderTargets(c, 2, both, NULL);
+    { D3D11_VIEWPORT v = { 0, 0, (float)hw, (float)hh, 0, 1 }; ID3D11DeviceContext_RSSetViewports(c, 1, &v); d3d_scissor(0, 0, hw, hh); } ID3D11DeviceContext_PSSetShader(c, D.ps_haze, NULL, 0); ID3D11DeviceContext_Draw(c, 3, 0);
+    ID3D11DeviceContext_OMSetRenderTargets(c, 1, &rtv, NULL); ID3D11DeviceContext_PSSetShaderResources(c, 25, 1, &D.hzrt.srv); ID3D11DeviceContext_PSSetShaderResources(c, 28, 1, &D.hzlin.srv);
     ID3D11DeviceContext_OMSetBlendState(c, D.share ? D.bs_haze : D.bs_premul, bf, 0xFFFFFFFF); d3d_fullscreen(rtv, pw, ph, D.ps_hjoin, NULL, NULL);
-    ID3D11DeviceContext_PSSetShaderResources(c, 25, 1, &nul); ID3D11DeviceContext_PSSetShaderResources(c, 9, 1, &nul);
+    ID3D11DeviceContext_PSSetShaderResources(c, 25, 1, &nul); ID3D11DeviceContext_PSSetShaderResources(c, 28, 1, &nul); ID3D11DeviceContext_PSSetShaderResources(c, 9, 1, &nul);
     ID3D11DeviceContext_OMSetRenderTargets(c, 1, &rtv, dsv); ID3D11DeviceContext_RSSetState(c, D.rs_cull); ID3D11DeviceContext_OMSetDepthStencilState(c, D.ds_on, 0);
     ID3D11DeviceContext_OMSetBlendState(c, D.bs[ARC__BLEND_NONE], bf, 0xFFFFFFFF);
 }

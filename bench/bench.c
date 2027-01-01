@@ -47,6 +47,7 @@ static const bench_case CASES[] = {
     { "whole", "town, whole mesh shader", { .full = true } },   /* 0.11.7: the same as without, drawn with the whole shader (on Direct3D; elsewhere there are no short ones) */
     { "whole", "8,000 particles, whole mesh shader", { .particles = 8000, .full = true } },
     { "whole", "64 lamps, whole mesh shader", { .lamps = 64, .full = true } },
+    { "whole", "a meadow, whole mesh shader", { .plants = true, .full = true } },
     { "whole", "relief, whole mesh shader", { .relief = true, .full = true } },
     { "whole", "everything, whole mesh shader", { .full = true, .sun = 1, .slices = 3, .soft = 1, .lamps = 32, .shadow_lamps = 2, .linear = true, .haze = true, .water = true, .ssao = 0.6f, .bloom = true, .taa = true, .people = 30, .particles = 3000, .occlude = true } },
     { "aa", "no anti-aliasing", { 0 } },

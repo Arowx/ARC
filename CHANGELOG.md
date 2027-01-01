@@ -2,6 +2,18 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.11.8 — 1 Jan 2027: less work for the processor, lighter haze
+
+Nothing to switch on, and the pictures are the same.
+
+- **The draw list is sorted by small keys** (Breach: Front Line, gain 1 of 4): painted, see-through and ordered things no longer fetch whole records to compare them. 60,000 things: 28 -> 6.5 ms on the test machine. The same order
+  to the last one, ties included: `tests/sort_check.c` compares 400 random lists with the old sort.
+- **Grass out of view is not queued** one by one (`arc_scatter`, `arc_flora`; only what casts no shadow, and not with a reflection plane). The benchmark's meadow: 28,000 -> 9,800 things, 2.9 -> 1.1 ms. `arc_scatter_drawn`
+  counts only those queued.
+- A level of detail is worked out once a draw, not twice; temporal anti-aliasing marks what moved with a third of the sums; hiding calls no small math functions. Everything at once: 7.6 -> 4.9 ms of processor time there.
+- **Haze**: its table of steps takes 64 numbers a pixel instead of 256, the sun's shadow places are worked out once a ray, and (Direct3D) the smoothing reads distances from a small picture of its own. Not timed on a card yet.
+- Benchmark: the meadow with the whole mesh shader, to compare.
+
 ## 0.11.7 — 1 Jan 2027: short mesh shaders in lit scenes too
 
 - Scenes with **lamps, an environment map, a light grid, wet ground, a world mask or a mirror** now use short mesh shaders as well (Direct3D 11), and so do meshes with a **detail map, hex tiling, parallax** or a level of

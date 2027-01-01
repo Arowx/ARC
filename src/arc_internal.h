@@ -461,13 +461,14 @@ typedef struct {
     "  if (hz[3].z > 0.0) { vec3 q = p * hz[3].w - hz[4].xyz; d *= max(1.0 + (hz_vn(q) * 1.3 + hz_vn(q * 2.7 + 11.0) * 0.7 - 1.0) * 1.8 * hz[3].z, 0.0); }\n" \
     "  return d;\n}\n" \
     "float hz_ph(float c) { float g = hz[3].x; float k = 1.0 + g * g - 2.0 * g * c; return (1.0 - g * g) / (k * sqrt(k)); }\n" \
-    "float hz_sun(vec3 p) {\n" \
+    /* 0.11.8 the sun at a place on the ray: a, b = the ray in each slice's 0..1 space (start, and a unit further), worked out once a ray */ \
+    "float hz_sun(float t, vec3 a0, vec3 b0, vec3 a1, vec3 b1, vec3 a2, vec3 b2) {\n" \
     "  if (sh.x <= 0.0) return 1.0;\n" \
-    "  float r = 1.0; float mg = 1.5 * sh.w / shc.z; bool got = false;\n" \
-    "  HZ_LOOP for (int i = 0; i < 3; i++) { if (got || float(i) >= shc.x) break;\n" \
-    "    vec4 s = HZ_MUL(cvp[i], vec4(p, 1.0)); vec3 c = s.xyz * 0.5 + 0.5;\n" \
-    "    if (min(min(c.x, 1.0 - c.x), min(c.y, 1.0 - c.y)) > mg && c.z < 1.0) { r = 1.0 - sh.x * (1.0 - HZ_CMP(cp[i].zw + c.xy * shc.z, c.z - cp[i].x)); got = true; } }\n" \
-    "  return r;\n}\n" \
+    "  float mg = 1.5 * sh.w / shc.z; vec3 c = a0 + b0 * t; vec4 q = cp[0]; bool got = min(min(c.x, 1.0 - c.x), min(c.y, 1.0 - c.y)) > mg && c.z < 1.0;\n" \
+    "  if (!got && shc.x > 1.5) { c = a1 + b1 * t; q = cp[1]; got = min(min(c.x, 1.0 - c.x), min(c.y, 1.0 - c.y)) > mg && c.z < 1.0; }\n" \
+    "  if (!got && shc.x > 2.5) { c = a2 + b2 * t; q = cp[2]; got = min(min(c.x, 1.0 - c.x), min(c.y, 1.0 - c.y)) > mg && c.z < 1.0; }\n" \
+    "  if (!got) return 1.0;\n" \
+    "  return 1.0 - sh.x * (1.0 - HZ_CMP(q.zw + c.xy * shc.z, c.z - q.x));\n}\n" \
     "float hz_lsh(vec3 p, vec4 a, vec4 b, vec4 c, vec4 s) {\n" \
     "  vec3 d = p - a.xyz; vec3 F; vec3 up; float face = 0.0; bool spot = b.w > -0.25;\n" \
     "  if (spot) { F = c.xyz; up = abs(F.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0); }\n" \
@@ -496,26 +497,29 @@ typedef struct {
     "  if (scene) len = min(len, max(dot(hz_unp(nd, dep * 2.0 - 1.0) - O, D), 0.0));\n" \
     "  int xy = hp.x ^ hp.y; float off = (float((xy & 1) * 8 + (hp.y & 1) * 4 + (xy & 2) + ((hp.y & 2) >> 1)) + 0.5) / 16.0;\n" \
     "  float ds = len / hz[3].y; vec3 S = vec3(0.0, 0.0, 0.0); float T = 1.0; vec3 sun = mlc.rgb * (hz[1].w * hz_ph(dot(D, ld.xyz)));\n" \
-    "  int first = 0; int cnt = 0; float W[64];\n" \
+    "  int first = 0; int cnt = 0;\n" \
+    "  vec4 W[16]; vec4 w4 = vec4(0.0, 0.0, 0.0, 0.0);   \n" /* the steps' weights, four to a vector (0.11.8: 64 floats took 64 vectors, more than a card keeps at hand) */ \
+    "  vec3 a0 = HZ_MUL(cvp[0], vec4(O, 1.0)).xyz * 0.5 + 0.5; vec3 b0 = HZ_MUL(cvp[0], vec4(D, 0.0)).xyz * 0.5; vec3 a1 = HZ_MUL(cvp[1], vec4(O, 1.0)).xyz * 0.5 + 0.5; vec3 b1 = HZ_MUL(cvp[1], vec4(D, 0.0)).xyz * 0.5;\n" \
+    "  vec3 a2 = HZ_MUL(cvp[2], vec4(O, 1.0)).xyz * 0.5 + 0.5; vec3 b2 = HZ_MUL(cvp[2], vec4(D, 0.0)).xyz * 0.5;\n" \
     "  if (hz[7].w > 0.5 && hz[2].w > 0.0) { uint e = HZ_TILE(clamp(int(floor((nd.x * 0.5 + 0.5) * 16.0)), 0, 15), clamp(int(floor((nd.y * 0.5 + 0.5) * 9.0)), 0, 8)); first = int(e >> 8u); cnt = int(e & 255u); }\n" \
     "  HZ_LOOP for (int k = 0; k < 64; k++) { if (float(k) >= hz[3].y) break;\n" \
-    "    vec3 p = O + D * ((float(k) + off) * ds); float tr = exp(-hz_den(p) * ds); vec3 L = hz[2].rgb;\n" \
-    "    if (hz[1].w > 0.0) L += sun * hz_sun(p);\n" \
-    "    W[k] = T * (1.0 - tr); S += W[k] * L; T *= tr; }\n" \
+    "    float t = (float(k) + off) * ds; vec3 p = O + D * t; float tr = exp(-hz_den(p) * ds); vec3 L = hz[2].rgb;\n" \
+    "    if (hz[1].w > 0.0) L += sun * hz_sun(t, a0, b0, a1, b1, a2, b2);\n" \
+    "    float w = T * (1.0 - tr); S += w * L; T *= tr; int m = k & 3; w4 = m == 0 ? vec4(w, 0.0, 0.0, 0.0) : w4 + vec4(0.0, m == 1 ? w : 0.0, m == 2 ? w : 0.0, m == 3 ? w : 0.0); W[k >> 2] = w4; }\n" \
     /* 0.10.72 a lamp at a time, and only the steps inside its reach: most lamps of a tile are off most of the ray */ \
     "  HZ_LOOP for (int j = 0; j < 64; j++) { if (j >= cnt) break;\n" \
     "    int li = HZ_IDX(first + j); vec4 a = HZ_LT(li, 0); vec3 to = a.xyz - O; float mid = dot(to, D); float hh = 1.0 / abs(a.w) - (dot(to, to) - mid * mid);\n" \
     "    if (hh > 0.0) { float hw = sqrt(hh); float di = max(ds, 1e-9); int k1 = int(min(floor((mid + hw) / di - off), hz[3].y - 1.0)); int k0 = int(clamp(ceil((mid - hw) / di - off), 0.0, 64.0));\n" \
     "      if (k0 <= k1) { vec4 b = HZ_LT(li, 1); vec4 c = HZ_LT(li, 2); vec4 s = HZ_LT(li, 3); vec3 G = vec3(0.0, 0.0, 0.0);\n" \
-    "        HZ_LOOP for (int k = k0; k <= k1; k++) G += hz_lamp(O + D * ((float(k) + off) * ds), D, a, b, c, s) * W[k];\n" \
+    "        HZ_LOOP for (int k = k0; k <= k1; k++) G += hz_lamp(O + D * ((float(k) + off) * ds), D, a, b, c, s) * W[k >> 2][k & 3];\n" \
     "        S += G * hz[2].w; } } }\n" \
     "  return vec4(S * hz[1].rgb, T);\n}\n" \
     "float hz_lin(float dep) { float z = dep * 2.0 - 1.0; return hz[5].z > 0.5 ? min(1.0 / max(hz[5].x * z + hz[5].y, 1e-9), hz[0].w) : z * hz[5].w; }\n" \
     "vec4 hz_join(ivec2 q) {\n" \
     "  ivec2 hs = ivec2(int(hz[6].z), int(hz[6].w)); ivec2 fs = ivec2(int(hz[6].x), int(hz[6].y)); float l0 = hz_lin(HZ_DEP(q)); float tol = hz[5].z > 0.5 ? 0.1 * l0 + 0.1 : 1.0;\n" \
     "  int bx = q.x / 2; int by = q.y / 2; vec2 od = vec2(float(q.x - bx * 2), float(q.y - by * 2)); vec4 sum = vec4(0.0, 0.0, 0.0, 0.0); float ws = 0.0;\n" \
-    "  HZ_LOOP for (int j = -2; j <= 2; j++) { HZ_LOOP for (int i = -2; i <= 2; i++) {\n" \
-    "    ivec2 h = clamp(ivec2(bx + i, by + j), ivec2(0, 0), hs - 1); float w = max(1.0 - abs(hz_lin(HZ_DEP(min(h * 2, fs - 1))) - l0) / tol, 0.0) + 1e-4;\n" \
+    "  HZ_UNROLL for (int j = -2; j <= 2; j++) { HZ_UNROLL for (int i = -2; i <= 2; i++) {\n" \
+    "    ivec2 h = clamp(ivec2(bx + i, by + j), ivec2(0, 0), hs - 1); float w = max(1.0 - abs(HZ_HLIN(h) - l0) / tol, 0.0) + 1e-4;\n" \
     "    w *= (i == -2 ? 0.75 - 0.5 * od.x : i == 2 ? 0.25 + 0.5 * od.x : 1.0) * (j == -2 ? 0.75 - 0.5 * od.y : j == 2 ? 0.25 + 0.5 * od.y : 1.0);\n" \
     "    sum += HZ_HALF(h) * w; ws += w; } }\n" \
     "  sum /= ws; float al = clamp(1.0 - sum.a, 0.0, 1.0); vec3 c = max(sum.rgb, vec3(0.0, 0.0, 0.0));\n" \
