@@ -498,20 +498,20 @@ typedef struct {
     "  int xy = hp.x ^ hp.y; float off = (float((xy & 1) * 8 + (hp.y & 1) * 4 + (xy & 2) + ((hp.y & 2) >> 1)) + 0.5) / 16.0;\n" \
     "  float ds = len / hz[3].y; vec3 S = vec3(0.0, 0.0, 0.0); float T = 1.0; vec3 sun = mlc.rgb * (hz[1].w * hz_ph(dot(D, ld.xyz)));\n" \
     "  int first = 0; int cnt = 0;\n" \
-    "  vec4 W[16]; vec4 w4 = vec4(0.0, 0.0, 0.0, 0.0);   \n" /* the steps' weights, four to a vector (0.11.8: 64 floats took 64 vectors, more than a card keeps at hand) */ \
+    "  float W[64];\n" /* (packed four to a vector in 0.11.8: 0.16 ms slower with lamps on an RX 6800 XT) */ \
     "  vec3 a0 = HZ_MUL(cvp[0], vec4(O, 1.0)).xyz * 0.5 + 0.5; vec3 b0 = HZ_MUL(cvp[0], vec4(D, 0.0)).xyz * 0.5; vec3 a1 = HZ_MUL(cvp[1], vec4(O, 1.0)).xyz * 0.5 + 0.5; vec3 b1 = HZ_MUL(cvp[1], vec4(D, 0.0)).xyz * 0.5;\n" \
     "  vec3 a2 = HZ_MUL(cvp[2], vec4(O, 1.0)).xyz * 0.5 + 0.5; vec3 b2 = HZ_MUL(cvp[2], vec4(D, 0.0)).xyz * 0.5;\n" \
     "  if (hz[7].w > 0.5 && hz[2].w > 0.0) { uint e = HZ_TILE(clamp(int(floor((nd.x * 0.5 + 0.5) * 16.0)), 0, 15), clamp(int(floor((nd.y * 0.5 + 0.5) * 9.0)), 0, 8)); first = int(e >> 8u); cnt = int(e & 255u); }\n" \
     "  HZ_LOOP for (int k = 0; k < 64; k++) { if (float(k) >= hz[3].y) break;\n" \
     "    float t = (float(k) + off) * ds; vec3 p = O + D * t; float tr = exp(-hz_den(p) * ds); vec3 L = hz[2].rgb;\n" \
     "    if (hz[1].w > 0.0) L += sun * hz_sun(t, a0, b0, a1, b1, a2, b2);\n" \
-    "    float w = T * (1.0 - tr); S += w * L; T *= tr; int m = k & 3; w4 = m == 0 ? vec4(w, 0.0, 0.0, 0.0) : w4 + vec4(0.0, m == 1 ? w : 0.0, m == 2 ? w : 0.0, m == 3 ? w : 0.0); W[k >> 2] = w4; }\n" \
+    "    float w = T * (1.0 - tr); S += w * L; T *= tr; W[k] = w; }\n" \
     /* 0.10.72 a lamp at a time, and only the steps inside its reach: most lamps of a tile are off most of the ray */ \
     "  HZ_LOOP for (int j = 0; j < 64; j++) { if (j >= cnt) break;\n" \
     "    int li = HZ_IDX(first + j); vec4 a = HZ_LT(li, 0); vec3 to = a.xyz - O; float mid = dot(to, D); float hh = 1.0 / abs(a.w) - (dot(to, to) - mid * mid);\n" \
     "    if (hh > 0.0) { float hw = sqrt(hh); float di = max(ds, 1e-9); int k1 = int(min(floor((mid + hw) / di - off), hz[3].y - 1.0)); int k0 = int(clamp(ceil((mid - hw) / di - off), 0.0, 64.0));\n" \
     "      if (k0 <= k1) { vec4 b = HZ_LT(li, 1); vec4 c = HZ_LT(li, 2); vec4 s = HZ_LT(li, 3); vec3 G = vec3(0.0, 0.0, 0.0);\n" \
-    "        HZ_LOOP for (int k = k0; k <= k1; k++) G += hz_lamp(O + D * ((float(k) + off) * ds), D, a, b, c, s) * W[k >> 2][k & 3];\n" \
+    "        HZ_LOOP for (int k = k0; k <= k1; k++) G += hz_lamp(O + D * ((float(k) + off) * ds), D, a, b, c, s) * W[k];\n" \
     "        S += G * hz[2].w; } } }\n" \
     "  return vec4(S * hz[1].rgb, T);\n}\n" \
     "float hz_lin(float dep) { float z = dep * 2.0 - 1.0; return hz[5].z > 0.5 ? min(1.0 / max(hz[5].x * z + hz[5].y, 1e-9), hz[0].w) : z * hz[5].w; }\n" \
@@ -696,6 +696,15 @@ typedef struct {
     uint8_t occ; int8_t occ_user;          /* its vertices are opaque (0 not looked yet, 1 yes, 2 no); arc_mesh_set_occluder */
     uint32_t copy_of;                      /* 0.10.64 arc_mesh_copy: whose pictures these are (0 = its own) */
 } arc__mesh_rec;
+/* 0.11.9 do two batches of one frame have the same material: everything the backends' material constants, maps and paint come from? (Not the
+   mesh's colour texture.) Other meshes with the same settings count: the levels of detail of a model, for one */
+static inline bool arc__same_look(const arc__mesh_rec *a, const arc__mesh_batch *x, const arc__mesh_rec *b, const arc__mesh_batch *y) {
+    if (x->paint_tex != y->paint_tex || x->tint2 != y->tint2 || x->tint3 != y->tint3 || x->pat != y->pat || x->glow != y->glow || (x->ibuf ? x->btint & 0xFFFFFFu : 0xFFFFFFu) != (y->ibuf ? y->btint & 0xFFFFFFu : 0xFFFFFFu)) return false;
+    if (a == b) return true;
+    if (a->has_mat != b->has_mat || a->detail_tex != b->detail_tex || a->mask_tex != b->mask_tex || a->layers_tex != b->layers_tex || a->layers_mode != b->layers_mode || a->reflect != b->reflect || a->cutaway != b->cutaway) return false;
+    if (a->has_mat && (memcmp(a->mat_tex, b->mat_tex, sizeof a->mat_tex) || memcmp(a->mat, b->mat, sizeof a->mat))) return false;
+    return !memcmp(a->mat2, b->mat2, sizeof a->mat2) && (!a->layers_tex || !memcmp(a->mat3, b->mat3, sizeof a->mat3));
+}
 /* mat[]: has normal map, normal scale, pbr, occlusion | metallic, roughness, has orm, has emissive map | emissive rgb, 0.
    Shading (all renderers, see arc_soft.c shade()): with a normal map the normal is bent by it in a frame (T, B, N) with
    T = dP/du, B = -dP/dv (green points up the texture) worked out from the triangle, made orthonormal to N.
@@ -1013,6 +1022,7 @@ extern int arc__wx_drops, arc__wx_rings;
 uint32_t arc__lod_mesh(uint32_t base, int level);   /* 0.10.80 (tests) */
 bool arc__inverse_d(const float *m, double *out);   /* 0.10.69 a 4 x 4 matrix's inverse, in doubles; false: it has none */
 double arc__seconds(void); float arc__prof_ms(const char *zone);   /* 0.10.69 for bench/bench.c: the clock; a profiler zone's time in the last frame */
+extern int arc__mat_sent, arc__mat_same;   /* 0.11.9 batches whose material was sent to the GPU in this frame, and those that had the one before them (OpenGL, Direct3D 11) */
 extern bool arc__wait_shaders;   /* 0.11.7 wait for a short shader to be made instead of drawing with the whole one meanwhile (tests, the benchmark) */
 extern bool arc__full_shaders; extern int arc__short_n;   /* 0.11.6 never use the short mesh shaders; batches drawn with one in this frame (Direct3D 11) */
 extern bool arc__gpu_timing; extern float arc__gpu_ms; extern char arc__gpu_name[128];   /* 0.10.69 set by the GPU backends */

@@ -2,6 +2,14 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.11.9 — 1 Jan 2027: materials are sent once (Breach: Front Line, gain 2 of 4)
+
+- **A batch with the same material as the one before it sends nothing** (Direct3D 11, OpenGL, WebGL): no constants filled or mapped, no maps or samplers set. Same means the same settings, so the levels of detail of one model and a
+  terrain's pieces count. Direct3D also leaves out textures, buffers and states that are set already. Batches that repeat: terrain sample 60 of 62, plants 41 of 59, animals 56 of 90, Snapshot Isle 29 of 65, FPS template 1 of 10.
+- `stats.materials_sent`, `stats.materials_same`; the command `full_shaders` prints them too.
+- Pictures are the same: 167 of 167 to the pixel on OpenGL, 166 on Direct3D 11 (the other by 1 step of 255 at most). Four of the picture test's looks followed the real clock and differed a little from run to run; they stand still now.
+- Haze: 0.11.8's packed table of steps is taken back. On an RX 6800 XT it made haze with lamps 0.16 ms slower (1.41 -> 1.57 ms at 1080p); the other two changes stay.
+
 ## 0.11.8 — 1 Jan 2027: less work for the processor, lighter haze
 
 Nothing to switch on, and the pictures are the same.

@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.11.8"
-#define ARC_VERSION_NUM 1108  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.11.9"
+#define ARC_VERSION_NUM 1109  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -184,6 +184,7 @@ extern "C" {
 #define ARC_HAS_MORPHS         1064  /* arc_mesh_set_morph: faces; arc_mesh_copy */
 #define ARC_HAS_VEHICLES       1063  /* arc_physics_add_vehicle, arc_physics_drive: cars, trucks, buggies on sprung wheels */
 #define ARC_HAS_HULLS          1062  /* ARC_SHAPE_HULL, arc_hull_*: convex physics shapes; arc_physics_center */
+#define ARC_HAS_MATERIAL_STATS 1109  /* stats.materials_sent, materials_same */
 #define ARC_HAS_SHORT_SHADERS  1106  /* stats.short_batches, --full-shaders (Direct3D 11) */
 #define ARC_HAS_SSAO_HALF      1105  /* arc_post.ssao_half */
 #define ARC_HAS_QUALITY        1103  /* arc_set_quality, arc_set_quality_auto, arc_quality: fewer pixels and effects on slow machines */
@@ -2173,6 +2174,7 @@ typedef struct {
     int vertices_2d, vertices_2d_max;   /* 0.10.13: 2D vertices this frame and the limit (arc_app.max_2d_vertices):
                                         lower the detail before vertices_2d reaches it */
     int out_of_view, hidden;         /* 0.10.67 mesh instances left out of the picture (they still cast shadows): outside the view; behind others (arc_set_occlusion_culling) */
+    int materials_sent, materials_same;   /* 0.11.9 mesh batches of the last frame whose material went to the graphics card / that had the one of the batch before them, so nothing was sent (not in the software renderer) */
     int short_batches;               /* 0.11.6 mesh batches the last frame drew with a short version of the mesh shader (Direct3D 11; 0 elsewhere): see below */
     float gpu_ms;                    /* 0.10.69 the graphics card's own time for a frame, a few frames ago (0: not measured; see arc_set_gpu_timing) */
     const char *gpu;                 /* 0.10.69 the graphics card's name, "" with the software renderer */

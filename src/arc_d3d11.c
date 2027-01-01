@@ -1462,20 +1462,22 @@ static ID3D11PixelShader *d3d_short(const arc__mesh_batch *mb, const arc__mesh_r
 }
 static void d3d_draw_batches(const arc__frame_data *f, int first, int count, const arc__pass *P, int pw, int ph) {
     ID3D11DeviceContext *c = D.ctx; float bf[4] = { 0 }; int state = -1, opaque = -1; ID3D11PixelShader *now = NULL;
+    const arc__mesh_rec *pM = NULL; const arc__mesh_batch *pmb = NULL; struct { ID3D11ShaderResourceView *t; ID3D11SamplerState *s; ID3D11Buffer *v[3], *i; ID3D11RasterizerState *r; } was; memset(&was, 0, sizeof was);   /* 0.11.9 what is set already */
     for (int b = first; b < first + count; b++) {
         const arc__mesh_batch *mb = &f->mesh_batches[b]; d3d_mesh *dm = &D.meshes[mb->mesh]; if (!mb->vis) continue;   /* 0.10.67 */
         if (!dm->vb) continue;
         const arc__mesh_rec *M = &arc__meshes[mb->mesh];
         d3d_tex *t = &D.texs[M->texture && D.texs[M->texture].srv ? M->texture : 1];
-        ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &t->srv);
+        if (was.t != t->srv) { was.t = t->srv; ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &t->srv); }
         ID3D11SamplerState *smp = d3d_sampler(t);
         g_paint.paint_tex = mb->paint_tex; g_paint.tint2 = mb->tint2; g_paint.tint3 = mb->tint3; g_paint.pat = mb->pat > 0 && mb->pat <= f->pat_count ? &f->pats[mb->pat - 1] : NULL;
         g_paint.glow = mb->glow > 0 && mb->glow <= f->glow_count ? &f->glows[mb->glow - 1] : NULL;   /* 0.10.15 */
         g_paint.btint = mb->ibuf ? (mb->btint & 0xFFFFFFu) : 0;   /* 0.10.30 */
         ID3D11Buffer *ivb = d3d_batch_insts(mb); if (!ivb) continue;
         if (M->mat2[ARC__MAT2_BMODE] > 0.5f) smp = D.smp[((t->flags & ARC_TEX_SMOOTH) ? 1 : 0) | 2 | ((t->flags & ARC_TEX_MIPMAPS) && !t->rtv ? 4 : 0)];   /* 0.8.8: hex / world colour repeats */
-        ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &smp);
-        d3d_material(M); d3d_user_use(f, P, mb, false);
+        if (was.s != smp) { was.s = smp; ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &smp); }
+        if (pM && arc__same_look(M, mb, pM, pmb)) arc__mat_same++; else { d3d_material(M); arc__mat_sent++; }
+        d3d_user_use(f, P, mb, false); pM = D.ush_now ? NULL : M; pmb = mb;   /* (a custom shader's own textures go where the detail map's are) */
         if (state != (mb->blend << 4 | mb->depth)) {
             state = mb->blend << 4 | mb->depth;
             ID3D11DeviceContext_OMSetBlendState(c, mb->blend == ARC__MB_ADD ? D.bs_mesh_add : mb->blend ? D.bs[ARC__BLEND_ALPHA] : D.bs[ARC__BLEND_NONE], bf, 0xFFFFFFFF);
@@ -1487,9 +1489,9 @@ static void d3d_draw_batches(const arc__frame_data *f, int first, int count, con
         else { ID3D11PixelShader *ps = d3d_short(mb, M); if (ps != now) { now = ps; ID3D11DeviceContext_PSSetShader(c, ps, NULL, 0); } if (ps != D.ps_mesh) arc__short_n++; }
         ID3D11Buffer *vbs[3] = { dm->vb, dm->sb ? dm->sb : D.noskin_vb, ivb };
         UINT strides[3] = { sizeof(arc_vertex), dm->sb ? 8u : 0u, sizeof(arc__instance) }, offs[3] = { 0, 0, 0 };
-        ID3D11DeviceContext_IASetVertexBuffers(c, 0, 3, vbs, strides, offs);
-        ID3D11DeviceContext_IASetIndexBuffer(c, dm->ib, DXGI_FORMAT_R32_UINT, 0);
-        ID3D11DeviceContext_RSSetState(c, (M->double_sided || (D.cut_on && M->cutaway) || mb->flip == 2) ? D.rs_none : ((mb->flip == 1) ^ (P->mirror != 0)) ? D.rs_cull_cw : D.rs_cull);   /* (0.8.7 mirror passes wind the other way; 0.9.9 cut meshes show their backs: the cap; 0.10.30 flip 2: mixed windings) */
+        if (memcmp(was.v, vbs, sizeof vbs)) { memcpy(was.v, vbs, sizeof vbs); ID3D11DeviceContext_IASetVertexBuffers(c, 0, 3, vbs, strides, offs); }
+        if (was.i != dm->ib) { was.i = dm->ib; ID3D11DeviceContext_IASetIndexBuffer(c, dm->ib, DXGI_FORMAT_R32_UINT, 0); }
+        ID3D11RasterizerState *rs = ((M->double_sided || (D.cut_on && M->cutaway) || mb->flip == 2) ? D.rs_none : ((mb->flip == 1) ^ (P->mirror != 0)) ? D.rs_cull_cw : D.rs_cull); if (was.r != rs) { was.r = rs; ID3D11DeviceContext_RSSetState(c, rs); }   /* (0.8.7 mirror passes wind the other way; 0.9.9 cut meshes show their backs: the cap; 0.10.30 flip 2: mixed windings) */
         ID3D11DeviceContext_DrawIndexedInstanced(c, (UINT)dm->icount, (UINT)mb->vis, 0, 0, (UINT)mb->first);
     }
     d3d_user_use(f, P, NULL, false); if (now && now != D.ps_mesh) ID3D11DeviceContext_PSSetShader(c, D.ps_mesh, NULL, 0);
@@ -1921,7 +1923,7 @@ static void d3d_render(const arc__frame_data *f) {
     if (f->line_vertex_count) upload(&D.line_vb, &D.line_cap, D3D11_BIND_VERTEX_BUFFER, f->lines, sizeof(arc__line_vertex) * (size_t)f->line_vertex_count);
     if (f->ltri_vertex_count) upload(&D.ltri_vb, &D.ltri_cap, D3D11_BIND_VERTEX_BUFFER, f->ltris, sizeof(arc__line_vertex) * (size_t)f->ltri_vertex_count);
     if (f->vert2d_count) upload(&D.quad_vb, &D.quad_cap, D3D11_BIND_VERTEX_BUFFER, f->verts2d, sizeof(arc__vert2d) * (size_t)f->vert2d_count);
-    D.cur_frame = f; arc__short_n = 0; d3d_kept_poll(false); if (SC.dirty && !g_sk.th) sc_save();
+    D.cur_frame = f; arc__short_n = arc__mat_sent = arc__mat_same = 0; d3d_kept_poll(false); if (SC.dirty && !g_sk.th) sc_save();
     if (f->light_count && f->lights) {   /* 0.9.5 the frame's lights: 4 RGBA32F texels each */
         D3D11_MAPPED_SUBRESOURCE m;
         if (SUCCEEDED(ID3D11DeviceContext_Map(c, (ID3D11Resource *)D.lt_tex[0], 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
