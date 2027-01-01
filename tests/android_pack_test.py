@@ -22,5 +22,13 @@ with tempfile.TemporaryDirectory() as d:
     f = A.facts(src, 'My Game!'); check((f['package'], f['title'], f['orientation'], f['code'], f['mic']) == ('com.Arowx.my_game', 'My Game', 'portrait', 1, ''), 'what a game says of itself (%s)' % f['package'])
     open(os.path.join(g, 'arc_game.json'), 'w').write(json.dumps({'android': {'package': 'org.x.y', 'version': '2.1', 'code': 5, 'microphone': True}})); f = A.facts(src, 'My Game!'); check((f['package'], f['version'], f['code']) == ('org.x.y', '2.1', 5) and 'RECORD_AUDIO' in f['mic'], 'arc_game.json decides')
     A.KEYS = os.path.join(d, 'keys'); check(A.next_code(f)[0] == 5, 'the first version number'); os.makedirs(A.KEYS); open(os.path.join(A.KEYS, 'released.json'), 'w').write('{"org.x.y": {"code": 7}}'); check(A.next_code(f)[0] == 8, 'a version number is never used twice')
+import phone_textures as X
+if X.ready():   # 0.11.3 (needs numpy and Pillow: not on every PC)
+    import numpy as np, texcompress as T
+    with tempfile.TemporaryDirectory() as d:
+        im = np.zeros((16, 16, 4), np.uint8); im[..., 3] = 255; im[:, :8, 0] = 200; im[8:, :, 1] = 120; top = os.path.join(d, 'a'); os.makedirs(top); W = lambda n, b: open(os.path.join(top, n), 'wb').write(b); G = lambda n: open(os.path.join(top, n), 'rb').read()
+        W('one.arct', T.compress(im, 'bc1')[0]); W('own.arct', T.compress(im, 'bc1')[0]); own = T.compress(im, 'astc')[0]; W('own.astc.arct', own); W('note.txt', b'x'); r = X.folder(top, os.path.join(d, 'keep')); q = T.read_arct(G('one.arct'))
+        check(r[0] == 1 and r[1] // 4 == r[2] and q['fmt'] == 8 and len(q['levels']) == 5 and T.psnr(q['levels'][0], im) > 35, 'a texture for the phone (%s)' % (r,)); check(G('own.arct') == own and sorted(os.listdir(top)) == ['note.txt', 'one.arct', 'own.arct'], "a game's own phone copy is taken")
+        W('one.arct', T.compress(im, 'bc1')[0]); check(X.folder(top, os.path.join(d, 'keep'))[0] == 1 and T.read_arct(G('one.arct'))['fmt'] == 8 and len(os.listdir(os.path.join(d, 'keep'))) == 3, 'the second time from what was kept')
 check(A.pb(1, A.pb(1, 'lib/arm64-v8a') + A.pb(2, A.pb(1, A.pb(1, 3)))) == b'\n\x17\n\rlib/arm64-v8a\x12\x06\n\x04\x08\x03'.replace(b'\n\x04\x08\x03', b'\n\x02\x08\x03').replace(b'\x12\x06', b'\x12\x04').replace(b'\n\x17', b'\n\x15') and A.pb(3, 300) == b'\x18\xac\x02', 'the lists of a .aab')
 print('ARC %s android pack: %d failed' % ('error' if bad else 'ok', len(bad))); sys.exit(1 if bad else 0)

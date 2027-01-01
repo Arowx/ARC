@@ -29,7 +29,10 @@ until you remove it. It is signed with this PC's test key, good for your own pho
 - **Assets** in `assets/`, read with ARC's loaders (`arc_mesh_load`, `arc_file_read`). They are packed into the app; a plain `fopen("assets/...")` finds nothing there.
 - **Saves** with `arc_save`. They stay through updates and go when the app is removed.
 - **Size.** The game fills the screen. It is drawn with as many lines as its own window has (`.height`, 720), as wide as the phone's shape makes that (about 1600 x 720), and scaled up; so lay out your HUD
-  by `arc_width()`, not 1280. With `.hidpi` it gets every pixel and `arc_dpi_scale()`. `--args "--lines 540"` tries fewer lines, when a phone is slow.
+  by `arc_width()`, not 1280. With `.hidpi` it gets every pixel and `arc_dpi_scale()`. `--args "--lines 540"` tries fewer lines.
+- **Slow phones** (0.11.3). A 3D game finds its own drawing quality: when frames come late (under 60 a second) it draws the 3D with fewer pixels, then without ssao, soft shadow edges and so on, and goes back up
+  when that holds. Text and 2D stay sharp. `arc_set_quality_auto(30, 2)` is content with 30 a second and goes no further than level 2; `arc_set_quality(0)` turns it off, or gives the player the choice. To see it:
+  `--args "--fps"` has a line for it, the log says `ARC quality 2 ...` at each change, and `--args "--quality 3"` stays at one.
 - Landscape, or portrait when `.height` is more than `.width`.
 
 More about the app, in `arc_game.json`:
@@ -67,6 +70,13 @@ adb exec-out run-as com.Arowx.fps cat files/a.png > a.png
 
 The sample `phone` has all of it on one screen: `build.bat android phone`. Try the first look on a PC: `--size 1600x720 --safe-area 80,0,0,0 --pretend-keyboard 380` and the command `touch_pad on`.
 
+## The phone's memory (0.11.3)
+
+Phones' graphics chips read one compressed format, ASTC, as it is; any other picture is unpacked in memory first. So the build packs the models' textures (and .arct files) in ASTC, under their own names: Scrap Yard's take
+7 MB instead of 29, and the chip draws quicker from them. The app gets bigger by it (Scrap Yard 5 MB -> 8.4). It needs numpy and Pillow once (`python -m pip install numpy pillow`; the build says so when they are
+missing and goes on without), and some seconds for each model the first time. `--no-astc`, or `"astc": false` in arc_game.json, leaves the textures as they are. Pictures loaded on their own (.png, .jpg) stay as they are: compress
+a big one with `tools/arc_import.py --compress`, and it is taken care of too.
+
 ## For Google Play, or to hand out (0.11.1)
 
 ```
@@ -94,4 +104,4 @@ build.bat android fps --release --install      and onto the phone
 
 ## Not there yet
 
-Phone-sized textures by default (`--astc` copies are used where a game has them, others are unpacked, which takes more memory); settings for slower phones.
+A template made for fingers from the start.

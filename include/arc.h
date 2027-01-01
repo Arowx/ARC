@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.11.2"
-#define ARC_VERSION_NUM 1102  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.11.3"
+#define ARC_VERSION_NUM 1103  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -184,6 +184,7 @@ extern "C" {
 #define ARC_HAS_MORPHS         1064  /* arc_mesh_set_morph: faces; arc_mesh_copy */
 #define ARC_HAS_VEHICLES       1063  /* arc_physics_add_vehicle, arc_physics_drive: cars, trucks, buggies on sprung wheels */
 #define ARC_HAS_HULLS          1062  /* ARC_SHAPE_HULL, arc_hull_*: convex physics shapes; arc_physics_center */
+#define ARC_HAS_QUALITY        1103  /* arc_set_quality, arc_set_quality_auto, arc_quality: fewer pixels and effects on slow machines */
 #define ARC_HAS_MESH_PARTS     1061  /* arc_mesh_part*, arc_mesh_add_part, arc_mesh_set_opacity: several materials in one model */
 #define ARC_HAS_OPUS           1024  /* .opus sounds and music (Ogg Opus, CELT: tools/audio_convert.py --opus, arc_import.py --opus) */
 #define ARC_HAS_ZSTD           1020  /* Zstd-compressed .arct (version 2) textures and pack entries (method 2, pack version 2) load */
@@ -2176,6 +2177,22 @@ ARC_API arc_gfx_stats arc_stats(void);
    the CPU's and the card's work and waits for the screen too, so this is the number to watch when comparing effects. On by itself while the
    FPS overlay shows (it has a line for it). */
 ARC_API void arc_set_gpu_timing(bool on);
+/* 0.11.3 drawing quality, for slow phones and small laptops. Level 0 draws all the game asked for. From level 1 the screen's 3D is drawn with fewer
+   pixels and scaled up (0.85, 0.7, 0.6, 0.5 of the width and height); text, UI and 2D stay sharp. Level 2 also leaves out ssao and soft shadow
+   edges, 3 halves the sun's shadow map and haze's steps, 4 takes haze down to 8 steps. The game's own settings are not touched, and ticks, replays
+   and online matches never see the level, so players may have different ones.
+     arc_set_quality(level)            stays there
+     arc_set_quality_auto(fps, lowest) finds the level that keeps `fps` frames a second (0 = 60), no further than `lowest` (0 = all the way): down
+                                       within seconds when frames come late, up again now and then to see whether it holds; and back to where it was
+                                       when fewer pixels do not help (the game's own work is slow, not the graphics card)
+   Automatic on Android unless the game says otherwise; elsewhere 0. For an options menu: Auto, 0, 2, 4. A game without 3D is left alone, and one that
+   has 2D behind its 3D and no post effects keeps all its pixels. The software renderer has no fewer pixels. --quality N|auto, command `quality`,
+   frame.quality; the FPS overlay shows it. */
+#define ARC_QUALITY_LEVELS 5
+ARC_API void arc_set_quality(int level);
+ARC_API void arc_set_quality_auto(float fps, int lowest);
+ARC_API int  arc_quality(void);                  /* the level now */
+ARC_API bool arc_quality_is_auto(void);
 /* The engine's FPS overlay (top left): frame rate, frame-time percentiles and the worst frame of the last 10 s,
    frame/CPU/tick times, draw calls, triangles and a frame-time graph (green 60+, amber 30+, red below; it rescales
    so spikes fit, with a line at the 99th percentile). Also --fps, the `fps` command, or F3 with --dev /

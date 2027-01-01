@@ -9,9 +9,10 @@
 
 Needs Android Studio (or its command line tools) with "NDK (Side by side)" ticked in SDK Manager > SDK Tools, and a phone with USB debugging on.
 A game may say more in its arc_game.json:  "android": { "package": "com.Arowx.mygame", "title": "My Game", "version": "1.2", "code": 12, "orientation": "portrait" }
+The models' textures are packed in the phone's own format (ASTC: a quarter of the memory; tools/phone_textures.py, needs numpy and Pillow); "astc": false or --no-astc leaves them.
 Its picture on the phone: icon.png beside the game or in its assets, square, best 512 pixels or more; without one it gets an arc in a colour of its own."""
 import argparse, datetime, glob, hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, zipfile
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import arcpng
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import arcpng, phone_textures
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); WIN = os.name == 'nt'; EXE = '.exe' if WIN else ''
 MIN_SDK = 26   # Android 8 (2017): AAudio
 PLAY_SDK = 36   # what Google Play wants new apps and updates made for (since 31 August 2026)
@@ -68,7 +69,7 @@ def facts(src, name):
     app = t[t.rfind('arc_main('):]; g = lambda k: re.search(r'\.%s\s*=\s*(\d+)' % k, app); w, h = g('width'), g('height'); title = re.search(r'\.title\s*=\s*"((?:[^"\\]|\\.)*)"', app)
     title = a.get('title') or (title[1] if title and title[1] != '{title}' else name[:1].upper() + name[1:]); tall = w and h and int(h[1]) > int(w[1]); slug = re.sub(r'\W+', '_', name.lower()).strip('_') or 'game'
     if slug[0].isdigit(): slug = 'g' + slug
-    f = dict(package=a.get('package', COMPANY + '.' + slug), title=title, version=str(a.get('version', '1.0')), code=int(a.get('code', 1)), orientation=a.get('orientation') or ('portrait' if tall else 'landscape'))
+    f = dict(package=a.get('package', COMPANY + '.' + slug), title=title, version=str(a.get('version', '1.0')), code=int(a.get('code', 1)), orientation=a.get('orientation') or ('portrait' if tall else 'landscape'), astc=a.get('astc', True))
     talks = a.get('microphone', bool(re.search(r'\barc_(mic|net_voice)_open\s*\(', ''.join(open(p, encoding='utf-8', errors='replace').read() for p in glob.glob(os.path.join(d, '*.[ch]'))))))   # the phone asks the player
     f['mic'] = '\n  <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n  <uses-feature android:name="android.hardware.microphone" android:required="false"/>' if talks else ''
     if not re.fullmatch(r'[A-Za-z]\w*(\.[A-Za-z]\w*)+', f['package']): sys.exit('ARC error android: "%s" is not a package name (like com.Arowx.mygame)' % f['package'])
@@ -135,9 +136,20 @@ def resources(T, src, name, f, st, debug):
 def link(T, man, flat, out, *more): run([os.path.join(T.build, 'aapt2' + EXE), 'link', '-I', os.path.join(T.platform, 'android.jar'), '--manifest', man, '-o', out, *more, flat], 'aapt2 link')
 
 
-def pack_assets(src, st):
+def phone_pack(src, f, st, top, keep):
+    """a copy of the assets with the textures as phones want them -> the folder to pack"""
+    if not f['astc'] or not any(n.lower().endswith(('.arcm', '.arct')) for _, _, ns in os.walk(os.path.join(top, 'assets')) for n in ns): return top
+    if any(re.search(r'\barc_mesh_set_cutout\s*\(', open(p, encoding='utf-8', errors='replace').read()) for p in glob.glob(os.path.join(os.path.dirname(src), '*.[ch]'))):
+        print('the textures stay as they are: arc_mesh_set_cutout needs to read them'); return top
+    if not phone_textures.ready(): print('the textures stay as they are. With numpy and Pillow they take a quarter of the phone\'s memory:  "%s" -m pip install numpy pillow' % sys.executable); return top
+    to = os.path.join(st, 'phone'); shutil.copytree(os.path.join(top, 'assets'), os.path.join(to, 'assets')); n, before, after = phone_textures.folder(os.path.join(to, 'assets'), keep)
+    if n: print('textures of %d model%s: %.1f MB of the phone\'s memory instead of %.1f' % (n, '' if n == 1 else 's', after / 1e6, before / 1e6))
+    return to
+
+
+def pack_assets(src, st, f):
     d = os.path.dirname(src); pack = os.path.join(st, 'assets.arcpak'); top = next((q for q in (d, os.path.dirname(d)) if os.path.isdir(os.path.join(q, 'assets'))), None)
-    if top: run([sys.executable, os.path.join(ROOT, 'tools', 'arcpak.py'), pack, 'assets'], 'packing the assets', cwd=top)
+    if top: top = phone_pack(src, f, st, top, os.path.join(os.path.dirname(st), 'textures')); run([sys.executable, os.path.join(ROOT, 'tools', 'arcpak.py'), pack, 'assets'], 'packing the assets', cwd=top)
     return pack if top else None
 
 
@@ -177,7 +189,7 @@ def make_apk(T, man, flat, libs, pack, st, key, apk):
 
 def package(T, src, name, f, libs, out, apk):
     st = os.path.join(out, 'stage'); shutil.rmtree(st, ignore_errors=True); os.makedirs(st); man, flat, _, _ = resources(T, src, name, f, st, True)
-    make_apk(T, man, flat, libs, pack_assets(src, st), st, debug_key(T), apk); shutil.rmtree(st, ignore_errors=True)
+    make_apk(T, man, flat, libs, pack_assets(src, st, f), st, debug_key(T), apk); shutil.rmtree(st, ignore_errors=True)
 
 
 # ---- Google Play's format: a zip of the same things, with its lists as protocol buffers (few enough to write by hand; bundletool agrees with them) ----
@@ -215,7 +227,7 @@ def next_code(f):
 def release(T, src, name, f, abis, out, extra):
     if number(T.platform)[0] < PLAY_SDK: sys.exit('ARC error android: Google Play wants apps made for Android %d: SDK Manager > SDK Platforms > tick it > OK' % (PLAY_SDK - 20))
     f['code'], book, was = next_code(f); key = release_key(T); libs = compile_game(T, src, name, abis, out, extra); st = os.path.join(out, 'stage'); shutil.rmtree(st, ignore_errors=True); os.makedirs(st)
-    man, flat, im, own = resources(T, src, name, f, st, False); pack = pack_assets(src, st); to = os.path.join(out, 'release'); os.makedirs(to, exist_ok=True); aab = os.path.join(to, name + '.aab'); apk = os.path.join(to, name + '.apk')
+    man, flat, im, own = resources(T, src, name, f, st, False); pack = pack_assets(src, st, f); to = os.path.join(out, 'release'); os.makedirs(to, exist_ok=True); aab = os.path.join(to, name + '.aab'); apk = os.path.join(to, name + '.apk')
     make_aab(T, man, flat, libs, pack, st, key, aab); make_apk(T, man, flat, libs, pack, st, key, apk); shutil.rmtree(st, ignore_errors=True)
     big = arcpng.resize(im, 512, 512); arcpng.write(os.path.join(to, name + '-icon-512.png'), big); rgb, _ = arcpng.rim(im); arcpng.write(os.path.join(to, name + '-feature-1024x500.png'), arcpng.lay(arcpng.plain(1024, 500, rgb), arcpng.resize(im, 360, 360), 332, 70))
     was[f['package']] = dict(code=f['code'], version=f['version'], date=str(datetime.date.today())); os.makedirs(KEYS, exist_ok=True); open(book, 'w').write(json.dumps(was, indent=1))
@@ -234,14 +246,14 @@ def phones(T):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument('game', nargs='?', default='samples/demo/demo.c'); ap.add_argument('--build', action='store_true', help='only build'); ap.add_argument('--release', action='store_true', help='for Google Play; with --install also onto the phone'); ap.add_argument('--install', action='store_true')
     ap.add_argument('--args', default='', help="the game's flags"); ap.add_argument('--abi', default='arm64-v8a', help='arm64-v8a (every phone of today), x86_64 (emulators), or both with a comma'); ap.add_argument('--check', action='store_true')
-    ap.add_argument('--device', help='which one, when several are plugged in'); ap.add_argument('--no-log', action='store_true'); ap.add_argument('--define', action='append', default=[], metavar='NAME[=X]'); a = ap.parse_args(); T = Tools(); bad = T.missing()
+    ap.add_argument('--device', help='which one, when several are plugged in'); ap.add_argument('--no-log', action='store_true'); ap.add_argument('--no-astc', action='store_true', help='pack the textures as they are'); ap.add_argument('--define', action='append', default=[], metavar='NAME[=X]'); a = ap.parse_args(); T = Tools(); bad = T.missing()
     if a.check:
         for k in ('sdk', 'ndk', 'build', 'platform', 'java', 'adb'): print('  %-9s %s' % (k, getattr(T, k) or 'not found'))
         for m in bad: print('missing: ' + m)
         for p in phones(T) or [('no phone', 'plug it in, unlock it, and allow USB debugging', '')]: print('  phone     %s %s %s' % p)
         sys.exit(1 if bad else 0)
     if bad: sys.exit('\n'.join('ARC error android: missing ' + m for m in bad))
-    src, name = find_game(a.game); f = facts(src, name); out = os.path.join(ROOT if inside(src) else os.path.dirname(src), 'build', 'android'); os.makedirs(out, exist_ok=True); apk = os.path.join(out, name + '.apk')
+    src, name = find_game(a.game); f = facts(src, name); f['astc'] = f['astc'] and not a.no_astc; out = os.path.join(ROOT if inside(src) else os.path.dirname(src), 'build', 'android'); os.makedirs(out, exist_ok=True); apk = os.path.join(out, name + '.apk')
     if a.release:
         apk = release(T, src, name, f, a.abi.split(','), out, ['-D' + x for x in a.define])
         if not a.install: return

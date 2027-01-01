@@ -1440,6 +1440,7 @@ arc_texture arc_target_create(int w, int h, bool smooth) {
 /* Passes: every frame is a list of passes, one per stretch of drawing into one target */
 /* ======================================================================== */
 
+#include "arc_quality.c"   /* 0.11.3 */
 static arc__pass *cur_pass(void) { return &R.passes[R.pass_count - 1]; }
 /* the light's view of the shadow area: an orthographic box around sh_center, snapped to whole shadow-map texels
    so the shadows don't shimmer as the area follows the camera */
@@ -1462,7 +1463,7 @@ static void shadow_box(arc_v3 c0, float r, int res, arc_v3 L, float *vp_out, flo
 static void shadow_setup(arc__pass *p) {
     memset(p->shadow, 0, sizeof p->shadow); p->shadow_res = 0; p->shadow_n = 1; p->shadow_soft = 0;
     if (R.sh_radius <= 0 || R.sh_strength <= 0) return;
-    float r = R.sh_radius; int res = R.sh_res;
+    float r = R.sh_radius; int res = q_shadow_res(R.sh_res);
     arc_v3 L = arc_v3_make(R.light_dir[0], R.light_dir[1], R.light_dir[2]);
     if (arc_v3_len(L) < 0.5f) return;
     float bias, off;
@@ -1471,7 +1472,7 @@ static void shadow_setup(arc__pass *p) {
     p->shadow[1] = bias; p->shadow[2] = off;
     p->shadow[3] = 1.0f / (float)res;
     p->shadow_res = res;
-    p->shadow_soft = R.sh_soft;
+    p->shadow_soft = q_shadow_soft(R.sh_soft);
     memcpy(p->shadow_cvp, p->shadow_vp, sizeof p->shadow_vp);
     p->shadow_cp[0] = bias; p->shadow_cp[1] = off; p->shadow_cp[2] = 0; p->shadow_cp[3] = 0;
     bool tc = p->target && p->target < ARC__MAX_TEXTURES && R.tcasc[p->target];   /* 0.8.2: a target's own camera */
@@ -2272,7 +2273,7 @@ static void haze_pass(arc__pass *p) {
     if (z[2] <= 0) z[1] = 0;
     arc__unpack_rgb(h->rgb ? h->rgb : 0xFFFFFF, z + 4); z[7] = hz_def(h->sun, 1);
     for (int i = 0; i < 3; i++) z[8 + i] = a[i] * amb;
-    z[11] = hz_def(h->lamps, 1); z[12] = arc_minf(hz_def(h->forward, 0.5f), 0.9f); z[13] = (float)arc_clampi(h->steps > 0 ? h->steps : 32, 8, 64);
+    z[11] = hz_def(h->lamps, 1); z[12] = arc_minf(hz_def(h->forward, 0.5f), 0.9f); z[13] = q_haze_steps((float)arc_clampi(h->steps > 0 ? h->steps : 32, 8, 64));
     z[14] = arc_clampf(h->noise, 0, 1); z[15] = h->noise_scale > 0 ? h->noise_scale : 0.5f;
     double t = arc__draw_time() * z[15]; z[16] = (float)(h->wind.x * t); z[17] = (float)(h->wind.y * t); z[18] = (float)(h->wind.z * t); z[19] = ln ? 1.0f : 0.0f;
     const float *m = p->ivp; bool persp = fabsf(m[11]) > 1e-9f; z[20] = m[11]; z[21] = m[15]; z[22] = persp ? 1.0f : 0.0f; z[23] = sqrtf(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
@@ -2496,6 +2497,7 @@ static ibuf_rec g_ib[ARC__MAX_IBUFS];
 typedef struct { int pass; uint32_t mesh, buf, tint; int first, count, flip; } rdraw;
 static rdraw *g_rd; static int g_rd_n, g_rd_cap;   /* this frame's resident draws (cleared at the frame's start) */
 static long long g_rd_inst;                          /* copies they draw (stats.instances) */
+static bool q_resident(int pass) { for (int i = 0; i < g_rd_n; i++) if (g_rd[i].pass == pass) return true; return false; }
 static bool ib_ok(arc_instances b) { return b.id > 0 && b.id < ARC__MAX_IBUFS && g_ib[b.id].used; }
 static void ib_fill(arc__instance *o, const arc_m4 *m, uint32_t tint) {   /* as arc_draw_mesh's solid copy */
     memset(o, 0, sizeof *o);
@@ -3563,7 +3565,7 @@ static int refl_pass_one(int nb, int vport) {
         for (int b = p->mb_first; b < p->mb_first + p->mb_count + p->tb_count; b++) if (arc__meshes[R.mesh_batches[b].mesh].reflect > 0) { at = pi; break; }
     }
     if (at < 0 || R.pass_count >= ARC__MAX_PASSES) return nb;
-    int sw = vport ? R.vps[vport - 1].w : R.w, sh = vport ? R.vps[vport - 1].h : R.h;
+    int sw = vport ? R.vps[vport - 1].w : Q.w, sh = vport ? R.vps[vport - 1].h : Q.h;
     int tw = arc_maxi(1, (int)((float)sw * R.refl_scale + 0.5f)), th = arc_maxi(1, (int)((float)sh * R.refl_scale + 0.5f));
     uint32_t tex = refl_target(vport ? &R.vp_refl[vport - 1] : &R.refl_tex, tw, th); if (!tex) return nb;
     memmove(&R.passes[at + 1], &R.passes[at], sizeof(arc__pass) * (size_t)(R.pass_count - at)); R.pass_count++;
@@ -3590,7 +3592,7 @@ static int refl_pass_one(int nb, int vport) {
         if (r == 0) { M->mb_first = mb0; M->mb_count = nb - start; } else M->tb_count = nb - start;
     }
     int deepest = 0; for (int s2 = arc_maxi(tw, th); s2 > 1; s2 >>= 1) deepest++;
-    P->refl_tex = tex; P->refl[0] = R.refl_strength; P->refl[1] = (float)deepest; P->refl[2] = 1.0f / (float)P->width; P->refl[3] = 1.0f / (float)P->height;
+    P->refl_tex = tex; P->refl[0] = R.refl_strength; P->refl[1] = (float)deepest; P->refl[2] = 1.0f / (float)(P->target ? P->width : Q.w); P->refl[3] = 1.0f / (float)(P->target ? P->height : Q.h);   /* (0.11.3: the pixels it is drawn with) */
     return nb;
 }
 static int refl_pass(int nb) {
@@ -3714,6 +3716,7 @@ static void gfx_end_mode(int mode) {
             q->post[ARC__POST_ON] = q->post[ARC__POST_EXPOSURE] = q->post[ARC__POST_SH2D] = 1; q->post[ARC__POST_LINEAR] = 0; memcpy(q->post + ARC__POST_SH0, keep + ARC__POST_SH0, sizeof(float) * ARC_POST_SHADERS);
         }
     }
+    quality_passes();   /* 0.11.3 */
     /* a screen pass that clears draws its sky with the camera of the first screen pass that draws 3D (the game
        may set its camera after drawing into a render target); 0.10.2: a viewport's the same, among its own passes */
     for (int pi = 0; pi < R.pass_count; pi++) {
@@ -3728,7 +3731,7 @@ static void gfx_end_mode(int mode) {
         memcpy(p->sky, src->sky, sizeof p->sky); memcpy(p->day, src->day, sizeof p->day);
         if (p->sky[3] > 0) memcpy(p->sky_ivp, arc_m4_inverse(src->view_proj_std).m, sizeof p->sky_ivp);
         if (p->day[ARC__DAY_N * 4] > 0) {   /* 0.10.76 a pixel's angle in the middle of the picture: how sharp the sun, moon and stars can be */
-            const float *m = p->sky_ivp; arc_v3 e[2]; float ph = (float)(p->target ? arc__textures[p->target].h : R.h);
+            const float *m = p->sky_ivp; arc_v3 e[2]; float ph = (float)(p->target ? arc__textures[p->target].h : Q.h);
             for (int i = 0; i < 2; i++) { float ny = i ? 2.0f / arc_maxf(ph, 1) : 0, a[4], b[4]; for (int r = 0; r < 4; r++) { float o = m[4 + r] * ny + m[12 + r]; a[r] = o - m[8 + r]; b[r] = o + m[8 + r]; }
                 e[i] = arc_v3_norm(arc_v3_make(b[0] / b[3] - a[0] / a[3], b[1] / b[3] - a[1] / a[3], b[2] / b[3] - a[2] / a[3])); }
             p->day[27] = arc_maxf(arc_v3_len(arc_v3_sub(e[1], e[0])), 1e-5f);
@@ -3749,7 +3752,7 @@ static void gfx_end_mode(int mode) {
     R.mesh_batch_count = nb;
 
     arc__frame_data f; memset(&f, 0, sizeof f);
-    f.width = R.w; f.height = R.h;
+    f.width = R.w; f.height = R.h; f.scene_w = Q.w; f.scene_h = Q.h; f.scene_scaled = Q.scaled; f.scene_plain = Q.plain;
     f.passes = R.passes; f.pass_count = R.pass_count;
     sway_passes();   /* (passes made since) */
     shadow_lists();   /* 0.10.68 */
@@ -4165,7 +4168,7 @@ void arc__frame_json(arc_json *j) {
     arc__day_json(j);        /* 0.10.76 */
     arc__weather_json(j);
     arc__sh_frame_json(j);   /* 0.10.52 */
-    arc__haze_json(j);
+    arc__haze_json(j); arc__quality_json(j);
     arc_json_num_k(j, "passes", R.pass_count); arc_json_num_k(j, "target_passes", targets);
     {   /* 0.10.11 lines: thin and thick segments this frame, the widest (pixels) and the brightest glow; dropped draws */
         int thin = 0, tv = 0; for (int pi = 0; pi < R.pass_count; pi++) { thin += R.passes[pi].line_count / 2; tv += R.passes[pi].ltri_count; }

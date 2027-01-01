@@ -864,7 +864,7 @@ static struct {
     GLuint ssao_prog; GLint ua_depth, ua_ivp, ua_vp, ua_ss;
     /* the post buffers: ps[0] the screen's, the rest render targets' own (0.8.2, arc_target_set_post; ps_id: the target) */
     struct gl_pset {
-        GLuint scene_tex, scene_depth, scene_fbo, scene_ms_fbo, scene_ms_color, scene_ms_depth; int scene_w, scene_h, scene_samples; GLenum scene_fmt;
+        GLuint scene_tex, scene_depth, scene_fbo, scene_ms_fbo, scene_ms_color, scene_ms_depth; int scene_w, scene_h, scene_samples; bool scene_plain; GLenum scene_fmt;
         GLuint bl_tex[ARC__BLOOM_LEVELS], bl_fbo[ARC__BLOOM_LEVELS], bu_tex[ARC__BLOOM_LEVELS], bu_fbo[ARC__BLOOM_LEVELS]; int bl_w[ARC__BLOOM_LEVELS], bl_h[ARC__BLOOM_LEVELS];
         GLuint tl_tex[ARC__TILT_LEVELS], tl_fbo[ARC__TILT_LEVELS], tu_tex[ARC__TILT_LEVELS], tu_fbo[ARC__TILT_LEVELS];   /* tilt-shift blur (sizes as bl_w/bl_h) */
         GLuint ao_tex, ao_fbo;
@@ -1662,14 +1662,14 @@ static bool gl_post_make(int w, int h, GLenum fmt, int samples) {
     return true;
 }
 /* the HDR scene buffer for this frame (created or resized on demand); 0 if post-processing can't run here */
-static GLuint gl_scene_fbo_s(int w, int h, int samples) {
+static GLuint gl_scene_fbo_s(int w, int h, int samples, bool plain) {
     if (!GL.comp_prog) return 0;
-    if (PS->scene_w != w || PS->scene_h != h || PS->scene_samples != samples || !PS->scene_fbo) {
-        if (!gl_post_make(w, h, GL_RGBA16F, samples) && !gl_post_make(w, h, GL_RGBA8, samples)) return 0;   /* RGBA8: no HDR, still post */
+    if (PS->scene_w != w || PS->scene_h != h || PS->scene_samples != samples || PS->scene_plain != plain || !PS->scene_fbo) {
+        PS->scene_plain = plain; if ((plain || !gl_post_make(w, h, GL_RGBA16F, samples)) && !gl_post_make(w, h, GL_RGBA8, samples)) return 0;   /* RGBA8: no HDR, still post */
     }
     return PS->scene_ms_fbo ? PS->scene_ms_fbo : PS->scene_fbo;
 }
-static GLuint gl_scene_fbo(int w, int h) { return gl_scene_fbo_s(w, h, arc__msaa >= 2 ? (arc__msaa >= 8 ? 8 : arc__msaa >= 4 ? 4 : 2) : 0); }
+static GLuint gl_scene_fbo(const arc__frame_data *f) { return gl_scene_fbo_s(f->scene_w, f->scene_h, arc__msaa >= 2 && !f->scene_scaled ? (arc__msaa >= 8 ? 8 : arc__msaa >= 4 ? 4 : 2) : 0, f->scene_plain); }
 /* 0.8.2: the post buffers of render target id (a free set if make); targets are not multisampled, nor is their post */
 static gl_pset *gl_pset_for(uint32_t id, bool make) {
     for (int i = 1; i <= ARC__PSET_MAX; i++) if (GL.ps_id[i] == id) return &GL.ps[i];
@@ -1736,7 +1736,7 @@ static bool gl_taa(const arc__pass *P, int w, int h) {
     glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, PS->scene_depth); glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, PS->past_tex[to ^ 1]); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, PS->scene_tex);
     gl_fullscreen(); PS->col = PS->past_tex[to]; return true;
 }
-static void gl_post(const arc__frame_data *f, int last, const float *post, const arc__pass *P, GLuint screen, int w, int h) {
+static void gl_post(const arc__frame_data *f, int last, const float *post, const arc__pass *P, GLuint screen, int w, int h, int sw, int sh) {   /* drawn at sw x sh, shown at w x h (0.11.3) */
     uint32_t ids[ARC_POST_SHADERS]; bool dep = false; int nu = arc__sh_screens(post, ids, &dep), nk = 0;   /* 0.10.58 */
     for (int i = 0; i < nu; i++) if (GL.ush[ids[i]].prog) ids[nk++] = ids[i];
     nu = P ? nk : 0;
@@ -1746,20 +1746,20 @@ static void gl_post(const arc__frame_data *f, int last, const float *post, const
     bool taa = post[ARC__POST_TAA] > 0 && P && P->taa[3] > 0; PS->col = PS->scene_tex;   /* 0.10.69 */
     if (PS->scene_ms_fbo) {   /* resolve the multisampled scene (and its depth for ssao: sample 0's) */
         glBindFramebuffer(GL_READ_FRAMEBUFFER, PS->scene_ms_fbo); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, PS->scene_fbo);
-        glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT | (ssao || dep || taa ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
+        glBlitFramebuffer(0, 0, sw, sh, 0, 0, sw, sh, GL_COLOR_BUFFER_BIT | (ssao || dep || taa ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
     }
     glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glDepthMask(GL_FALSE);
     glActiveTexture(GL_TEXTURE0);
-    if (taa) taa = gl_taa(P, w, h);
+    if (taa) taa = gl_taa(P, sw, sh);
     bool bloom = post[ARC__POST_BLOOM] > 0, tilt = post[ARC__POST_TILT] > 0;
-    if (bloom) gl_chain(PS->bl_fbo, PS->bl_tex, PS->bu_fbo, PS->bu_tex, ARC__BLOOM_LEVELS, post[ARC__POST_THRESHOLD], post[ARC__POST_RADIUS], w, h);
-    if (tilt) gl_chain(PS->tl_fbo, PS->tl_tex, PS->tu_fbo, PS->tu_tex, ARC__TILT_LEVELS, -1.0f, 1.0f, w, h);
+    if (bloom) gl_chain(PS->bl_fbo, PS->bl_tex, PS->bu_fbo, PS->bu_tex, ARC__BLOOM_LEVELS, post[ARC__POST_THRESHOLD], post[ARC__POST_RADIUS], sw, sh);
+    if (tilt) gl_chain(PS->tl_fbo, PS->tl_tex, PS->tu_fbo, PS->tu_tex, ARC__TILT_LEVELS, -1.0f, 1.0f, sw, sh);
     if (ssao) {
         const float *vp = P->view_proj.m;
-        glBindFramebuffer(GL_FRAMEBUFFER, PS->ao_fbo); glViewport(0, 0, w, h);
+        glBindFramebuffer(GL_FRAMEBUFFER, PS->ao_fbo); glViewport(0, 0, sw, sh);
         glUseProgram(GL.ssao_prog); glUniform1i(GL.ua_depth, 0);
         glUniformMatrix4fv(GL.ua_ivp, 1, GL_FALSE, P->ivp); glUniformMatrix4fv(GL.ua_vp, 1, GL_FALSE, vp);
-        float ss[4] = { (float)w, (float)h, post[ARC__POST_SSAO_RADIUS], fabsf(vp[3]) + fabsf(vp[7]) + fabsf(vp[11]) > 1e-6f ? 1.0f : 0.0f }; glUniform4fv(GL.ua_ss, 1, ss);
+        float ss[4] = { (float)sw, (float)sh, post[ARC__POST_SSAO_RADIUS], fabsf(vp[3]) + fabsf(vp[7]) + fabsf(vp[11]) > 1e-6f ? 1.0f : 0.0f }; glUniform4fv(GL.ua_ss, 1, ss);
         glBindTexture(GL_TEXTURE_2D, PS->scene_depth);
         gl_fullscreen();
     }
@@ -1767,10 +1767,10 @@ static void gl_post(const arc__frame_data *f, int last, const float *post, const
     glBindFramebuffer(GL_FRAMEBUFFER, screen); glViewport(0, 0, w, h);
     glUseProgram(GL.comp_prog); glUniform1i(GL.uc_scene, 0); glUniform1i(GL.uc_bloom, 1); glUniform1i(GL.uc_ao, 3); glUniform1i(GL.uc_lut, 4);
     float p0[4] = { bloom ? post[ARC__POST_BLOOM] / ARC__BLOOM_LEVELS : 0, post[ARC__POST_EXPOSURE], post[ARC__POST_TONEMAP] + 2.0f * post[ARC__POST_LINEAR], post[ARC__POST_DESAT] };
-    float p1[4] = { post[ARC__POST_CONTRAST], post[ARC__POST_VIGNETTE], (float)w / (float)h, fmaxf(2.0f, roundf((float)h / 270.0f)) };
-    float p3[4] = { ssao ? post[ARC__POST_SSAO] + 2.0f * post[ARC__POST_SSAO_AMB] : 0, post[ARC__POST_FXAA] > 0 ? 1.0f : taa && P->taa[2] < 1 ? -post[ARC__POST_TAA_SHARP] : 0, post[ARC__POST_CRT], post[ARC__POST_PIXELATE] };
+    float p1[4] = { post[ARC__POST_CONTRAST], post[ARC__POST_VIGNETTE], (float)w / (float)h, fmaxf(2.0f, roundf((float)h / 270.0f)) * (float)sh / (float)h };
+    float p3[4] = { ssao ? post[ARC__POST_SSAO] + 2.0f * post[ARC__POST_SSAO_AMB] : 0, post[ARC__POST_FXAA] > 0 ? 1.0f : taa && P->taa[2] < 1 ? -post[ARC__POST_TAA_SHARP] : 0, post[ARC__POST_CRT], post[ARC__POST_PIXELATE] * (float)sh / (float)h };
     float p4[4] = { post[ARC__POST_ABERRATION], post[ARC__POST_SCANLINES], lut ? post[ARC__POST_LUT_STRENGTH] : 0, post[ARC__POST_LUT_N] };
-    float res[4] = { (float)w, (float)h, 1.0f / (float)w, 1.0f / (float)h };
+    float res[4] = { (float)sw, (float)sh, 1.0f / (float)sw, 1.0f / (float)sh };
     glUniform4fv(GL.uc_p3, 1, p3); glUniform4fv(GL.uc_p4, 1, p4); glUniform4fv(GL.uc_res, 1, res); glUniform1f(GL.uc_nan, arc__post_nan ? 1.0f : 0.0f);
     glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, ssao ? PS->ao_tex : PS->col);
     glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, lut ? GL.tex[lut] : PS->col);
@@ -1999,7 +1999,7 @@ static void gl_target_post(const arc__frame_data *f, int pi) {
     const arc__pass *src = P;
     for (int k = pi; k >= 0; k--) { const arc__pass *q = &f->passes[k]; if (q->target == id && q->post[ARC__POST_ON] > 0 && (q->mb_count || q->imm_count)) { src = q; break; } }
     gl_pset *ps = gl_pset_for(id, false); if (!ps) return;
-    PS = ps; gl_post(f, pi, P->post, src, GL.fbo[id], P->width, P->height); PS = &GL.ps[0];
+    PS = ps; gl_post(f, pi, P->post, src, GL.fbo[id], P->width, P->height, P->width, P->height); PS = &GL.ps[0];
 }
 /* 0.10.69 the card's time for a frame, asked for a few frames later so nothing waits for it */
 static void gl_time(bool begin) {
@@ -2045,12 +2045,12 @@ static void gl_render(const arc__frame_data *f) {
         GLenum front = P->mirror ? GL_CW : GL_CCW, back_front = P->mirror ? GL_CCW : GL_CW;   /* (0.8.7 mirror passes wind the other way) */
         if (P->shadow[0] > 0 && P->shadow_res > 0 && P->mb_count) gl_shadow_pass(f, P);
         GL.lsh_ok = false; if (P->lsh_n > 0 && P->mb_count) gl_lshadow_pass(f, P);
-        bool to_scene = !tgt && P->post[ARC__POST_ON] > 0 && (scene || (scene = gl_scene_fbo(f->width, f->height)) != 0);
-        if (to_scene) { post_last = pi; post = P->post; if (!post_pass || P->mb_count || P->imm_count) post_pass = P; }
+        bool to_scene = !tgt && P->post[ARC__POST_ON] > 0 && (scene || (scene = gl_scene_fbo(f)) != 0);
+        if (to_scene) { pw = f->scene_w; ph = f->scene_h; post_last = pi; post = P->post; if (!post_pass || P->mb_count || P->imm_count) post_pass = P; }
         GLuint tscene = 0;   /* 0.8.2: a target with its own post draws its 3D into its own scene buffer */
         if (tgt && P->post[ARC__POST_ON] > 0) {
             gl_pset *ps = gl_pset_for(P->target, true);
-            if (ps) { PS = ps; tscene = gl_scene_fbo_s(pw, ph, 0); PS = &GL.ps[0]; }
+            if (ps) { PS = ps; tscene = gl_scene_fbo_s(pw, ph, 0, false); PS = &GL.ps[0]; }
         }
         GL.share = (to_scene || tscene) && P->post[ARC__POST_SSAO] > 0 && P->post[ARC__POST_SSAO_AMB] > 0;
         glBindFramebuffer(GL_FRAMEBUFFER, tscene ? tscene : tgt ? GL.fbo[P->target] : to_scene ? scene : screen);
@@ -2106,7 +2106,7 @@ static void gl_render(const arc__frame_data *f) {
         if (P->mirror && tgt) { glBindTexture(GL_TEXTURE_2D, GL.tex[P->target]); glGenerateMipmap(GL_TEXTURE_2D); continue; }   /* 0.8.7: mips to blur it by */
         if (P->b2_count && !to_scene) gl_draw_2d(f, P, pw, ph, flip);
     }
-    if (post) gl_post(f, post_last, post, post_pass, screen, f->width, f->height);   /* post-process the screen's 3D, then draw the screen's 2D on top */
+    if (post) gl_post(f, post_last, post, post_pass, screen, f->width, f->height, f->scene_w, f->scene_h);   /* post-process the screen's 3D, then draw the screen's 2D on top */
     if (screen && screen_drawn) {               /* resolve the multisampled screen into the window */
 #if defined(ARC_GLES)
         if (GL.msaa) {   /* WebGL2 resolves only into the same format: RGBA8 first, then into the canvas */

@@ -49,7 +49,7 @@ arc_app arc_main(int argc, char **argv) {
 - [Immediate geometry, quick shapes and 3D lines](api/graphics-shapes.md) - 16 names
 - [2D drawing: rects, sprites, nine-slice, blend, clip](api/graphics-2d.md) - 19 names
 - [Text: built-in font, baked fonts, rich text](api/graphics-text.md) - 36 names
-- [Render targets, screenshots and frame timing](api/graphics-targets.md) - 28 names
+- [Render targets, screenshots and frame timing](api/graphics-targets.md) - 33 names
 - [Scene speed-ups: cells, portals, LOD, static batches](api/graphics-scene.md) - 38 names
 - [Audio: synth effects, sound files, streamed music, 32-voice mixer](api/audio.md) - 90 names
 - [Turns and grids (time-unit scheduler, tile grid, line of sight, paths)](api/turns-and-grids.md) - 39 names
@@ -725,6 +725,11 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_gfx_stats` _(type)_
 - `arc_stats`
 - `arc_set_gpu_timing` - 0.10.69: measure how long the graphics card works on each frame (stats.gpu_ms; Direct3D 1…
+- `ARC_QUALITY_LEVELS` _(macro)_ - 0.11.3 drawing quality, for slow phones and small laptops.
+- `arc_set_quality`
+- `arc_set_quality_auto`
+- `arc_quality` - the level now
+- `arc_quality_is_auto`
 - `arc_show_fps` - The engine's FPS overlay (top left): frame rate, frame-time percentiles and the worst fra…
 - `arc_fps_shown`
 - `arc_frame_times` _(type)_ - Frame times (ms between rendered frames) over the last 10 seconds (600 frames).
