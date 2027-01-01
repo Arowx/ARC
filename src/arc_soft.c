@@ -1790,19 +1790,26 @@ static arc_v3 sworld(const float *ivp, int x, int y, float d) {
     for (int r = 0; r < 4; r++) o[r] = ivp[r] * nx + ivp[4 + r] * ny + ivp[8 + r] * nz + ivp[12 + r];
     return arc_v3_make(o[0] / o[3], o[1] / o[3], o[2] / o[3]);
 }
-static void soft_ssao(const float *ivp, const float *vp, float R) {
-    int w = S.hw, h = S.hh;
-    if (!S.ao) S.ao = (float *)arc__xalloc(sizeof(float) * 2 * (size_t)w * h);
+/* 0.11.5 straight across a flat surface: 1 / distance, or the distance (orthographic) */
+static float ao_v(const float *ivp, bool persp, int x, int y, float d) {
+    float nz = d * 2 - 1;
+    return persp ? ivp[3] * (((float)x + 0.5f) / (float)S.hw * 2 - 1) + ivp[7] * (1 - ((float)y + 0.5f) / (float)S.hh * 2) + ivp[11] * nz + ivp[15] : nz * sqrtf(ivp[8] * ivp[8] + ivp[9] * ivp[9] + ivp[10] * ivp[10]);
+}
+/* half: every other pixel of every other row (arc_post.ssao_half), with ao_v in a third float */
+static void soft_ssao(const float *ivp, const float *vp, float R, bool half_) {
+    int w = S.hw, h = S.hh, st = half_ ? 2 : 1, n = half_ ? 3 : 2, aw = (w + st - 1) / st, ah = (h + st - 1) / st;
+    if (!S.ao) S.ao = (float *)arc__xalloc(sizeof(float) * (size_t)n * (size_t)aw * (size_t)ah);
     bool persp = fabsf(vp[3]) + fabsf(vp[7]) + fabsf(vp[11]) > 1e-6f;
-    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-        float *o = S.ao + ((size_t)y * w + x) * 2, d = sdepth(x, y);
+    for (int py = 0; py < ah; py++) for (int px = 0; px < aw; px++) {
+        int x = px * st, y = py * st; float *o = S.ao + ((size_t)py * (size_t)aw + (size_t)px) * (size_t)n, d = sdepth(x, y);
+        if (half_) o[2] = sempty(d) ? 0 : ao_v(ivp, persp, x, y, d);
         if (sempty(d)) { o[0] = o[1] = 0; continue; }
         arc_v3 P = sworld(ivp, x, y, d);
         float dl = sdepth(x - 1, y), dr = sdepth(x + 1, y), du = sdepth(x, y - 1), dd = sdepth(x, y + 1);
         arc_v3 ex = fabsf(dr - d) < fabsf(d - dl) ? arc_v3_sub(sworld(ivp, x + 1, y, dr), P) : arc_v3_sub(P, sworld(ivp, x - 1, y, dl));
         arc_v3 ey = fabsf(dd - d) < fabsf(d - du) ? arc_v3_sub(sworld(ivp, x, y + 1, dd), P) : arc_v3_sub(P, sworld(ivp, x, y - 1, du));
         arc_v3 N = arc_v3_norm(arc_v3_cross(ey, ex));
-        float ang = arc__bayer4[(y & 3) * 4 + (x & 3)] * (2.0f * ARC_PI / 16.0f), ca = cosf(ang), sa = sinf(ang);
+        float ang = arc__bayer4[(py & 3) * 4 + (px & 3)] * (2.0f * ARC_PI / 16.0f), ca = cosf(ang), sa = sinf(ang);
         arc_v3 hlp = fabsf(N.y) < 0.99f ? arc_v3_make(0, 1, 0) : arc_v3_make(1, 0, 0);
         arc_v3 T0 = arc_v3_norm(arc_v3_cross(hlp, N)), B0 = arc_v3_cross(N, T0);
         arc_v3 T = arc_v3_add(arc_v3_scale(T0, ca), arc_v3_scale(B0, sa)), B = arc_v3_cross(N, T);
@@ -1825,6 +1832,27 @@ static void soft_ssao(const float *ivp, const float *vp, float R) {
         }
         o[0] = 1.0f - occ / 16.0f; o[1] = 1;
     }
+}
+/* 0.11.5 (all renderers) ssao_half at a pixel: the 4 x 4 half-size pixels around, each as far as it lies on this pixel's surface:
+   ao_v is straight across a flat one, so with the slope from those pixels themselves (the smaller step to either side, as the
+   normal above) a floor seen from low down counts as one surface, and a wall behind a near thing does not darken it */
+static float ao_step(float a, float b, float c) { float d = b - a, e = c - b; return fabsf(d) < fabsf(e) ? d : e; }
+static float soft_ao_half(const float *ivp, const float *vp, float R, float u, float v_) {
+    int w = S.hw, h = S.hh, aw = (w + 1) / 2, ah = (h + 1) / 2, x = arc_clampi((int)(u * (float)w), 0, w - 1), y = arc_clampi((int)(v_ * (float)h), 0, h - 1);
+    float d = sdepth(x, y); if (sempty(d)) return 1.0f;
+    bool persp = fabsf(vp[3]) + fabsf(vp[7]) + fabsf(vp[11]) > 1e-6f;
+    float v = ao_v(ivp, persp, x, y, d), tol = 0.5f * R; if (persp) { tol += 0.004f / v; tol *= v * v; }
+    float hx = (u * (float)w - 0.5f) * 0.5f, hy = (v_ * (float)h - 0.5f) * 0.5f, bx = floorf(hx), by = floorf(hy), fx = hx - bx, fy = hy - by;
+    const float *t[16]; for (int k = 0; k < 16; k++) t[k] = S.ao + ((size_t)arc_clampi((int)by + k / 4 - 1, 0, ah - 1) * (size_t)aw + (size_t)arc_clampi((int)bx + k % 4 - 1, 0, aw - 1)) * 3;
+    int c = (fy > 0.5f ? 8 : 4) + (fx > 0.5f ? 2 : 1);
+    float gx = ao_step(t[c - 1][2], t[c][2], t[c + 1][2]), gy = ao_step(t[c - 4][2], t[c][2], t[c + 4][2]), sr = 0, sw = 0;
+    float wx[4] = { 1 - fx, 1, 1, fx }, wy[4] = { 1 - fy, 1, 1, fy };
+    for (int k = 0; k < 16; k++) {
+        float ox = bx + (float)(k % 4 - 1) - (float)x * 0.5f, oy = by + (float)(k / 4 - 1) - (float)y * 0.5f;
+        float e = (t[k][2] - v - gx * ox - gy * oy) / tol, q = t[k][1] * wx[k % 4] * wy[k / 4] / (1 + e * e * e * e);
+        sr += t[k][0] * q; sw += q;
+    }
+    return (sr + 0.02f) / (sw + 0.02f);   /* nothing of this surface around (a thin thing): light */
 }
 static float soft_ao_at(float u, float v) {   /* 3x3 bilinear taps; sky keeps 1 */
     int w = S.hw, h = S.hh; float c[4];
@@ -1962,7 +1990,8 @@ static void soft_post(const float *post, const arc__pass *P) {
     if (bloom) soft_chain(S.bloom, S.bup, S.bw, S.bh, ARC__BLOOM_LEVELS, post[ARC__POST_THRESHOLD], post[ARC__POST_RADIUS]);
     if (tilt) soft_chain(S.tdown, S.tup, S.tw, S.th, ARC__TILT_LEVELS, -1.0f, 1.0f);
     int w = S.hw, h = S.hh; float aspect = (float)w / (float)h;
-    if (ssao) { if (S.aw != w || S.ah != h) { free(S.ao); S.ao = NULL; S.aw = w; S.ah = h; } g_ssao_rev = P->zrev; soft_ssao(P->ivp, P->view_proj.m, post[ARC__POST_SSAO_RADIUS]); }
+    bool aohalf = post[ARC__POST_SSAO_HALF] > 0;   /* 0.11.5 (its buffer's size is kept as -w, -h) */
+    if (ssao) { int kw = aohalf ? -w : w, kh = aohalf ? -h : h; if (S.aw != kw || S.ah != kh) { free(S.ao); S.ao = NULL; S.aw = kw; S.ah = kh; } g_ssao_rev = P->zrev; soft_ssao(P->ivp, P->view_proj.m, post[ARC__POST_SSAO_RADIUS], aohalf); }
     float period = fmaxf(2.0f, roundf((float)h / 270.0f));
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
         float c[3], b[4] = { 0, 0, 0, 0 };
@@ -1995,7 +2024,7 @@ static void soft_post(const float *post, const arc__pass *P) {
         bool ln = post[ARC__POST_LINEAR] > 0.5f;   /* 0.10.44: ssao, exposure, bloom and the tonemap in linear light */
         if (ln) for (int k = 0; k < 3; k++) { s3[k] = arc__to_linear(s3[k]); b[k] = arc__to_linear(b[k] * post[ARC__POST_BLOOM] / ARC__BLOOM_LEVELS); }
         if (ssao) {
-            float a = (soft_ao_at(u, v) - 1.0f) * post[ARC__POST_SSAO];
+            float a = ((aohalf ? soft_ao_half(P->ivp, P->view_proj.m, post[ARC__POST_SSAO_RADIUS], u, v) : soft_ao_at(u, v)) - 1.0f) * post[ARC__POST_SSAO];
             if (post[ARC__POST_SSAO_AMB] > 0) { float s4[4]; bilin(S.hdr, w, h, u, v, s4); a *= isfinite(s4[3]) ? s4[3] : 1.0f; }   /* 0.10.47 */
             a += 1.0f; for (int k = 0; k < 3; k++) s3[k] *= a;
         }

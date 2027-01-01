@@ -48,6 +48,8 @@ enum { L_PLAIN, L_SSAO, L_FXAA, L_LUT_ID, L_LUT_INV, L_CRT, L_PIX, L_SCAN, L_ABE
        L_SHREF, L_SHSAME, L_SHPAT,                  /* 0.10.52 custom shaders: ARC's own looks, the same made with shaders, known colours */
        L_HZEVEN, L_HZMIST, L_HZBEAM, L_HZLAMP,      /* 0.10.54 haze: even, on the ground, the sun past an edge, a lamp: worked-out brightness */
        L_SSREF, L_SSSAME, L_SSOVER, L_SSUNDER, L_SSWORLD, L_SSTARGET, L_SSVIEWS, L_SSVIEWS2, L_SS2D,   /* 0.10.58 full-screen shaders */
+       L_HAOFF, L_HAFULL, L_HAHALF, L_HTOFF, L_HTFULL, L_HTHALF,   /* 0.11.5 ssao_half: a near box before a far wall; in a target of odd size */
+       L_SPOFF, L_SPREF, L_SPNOW, L_SPSOLID,         /* 0.11.5 shadows without a pixel shader: none; ps_shadow for all; as it is; the same things without holes */
        L_QFULL, L_QREF, L_QPLAIN,                    /* 0.11.3 L_VPREF's scene with quality 1; the same without post effects, with 0 and 1 */
        L_FDREF, L_FDHALF, L_CTREF, L_CTCUT,                           /* 0.10.81 (the last two) a tree and its cut-out. 0.10.80 a tree, and the same tree between two levels of detail that are both that tree */
        L_COUNT };
@@ -549,12 +551,12 @@ static void v1054_check(void);
 static void v1058_draw(int look);
 static void v1058_check(void);
 static void v1080_draw(int look);
-static void v1103_draw(int look); static void v1103_check(void);
+static void v1103_draw(int look); static void v1103_check(void); static void v1105_draw(int look); static void v1105_check(void);
 static void v1080_check(void);
 static void finish(void) {
     bool all = true; for (int i = 0; i < L_COUNT; i++) if (!img[i]) all = false;
     CHECK(all);
-    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); v1047_check(); v1052_check(); v1054_check(); v1058_check(); v1080_check(); v1103_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
+    if (all) { check_all(); v1044_check(); v1045_check(); v1046_check(); v1047_check(); v1052_check(); v1054_check(); v1058_check(); v1080_check(); v1103_check(); v1105_check(); check_ctex(); v072p_check(); v080p_check(); v085p_check(); v082p_check(); v082u_check(); v084p_check(); v084d_check(); v087r_check(); v088_check(); v095_check(); v096_check(); v099_check(); }
     printf("ARC test %s %d/%d post and shadow checks passed\n", fails ? "FAILED" : "OK", checks - fails, checks); exit(fails ? 1 : 0);
 }
 /* ---- 0.7.2 the tile editor: a 4 x 2 grid in the 2D view at 20 px a cell. ARC draws it over the frame (after draw()):
@@ -1291,6 +1293,7 @@ static void draw(float alpha) {
     if (look == L_LOBBY) { v080p_draw(); return; }
     if (look >= L_FDREF) { v1080_draw(look); return; }
     if (look >= L_QFULL) { v1103_draw(look); return; }
+    if (look >= L_HAOFF) { v1105_draw(look); return; }
     if (look >= L_SSREF) { v1058_draw(look); return; }
     if (look >= L_HZEVEN) { v1054_draw(look); return; }
     if (look >= L_SHREF) { v1052_draw(look); return; }
@@ -2564,4 +2567,71 @@ static void v1103_check(void) {
         printf("ARC note quality 1, %s: %.2f of 255 away on average, %d pixels far off, %d of the 2D map's\n", k ? "no post effects" : "post effects", sum / (W * H), far_, map);
         CHECK(sum / (W * H) < 6 && far_ < W * H / 40 && map == 0);
     }
+}
+
+/* ---- 0.11.5: ssao at half size, and shadows of solid things without a pixel shader ---- */
+#define HTW 95
+#define HTH 63
+static void v1105_ao_scene(void) {
+    static const arc_camera c = { { 0, 1.2f, 3.2f }, { 0, 0.6f, 0 }, { 0, 1, 0 }, 0.9f, 0, 0.1f, 100 };
+    arc_set_camera(&c); arc_set_light(arc_v3_make(-0.4f, 0.9f, 0.5f), 0xB0B0B0, 0x505050);
+    arc_draw_box(arc_v3_make(-9, -0.1f, -9), arc_v3_make(9, 0, 3), 0xB0B0B0);
+    arc_draw_box(arc_v3_make(-9, 0, -9), arc_v3_make(9, 6, -8), 0xC0C0C0);          /* far behind the box */
+    arc_draw_box(arc_v3_make(-0.5f, 0, -0.5f), arc_v3_make(0.5f, 1.3f, 0.5f), 0xC06060);
+    arc_draw_mesh(ball, arc_m4_trs_y(arc_v3_make(1.2f, 0.3f, 0.2f), 0, arc_v3_make(0.3f, 0.3f, 0.3f)), 0xFFFFFF);
+}
+static arc_mesh v1105_m[4]; static arc_texture v1105_holes, v1105_rt;
+static void v1105_shadow_scene(int look) {   /* solid, cut-out, dissolving, a batch of both; the sun and a lamp */
+    if (!v1105_m[0].id) {
+        uint8_t px_[16 * 16 * 4]; for (int i = 0; i < 256; i++) { int on = ((i % 16) / 4 + (i / 64)) & 1; px_[i * 4] = px_[i * 4 + 1] = px_[i * 4 + 2] = 255; px_[i * 4 + 3] = (uint8_t)(on ? 255 : 0); }
+        v1105_holes = arc_texture_create(16, 16, px_, false);
+        for (int i = 0; i < 4; i++) v1105_m[i] = arc_mesh_cube(0xFFFFFF);
+    }
+    bool solid = look == L_SPSOLID; arc_mesh_set_texture(v1105_m[1], solid ? (arc_texture){ 0 } : v1105_holes);
+    static const arc_camera c = { { 0, 4.5f, 5.5f }, { 0, 0.3f, 0 }, { 0, 1, 0 }, 0.9f, 0, 0.1f, 60 };
+    arc_set_camera(&c); arc_set_light(arc_v3_make(0.6f, 0.9f, 0.3f), 0xA0A0A0, 0x404040);
+    if (look != L_SPOFF) { arc_set_shadows(arc_v3_make(0, 0, 0), 5, 1024); arc_light_point_ex(arc_v3_make(0, 2.6f, 1.6f), 0xFFC080, 1.5f, 8, ARC_LIGHT_SHADOW); }
+    else arc_light_point(arc_v3_make(0, 2.6f, 1.6f), 0xFFC080, 1.5f, 8);
+    arc_draw_box(arc_v3_make(-6, -0.1f, -5), arc_v3_make(6, 0, 4), 0xB0B0B0);
+    for (int i = 0; i < 5; i++) {
+        arc_mesh_style st; memset(&st, 0, sizeof st); st.tint = 0xFFFFFF; st.dissolve = !solid && (i == 2 || i == 4) ? 0.5f : 0; st.dissolve_width = 0.001f; st.dissolve_glow = 0.01f;
+        arc_draw_mesh_styled(v1105_m[i == 4 ? 3 : i], arc_m4_trs_y(arc_v3_make(-3.0f + 1.5f * (float)i, 0.6f, 0), 0.3f, arc_v3_make(0.8f, 0.8f, 0.8f)), &st);
+    }
+    if (look == L_SPREF) for (int i = 0; i < 4; i++) {   /* under the floor, with one speck gone: its batch keeps the pixel shader */
+        arc_mesh_style st; memset(&st, 0, sizeof st); st.tint = 0xFFFFFF; st.dissolve = 0.0001f;
+        arc_draw_mesh_styled(v1105_m[i], arc_m4_trs_y(arc_v3_make(0, -3, 0), 0, arc_v3_make(0.5f, 0.5f, 0.5f)), &st);
+    }
+}
+static void v1105_draw(int look) {
+    char path[64]; look_path(path, sizeof path, look);
+    arc_set_shadows(arc_v3_make(0, 0, 0), 0, 0); arc_set_shadow_cascades(0, 0); arc_set_shadow_softness(0); arc_set_sky_ex(0x6080A0, 0xA0B0C0, 0x404040);
+    arc_post p; memset(&p, 0, sizeof p); p.exposure = 1.0001f;
+    if (look < L_SPOFF) { int k = (look - L_HAOFF) % 3; if (k) { p.ssao = 1; p.ssao_radius = 0.4f; p.ssao_half = k == 2; } }
+    if (look >= L_SPOFF) { if (v1105_rt.id) arc_target_set_post(v1105_rt, NULL); arc_set_post(NULL); v1105_shadow_scene(look); }
+    else if (look < L_HTOFF) { arc_set_post(&p); v1105_ao_scene(); }
+    else {
+        if (!v1105_rt.id) v1105_rt = arc_target_create(HTW, HTH, false);
+        arc_texture rt = v1105_rt; arc_set_post(NULL); CHECK(arc_target_set_post(rt, &p));
+        arc_target_begin(rt, true, 0xFF6080A0); v1105_ao_scene(); arc_target_end();
+        arc_draw_texture_ex(rt, 0, 0, HTW, HTH, 0, 0, HTW, HTH, 0, 0, 0, ARC_WHITE);
+    }
+    arc_screenshot_after_frame(path);
+}
+static void v1105_check(void) {
+    for (int k = 0; k < 2; k++) {
+        int off = k ? L_HTOFF : L_HAOFF, w = k ? HTW : W, h = k ? HTH : H, dark = 0, lost = 0, halo = 0, pale = 0, bright = 0, apart = 0; double a = 0, b = 0;
+        for (int y = 2; y < h - 2; y++) for (int x = 2; x < w - 2; x++) {
+            int o = px(off, x, y)[1], f = o - px(off + 1, x, y)[1], q = o - px(off + 2, x, y)[1]; a += f; b += q; bright += q < -1; apart += abs(f - q) > 16;
+            int mn = 255, mx = -255; for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) { int e = px(off, x + i, y + j)[1] - px(off + 1, x + i, y + j)[1]; if (e < mn) mn = e; if (e > mx) mx = e; }
+            if (mn > 12) { dark++; lost += q < mn / 2; }   /* a dark place stays dark; */
+            halo += q > mx + 6; pale += q < mn - 10;        /* nothing is darker or lighter than full size makes anything near it */
+        }
+        printf("ARC note ssao_half%s: darkens %.0f, full size %.0f; %d pixels darker than any near them, %d lighter, %d far apart; %d of %d dark places lost\n", k ? " in a 95 x 63 target" : "", b, a, halo, pale, apart, lost, dark);
+        CHECK(a > 0 && fabs(b / a - 1) < (k ? 0.18 : 0.1) && (k || dark > 60) && !lost && !bright);   /* (so few pixels: corners are two or three wide) */
+        CHECK(halo <= w * h / 1000 && pale <= w * h / 1000 && apart < w * h / 100);
+    }
+    int same = 0, shade = 0, holes = 0;
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { same += diff(L_SPREF, L_SPNOW, x, y) <= 1; shade += diff(L_SPOFF, L_SPNOW, x, y) > 20; holes += diff(L_SPSOLID, L_SPNOW, x, y) > 20; }
+    printf("ARC note shadows, solid things without a pixel shader: %d of %d pixels the same; %d in shadow, %d changed by holes\n", same, W * H, shade, holes);
+    CHECK(same == W * H && shade > 1500 && shade < 1610 && holes > 900);   /* (all filled in: 1887; the software renderer, which has no such short cut: 1557) */
 }

@@ -90,6 +90,7 @@ typedef struct { uint32_t mesh; int first, count; int flip; int blend; int depth
                  uint32_t paint_tex, tint2, tint3; int pat; int glow; int shd;
                  uint32_t ibuf, btint;
                  int vis;                    /* 0.10.67 the first vis of count can be seen: colour passes draw those, shadows all of them */
+                 int cut;                    /* 0.11.5 some instance has holes of its own in the shadow map (dissolving, an outline hull) */
  } arc__mesh_batch;
 /* 0.10.30 ibuf: 0 = the copies are the frame's instances[first .. first + count - 1]; else a GPU-resident buffer
    (arc_instances id) and first / count index into it (the backend's own copy, see arc__backend.ibuf_*); such
@@ -146,7 +147,7 @@ enum { ARC__POST_ON, ARC__POST_BLOOM, ARC__POST_THRESHOLD, ARC__POST_RADIUS, ARC
        ARC__POST_DESAT, ARC__POST_CONTRAST, ARC__POST_VIGNETTE, ARC__POST_TILT, ARC__POST_TILT_FOCUS, ARC__POST_TILT_WIDTH,
        ARC__POST_SSAO, ARC__POST_SSAO_RADIUS, ARC__POST_FXAA, ARC__POST_LUT, ARC__POST_LUT_N, ARC__POST_LUT_STRENGTH,
        ARC__POST_SCANLINES, ARC__POST_CRT, ARC__POST_PIXELATE, ARC__POST_ABERRATION, ARC__POST_LINEAR /* 0.10.44: the pass's linear light */, ARC__POST_SSAO_AMB /* 0.10.47 */,
-       ARC__POST_SH0 /* 0.10.58 full-screen shaders: ids, in order, 0 = none */, ARC__POST_SH2D = ARC__POST_SH0 + ARC_POST_SHADERS /* they cover the 2D too */, ARC__POST_TAA /* 0.10.69 */, ARC__POST_TAA_SHARP, ARC__POST_COUNT };
+       ARC__POST_SH0 /* 0.10.58 full-screen shaders: ids, in order, 0 = none */, ARC__POST_SH2D = ARC__POST_SH0 + ARC_POST_SHADERS /* they cover the 2D too */, ARC__POST_TAA /* 0.10.69 */, ARC__POST_TAA_SHARP, ARC__POST_SSAO_HALF /* 0.11.5 */, ARC__POST_COUNT };
 #define ARC__WATER_N 92   /* floats in arc__water_surf.w */
 typedef struct { float w[ARC__WATER_N]; uint32_t nmap, fmap, shore; } arc__water_surf;   /* 0.10.40 one water surface (see arc__pass.water) */
 typedef struct {
@@ -590,6 +591,7 @@ static inline arc__mesh_batch arc__shadow_batch(const arc__frame_data *f, const 
     if (!P->sh_cull) return f->mesh_batches[i];
     arc__mesh_batch b = f->mesh_batches[f->sdraws[i].batch]; b.first = f->sdraws[i].first; b.count = b.vis = f->sdraws[i].count; return b;
 }
+bool arc__shadow_solid(const arc__mesh_batch *mb);   /* 0.11.5 arc_cull.c: a shadow map needs nothing but this batch's triangles */
 void arc__cull_command(int argc, const char **argv);   /* 0.10.67 arc_cull.c: cull [on|view|off] */
 arc_v3 arc__view_eye(void);   /* 0.9.6 the camera's eye as last set (scatter culling) */
 /* 0.9.7 for culling: the direction toward the sun, whether sun shadows are on, whether a reflection plane is (its

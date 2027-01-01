@@ -38,7 +38,7 @@ static void quality_passes(void) {
     for (int i = 0; i < R.pass_count; i++) {
         arc__pass *p = &R.passes[i]; bool d3 = p->inst_count || p->imm_count || p->line_count || p->ltri_count || p->water; if (d3) Q.seen3d = true;
         if (!d3 && q_resident(i)) d3 = Q.seen3d = true;
-        if (Q.level >= 2) p->post[ARC__POST_SSAO] = 0;
+        if (Q.level >= 2) p->post[ARC__POST_SSAO] = 0; else if (Q.level == 1 && p->post[ARC__POST_SSAO] > 0) p->post[ARC__POST_SSAO_HALF] = 1;   /* 0.11.5 */
         if (p->target) continue;
         if (p->post[ARC__POST_ON] > 0) post = true;
         if (d3) { any = true; if (under) late = true; }

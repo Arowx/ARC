@@ -97,7 +97,7 @@ static struct {
     float *bones; int bone_count;
     raw_instance *raw; int raw_count, raw_cap, sorted_cap;   /* (0.10.68 sorted has shadow casters' copies behind the rest) */   /* 0.10.29 raw_cap: room in raw / sorted (grows up to arc__max_inst) */
     arc__instance *sorted; arc__mesh_batch *mesh_batches; int mesh_batch_count;
-    int *mesh_counts;
+    int *mesh_counts; uint8_t *mesh_cut;
     arc_vertex *imm; int imm_count;
     arc__line_vertex *lines; int line_count;
     arc__line_vertex *ltris; int ltri_count;          /* 0.10.11 thick lines as triangles (allocated at the first one) */
@@ -383,7 +383,7 @@ bool arc__gfx_init(const arc__backend *backend, int w, int h) {
     R.raw = (raw_instance *)arc__xalloc(sizeof(raw_instance) * (size_t)R.raw_cap);
     R.sorted = (arc__instance *)arc__xalloc(sizeof(arc__instance) * (size_t)R.raw_cap); R.sorted_cap = R.raw_cap;
     R.mesh_batches = (arc__mesh_batch *)arc__xalloc(sizeof(arc__mesh_batch) * ARC__MAX_BATCHES3D);
-    R.mesh_counts = (int *)arc__xalloc(sizeof(int) * ARC__MAX_MESHES * 2);
+    R.mesh_counts = (int *)arc__xalloc(sizeof(int) * ARC__MAX_MESHES * 2); R.mesh_cut = (uint8_t *)arc__xalloc(ARC__MAX_MESHES * 2);
     R.imm = (arc_vertex *)arc__xalloc(sizeof(arc_vertex) * ARC__MAX_IMM);
     R.lines = (arc__line_vertex *)arc__xalloc(sizeof(arc__line_vertex) * ARC__MAX_LINES * 2);
     if (arc__max_v2 < 65536) arc__max_v2 = ARC__MAX_VERTS2D;   /* 0.10.13 arc_app.max_2d_vertices */
@@ -1904,6 +1904,7 @@ static void post_pack(const arc_post *q, float *out) {
         out[ARC__POST_TILT_WIDTH] = q->tilt_width > 0 ? arc_clampf(q->tilt_width, 0, 1) : 0.15f;
         out[ARC__POST_SSAO] = arc_clampf(q->ssao, 0, 1);
         out[ARC__POST_SSAO_AMB] = q->ssao > 0 && q->ssao_ambient ? 1.0f : 0.0f;   /* 0.10.47 */
+        out[ARC__POST_SSAO_HALF] = q->ssao > 0 && q->ssao_half ? 1.0f : 0.0f;   /* 0.11.5 */
         out[ARC__POST_SSAO_RADIUS] = q->ssao_radius > 0 ? q->ssao_radius : 0.5f;
         out[ARC__POST_FXAA] = q->fxaa ? 1.0f : 0.0f;
         out[ARC__POST_TAA] = q->taa ? 1.0f : 0.0f; out[ARC__POST_TAA_SHARP] = q->taa_sharpen < 0 ? 0 : q->taa_sharpen > 0 ? arc_minf(q->taa_sharpen, 1) : 0.6f;   /* 0.10.69 */
@@ -3632,6 +3633,7 @@ static void gfx_end_mode(int mode) {
         int lo = p->inst_first, hi = p->inst_first + p->inst_count, nt = 0;
         int prof_cull = arc_prof_begin("gfx.cull"); const uint8_t *hide = cull_pass(p, lo, hi); arc_prof_end(prof_cull);   /* 0.10.67 */
         #define HIDDEN(I) (hide && hide[(I) - lo])
+        #define HAS_HOLES(N) ((N).fx[0] > 0 || (N).fx[3] > 0)   /* 0.11.5 as the shadow shaders' discard */
         for (int i = lo; i < hi; i++) if (R.raw[i].slot != SL_FAST) tsort[nt++] = i;
         /* stable merge sort: slot, order, then far to near for see-through */
         for (int width = 1; width < nt; width *= 2) {
@@ -3660,8 +3662,9 @@ static void gfx_end_mode(int mode) {
                 else if (nb < ARC__MAX_BATCHES3D) { \
                     arc__mesh_batch *mb = &R.mesh_batches[nb++]; \
                     mb->mesh = ri->key >> 1; mb->flip = (int)(ri->key & 1); mb->blend = ri->blend; mb->depth = ri->z; mb->first = at; mb->count = 1; \
-                    mb->paint_tex = ri->paint; mb->tint2 = ri->paint2; mb->tint3 = ri->paint3; mb->pat = ri->pat; mb->glow = ri->glw; mb->shd = ri->shd; mb->ibuf = mb->btint = 0; mb->vis = !gone; \
+                    mb->paint_tex = ri->paint; mb->tint2 = ri->paint2; mb->tint3 = ri->paint3; mb->pat = ri->pat; mb->glow = ri->glw; mb->shd = ri->shd; mb->ibuf = mb->btint = 0; mb->vis = !gone; mb->cut = 0; \
                 } \
+                if (nb > run0 && HAS_HOLES(ri->inst)) R.mesh_batches[nb - 1].cut = 1; \
                 at++; tris += arc__meshes[ri->key >> 1].icount / 3; \
             }
         EMIT_SPECIALS(R.raw[tsort[k]].slot < SL_FAST)
@@ -3675,12 +3678,12 @@ static void gfx_end_mode(int mode) {
             }
         }
         for (int b = f0; b < nb; b++) { R.mesh_batches[b].first = at; at += R.mesh_counts[batch_key[b]]; R.mesh_counts[batch_key[b]] = R.mesh_batches[b].first; }
-        for (int i = lo; i < hi; i++) { if (R.raw[i].slot != SL_FAST || HIDDEN(i)) continue; int dst = R.mesh_counts[R.raw[i].key]++; R.sorted[dst] = R.raw[i].inst; }
+        for (int i = lo; i < hi; i++) { if (R.raw[i].slot != SL_FAST || HIDDEN(i)) continue; int dst = R.mesh_counts[R.raw[i].key]++; R.sorted[dst] = R.raw[i].inst; if (HAS_HOLES(R.raw[i].inst)) R.mesh_cut[R.raw[i].key] = 1; }
         for (int b = f0; b < nb; b++) R.mesh_batches[b].vis = R.mesh_counts[batch_key[b]] - R.mesh_batches[b].first;   /* 0.10.67 the seen ones first, then the rest (for shadows) */
-        if (hide) for (int i = lo; i < hi; i++) { if (R.raw[i].slot != SL_FAST || !HIDDEN(i)) continue; int dst = R.mesh_counts[R.raw[i].key]++; R.sorted[dst] = R.raw[i].inst; }
+        if (hide) for (int i = lo; i < hi; i++) { if (R.raw[i].slot != SL_FAST || !HIDDEN(i)) continue; int dst = R.mesh_counts[R.raw[i].key]++; R.sorted[dst] = R.raw[i].inst; if (HAS_HOLES(R.raw[i].inst)) R.mesh_cut[R.raw[i].key] = 1; }
         for (int b = f0; b < nb; b++) {
             arc__mesh_batch *mb = &R.mesh_batches[b];
-            mb->count = R.mesh_counts[batch_key[b]] - mb->first; R.mesh_counts[batch_key[b]] = 0;
+            mb->count = R.mesh_counts[batch_key[b]] - mb->first; R.mesh_counts[batch_key[b]] = 0; mb->cut = R.mesh_cut[batch_key[b]]; R.mesh_cut[batch_key[b]] = 0;
             tris += mb->count * (arc__meshes[mb->mesh].icount / 3);
         }
         for (int d = 0; d < g_rd_n; d++) {   /* 0.10.30 GPU-resident draws into this pass: a batch each, after the solid ones */
@@ -3698,6 +3701,7 @@ static void gfx_end_mode(int mode) {
         EMIT_SPECIALS(true)
         #undef EMIT_SPECIALS
         #undef HIDDEN
+        #undef HAS_HOLES
         p->tb_count = nb - tb0;
         p->soft = 0;   /* 0.7: does any see-through instance want the depth behind it (soft particles)? */
         if (tb0 < nb) for (int i = R.mesh_batches[tb0].first; i < at; i++) if (R.sorted[i].fx[1] < 0 && R.sorted[i].fx[0] <= 0) { p->soft = 1; break; }

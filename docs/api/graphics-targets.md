@@ -99,7 +99,8 @@ ARC_API void arc_set_gpu_timing(bool on);
 ```
 
 0.11.3 drawing quality, for slow phones and small laptops. Level 0 draws all the game asked for. From level 1 the screen's 3D is drawn with fewer
-   pixels and scaled up (0.85, 0.7, 0.6, 0.5 of the width and height); text, UI and 2D stay sharp. Level 2 also leaves out ssao and soft shadow
+   pixels and scaled up (0.85, 0.7, 0.6, 0.5 of the width and height); text, UI and 2D stay sharp. Level 1 works ssao out at half
+   size (0.11.5), 2 leaves it out and soft shadow
    edges, 3 halves the sun's shadow map and haze's steps, 4 takes haze down to 8 steps. The game's own settings are not touched, and ticks, replays
    and online matches never see the level, so players may have different ones.
      arc_set_quality(level)            stays there

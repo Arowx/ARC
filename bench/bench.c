@@ -15,7 +15,7 @@
 
 typedef struct {
     int sun, slices; float soft; int lamps, shadow_lamps; bool linear, haze, water, occlude, cull_off, relief, sky, rain, plants, land, sea;
-    float ssao; bool bloom, fxaa, taa;
+    float ssao; bool ssao_half, bloom, fxaa, taa;
     int props, copies, people, particles, bodies, sprites;
 } look;
 typedef struct { const char *group, *name; look k; } bench_case;
@@ -43,6 +43,7 @@ static const bench_case CASES[] = {
     { "light", "haze (with sun shadow)", { .sun = 1, .haze = true } },
     { "post", "bloom and tonemap", { .bloom = true } },
     { "post", "ambient occlusion", { .ssao = 0.6f } },
+    { "post", "ambient occlusion at half size", { .ssao = 0.6f, .ssao_half = true } },
     { "aa", "no anti-aliasing", { 0 } },
     { "aa", "fxaa", { .fxaa = true } },
     { "aa", "taa", { .taa = true } },
@@ -111,7 +112,7 @@ static bool chosen(const char *group, const char *name) {
     return false;
 }
 static void set_look(const look *k) {
-    arc_post p; memset(&p, 0, sizeof p); p.fxaa = k->fxaa; p.taa = k->taa; p.ssao = k->ssao; p.ssao_ambient = k->ssao > 0; if (k->bloom) { p.bloom = 0.4f; p.tonemap = true; }
+    arc_post p; memset(&p, 0, sizeof p); p.fxaa = k->fxaa; p.taa = k->taa; p.ssao = k->ssao; p.ssao_ambient = k->ssao > 0; p.ssao_half = k->ssao_half; if (k->bloom) { p.bloom = 0.4f; p.tonemap = true; }
     arc_set_post(&p); arc_set_linear_light(k->linear); arc_haze h = { .density = 0.03f }; arc_set_haze(k->haze ? &h : NULL);
     static arc_material rel; if (k->relief && !rel.normal.id) { rel.normal = arc_texture_with_height((arc_texture){ 0 }, arc_texture_height_from_color(arc_mesh_texture(brick), 0.1f), 0.03f); rel.height_depth = 0.03f; rel.height_shadow = 0.6f; }
     arc_mesh_set_material(brick, k->relief ? &rel : NULL);   /* 0.10.71 */

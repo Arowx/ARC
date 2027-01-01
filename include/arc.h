@@ -55,8 +55,8 @@ extern "C" {
 #define ARC_GAME_API
 #endif
 
-#define ARC_VERSION "0.11.4"
-#define ARC_VERSION_NUM 1104  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
+#define ARC_VERSION "0.11.5"
+#define ARC_VERSION_NUM 1105  /* major*10000 + minor*100 + patch; games can #if ARC_VERSION_NUM < ... #error */
 /* 0.9.8 feature macros: one per feature group, so a game (or its CMake) can #if on what this arc.h has instead of
    searching it for function names. The value is the ARC_VERSION_NUM it arrived in. New groups are added here with
    each release; a macro is never removed while its feature stays. */
@@ -184,6 +184,7 @@ extern "C" {
 #define ARC_HAS_MORPHS         1064  /* arc_mesh_set_morph: faces; arc_mesh_copy */
 #define ARC_HAS_VEHICLES       1063  /* arc_physics_add_vehicle, arc_physics_drive: cars, trucks, buggies on sprung wheels */
 #define ARC_HAS_HULLS          1062  /* ARC_SHAPE_HULL, arc_hull_*: convex physics shapes; arc_physics_center */
+#define ARC_HAS_SSAO_HALF      1105  /* arc_post.ssao_half */
 #define ARC_HAS_QUALITY        1103  /* arc_set_quality, arc_set_quality_auto, arc_quality: fewer pixels and effects on slow machines */
 #define ARC_HAS_MESH_PARTS     1061  /* arc_mesh_part*, arc_mesh_add_part, arc_mesh_set_opacity: several materials in one model */
 #define ARC_HAS_OPUS           1024  /* .opus sounds and music (Ogg Opus, CELT: tools/audio_convert.py --opus, arc_import.py --opus) */
@@ -1403,6 +1404,9 @@ typedef struct {
     float aberration;         /* 0..1: red and blue fringes toward the edges */
     bool  ssao_ambient;       /* 0.10.47: ssao darkens only the ambient light and reflections on meshes, not sunlight, lamplight or
                                  glows, as real corners do: no more dirty edges in full sun. Then ssao can go up to 1 */
+    bool  ssao_half;          /* 0.11.5: work ssao out at half the width and height (a quarter of the pixels: about a third of the time), then
+                                 spread it along surfaces, not across edges. Slightly softer. All renderers, except OpenGL ES / WebGL
+                                 without half-float targets (rare), where it changes nothing */
     /* 0.10.58: the game's own full-screen looks (night vision, underwater, comic lines, a CRT), after all of the above, one after
        the other: .arcshader files with a void screen(), see "full-screen shaders" at the custom shaders. {0} = none. */
     arc_shader shaders[ARC_POST_SHADERS];
@@ -2178,7 +2182,8 @@ ARC_API arc_gfx_stats arc_stats(void);
    FPS overlay shows (it has a line for it). */
 ARC_API void arc_set_gpu_timing(bool on);
 /* 0.11.3 drawing quality, for slow phones and small laptops. Level 0 draws all the game asked for. From level 1 the screen's 3D is drawn with fewer
-   pixels and scaled up (0.85, 0.7, 0.6, 0.5 of the width and height); text, UI and 2D stay sharp. Level 2 also leaves out ssao and soft shadow
+   pixels and scaled up (0.85, 0.7, 0.6, 0.5 of the width and height); text, UI and 2D stay sharp. Level 1 works ssao out at half
+   size (0.11.5), 2 leaves it out and soft shadow
    edges, 3 halves the sun's shadow map and haze's steps, 4 takes haze down to 8 steps. The game's own settings are not touched, and ticks, replays
    and online matches never see the level, so players may have different ones.
      arc_set_quality(level)            stays there

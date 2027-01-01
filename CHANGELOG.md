@@ -2,6 +2,14 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.11.5 — 1 Jan 2027: faster on Direct3D (Breach: Front Line, 1 of 2)
+
+- **Lighter shadow maps** (Direct3D 11): a batch with no holes (no cut-out texture, nothing dissolving) is drawn into the sun's and the lamps' shadow maps without a pixel shader. Shadows are the same; nothing to switch on.
+  Measured by the game's trial on an RX 6800 XT at 2560x1440 with 1,500 units: 203 -> 234 frames a second. What has holes is noted when batches are made, so it costs no search.
+- **`arc_post.ssao_half`**: ssao worked out at half the width and height, then spread along surfaces and not across edges, so near things leave no halo on far ones. Off by default. All renderers (OpenGL ES without half-float
+  targets ignores it). The trial, with a plain upscale: 203 -> 229 frames a second. Drawing quality 1 (0.11.3) uses it.
+- A benchmark case, `ambient occlusion at half size`; picture tests for both.
+
 ## 0.11.4 — 1 Jan 2027: a game made for fingers
 
 - **Template `touch`, Pocket Putt**: nine holes of mini golf for one thumb, upright on a phone (`build.bat android touch`), the same with a mouse (`build.bat touch`). Pull back anywhere and let go; two fingers turn and

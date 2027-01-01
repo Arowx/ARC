@@ -1228,7 +1228,7 @@ Post-processing of the 3D picture (2D drawing stays untouched on top). Zero mean
    colours off smoothly instead of clipping them. NULL turns it all off. Kept until changed.
 
 ```c
-typedef struct { float bloom; float bloom_threshold; float bloom_radius; float exposure; bool tonemap; float desaturate; float contrast; float vignette; float tilt_shift; float tilt_focus; float tilt_width; float ssao; float ssao_radius; bool fxaa; arc_texture lut; float lut_strength; float scanlines; float crt_curve; float pixelate; float aberration; bool ssao_ambient; arc_shader shaders[ARC_POST_SHADERS]; bool taa; float taa_sharpen; bool shaders_2d; } arc_post;
+typedef struct { float bloom; float bloom_threshold; float bloom_radius; float exposure; bool tonemap; float desaturate; float contrast; float vignette; float tilt_shift; float tilt_focus; float tilt_width; float ssao; float ssao_radius; bool fxaa; arc_texture lut; float lut_strength; float scanlines; float crt_curve; float pixelate; float aberration; bool ssao_ambient; bool ssao_half; arc_shader shaders[ARC_POST_SHADERS]; bool taa; float taa_sharpen; bool shaders_2d; } arc_post;
 ```
 
 A colour-grading table for arc_post.lut: fn maps each colour (0..1, in place) to its graded colour, sampled on a
@@ -2128,7 +2128,8 @@ ARC_API void arc_set_gpu_timing(bool on);
 ```
 
 0.11.3 drawing quality, for slow phones and small laptops. Level 0 draws all the game asked for. From level 1 the screen's 3D is drawn with fewer
-   pixels and scaled up (0.85, 0.7, 0.6, 0.5 of the width and height); text, UI and 2D stay sharp. Level 2 also leaves out ssao and soft shadow
+   pixels and scaled up (0.85, 0.7, 0.6, 0.5 of the width and height); text, UI and 2D stay sharp. Level 1 works ssao out at half
+   size (0.11.5), 2 leaves it out and soft shadow
    edges, 3 halves the sun's shadow map and haze's steps, 4 takes haze down to 8 steps. The game's own settings are not touched, and ticks, replays
    and online matches never see the level, so players may have different ones.
      arc_set_quality(level)            stays there
