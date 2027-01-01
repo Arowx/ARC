@@ -755,10 +755,10 @@ bring it back. `arc_set_real_falloff(true)` before adding lamps makes them fade 
 brightness 1 unit away, so start from about range^2 / 6 times the old intensity, and turn on `.tonemap`. `samples/shading` shows both.
 **Cheaper corners (0.11.5):** `.ssao_half = true` works ssao out for a quarter of the pixels, then spreads it along surfaces: about a third
 of the pass's time, a little softer, no halos. Use it from 1440p up and on weak GPUs. `build.bat bench` measures both.
-**Plain things are cheap on Direct3D (0.11.6):** batches without detail or paint maps, patterns, glow masks, parallax, hex tiling or a custom
-shader get a mesh shader a quarter as long, by themselves, when the scene has no lamps, environment map, light grid, wet ground or world mask
-(unlit blended things: also with those, but for the mask). A full-screen wall of one such thing is where it counts. If a picture ever looks
-different with `full_shaders on`, that is an ARC bug: report it.
+**Short mesh shaders on Direct3D (0.11.6, 0.11.7):** most batches get a version of the mesh shader with only what they need, by themselves, two
+to seven times as short. Dear are: paint maps, patterns, glow masks, `tex_layer`, cutaways, reflective meshes, holograms, dissolving things, and
+custom shaders; fine on a few things, not on the ground or every wall. A game's first start makes its versions in the background (a second each,
+then cached). If a picture ever looks different with `full_shaders on`, that is an ARC bug: report it.
 
 **Try a template or sample (0.10.56):** `build.bat fps`, `build.bat fps fps on`, `build.bat haze --size 1280x720` build it and start it from
 its own folder (`./build.sh fps` on Linux). Any game: `game.exe --do set haze 0 --fps` runs the words as a command.

@@ -724,7 +724,7 @@ arc_app arc_main(int argc, char **argv) {
 - `arc_sheet_count` - items registered while collecting
 - `arc_gfx_stats` _(type)_
 - `arc_stats`
-- `arc_set_gpu_timing` - 0.11.6 Direct3D 11 draws plain batches with short versions of its mesh shader by itself;…
+- `arc_set_gpu_timing` - 0.11.6 Direct3D 11 draws most batches with short versions of its mesh shader by itself; t…
 - `ARC_QUALITY_LEVELS` _(macro)_ - 0.11.3 drawing quality, for slow phones and small laptops.
 - `arc_set_quality`
 - `arc_set_quality_auto`

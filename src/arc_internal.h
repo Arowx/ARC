@@ -82,8 +82,8 @@ typedef struct {            /* 160 bytes, matches the GPU instance layout */
    front faces culled, flat colour. */
 
 /* HOLES: pixels of its own missing in shadow maps too (dissolving, an outline hull). ODD (0.11.6): anything else the short mesh shaders
-   leave out (a hologram, a level of detail being exchanged, a cut-out's depth). LIT: not unlit */
-enum { ARC__HAS_HOLES = 1, ARC__HAS_ODD = 2, ARC__HAS_LIT = 4 };
+   leave out (a hologram). LIT: not unlit. FADE (0.11.7): a level of detail being exchanged, a cut-out's depth */
+enum { ARC__HAS_HOLES = 1, ARC__HAS_ODD = 2, ARC__HAS_LIT = 4, ARC__HAS_FADE = 8 };
 enum { ARC__MB_OPAQUE = 0, ARC__MB_ALPHA = 1, ARC__MB_ADD = 2 };
 /* 0.6.3: each batch carries its depth state: the compare (ARC__Z_LESS / ALWAYS / GREATER) plus ARC__Z_NOWRITE.
    Backends set blend (blend), depth and the opaque flag (alpha test, alpha out 1: blend == ARC__MB_OPAQUE) per batch.
@@ -1009,6 +1009,7 @@ extern int arc__wx_drops, arc__wx_rings;
 uint32_t arc__lod_mesh(uint32_t base, int level);   /* 0.10.80 (tests) */
 bool arc__inverse_d(const float *m, double *out);   /* 0.10.69 a 4 x 4 matrix's inverse, in doubles; false: it has none */
 double arc__seconds(void); float arc__prof_ms(const char *zone);   /* 0.10.69 for bench/bench.c: the clock; a profiler zone's time in the last frame */
+extern bool arc__wait_shaders;   /* 0.11.7 wait for a short shader to be made instead of drawing with the whole one meanwhile (tests, the benchmark) */
 extern bool arc__full_shaders; extern int arc__short_n;   /* 0.11.6 never use the short mesh shaders; batches drawn with one in this frame (Direct3D 11) */
 extern bool arc__gpu_timing; extern float arc__gpu_ms; extern char arc__gpu_name[128];   /* 0.10.69 set by the GPU backends */
 extern bool arc__vsync_on;               /* 0.10.29 vsync wanted (the platform reads it at start; arc_set_vsync) */
