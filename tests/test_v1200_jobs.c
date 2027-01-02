@@ -25,7 +25,10 @@ static void v1200_init(void) {
     static const int cores[4] = { 1, 3, 8, 0 };
     /* every piece once, the same pieces whatever the cores; a run inside a run */
     for (int c = 0; c < 4; c++) {
-        arc__jobs_cores(cores[c]); CHECK(arc_jobs_count() >= 1 && (cores[c] != 1 || arc_jobs_count() == 1));
+        arc__jobs_cores(cores[c]); CHECK(arc_jobs_count() >= 1);
+#if !defined(__EMSCRIPTEN__)
+        CHECK(!cores[c] || arc_jobs_count() == cores[c]);   /* (0.12.1: the headless build on Windows had one) */
+#endif
         for (int again = 0; again < 50; again++) {
             int piece = 30, ok = 0; memset(&V12, 0, sizeof V12); arc_jobs_run(v12_fill, 1000, piece, &piece);
             uint32_t sum = 0, all = 0; for (int i = 0; i < 1000; i++) { ok += V12.seen[i] == 1; all += (uint32_t)i * 2654435761u; }

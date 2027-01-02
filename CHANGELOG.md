@@ -2,6 +2,11 @@
 
 Version numbers follow `ARC_VERSION` in `include/arc.h`. Games can check it at compile time.
 
+## 0.12.1 — 2 Jan 2027: jobs on every core in the Windows headless build too (Breach: Front Line)
+
+- `arc_jobs_run` worked on one core in games built with `build.bat headless`, whatever `--cores` said. They now have the same threads as the window build (Linux had them already). Results were right, so nothing else changes.
+- `--cores N` prints an `ARC hint` where it cannot be followed (the web has one thread; 32 is the most).
+
 ## 0.12.0 — 1 Jan 2027: the game's own rules on every core (Breach: Front Line, gains 3 and 4 of 4)
 
 - **Jobs**: `arc_jobs_run(fn, count, piece, user)` runs a loop of the game's own in pieces on all cores and returns when they are done; `arc_jobs_count()`; `--cores N` to test with other numbers. The pieces are the same on every
