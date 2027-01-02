@@ -329,7 +329,7 @@ are decoded whole when loaded; music stays compressed in memory and is decoded a
 
 ## Limits and roadmap
 
-As of 0.11.9 ARC does not have:
+As of 0.12.0 ARC does not have:
 
 - macOS, iOS, consoles or VR (Windows, Linux, the web and, from 0.10.96, Android: docs/ANDROID.md), and one render backend each: no Vulkan, Metal or D3D12;
 - custom shaders for single sprites, particles, water or terrain (meshes have them, 0.10.52, and the whole screen, 0.10.58);
@@ -342,6 +342,6 @@ As of 0.11.9 ARC does not have:
 - an AudioWorklet on the web (it still uses the deprecated ScriptProcessorNode, which every browser runs);
 - OGG Vorbis (convert with `tools/audio_convert.py`);
 - hot reload on the web (desktop only: assets with `--hot`, code with the `hot` builds);
-- a job system for the game's own code (loading, light grids and shader compiling use threads of ARC's own);
+- threads for a game on the web (`arc_jobs_run` works there, on one);
 - matchmaking, voice chat on a LAN or with an open microphone's echo removed on desktop, or client-server netcode for more than 16 players;
 - visual scripting (there are a scene editor and a tile and level editor).

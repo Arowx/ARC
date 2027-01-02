@@ -47,6 +47,7 @@ or 0xAARRGGBB (arc_rgba); matrices are column-major float[16].
 - [UX: easing, screen transitions, captions, colour blindness, localisation](#ux-easing-screen-transitions-captions-colour-blindness-localisation)
 - [Collision: ray tests, a static collision world, a character controller](#collision-ray-tests-a-static-collision-world-a-character-controller)
 - [Physics (0.9.4): deterministic rigid bodies](#physics-094-deterministic-rigid-bodies)
+- [Jobs (0.12.0): a loop of the game's own on every core](#jobs-0120-a-loop-of-the-games-own-on-every-core)
 - [Spatial hash (0.10.34): who is near here, for thousands of units](#spatial-hash-01034-who-is-near-here-for-thousands-of-units)
 - [Navigation (0.9.2): navmeshes, paths, agents that follow them](#navigation-092-navmeshes-paths-agents-that-follow-them)
 - [Action (0.10.0): AI brains, senses, shots, camera rigs](#action-0100-ai-brains-senses-shots-camera-rigs)
@@ -3088,6 +3089,24 @@ ARC_API void arc_ragdoll_draw(arc_physics w, const arc_ragdoll *r, arc_mesh unit
 ARC_API void arc_ragdoll_remove(arc_physics w, arc_ragdoll *r);
 ```
 
+## Jobs (0.12.0): a loop of the game's own on every core
+
+
+For rules with thousands of units: fn is called for 0 .. count-1 in pieces of `piece`, on all cores at once, and arc_jobs_run returns when every piece is done.
+       static void think(int from, int to, void *user) { for (int i = from; i < to; i++) G.want[i] = best_target(i); }   // reads G.unit, writes only its own G.want[i]
+       arc_spatial_build(&G.hash); arc_jobs_run(think, G.units, 256, NULL); for (int i = 0; i < G.units; i++) act(i, G.want[i]);
+   Work out first (side by side, reading what nobody changes), then change things (one after the other): so the results are the same on 1 and on 16 cores, and replays, rollback and lockstep
+   stay right. The pieces are always the same ones (from = 0, piece, 2 * piece ...; piece 0 = about 64 of them), so from / piece can pick a piece's own buffer or sum; add the sums up in that
+   order afterwards. Worth it from about a tenth of a millisecond of work; pieces of 10 to 100 microseconds are best.
+   Inside: only the game's own data, arc_math, an arc_rng of its own, arc_spatial searches (after arc_spatial_build), arc_flow_dir / _distance. Drawing, sound, arc_rand_*, arc_frame() and arc_perm()
+   print an `ARC error` and are skipped or done one at a time. A run inside a run works, on that piece's thread. The web has one thread: the pieces run in order. --cores N tries other numbers:
+   check that the game plays the same with --cores 1.
+
+```c
+ARC_API int arc_jobs_count(void);    // cores that work on a run (1 on the web)
+ARC_API void arc_jobs_run(void (*fn)(int from, int to, void *user), int count, int piece, void *user);
+```
+
 ## Spatial hash (0.10.34): who is near here, for thousands of units
 
 
@@ -3098,10 +3117,11 @@ A uniform grid on the x/z plane, rebuilt each tick: arc_spatial_clear, then arc_
    + - * / and arc_sqrtf, so every machine gets the same lists: safe in lockstep and rollback rules. Positions outside
    the bounds count in the edge cells (still found, just slower). Pick a cell about the size of the usual query radius;
    `stats` prints an `ARC spatial` line (items, cells used, the fullest cell) for the last hash filled.
-   Memory: the arena needs about 60 bytes per item plus 4 per cell.
+   Memory: the arena needs about 60 bytes per item plus 4 per cell; 4 more per cell, when there is room, make _nearest
+   faster (0.12.0: it skips cells with nobody wanted).
 
 ```c
-typedef struct arc_spatial { int max, n, dropped, gw, gh; float cell, inv, x0, z0, x1, z1, max_r; int *id, *cellof, *scratch; uint32_t *mask; float *x, *z, *r; int *start, *sidx; float *sx, *sz, *sr; uint32_t *smask, *tests; } arc_spatial;
+typedef struct arc_spatial { int max, n, dropped, gw, gh; float cell, inv, x0, z0, x1, z1, max_r; int *id, *cellof, *scratch; uint32_t *mask; float *x, *z, *r; int *start, *sidx; float *sx, *sz, *sr; uint32_t *smask, *tests; uint32_t *cmask; } arc_spatial;
 typedef struct { int items, cells, cells_used, largest_cell, dropped; uint32_t tests; } arc_spatial_stats;
 ARC_API bool arc_spatial_init(arc_spatial *s, arc_arena *a, int max_items, float cell, float x0, float z0, float x1, float z1);
 ARC_API void arc_spatial_clear(arc_spatial *s);    // each tick, before inserting
@@ -3128,6 +3148,13 @@ every pair of overlapping circles (centres closer than the radii's sum) once, bo
 
 ```c
 ARC_API int arc_spatial_pairs(const arc_spatial *s, uint32_t mask, int (*out)[2], int max);
+```
+
+0.12.0 sorts the items now (otherwise the first search does): from here until the next insert or clear the radius, rect and nearest searches only read, so any number of threads may search at
+   once (arc_jobs_run). They then leave `tests` alone. arc_spatial_pairs still works inside the hash: one thread.
+
+```c
+ARC_API void arc_spatial_build(arc_spatial *s);
 ARC_API arc_spatial_stats arc_spatial_get_stats(const arc_spatial *s);
 ```
 
@@ -3711,8 +3738,8 @@ For RTS groups: a cost grid on the x/z plane (0 = blocked, 1 normal, up to 254 s
 
 ```c
 typedef struct { uint32_t id; } arc_flow;
-typedef struct { uint32_t builds, evictions; int fields, dirty, max_fields, blocked_cells; } arc_flow_stats;
-ARC_API arc_flow arc_flow_create(int w, int h, arc_v3 origin, float cell, int max_fields);    // max_fields 0 = 32; all cost 1
+typedef struct { uint32_t builds, evictions; int fields, dirty, max_fields, blocked_cells; int waiting; } arc_flow_stats;
+ARC_API arc_flow arc_flow_create(int w, int h, arc_v3 origin, float cell, int max_fields);    // max_fields 0 = 32, up to 4096 (0.12.0; 5 bytes a cell each); all cost 1
 ARC_API void arc_flow_destroy(arc_flow f);
 ARC_API void arc_flow_set_cost(arc_flow f, int x, int y, uint8_t cost);    // 0 = blocked, 1 normal, up to 254 slow
 ```
@@ -3745,6 +3772,15 @@ a field toward goal; returns its index 0 .. max_fields - 1, or -1. The goal cell
 
 ```c
 ARC_API int arc_flow_field(arc_flow f, arc_v3 goal, float goal_radius);
+```
+
+0.12.0 at most this many fields worked out a tick, for when many new goals appear at once (0, the default: at once, when asked). A new field, or one asked for after a cost change, then waits
+   its turn, first asked first built; the turn comes at the end of the tick, side by side on the cores. Until then arc_flow_is_ready is false, arc_flow_dir gives 0,0 and _distance -1:
+   walk straight on (arc_crowd_update walks toward the goal). The order depends only on the calls, so replays stay the same; saves keep it. Call it once, after arc_flow_create.
+
+```c
+ARC_API void arc_flow_set_budget(arc_flow f, int fields_per_tick);
+ARC_API bool arc_flow_is_ready(arc_flow f, int field);
 ARC_API arc_v2 arc_flow_dir(arc_flow f, int field, arc_v3 pos);    // unit direction (x, z), blended between cells; 0,0 at the goal
 ARC_API float arc_flow_distance(arc_flow f, int field, arc_v3 pos);    // cost-weighted distance to go (world units); < 0 = unreachable
 ARC_API bool arc_flow_line_clear(arc_flow f, arc_v3 a, arc_v3 b);    // straight line over open cells (corners: both sides open)
