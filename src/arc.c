@@ -135,6 +135,12 @@ static void sp_put_bit(op_ec *e, int val, unsigned logp) { (void)e; (void)val; (
 #include <unistd.h>
 #include <pthread.h>
 #include "plat_threads.h"
+#elif defined(_WIN32)   /* 0.12.1 */
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include "plat_threads_win.h"
 #endif
 int main(int argc, char **argv) { return arc__run(argc, argv, &arc__platform_headless); }
 #elif defined(__EMSCRIPTEN__)
@@ -162,7 +168,7 @@ int main(int argc, char **argv) { return arc__run(argc, argv, &arc__platform_hea
 const arc__threads *arc__job_threads(void) {
 #if defined(__linux__)
     return &x_threads;
-#elif defined(_WIN32) && !defined(ARC_HEADLESS_ONLY)
+#elif defined(_WIN32)
     return &w_threads;
 #else
     return NULL;

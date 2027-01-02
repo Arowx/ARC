@@ -2902,7 +2902,10 @@ int arc__startup(int argc, char **argv, const arc__platform *plat) {
     arc__vsync_on = !(G.app.vsync_off || arc_arg_flag("no-vsync"));       /* 0.10.29 */
     if (G.headless && arc_arg_flag("audio-sim")) { g_audio_sim = true; arc__audio_test_mode = true; arc__audio_init(44100); }   /* 0.10.13 */
     if ((v = arc_arg_value("msaa"))) arc__msaa = atoi(v);
-    if (!app_owns("cores") && arc_arg_value("cores")) arc__jobs_cores(atoi(arc_arg_value("cores")));   /* 0.12.0 */
+    if (!app_owns("cores") && arc_arg_value("cores")) {   /* 0.12.0 */
+        arc__jobs_cores(atoi(arc_arg_value("cores")));
+        if (atoi(arc_arg_value("cores")) > arc_jobs_count()) printf("ARC hint --cores %s: arc_jobs_run works on %d here\n", arc_arg_value("cores"), arc_jobs_count());   /* 0.12.1: the web, and above 32 */
+    }
     if (arc_arg_flag("full-shaders")) arc__full_shaders = true;   /* 0.11.6 */
     arc__depth_mode = G.app.depth_mode >= ARC_DEPTH_STANDARD && G.app.depth_mode <= ARC_DEPTH_REVERSED_INFINITE ? G.app.depth_mode : ARC_DEPTH_STANDARD;
     if (arc_arg_flag("reversed-z")) arc__depth_mode = ARC_DEPTH_REVERSED;
